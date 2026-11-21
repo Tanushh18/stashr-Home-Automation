@@ -129,3 +129,7 @@ Stashr storage normally deletes an entry 120 days after its date. "Keep every en
 ## On the Android app
 
 The Money screen now has the same four things as the website: payments paged one week at a time (Newer / Older), the "Statements from Gmail" card (connect opens Google in the browser; coming back to the app refreshes it), "WhatsApp group reminders" for bills, and the "Keep every entry for life" switch. The hidden same-minute debit/credit pairs note is shown too. The APK/OTA release workflow picks these up on the next release; nothing was run on a device.
+
+## Check a statement on your own computer
+
+`node server/scripts/statement-check.js "<statement file>"` reads a statement (PDF, Excel or CSV) locally and prints how many lines it read, whether every balance follows from the one above it (previous balance + credit - debit), each line that does not (with how far off it is) and the closing balance of every month, to compare with your bank. It asks for the PDF password without showing it (or reads `STATEMENT_PASSWORD`). It uses no database and no network, and `--json rows.json` saves the rows it read.
