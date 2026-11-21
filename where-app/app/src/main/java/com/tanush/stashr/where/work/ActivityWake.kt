@@ -67,6 +67,7 @@ class ActivityReceiver : BroadcastReceiver() {
             Logic.ACT_WALK -> prefs.movingUntil = maxOf(prefs.movingUntil, now + 15 * 60_000L)
             Logic.ACT_STILL -> prefs.movingUntil = 0L
         }
+        prefs.cost("activity")
         StatusService.retune()
         // It started to drive: one real check now so a trip is seen at its start. It stopped: one more, so the parking spot is known.
         if (w != before && (w == Logic.ACT_DRIVE || w == Logic.ACT_BIKE || w == Logic.ACT_WALK || w == Logic.ACT_STILL)) Scheduler.geo(ctx)

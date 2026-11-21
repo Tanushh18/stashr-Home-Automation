@@ -77,6 +77,7 @@ class GeofenceReceiver : BroadcastReceiver() {
             }
             else -> return
         }
+        prefs.cost("geo")
         StatusService.retune()
         Scheduler.geo(ctx)
     }

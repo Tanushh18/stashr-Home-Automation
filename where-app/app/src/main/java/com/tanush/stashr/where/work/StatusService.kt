@@ -107,6 +107,7 @@ class StatusService : Service() {
             // Close to home (5 km or less) while heading home, or the live map: GPS-grade; otherwise the cheap balanced mix.
             val high = prefs.live || (prefs.state == "coming" && prefs.distanceKm in 0f..5f)
             val key = if (active) "$interval/$dist/$high" else "idle"
+            prefs.costActive(active)
             if (listening && key == activeKey) return
             val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
             if (listening) { lm.removeUpdates(listener); if (fusedOn) PlayLoc.stop(this, fusedCallback); fusedOn = false }
@@ -132,7 +133,8 @@ class StatusService : Service() {
     /** Swiping the app away must not stop it: come back at once. */
     override fun onTaskRemoved(rootIntent: Intent?) { if (wanted(Prefs(this)) && Prefs(this).alwaysOn) armWatchdog(this, 2_000L); super.onTaskRemoved(rootIntent) }
 
-    override fun onDestroy() { stopListening(); if (running === this) running = null; super.onDestroy() }
+    override fun onDestroy() { Prefs(this).costActive(false)
+        stopListening(); if (running === this) running = null; super.onDestroy() }
 
     companion object {
         private const val CHANNEL = "status"

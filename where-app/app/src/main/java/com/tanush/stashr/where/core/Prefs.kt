@@ -135,6 +135,20 @@ class Prefs(ctx: Context) {
     var drainBaseAt: Long get() = p.getLong("drainBaseAt", 0L); set(v) = p.edit().putLong("drainBaseAt", v).apply()
     var drainRate: Float get() = p.getFloat("drainRate", -1f); set(v) = p.edit().putFloat("drainRate", v).apply()
 
+    /** The app's own cost counters for today (see core/Cost.kt) and when the close watch (ACTIVE) started, 0 while idle. */
+    var costRaw: String get() = p.getString("costRaw", "") ?: ""; set(v) = p.edit().putString("costRaw", v).apply()
+    var activeSince: Long get() = p.getLong("activeSince", 0L); set(v) = p.edit().putLong("activeSince", v).apply()
+
+    /** Counts one more [key] (or [amount]) in today's cost. Safe from any thread. */
+    fun cost(key: String, amount: Double = 1.0) = synchronized(Prefs::class.java) { costRaw = Cost.add(costRaw, Cost.day(System.currentTimeMillis()), key, amount) }
+
+    /** The close watch starts or stops: the time it ran is added to today's cost; while it runs this is also called from every check to keep the number current. */
+    fun costActive(active: Boolean, now: Long = System.currentTimeMillis()) = synchronized(Prefs::class.java) {
+        val since = activeSince
+        if (since > 0 && now > since) costRaw = Cost.add(costRaw, Cost.day(now), "activeSec", (now - since) / 1000.0)
+        activeSince = if (active) now else 0L
+    }
+
     /** Saves a fix the phone heard (waiting for the worker to decide whether to upload it) and keeps it in the trail. */
     fun notePending(lat: Double, lon: Double, acc: Float, at: Long, speed: Float) {
         pendingLat = lat; pendingLon = lon; pendingAcc = acc; pendingAt = at; pendingSpeed = speed

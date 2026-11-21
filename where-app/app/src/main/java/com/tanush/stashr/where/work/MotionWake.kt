@@ -25,6 +25,7 @@ object MotionWake {
             val prefs = Prefs(ctx)
             if (!prefs.linked) return
             prefs.movingUntil = System.currentTimeMillis() + Logic.MOVING_WINDOW_MS
+            prefs.cost("motion")
             StatusService.retune()                 // close watch now
             Scheduler.motion(ctx)                  // and one real check, a few seconds from now
         }

@@ -16,6 +16,7 @@ import android.view.View
 import android.widget.LinearLayout
 import com.tanush.stashr.where.BuildConfig
 import com.tanush.stashr.where.core.Api
+import com.tanush.stashr.where.core.Cost
 import com.tanush.stashr.where.core.Logic
 import com.tanush.stashr.where.core.Health
 import com.tanush.stashr.where.core.HealthLogic
@@ -122,6 +123,10 @@ class MainActivity : Activity() {
         }
         status.addView(ui.text(line, 18f, ui.c.text, bold = true))
         status.addView(ui.dim("Last shared: " + Logic.ago(maxOf(prefs.upAt, prefs.callAt)) + if (prefs.fixAcc > 0) " · accuracy about ${prefs.fixAcc.toInt()} m" else ""))
+        run {
+            val m = Cost.parse(prefs.costRaw, Cost.day(System.currentTimeMillis()))
+            if (m.isNotEmpty()) status.addView(ui.dim("This app today: about ${"%.0f".format(Cost.estimateMah(m))} mAh (an estimate) · ${(m["uploads"] ?: 0.0).toInt()} uploads · ${(m["gpsFixes"] ?: 0.0).toInt()} GPS fixes · close watch ${((m["activeSec"] ?: 0.0) / 60).toInt()} min"))
+        }
         if (prefs.drainRate >= 0f) status.addView(ui.dim("Phone battery use lately: about ${"%.1f".format(prefs.drainRate)}% per hour (the whole phone)"))
         if (prefs.lastWasSame && prefs.callAt > 0) status.addView(ui.dim("Last check: still at the same place (no new location needed)"))
         if (prefs.live && System.currentTimeMillis() - prefs.upAt < 2 * 60_000) status.addView(ui.dim("Live view is on (your family is looking at the map)"))

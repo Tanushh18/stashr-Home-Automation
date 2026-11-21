@@ -452,12 +452,14 @@ async function etaTick(owner, now, settings, devices) {
             // On foot or by bike (the phone says so, or a walking speed close to home): the road distance at that speed, however far.
             const walking = act === "walk" || (!act && Number(loc.speed) >= 0.3 && Number(loc.speed) < 2.5 && d < 3000);
             const biking = act === "bike";
-            const sec = walking ? Math.round(est.meters / etaModel.FOOT) : biking ? Math.round(est.meters / etaModel.BIKE) : est.sec;
+            let sec = walking ? Math.round(est.meters / etaModel.FOOT) : biking ? Math.round(est.meters / etaModel.BIKE) : est.sec;
+            // Standing still (a red light, a petrol pump) must not make the time home jump: it can only count down meanwhile.
+            if (!walking && !biking && Number(loc.speed) < 1 && old.coming && Number.isFinite(old.etaSec) && Number.isFinite(old.etaAt)) sec = Math.max(sec, Math.round(old.etaSec - (Number(loc.at) - old.etaAt) / 1000));
             const rg = etaModel.range(sec, walking || biking ? "walk" : est.source, (now - Number(loc.at)) / 1000);
             next = { ...next, coming: coming && d <= (eta.maxKm || 40) * 1000, etaSec: sec, etaLoSec: rg.lo, etaHiSec: rg.hi, etaAt: Number(loc.at), minutes: Math.max(1, Math.round(sec / 60)), km: Math.round(est.meters / 100) / 10, road: Boolean(got), traffic: Boolean(got && got.traffic), src: est.source, fired: coming ? (old.fired || []) : [] };
             // Learn from the trip: the first routing time of a trip is what the road alone would take; the arrival says what it really took.
             // The factor is kept for the whole day and for this part of the day, and every trip leaves rows (promised vs real) for the accuracy page.
-            if (coming && !old.coming && got) next.trip = { at: Number(loc.at), raw: got.seconds, b: bucket };
+            if (coming && !old.coming && got) next.trip = { at: Number(loc.at), raw: got.seconds, b: bucket, mode: act === "walk" || act === "bike" ? act : "drive" };
             else if (coming && old.trip) next.trip = old.trip;
             else if (!coming) delete next.trip;
             if (coming) next.cps = etaModel.checkpoints(old.cps, sec, Number(loc.at)); else delete next.cps;
@@ -468,7 +470,7 @@ async function etaTick(owner, now, settings, devices) {
                     next.calibH = { ...(old.calibH || {}), [old.trip.b || bucket]: etaModel.learn((old.calibH || {})[old.trip.b || bucket], old.trip.raw, real) };
                 }
                 if (old.cps && old.coming) {
-                    const rows = etaModel.tripRows(old.cps, Number(loc.at));
+                    const rows = etaModel.tripRows(old.cps, Number(loc.at), old.trip && old.trip.mode);
                     next.trips = [...(old.trips || []), ...rows].slice(-45);
                     void trainLog.note(owner, ph._id, "trip", { rows, factor, bucket, raw: old.trip ? old.trip.raw : null, startAt: old.trip ? old.trip.at : null }, Number(loc.at));
                 }
@@ -526,12 +528,16 @@ function whereIs(settings, phone, now = Date.now()) {
     const d = distanceM({ lat: Number(loc.lat), lon: Number(loc.lon) }, { lat: spot.lat, lon: spot.lon });
     const km = e.road && e.km ? e.km : Math.round((d * etaModel.detour(d)) / 100) / 10;
     const ageSec = Math.max(0, Math.round((now - Number(loc.at)) / 1000)), stale = now - Number(loc.at) > home.FIX_FRESH_MS;
-    if (e.atHome || d <= (spot.radius || 200)) return { state: "home", distanceKm: Math.round(d / 100) / 10, habit: etaModel.habitNear(e.leaves, localParts(now, settings.timezone || "Asia/Kolkata").minutes), still: e.still || 0, fixAt: Number(loc.at), ageSec, stale };
+    // How far to trust what is said: an old fix or a rough one (a cell tower at night) means "location is not updating well", not a firm home/away.
+    const rough = Number(loc.acc) > 500;
+    const trust = stale ? "low" : rough ? "low" : "ok", trustWhy = stale ? "location not updating" : rough ? "rough location" : "";
+    const lp = localParts(now, settings.timezone || "Asia/Kolkata").minutes;
+    if (e.atHome || d <= (spot.radius || 200)) return { state: "home", trust, trustWhy, night: lp < 330 || lp >= 1410, distanceKm: Math.round(d / 100) / 10, habit: etaModel.habitNear(e.leaves, localParts(now, settings.timezone || "Asia/Kolkata").minutes), still: e.still || 0, fixAt: Number(loc.at), ageSec, stale };
     // The time home counts down by itself between fixes (never below 1 minute while still out) and is marked old when the last fix is old.
     const left = Number.isFinite(e.etaSec) ? etaModel.remaining(e.etaSec, Number(e.etaAt || loc.at), now) : { minutes: e.minutes || null, old: stale };
     const lo = Number.isFinite(e.etaLoSec) ? etaModel.remaining(e.etaLoSec, Number(e.etaAt || loc.at), now).minutes : null;
     const hi = Number.isFinite(e.etaHiSec) ? etaModel.remaining(e.etaHiSec, Number(e.etaAt || loc.at), now).minutes : null;
-    return { state: e.coming ? "coming" : "away", distanceKm: km, etaMinutes: left.minutes, etaLow: lo, etaHigh: hi, how: e.act || "", etaOld: left.old, etaSec: Number.isFinite(e.etaSec) ? Math.max(0, e.etaSec - Math.round((now - Number(e.etaAt || loc.at)) / 1000)) : null, speed: Number(loc.speed) >= 0 ? Number(loc.speed) : null, traffic: Boolean(e.road && e.traffic), still: e.still || 0, fixAt: Number(loc.at), ageSec, stale };
+    return { state: e.coming ? "coming" : "away", trust, trustWhy, distanceKm: km, etaMinutes: left.minutes, etaLow: lo, etaHigh: hi, how: e.act || "", etaOld: left.old, etaSec: Number.isFinite(e.etaSec) ? Math.max(0, e.etaSec - Math.round((now - Number(e.etaAt || loc.at)) / 1000)) : null, speed: Number(loc.speed) >= 0 ? Number(loc.speed) : null, traffic: Boolean(e.road && e.traffic), still: e.still || 0, fixAt: Number(loc.at), ageSec, stale };
 }
 
 /**
@@ -553,7 +559,7 @@ function checkInterval(where, batt) {
     const scale = batteryScale(batt);
     const fit = (sec, floor = 60) => Math.max(floor, Math.round(sec * scale));
     // utils/etaModel.js nextCheckSec: look a part of the way through the time the family could possibly see a change, not on a fixed clock.
-    const sec = etaModel.nextCheckSec({ state: where.state, distanceM: Number(where.distanceKm) * 1000, etaSec: where.etaSec, still: where.still, speed: where.speed, habit: where.habit });
+    const sec = etaModel.nextCheckSec({ state: where.state, distanceM: Number(where.distanceKm) * 1000, etaSec: where.etaSec, still: where.still, speed: where.speed, habit: where.habit, night: where.night });
     // Leaving home is noticed by the phone's Wi-Fi change and motion sensor; this is the safety net, so a charged phone looks every 5 minutes.
     if (where.state === "coming") return scale > 1 ? Math.round(sec * Math.min(scale, 1.5)) : sec;
     if (where.state === "away") return fit(sec, 300);
@@ -688,7 +694,9 @@ async function presenceWatch(owner, settings, devices, now = Date.now()) {
         // Leaving is announced only on the phone's own location (it is really far away, with a fix good enough to say so), never on the Wi-Fi alone,
         // and only after it has held for 2 minutes. Reaching home keeps the quicker rule.
         if (!p.home && p.by !== "gps") { next[p.person] = { home: was.home }; continue; }
-        if (was.pending === p.home && (p.home || now - Number(was.pendingAt || 0) >= 120000)) {
+        // Strong evidence needs no waiting: a good fix (50 m or better), clearly far (over 400 m) and the phone itself says it is moving.
+        const strong = !p.home && p.by === "gps" && Number(p.accM) <= 50 && Number(p.distanceM) > 400 && p.moving === true;
+        if (strong || (was.pending === p.home && (p.home || now - Number(was.pendingAt || 0) >= 120000))) {
             next[p.person] = { home: p.home };
             const far = !p.home && p.distanceKm !== undefined && p.distanceKm >= 0.3 ? ` (${p.distanceKm} km away)` : "";
             said.push({ person: p.person, home: p.home, text: p.home ? `🟢 ${p.person} reached home` : `⚪ ${p.person} left home${far}` });

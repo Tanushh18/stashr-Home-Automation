@@ -9,6 +9,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.tanush.stashr.where.core.Prefs
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.Executors
@@ -37,6 +38,7 @@ object Locator {
             val timeout = if (live) 15_000L else 20_000L
             // Google's fused location first (the phone picks Wi-Fi/cell/GPS for the least battery): GPS-grade only when a speed or a strict fix is needed.
             val fused = PlayLoc.one(ctx, highAccuracy = wantSpeed || live || precise, timeoutMs = if (wantSpeed || live || precise) 15_000L else 10_000L)
+            if (fused != null) Prefs(ctx).cost(if (wantSpeed || live || precise) "gpsFixes" else "fusedFixes")
             if (fused != null && fused.hasAccuracy() && fused.accuracy <= (if (live || precise) 100f else 300f) && (!wantSpeed || fused.hasSpeed())) return toFix(fused)
             // precise (near a place): the same strict rules as live mode, a fresh fix that is good enough to tell 50 metres apart
             val strict = live || precise
@@ -45,7 +47,7 @@ object Locator {
             // wantSpeed (heading home): the network fix has no speed, and the arrival time needs one, so GPS is asked for too.
             if (!networkOnly && (best == null || (wantSpeed && !best.hasSpeed()) || (best.hasAccuracy() && best.accuracy > (if (strict) 100f else 300f))) && safeEnabled(lm, LocationManager.GPS_PROVIDER)) {
                 val gps = fresh(lm, LocationManager.GPS_PROVIDER, if (strict) timeout else 12_000L, strict)
-                if (gps != null) best = gps
+                if (gps != null) { best = gps; Prefs(ctx).cost("gpsFixes") }
             }
             best?.let { toFix(it) }
         } catch (e: SecurityException) { null } catch (e: Exception) { null }

@@ -13,7 +13,7 @@ import { HouseMapCard } from "./HouseMap";
 import { RoomLabCard } from "./RoomLab";
 import { TrailCard } from "./TrailMap";
 import { TelegramCheckCard } from "./TelegramCheck";
-import { HealthCard, healthCounts, InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, AlertsCard, TvTimeCard, ScenesCard, SchedulesCard, PlacesCard, SpeedCard, CameraCard, SlideshowCard, useHomeSettings } from "./HomeExtras";
+import { HealthCard, healthCounts, AppCostCard, InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, AlertsCard, TvTimeCard, ScenesCard, SchedulesCard, PlacesCard, SpeedCard, CameraCard, SlideshowCard, useHomeSettings } from "./HomeExtras";
 import "../Render/RenderDashboard.css";
 import "./SmartHome.css";
 
@@ -504,6 +504,7 @@ export default function SmartHome() {
           ? <TvCard key={d.id} device={d} send={send} onChanged={load} />
           : <HubCard key={d.id} device={d} send={send} onChanged={load} />)}
         <LocationsCard />
+        <AppCostCard />
         <LiveMapCard />
         <PhonesCard phones={phones} onChanged={load} />
         <PairCard devices={list} onChanged={load} />

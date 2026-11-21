@@ -38,6 +38,7 @@ const bearer = (t) => ({ Authorization: `Bearer ${t}` });
 
 const HomePlaceFix = require("../models/homePlaceFix");
 const HomeTrainLog = require("../models/homeTrainLog");
+const HomeAppCost = require("../models/homeAppCost");
 const routeMod = require("../utils/homeRoute");
 const model = require("../utils/etaModel");
 
@@ -77,7 +78,7 @@ describe("optimizations: pure rules", () => {
 });
 
 describe("optimizations: through the server", () => {
-    beforeEach(async () => { for (const M of [User, HomeDevice, HomeEvent, HomeSettings, HomeClaim, HomePlaceFix, HomeTrainLog]) await M.deleteMany({}); routeMod.clear(); });
+    beforeEach(async () => { for (const M of [User, HomeDevice, HomeEvent, HomeSettings, HomeClaim, HomePlaceFix, HomeTrainLog, HomeAppCost]) await M.deleteMany({}); routeMod.clear(); });
     const setup = async (name = "Papa") => {
         const auth = await signUp();
         const code = (await request(app).get("/home/location-code").set(auth)).body.code;
@@ -164,6 +165,20 @@ describe("optimizations: through the server", () => {
         const only = await request(app).get("/home/training-data?kind=same").set(auth);
         expect(only.text.split("\n").filter(Boolean).every((l) => JSON.parse(l).kind === "same")).toBe(true);
         expect((await request(app).get("/home/training-data")).status).toBe(401);
+    });
+
+    test("what the app cost each phone is kept per day and shown", async () => {
+        const { auth, loc } = await setup();
+        const day = new Date().toISOString().slice(0, 10);
+        await loc({ lat: 28.70, lon: 77.209, at: Date.now(), cost: { day, activeSec: 1200, gpsFixes: 9, uploads: 40, sames: 60, wakeups: 12, estMah: 31.5, drain: 1.2, ver: "1.15.0", evil: 99 } });
+        await loc({ same: true, cost: { day, activeSec: 1500, gpsFixes: 11, uploads: 41, sames: 61, wakeups: 13, estMah: 35, ver: "1.15.0" } });
+        await loc({ lat: 28.70, lon: 77.209, at: Date.now(), cost: { day: "not-a-day", estMah: 5 } });
+        await new Promise((r) => setTimeout(r, 200));
+        const r = (await request(app).get("/home/app-cost").set(auth)).body;
+        expect(r.people[0].days.length).toBe(1);
+        expect(r.people[0].days[0]).toMatchObject({ day, activeSec: 1500, gpsFixes: 11, estMah: 35, ver: "1.15.0" });
+        expect("evil" in r.people[0].days[0]).toBe(false);
+        expect(r.batteryMah).toBe(4000);
     });
 
     test("a finished trip leaves rows, and the accuracy page reads them", async () => {

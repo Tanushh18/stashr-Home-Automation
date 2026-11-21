@@ -334,7 +334,7 @@ describe("tracking through the server", () => {
             await loc(a.token, north(20), now - 60_000);          // at home
             await watch(now);                                      // first look: only remembered
             expect(lines).toHaveLength(0);
-            await loc(a.token, north(4000), now + 30_000);         // gone
+            await loc(a.token, north(4000), now + 30_000, { speed: 0 });         // gone (by a rough guess: no speed, so no strong proof)
             await watch(now + 40_000);                             // first sighting: waits
             expect(lines).toHaveLength(0);
             await watch(now + 100_000);                            // a minute later: leaving must hold for 2 minutes, so still waiting
@@ -348,6 +348,24 @@ describe("tracking through the server", () => {
             await watch(now + 270_000); await watch(now + 330_000);
             expect(lines).toHaveLength(2);
             expect(lines[1]).toMatch(/Papa arrived home/);   // the arrival logic already said it: no second "reached home"
+        } finally { automation.sendTelegram = real; }
+    });
+
+    test("a good fix over 400 m away with the phone itself moving needs no waiting", async () => {
+        const auth = await signUp();
+        const tab = await pair(auth, "hub");
+        await report(tab.token, { status: { agent: "stashr-hub" } });
+        const [a] = await link(auth, ["Papa"]);
+        await request(app).put("/home/settings").set(auth).send({ homeSpot: spot });
+        const owner = (await HomeDevice.findOne({ kind: "hub" })).owner;
+        const lines = []; const real = automation.sendTelegram; automation.sendTelegram = async (o, text) => { lines.push(text); return true; };
+        const now = Date.now();
+        const watch = async (at) => { const st = await HomeSettings.findOne({ owner }).lean(); await automation.presenceWatch(owner, st, await HomeDevice.find({ owner }).lean(), at); };
+        try {
+            await loc(a.token, north(20), now - 60_000, { acc: 20 }); await watch(now);
+            await loc(a.token, north(900), now + 30_000, { acc: 20, speed: 8, activity: "drive" });
+            await watch(now + 40_000);
+            expect(lines).toHaveLength(1); expect(lines[0]).toMatch(/Papa left home/);
         } finally { automation.sendTelegram = real; }
     });
 

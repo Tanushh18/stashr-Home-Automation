@@ -157,10 +157,10 @@ function checkpoints(cps, sec, at) {
     for (const c of CHECKPOINTS) if (!out[c] && sec <= c && sec > c - 240) out[c] = { at, pred: sec };
     return out;
 }
-function tripRows(cps, arrivedAt) {
+function tripRows(cps, arrivedAt, mode) {
     return Object.entries(cps || {}).map(([c, v]) => {
         const actual = Math.max(1, (arrivedAt - v.at) / 1000);
-        return { at: arrivedAt, cp: Number(c) / 60, predMin: Math.round(v.pred / 6) / 10, actualMin: Math.round(actual / 6) / 10, errMin: Math.round((v.pred - actual) / 6) / 10, rel: Math.round(((v.pred - actual) / actual) * 100) / 100 };
+        return { at: arrivedAt, cp: Number(c) / 60, predMin: Math.round(v.pred / 6) / 10, actualMin: Math.round(actual / 6) / 10, errMin: Math.round((v.pred - actual) / 6) / 10, rel: Math.round(((v.pred - actual) / actual) * 100) / 100, mode: mode || "drive" };
     });
 }
 function summarize(trips) {
@@ -168,6 +168,13 @@ function summarize(trips) {
     if (!t.length) return { n: 0 };
     const abs = t.map((x) => Math.abs(x.errMin));
     return { n: t.length, maeMin: Math.round((abs.reduce((a, b) => a + b, 0) / abs.length) * 10) / 10, within20pct: Math.round((t.filter((x) => Math.abs(x.rel) <= 0.2).length / t.length) * 100), biasMin: Math.round((t.reduce((a, x) => a + x.errMin, 0) / t.length) * 10) / 10 };
+}
+
+/** The same summary for each way of travelling (drive, walk, bike), since they are different problems. */
+function summarizeByMode(trips) {
+    const out = {};
+    for (const m of ["drive", "walk", "bike"]) { const s = summarize((trips || []).filter((t) => (t.mode || "drive") === m)); if (s.n) out[m] = s; }
+    return out;
 }
 
 /**
@@ -178,11 +185,13 @@ function summarize(trips) {
  *  - away: half the time a car would need to come home, 5 to 25 minutes (10 minimum when over 5 km away) (a phone that sits still looks half as often);
  *  - at home: leaving is announced by the Wi-Fi going away and by the phone's motion sensor, so this is only the safety net.
  */
-function nextCheckSec({ state, distanceM, etaSec, still, speed, habit }) {
+function nextCheckSec({ state, distanceM, etaSec, still, speed, habit, night }) {
     const calm = (s) => ((still || 0) >= 3 ? Math.min(s * 2, 1800) : s);
     if (state === "coming") {
         if (!(distanceM > 3000)) return 60;
-        const sec = Number.isFinite(etaSec) ? etaSec / 5 : distanceM / 12 / 5;
+        let sec = Number.isFinite(etaSec) ? etaSec / 5 : distanceM / 12 / 5;
+        // Land a fix right at the next "arriving in N minutes" notice (15, 10, 5, 3, 2, 1), so the number said is the number measured, not a guess between two fixes.
+        if (Number.isFinite(etaSec)) { const next = [900, 600, 300, 180, 120, 60].find((m) => m < etaSec - 20); if (next) sec = Math.min(sec, Math.max(90, etaSec - next + 10)); }
         return Math.round(Math.min(Math.max(sec, 90), 600));
     }
     if (state === "away") {
@@ -191,9 +200,9 @@ function nextCheckSec({ state, distanceM, etaSec, still, speed, habit }) {
         const v = Number(speed) >= 8 ? 33 : 28;
         return Math.round(Math.min(calm(Math.min(Math.max(gap / v / 2, distanceM > 5000 ? 600 : 300), 1500)), 1800));
     }
-    if (state === "home") return habit ? 180 : calm(600);       // at the usual leaving time of this person, look closely
+    if (state === "home") return habit ? 180 : night && (still || 0) >= 3 ? 1800 : calm(600);       // asleep at home, nobody moving: the safety net is rare       // at the usual leaving time of this person, look closely
 
     return 900;
 }
 
-module.exports = { range, FOOT, BIKE, bucket, factorFor, glitch, habitNear, checkpoints, tripRows, summarize, estimate, observed, congestion, remaining, learn, nextCheckSec, detour, vmax, fallbackSpeed, DEFAULT_FACTOR };
+module.exports = { summarizeByMode, range, FOOT, BIKE, bucket, factorFor, glitch, habitNear, checkpoints, tripRows, summarize, estimate, observed, congestion, remaining, learn, nextCheckSec, detour, vmax, fallbackSpeed, DEFAULT_FACTOR };

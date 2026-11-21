@@ -396,6 +396,14 @@ async function handleUpdate(hookId, secret, update) {
     if (!cmd && pend?.kind === "name") return void (await startPassword(user, state, text));
     if (cmd && cmd !== "pass" && pend) await setPending(user, state, null);
     if (cmd === "start" || cmd === "help" || cmd === "menu") { setCommands(token); return void (await send(token, chatId, T.HELP, { reply_markup: T.MENU_KEYBOARD })); }
+    // "/galat" or "/sahi": says whether the last Stashr Home presence alert (left / reached / arriving) was wrong or right. It is kept with the training data.
+    if (cmd === "galat" || cmd === "sahi") {
+      const TrainLog = require("../models/homeTrainLog");
+      const last = await TrainLog.findOne({ owner: user._id, kind: { $in: ["left", "presence_home", "arrived", "eta_notice"] } }).sort({ at: -1 }).lean();
+      if (!last) return void (await send(token, chatId, "No recent Stashr Home alert to mark."));
+      await require("./homeTrainLog").note(user._id, last.phone || null, "feedback", { label: cmd === "galat" ? "wrong" : "right", about: last.kind, aboutAt: new Date(last.at).getTime(), evidence: last.data }, Date.now());
+      return void (await send(token, chatId, (cmd === "galat" ? "👎 Noted: that alert was wrong." : "👍 Noted: that alert was right.") + " It is saved to teach the location model."));
+    }
     if (cmd === "notifications") return void (await send(token, chatId, "<b>Telegram notifications</b>\\nEnabled categories: " + catalog.normalizeNotificationCategories(state.notificationCategories).map(T.esc).join(", ") + "\\nChange category preferences in Stashr → Settings → Telegram."));
     if (cmd === "report" || cmd === "week") {
       await send(token, chatId, "📊 Building your report…");

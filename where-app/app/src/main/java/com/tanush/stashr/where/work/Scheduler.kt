@@ -211,6 +211,7 @@ class LocationWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             if (Logic.pushWorthIt(System.currentTimeMillis() - prefs.callAt, force)) Reporter.run(applicationContext, force = force)
             return Result.success()
         }
+        if (inputData.getBoolean("motion", false) || inputData.getBoolean("geo", false) || inputData.getBoolean("wake", false)) prefs.cost("wakeups")
         if (inputData.getBoolean("motion", false)) {
             // The phone started to travel: a real fix now, so a trip is seen at its start. Dropped when the battery is low or one just went out.
             val (pct, charging) = Reporter.battery(applicationContext)

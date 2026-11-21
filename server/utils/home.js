@@ -336,7 +336,7 @@ function presence(hubs, phones, now = Date.now(), spot = null) {
             const better = p.fixAt === undefined || Number(loc.at) > p.fixAt;
             const rawAcc = Math.max(Number(loc.acc) || 0, 0);
             const precise = rawAcc <= MAX_IN_ACC_M;
-            if (better) { p.fixAt = Number(loc.at); p.distanceKm = Math.round(d / 100) / 10; p.distanceM = Math.round(d); p.lastIn = precise && d <= radius + rawAcc; p.accM = Math.round(rawAcc); }
+            if (better) { p.moving = Number(loc.speed) >= 2.5 || ["walk", "bike", "drive"].includes(loc.act); p.fixAt = Number(loc.at); p.distanceKm = Math.round(d / 100) / 10; p.distanceM = Math.round(d); p.lastIn = precise && d <= radius + rawAcc; p.accM = Math.round(rawAcc); }
             if (age <= FIX_FRESH_MS) {
                 const acc = Math.min(rawAcc, 300);
                 // "in" needs a precise fix; a rough one inside the circle stays undecided.

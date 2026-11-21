@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  makeHomePairCode, getHomeSettings, saveHomeSettings, saveHomeSchedules, saveHomePlaces, testHomePlace, getHomePlaceTest, getHomeDashboard, getHomeInsights, saveHomeHistory, deleteHomeHistory, saveHomeSpots, getLocationCode, rotateLocationCode, getHubCode, rotateHubCode, getHomeWhere, locateNow, saveHomeScenes, runHomeScene,
+  makeHomePairCode, getHomeSettings, saveHomeSettings, saveHomeSchedules, saveHomePlaces, testHomePlace, getHomePlaceTest, getHomeDashboard, getHomeInsights, saveHomeHistory, deleteHomeHistory, saveHomeSpots, getLocationCode, rotateLocationCode, getHubCode, rotateHubCode, getHomeWhere, getHomeAppCost, getHomeEtaAccuracy, downloadHomeTrainingData, locateNow, saveHomeScenes, runHomeScene,
   getHomeShare, saveHomeShare, getHomePlaceTrail, getHomeUsage, getHomeSpeed, getHomeMedia, getHomeMediaBlob, deleteHomeMedia, getHomeLiveFrame, testHomeBrief, setHomePhonePerson, removeHomeDevice, mergeHomeDevice, setHomeSyncPaused
 } from "../../api/client";
 import { Section, useConfirm } from "../Render/RenderUi";
@@ -920,6 +920,73 @@ export function LocationsCard() {
 /* ───────── family insights: places, trips, commute, driving ───────── */
 
 const tripTime = (ms) => new Date(ms).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+
+/**
+ * What the Stashr Location app costs each phone, day by day, and how right the arrival times and alerts have been. The cost is an estimate worked out
+ * on the phone from what drains the battery (close-watch time, GPS fixes, uploads, wake-ups); "phone use" is the whole phone's battery drop per hour.
+ * Compare days (or app versions) to see whether a change saved battery.
+ */
+export function AppCostCard() {
+  const [cost, setCost] = useState(null);
+  const [acc, setAcc] = useState(null);
+  const load = useCallback(async () => {
+    try { setCost(await getHomeAppCost()); } catch { /* keeps the last numbers */ }
+    try { setAcc(await getHomeEtaAccuracy()); } catch { /* optional */ }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  usePolling(load, 60000);
+  const download = async () => {
+    try {
+      const blob = await downloadHomeTrainingData();
+      const url = URL.createObjectURL(blob), a = document.createElement("a");
+      a.href = url; a.download = "stashr-location-training-data.ndjson"; a.click(); URL.revokeObjectURL(url);
+    } catch (e) { toast.error(errorMessage(e, "Could not download the training data.")); }
+  };
+  if (!cost || !cost.people || !cost.people.length) return null;
+  const pctOf = (mah) => (mah != null ? Math.round((1000 * mah) / (cost.batteryMah || 4000)) / 10 : null);
+  const dayName = (d) => new Date(d + "T12:00:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  const modeText = (by) => ["drive", "walk", "bike"].filter((m) => by && by[m]).map((m) => `${m} ${by[m].maeMin} min off (${by[m].n})`).join(" · ");
+  return (
+    <Section title="Battery and accuracy" subtitle="What the Stashr Location app costs each phone (an estimate counted on the phone) and how right the times and alerts have been.">
+      {cost.people.map((p) => {
+        const today = p.days[0];
+        return (
+          <div key={p.id} className="sh-feat">
+            <h3>{p.name} <span className="sh-dim">{p.battery?.pct != null ? `· phone ${p.battery.pct}%${p.battery.charging ? " ⚡" : ""}` : ""}{today?.ver ? ` · app ${today.ver}` : ""}</span></h3>
+            {!p.days.length ? <p className="sh-dim">No numbers yet. They appear after this phone updates to the newest Stashr Location and sends a report.</p> : (
+              <table className="sh-table">
+                <thead><tr><th>Day</th><th>App cost</th><th>Close watch</th><th>GPS</th><th>Uploads</th><th>Still-here</th><th>Wake-ups</th><th>Phone use</th></tr></thead>
+                <tbody>{p.days.map((d) => (
+                  <tr key={d.day}>
+                    <td>{dayName(d.day)}</td>
+                    <td><b>{d.estMah != null ? `${Math.round(d.estMah)} mAh` : "—"}</b>{d.estMah != null ? <span className="sh-dim"> · {pctOf(d.estMah)}%</span> : null}</td>
+                    <td>{d.activeSec != null ? `${Math.round(d.activeSec / 60)} min` : "—"}</td>
+                    <td>{d.gpsFixes ?? 0}</td><td>{d.uploads ?? 0}</td><td>{d.sames ?? 0}</td><td>{d.wakeups ?? 0}</td>
+                    <td>{d.drain != null ? `${d.drain.toFixed(1)}%/h` : "—"}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            )}
+          </div>
+        );
+      })}
+      <p className="sh-dim">“App cost” is an estimate (percent of a {cost.batteryMah} mAh battery); “Phone use” is the whole phone’s battery drop per hour while unplugged. Android’s own Settings → Battery → App usage is the check on the real number.</p>
+      {acc && acc.all && acc.all.n ? (
+        <div className="sh-feat">
+          <h3>Arrival times</h3>
+          <p>Across {acc.all.n} checks of finished trips: off by <b>{acc.all.maeMin} min</b> on average, <b>{acc.all.within20pct}%</b> within 20% (bias {acc.all.biasMin > 0 ? "+" : ""}{acc.all.biasMin} min; plus = too slow).{modeText(acc.byMode) ? ` By way of travel: ${modeText(acc.byMode)}.` : ""}</p>
+          {acc.people.map((p) => (p.arrivals && (p.arrivals.arrOk || p.arrivals.arrFalse || p.arrivals.arrUnsure) ? (
+            <p key={p.name} className="sh-dim">{p.name}: arrived-home alerts confirmed by the home Wi-Fi {p.arrivals.arrOk || 0}, turned out wrong {p.arrivals.arrFalse || 0}, not confirmed {p.arrivals.arrUnsure || 0}.</p>
+          ) : null))}
+        </div>
+      ) : <p className="sh-dim">Arrival-time accuracy appears after a few finished trips.</p>}
+      <div className="sh-row">
+        <button className="rd-btn rd-btn--quiet" onClick={download}>Download training data</button>
+        <span className="sh-dim">Every fix and decision, kept for a year, to train a model later. In Telegram, /galat or /sahi marks the last alert.</span>
+      </div>
+    </Section>
+  );
+}
 
 export function InsightsCard() {
   const [d, setD] = useState(null);

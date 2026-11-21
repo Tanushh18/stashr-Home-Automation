@@ -80,4 +80,19 @@ describe("arrival time model", () => {
         expect(m.nextCheckSec({ state: "home", still: 4 })).toBe(1200);
         expect(m.nextCheckSec({ state: "unset" })).toBe(900);
     });
+
+    test("a fix is asked for right at the next 'arriving in N minutes' notice", () => {
+        expect(m.nextCheckSec({ state: "coming", distanceM: 10000, etaSec: 960 })).toBe(90);          // 16 min left: the 15-minute notice is a minute away
+        expect(m.nextCheckSec({ state: "coming", distanceM: 15000, etaSec: 2400 })).toBe(480);        // far from any notice: the normal fifth
+    });
+    test("asleep at home nobody moving: the safety net is every half hour; awake it is not", () => {
+        expect(m.nextCheckSec({ state: "home", still: 5, night: true })).toBe(1800);
+        expect(m.nextCheckSec({ state: "home", still: 5, night: false })).toBe(1200);
+        expect(m.nextCheckSec({ state: "home", still: 0, night: true })).toBe(600);
+    });
+    test("drive, walk and bike are summed up apart", () => {
+        const rows = [{ errMin: 1, rel: 0.1, mode: "drive" }, { errMin: -3, rel: -0.5, mode: "walk" }, { errMin: 2, rel: 0.1 }];
+        const by = m.summarizeByMode(rows);
+        expect(by.drive.n).toBe(2); expect(by.walk.n).toBe(1); expect(by.bike).toBe(undefined);
+    });
 });

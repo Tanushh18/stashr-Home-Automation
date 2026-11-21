@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import com.tanush.stashr.where.core.Answer
+import com.tanush.stashr.where.core.Cost
 import com.tanush.stashr.where.core.Api
 import com.tanush.stashr.where.core.ApiError
 import com.tanush.stashr.where.core.Health
@@ -119,7 +120,9 @@ object Reporter {
         }
 
         return try {
-            val answer = Logic.parseAnswer(Api(app).location(body(app, fix, pct, charging, roomScan)))
+            val sent = body(app, fix, pct, charging, roomScan)
+            val answer = Logic.parseAnswer(Api(app).location(sent))
+            prefs.cost("uploads"); prefs.cost("bytes", sent.toString().length.toDouble())
             // Far from where the last upload was (or the phone itself says it drives): it is on the move, listen closely for a while.
             val movedFromLast = if (prefs.upAt > 0 && !prefs.upLat.isNaN()) Logic.distanceM(prefs.upLat, prefs.upLon, fix.lat, fix.lon) else 0.0
             if (movedFromLast > Logic.MOVED_M || (fix.speed ?: 0f) >= 2.5f) prefs.movingUntil = System.currentTimeMillis() + Logic.MOVING_WINDOW_MS
@@ -145,6 +148,7 @@ object Reporter {
     private fun sameCall(app: Context, prefs: Prefs, pct: Int, charging: Boolean, live: Boolean, scan: JSONObject? = null): Result? {
         return try {
             val answer = Logic.parseAnswer(Api(app).location(sameBody(app, pct, charging, scan)))
+            prefs.cost("sames")
             prefs.callAt = System.currentTimeMillis(); prefs.lastWasSame = true
             apply(app, prefs, answer, pct, charging)
         } catch (e: ApiError) {
@@ -207,6 +211,8 @@ object Reporter {
         Logic.drainPerHour(prefs.drainBasePct, prefs.drainBaseAt, pct, now)?.let { prefs.drainRate = it }
     }
 
+    private fun pr0(ctx: Context) = Prefs(ctx)
+
     private fun extras(ctx: Context, json: JSONObject, pct: Int, charging: Boolean, scan: JSONObject? = null): JSONObject {
         val (wifi, ip) = wifi(ctx)
         json.put("battery", JSONObject().put("pct", if (pct >= 0) pct else JSONObject.NULL).put("charging", charging))
@@ -216,6 +222,8 @@ object Reporter {
         if (t - pr.healthAt >= 20 * 60_000L || pr.lastError.isNotEmpty()) { json.put("health", Health.collect(ctx)); pr.healthAt = t }
         Prefs(ctx).fcmToken.takeIf { it.isNotEmpty() }?.let { json.put("fcm", it) }
         if (scan != null) json.put("scan", scan)
+        pr0(ctx).let { it.costActive(it.activeSince > 0) }        // today's close-watch time so far
+        json.put("cost", Cost.toJson(pr0(ctx).costRaw, Cost.day(System.currentTimeMillis()), pr0(ctx).drainRate, com.tanush.stashr.where.BuildConfig.VERSION_NAME))
         Prefs(ctx).activityNow.takeIf { it.isNotEmpty() }?.let { json.put("activity", it) }     // still / walk / bike / drive, as the phone itself says
         return json
     }

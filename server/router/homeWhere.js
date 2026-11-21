@@ -21,6 +21,17 @@ const automation = require("../utils/homeAutomation");
 const { record } = require("../utils/homeEvents");
 const route = require("../utils/homeRoute");
 const trainLog = require("../utils/homeTrainLog");
+const HomeAppCost = require("../models/homeAppCost");
+
+/** What the app says it cost this phone today: only known counters, numbers only, kept one row per phone per day (best effort). */
+const COST_KEYS = ["activeSec", "gpsFixes", "fusedFixes", "uploads", "sames", "wakeups", "bytes", "estMah", "drain", "geo", "motion", "activity"];
+function keepCost(d, raw, now) {
+    if (!raw || typeof raw !== "object" || !/^\d{4}-\d{2}-\d{2}$/.test(String(raw.day || ""))) return;
+    const data = {};
+    for (const k of COST_KEYS) { const v = Number(raw[k]); if (Number.isFinite(v) && v >= 0 && v < 1e9) data[k] = Math.round(v * 100) / 100; }
+    data.ver = String(raw.ver || "").slice(0, 16); data.at = now;
+    void HomeAppCost.updateOne({ phone: d._id, day: String(raw.day) }, { $set: { owner: d.owner, data, expireAt: new Date(now + 90 * 24 * 3600_000) } }, { upsert: true }).catch(() => {});
+}
 const phonePush = require("../utils/phonePush");
 const houseMap = require("../utils/homeMap");
 const roomLive = require("../utils/roomLive");
@@ -172,6 +183,7 @@ router.post("/home/agent/location", agentLimiter, (req, res, next) => homeRouter
             }
             const fcm = cleanFcm(b.fcm); if (fcm) { set.fcmToken = fcm; set.fcmSet = true; set.fcmSeenAt = new Date(now); }
             await HomeDevice.updateOne({ _id: d._id }, { $set: set });
+            keepCost(d, b.cost, now);
             void trainLog.note(d.owner, d._id, "same", { battery: set["status.battery"] ?? null, charging: set["status.charging"] ?? null, wifi: set["status.wifi"] ?? null, bssid: set["status.bssid"] || "", act: ["still", "walk", "bike", "drive"].includes(b.activity) ? b.activity : "" }, now);
             if (b.scan && d.roomOn) void roomLive.update(d.toObject(), b.scan, now);
             const settings = await automation.settingsOf(d.owner);
@@ -214,6 +226,7 @@ router.post("/home/agent/location", agentLimiter, (req, res, next) => homeRouter
         // The room is worked out AFTER the status is stored: ingest rewrites the whole status, so writing the room before would be lost.
         if (b.scan && d.roomOn) void roomLive.update({ ...d.toObject(), status: { ...(d.status || {}), ...status } }, b.scan, now);
         const fcm = cleanFcm(b.fcm); if (fcm) await HomeDevice.updateOne({ _id: d._id }, { $set: { fcmToken: fcm, fcmSet: true, fcmSeenAt: new Date(now) } }).catch(() => {});
+        keepCost(d, b.cost, now);
         // Work out the trip now (the Wi-Fi sees this phone too) and answer with where it is and when to look again.
         const settings = await automation.settingsOf(d.owner);
         const list = await devicesOf(d.owner, now);
@@ -366,11 +379,25 @@ router.get("/home/eta-accuracy", authenticate, async (req, res) => {
         const phones = (await HomeDevice.find({ owner, kind: "phone" }).lean()).filter((p) => !p.syncPaused);
         const people = phones.map((p) => {
             const e = (s.etaState || {})[String(p._id)] || {};
-            return { name: p.person || p.name, factor: e.calib ? e.calib.ratio : null, tripsLearned: e.calib ? e.calib.n : 0, byPart: e.calibH || {}, summary: automation.etaModel.summarize(e.trips), trips: (e.trips || []).slice(-15), arrivals: e.q || {} };
+            return { name: p.person || p.name, factor: e.calib ? e.calib.ratio : null, tripsLearned: e.calib ? e.calib.n : 0, byPart: e.calibH || {}, summary: automation.etaModel.summarize(e.trips), byMode: automation.etaModel.summarizeByMode(e.trips), trips: (e.trips || []).slice(-15), arrivals: e.q || {} };
         });
         const all = automation.etaModel.summarize(phones.flatMap((p) => ((s.etaState || {})[String(p._id)] || {}).trips || []));
-        return res.json({ ok: true, all, people });
+        return res.json({ ok: true, all, byMode: automation.etaModel.summarizeByMode(phones.flatMap((p) => ((s.etaState || {})[String(p._id)] || {}).trips || [])), people });
     } catch (e) { return fail(res, e, "Could not load the arrival-time accuracy."); }
+});
+
+// What the Stashr Location app costs each phone: today and the last 14 days (counters and an estimate), next to the phone's own battery and app version.
+router.get("/home/app-cost", authenticate, async (req, res) => {
+    try {
+        res.set("Cache-Control", "no-store");
+        const owner = req.rootUser._id;
+        const phones = (await HomeDevice.find({ owner, kind: "phone" }).lean()).filter((p) => !p.syncPaused);
+        const rows = await HomeAppCost.find({ owner, phone: { $in: phones.map((p) => p._id) } }).sort({ day: -1 }).limit(14 * Math.max(1, phones.length)).lean();
+        return res.json({ ok: true, batteryMah: 4000, people: phones.map((p) => ({
+            id: String(p._id), name: p.person || p.name, battery: home.batteryOf(p.status || {}), charging: Boolean((p.status || {}).charging), lastSeen: p.lastSeen || null,
+            days: rows.filter((r) => String(r.phone) === String(p._id)).slice(0, 14).map((r) => ({ day: r.day, ...r.data }))
+        })) });
+    } catch (e) { return fail(res, e, "Could not load the app's battery cost."); }
 });
 
 // Everything kept for training a model later, as newline-separated JSON: ?since=<ms or ISO>&kind=fix,left,arrived&limit=20000
