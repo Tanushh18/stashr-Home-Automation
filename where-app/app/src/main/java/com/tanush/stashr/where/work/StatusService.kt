@@ -36,13 +36,19 @@ class StatusService : Service() {
             val prefs = Prefs(this@StatusService)
             if (!prefs.linked) return
             val f = Locator.toFix(loc)
-            prefs.pendingLat = f.lat; prefs.pendingLon = f.lon; prefs.pendingAcc = f.acc; prefs.pendingAt = f.at; prefs.pendingSpeed = f.speed ?: -1f
+            prefs.notePending(f.lat, f.lon, f.acc, f.at, f.speed ?: -1f)
             Scheduler.uploadPassive(this@StatusService)
         }
         @Deprecated("Deprecated in Java") override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
         override fun onProviderEnabled(provider: String) {}
         override fun onProviderDisabled(provider: String) {}
     }
+
+    /** The same, from Google's fused location (used while ACTIVE when Google Play services are there). */
+    private val fusedCallback = object : com.google.android.gms.location.LocationCallback() {
+        override fun onLocationResult(r: com.google.android.gms.location.LocationResult) { PlayLoc.lastOf(r)?.let { listener.onLocationChanged(it) } }
+    }
+    private var fusedOn = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -94,16 +100,21 @@ class StatusService : Service() {
             val prefs = Prefs(this)
             val (pct, charging) = Reporter.battery(this)
             val powerSave = (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true
-            val mode = Logic.mode(prefs.state, prefs.live, prefs.precise, prefs.movingUntil, System.currentTimeMillis(), pct, charging, powerSave)
+            val mode = Logic.mode(prefs.state, prefs.live, prefs.precise, prefs.movingUntil, System.currentTimeMillis(), pct, charging, powerSave, prefs.activity)
             val active = mode == Logic.Mode.ACTIVE
             val interval = Logic.activeIntervalMs(prefs.state, prefs.live, prefs.lastDelaySec)
             val dist = Logic.activeMinDistanceM(prefs.state, prefs.live)
-            val key = if (active) "$interval/$dist" else "idle"
+            // Close to home (5 km or less) while heading home, or the live map: GPS-grade; otherwise the cheap balanced mix.
+            val high = prefs.live || (prefs.state == "coming" && prefs.distanceKm in 0f..5f)
+            val key = if (active) "$interval/$dist/$high" else "idle"
             if (listening && key == activeKey) return
             val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            if (listening) lm.removeUpdates(listener)
+            if (listening) { lm.removeUpdates(listener); if (fusedOn) PlayLoc.stop(this, fusedCallback); fusedOn = false }
             lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 0L, 0f, listener, mainLooper)   // free: only fixes other apps asked for
-            if (active && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, interval, dist, listener, mainLooper)
+            if (active) {
+                fusedOn = PlayLoc.start(this, fusedCallback, interval, dist, high, mainLooper)
+                if (!fusedOn && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, interval, dist, listener, mainLooper)
+            }
             if (active) MotionWake.cancel(this) else MotionWake.arm(this)
             listening = true; activeNow = active; activeKey = key
         } catch (_: Exception) { }
@@ -113,6 +124,8 @@ class StatusService : Service() {
         MotionWake.cancel(this)
         if (!listening) return
         try { (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(listener) } catch (_: Exception) { }
+        if (fusedOn) PlayLoc.stop(this, fusedCallback)
+        fusedOn = false
         listening = false; activeNow = false; activeKey = ""
     }
 

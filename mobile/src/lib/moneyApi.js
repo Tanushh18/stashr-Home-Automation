@@ -26,6 +26,8 @@ export const money = {
   balance: (month, bank) => request(`/expenses/balance?${month ? `month=${encodeURIComponent(month)}` : ""}${bank !== undefined && bank !== "" ? `&bank=${encodeURIComponent(bank)}` : ""}`, { timeout: 30000 }),
   dedupe: () => j("/expenses/dedupe", "POST", undefined, 40000),
   addManual: (body) => j("/expenses/manual", "POST", body, 30000),
+  // Only an entry added by hand can be deleted.
+  deleteManual: (index) => j("/expenses/manual", "DELETE", { index }, 30000),
   // Keep every entry for life (Stashr storage only).
   forever: (on) => j("/expenses/forever", "PUT", { on: Boolean(on) }, 40000),
   // Statement PDFs from Gmail (read-only), opened with a saved password and checked like an upload.

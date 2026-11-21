@@ -63,6 +63,7 @@ function Entry({ tx, categories, onChange }) {
         <Btn label={tx.category} kind={tx.category === "Uncategorized" ? "primary" : "quiet"} onPress={() => setPick(true)} />
         <StatusBadge status={tx.status} />
         {tx.source === "Manual" ? <Btn label="Edit amount" kind="quiet" onPress={() => { setAmt(String(tx.amount)); setAmtOpen(!amtOpen); }} /> : null}
+        {tx.source === "Manual" ? <Btn label="Delete" kind="quiet" onPress={async () => { if (await ask("Delete this entry?", `${tx.merchant || "This payment"} · ${inr(tx.amount)} was added by you and will be removed.`, "Delete", true) && (await act(() => money.deleteManual(tx.index), "Deleted"))) onChange(); }} /> : null}
         <Btn label={tx.description ? "Edit description" : "+ Description"} kind="quiet" onPress={() => { setText(tx.description || ""); setDescribe(!describe); }} />
       </Row>
       {amtOpen ? (

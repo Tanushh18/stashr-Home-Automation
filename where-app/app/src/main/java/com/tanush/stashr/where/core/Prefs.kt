@@ -115,6 +115,31 @@ class Prefs(ctx: Context) {
     var answerAt: Long get() = p.getLong("answerAt", 0L); set(v) = p.edit().putLong("answerAt", v).apply()
     /** Until when the phone counts as "moving" (the motion sensor fired, or the last upload was far from the one before): listens closely until then. */
     var movingUntil: Long get() = p.getLong("movingUntil", 0L); set(v) = p.edit().putLong("movingUntil", v).apply()
+    /** Home as the server knows it: the phone asks its OS to watch this circle (geofence), so arriving and leaving are noticed with no polling. */
+    var homeLat: Double get() = Double.fromBits(p.getLong("homeLat", Double.NaN.toRawBits())); set(v) = p.edit().putLong("homeLat", v.toRawBits()).apply()
+    var homeLon: Double get() = Double.fromBits(p.getLong("homeLon", Double.NaN.toRawBits())); set(v) = p.edit().putLong("homeLon", v.toRawBits()).apply()
+    var homeRadius: Int get() = p.getInt("homeRadius", 200); set(v) = p.edit().putInt("homeRadius", v).apply()
+    /** The geofence that is registered with Android now ("lat,lon,radius"): it is only registered again when home changes. */
+    var geoKey: String get() = p.getString("geoKey", "") ?: ""; set(v) = p.edit().putString("geoKey", v).apply()
+    /** What the phone itself says it is doing: still, walk, drive ("" = unknown). */
+    var activity: String get() = p.getString("activity", "") ?: ""; set(v) = p.edit().putString("activity", v).apply()
+    /** Fixes kept since the last upload (see core/Trail.kt). */
+    var trail: String get() = p.getString("trail", "") ?: ""; set(v) = p.edit().putString("trail", v).apply()
+    /** When the health report last went up (it is sent at most every 20 minutes). */
+    var healthAt: Long get() = p.getLong("healthAt", 0L); set(v) = p.edit().putLong("healthAt", v).apply()
+    /** Battery use of the whole phone: the reading it is measured from, and the result in % per hour. */
+    var drainBasePct: Int get() = p.getInt("drainBasePct", -1); set(v) = p.edit().putInt("drainBasePct", v).apply()
+    var drainBaseAt: Long get() = p.getLong("drainBaseAt", 0L); set(v) = p.edit().putLong("drainBaseAt", v).apply()
+    var drainRate: Float get() = p.getFloat("drainRate", -1f); set(v) = p.edit().putFloat("drainRate", v).apply()
+
+    /** Saves a fix the phone heard (waiting for the worker to decide whether to upload it) and keeps it in the trail. */
+    fun notePending(lat: Double, lon: Double, acc: Float, at: Long, speed: Float) {
+        pendingLat = lat; pendingLon = lon; pendingAcc = acc; pendingAt = at; pendingSpeed = speed
+        trail = Trail.add(trail, lat, lon, acc, at)
+    }
+
+    /** The "Physical activity" permission was asked once (it is optional: without it the motion sensor and the clock decide). */
+    var askedActivity: Boolean get() = p.getBoolean("askedActivity", false); set(v) = p.edit().putBoolean("askedActivity", v).apply()
     var lastDelaySec: Int get() = p.getInt("lastDelaySec", Logic.DEFAULT_DELAY_SEC); set(v) = p.edit().putInt("lastDelaySec", v).apply()
 
     /** Notice ids already shown, newest last (so a repeated notice is not shown twice). */

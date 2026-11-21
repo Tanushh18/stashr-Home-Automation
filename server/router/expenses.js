@@ -371,6 +371,22 @@ router.put("/expenses/amount", authenticate, writeLimiter, async (req, res) => {
     } catch (e) { return fail(res, e, "Could not change the amount."); }
 });
 
+// Delete an entry you added by hand. Entries that come from the bank's messages or a statement can never be deleted this way (they would only come back).
+router.delete("/expenses/manual", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const owner = req.rootUser._id, s = await settingsOf(owner);
+        const { st, copy } = await storeFor(req, s);
+        const index = (req.body && req.body.index) ?? req.query.index;
+        if (!st.isIndex(index)) return res.status(400).json({ error: "Pick a payment." });
+        const row = (await st.list()).find((t) => String(t.index) === String(index));
+        if (!row) return res.status(404).json({ error: "That payment is gone. Reload the list." });
+        if (row.source !== "Manual") return res.status(400).json({ error: "Only an entry you added by hand can be deleted here. Others follow the bank's messages and statement." });
+        await st.remove(row.index);
+        if (copy) copy.remove(row);
+        return res.json({ ok: true });
+    } catch (e) { return fail(res, e, "Could not delete the payment."); }
+});
+
 router.put("/expenses/description", authenticate, writeLimiter, async (req, res) => {
     try {
         const owner = req.rootUser._id, s = await settingsOf(owner);

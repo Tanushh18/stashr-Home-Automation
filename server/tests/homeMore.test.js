@@ -681,11 +681,13 @@ describe("live traffic from Mapbox", () => {
             delete process.env.MAPBOX_TOKEN;
             const a = await routeMod.drivingRoute({ lat: 28.7, lon: 77.2 }, { lat: 28.6, lon: 77.2 });
             expect(a).toEqual({ seconds: 900, meters: 14000 });
+            routeMod.clear();
             process.env.MAPBOX_TOKEN = "pk.eyJ1IjoidGVzdCIsImEiOiJ0ZXN0dG9rZW4xMjM0NTY3ODkwIn0.abcdefghijklmnop";
             const b = await routeMod.drivingRoute({ lat: 28.7, lon: 77.2 }, { lat: 28.6, lon: 77.2 });
             expect(b).toEqual({ seconds: 1800, meters: 15000, traffic: true });
             expect(seen.some((u) => u.includes("driving-traffic/77.20000,28.70000;77.20000,28.60000"))).toBe(true);
             // Mapbox fails: OSRM answers
+            routeMod.clear();
             global.fetch = async (url) => (String(url).includes("api.mapbox.com") ? { ok: false } : { ok: true, json: async () => ({ code: "Ok", routes: [{ duration: 900, distance: 14000 }] }) });
             expect(await routeMod.drivingRoute({ lat: 28.7, lon: 77.2 }, { lat: 28.6, lon: 77.2 })).toEqual({ seconds: 900, meters: 14000 });
             // a token that is not a public token is never sent

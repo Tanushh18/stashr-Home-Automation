@@ -112,6 +112,50 @@ function learn(calib, predictedSec, actualSec) {
     return { n: Math.min(n, 1000), ratio: Math.round((old * (1 - a) + r * a) * 1000) / 1000 };
 }
 
+/** Part of the day, because Monday 9 am and Sunday 2 pm are different roads: "am" 07-11, "mid" 11-17, "pm" 17-21, "night" otherwise. */
+function bucket(minutesOfDay) {
+    const m = Number(minutesOfDay);
+    return m >= 420 && m < 660 ? "am" : m >= 660 && m < 1020 ? "mid" : m >= 1020 && m < 1260 ? "pm" : "night";
+}
+
+/** The congestion factor to use now: this part of the day's own, once it has 2 finished trips; else the all-day one; else the default. */
+function factorFor(calib, calibH, b) {
+    if (calibH && calibH[b] && calibH[b].n >= 2) return calibH[b].ratio;
+    if (calib && calib.n >= 2) return calib.ratio;
+    return DEFAULT_FACTOR;
+}
+
+/** Impossible jump: the phone cannot have covered this many metres in this many seconds (over 250 km/h) with a poor fix. */
+function glitch(movedM, dtSec, acc) {
+    return dtSec > 0 && dtSec < 600 && movedM / dtSec > 70 && (Number(acc) || 0) > 50;
+}
+
+/** The minutes of the day this person usually leaves home at (3 or more leaves within 25 minutes of now): look for it closely. */
+function habitNear(leaves, nowMin) {
+    const hit = (leaves || []).filter((m) => { const d = Math.abs(m - nowMin); return Math.min(d, 1440 - d) <= 25; });
+    return hit.length >= 3;
+}
+
+/** Checkpoints of one trip: the time promised when 20, 10 and 5 minutes were left; at arrival they become predicted-vs-actual rows. */
+const CHECKPOINTS = [1200, 600, 300];
+function checkpoints(cps, sec, at) {
+    const out = { ...(cps || {}) };
+    for (const c of CHECKPOINTS) if (!out[c] && sec <= c && sec > c - 240) out[c] = { at, pred: sec };
+    return out;
+}
+function tripRows(cps, arrivedAt) {
+    return Object.entries(cps || {}).map(([c, v]) => {
+        const actual = Math.max(1, (arrivedAt - v.at) / 1000);
+        return { at: arrivedAt, cp: Number(c) / 60, predMin: Math.round(v.pred / 6) / 10, actualMin: Math.round(actual / 6) / 10, errMin: Math.round((v.pred - actual) / 6) / 10, rel: Math.round(((v.pred - actual) / actual) * 100) / 100 };
+    });
+}
+function summarize(trips) {
+    const t = (trips || []).filter((x) => Number.isFinite(x.errMin));
+    if (!t.length) return { n: 0 };
+    const abs = t.map((x) => Math.abs(x.errMin));
+    return { n: t.length, maeMin: Math.round((abs.reduce((a, b) => a + b, 0) / abs.length) * 10) / 10, within20pct: Math.round((t.filter((x) => Math.abs(x.rel) <= 0.2).length / t.length) * 100), biasMin: Math.round((t.reduce((a, x) => a + x.errMin, 0) / t.length) * 10) / 10 };
+}
+
 /**
  * Seconds until the phone should look again (the server's `nextCheckSec`), before battery scaling.
  * The idea of region monitoring: the soonest the family could see a change is the time the phone needs to cross the gap, so look
@@ -120,7 +164,7 @@ function learn(calib, predictedSec, actualSec) {
  *  - away: half the time a car would need to come home, 5 to 25 minutes (10 minimum when over 5 km away) (a phone that sits still looks half as often);
  *  - at home: leaving is announced by the Wi-Fi going away and by the phone's motion sensor, so this is only the safety net.
  */
-function nextCheckSec({ state, distanceM, etaSec, still, speed }) {
+function nextCheckSec({ state, distanceM, etaSec, still, speed, habit }) {
     const calm = (s) => ((still || 0) >= 3 ? Math.min(s * 2, 1800) : s);
     if (state === "coming") {
         if (!(distanceM > 3000)) return 60;
@@ -133,8 +177,9 @@ function nextCheckSec({ state, distanceM, etaSec, still, speed }) {
         const v = Number(speed) >= 8 ? 33 : 28;
         return Math.round(Math.min(calm(Math.min(Math.max(gap / v / 2, distanceM > 5000 ? 600 : 300), 1500)), 1800));
     }
-    if (state === "home") return calm(600);
+    if (state === "home") return habit ? 180 : calm(600);       // at the usual leaving time of this person, look closely
+
     return 900;
 }
 
-module.exports = { estimate, observed, congestion, remaining, learn, nextCheckSec, detour, vmax, fallbackSpeed, DEFAULT_FACTOR };
+module.exports = { bucket, factorFor, glitch, habitNear, checkpoints, tripRows, summarize, estimate, observed, congestion, remaining, learn, nextCheckSec, detour, vmax, fallbackSpeed, DEFAULT_FACTOR };

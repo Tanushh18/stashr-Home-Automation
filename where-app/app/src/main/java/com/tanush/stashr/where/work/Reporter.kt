@@ -11,6 +11,7 @@ import com.tanush.stashr.where.core.ApiError
 import com.tanush.stashr.where.core.Health
 import com.tanush.stashr.where.core.Logic
 import com.tanush.stashr.where.core.Prefs
+import com.tanush.stashr.where.core.Trail
 import org.json.JSONObject
 import java.io.IOException
 import java.net.Inet4Address
@@ -61,6 +62,7 @@ object Reporter {
         // Auto-improve, on the home Wi-Fi: a fresh Wi-Fi scan now and then, so Stashr can also learn from it when it is very sure.
         val roomScan = if (prefs.roomOn && !liveMode) RoomScan.light(app, prefs.roomBle, auto = prefs.roomAuto && bssid.isNotEmpty()) else null
         if (Logic.lowSpellOver(pct, charging)) prefs.lowSent = false
+        trackDrain(prefs, pct, charging, now)
         // 20% or less: one real fix goes out now (the last known place), before the phone stops reporting.
         val finalFix = given == null && Logic.finalFixDue(pct, charging, liveMode, prefs.lowSent)
         val force = force0 || finalFix
@@ -98,7 +100,16 @@ object Reporter {
             Scheduler.next(app, Logic.batteryDelay(pct, charging, liveMode, prefs.lastDelaySec), prefs.live)
             return Result.NoFix
         }
+        // A glitch (a very poor fix, or an impossible jump with a poor one) is thrown away, unless it was asked for by force.
+        if (!force && given == null && prefs.fixAt > 0 && !prefs.fixLat.isNaN()) {
+            val mv = Logic.distanceM(prefs.fixLat, prefs.fixLon, fix.lat, fix.lon)
+            if (!Logic.fixPlausible(fix.acc, mv, fix.at - prefs.fixAt, false)) {
+                Scheduler.next(app, Logic.batteryDelay(pct, charging, liveMode, prefs.lastDelaySec, powerSave(app), prefs.state == "coming"), prefs.live, prefs.state == "coming")
+                return Result.NoFix
+            }
+        }
         Health.success("location")
+        prefs.trail = Trail.add(prefs.trail, fix.lat, fix.lon, fix.acc, fix.at)
         prefs.fixLat = fix.lat; prefs.fixLon = fix.lon; prefs.fixAcc = fix.acc; prefs.fixAt = fix.at; prefs.fixSpeed = fix.speed ?: -1f
 
         // 3) Within 40 m of the last upload, recently: say "still here" instead of sending the position again.
@@ -115,6 +126,7 @@ object Reporter {
             prefs.upLat = fix.lat; prefs.upLon = fix.lon; prefs.upAt = System.currentTimeMillis(); prefs.upBssid = bssid
             if (finalFix) prefs.lowSent = true
             prefs.callAt = prefs.upAt; prefs.lastWasSame = false
+            prefs.trail = ""                       // the kept fixes went up with this report
             apply(app, prefs, answer, pct, charging)
         } catch (e: ApiError) {
             if (e.status == 401) { disconnect(app, "Stashr disconnected this phone. Link it again with a new code."); Result.Unlinked }
@@ -153,13 +165,17 @@ object Reporter {
         prefs.lastError = ""
         prefs.live = answer.live
         prefs.precise = answer.precise
+        if (answer.homeLat != null && answer.homeLon != null && !answer.homeLat.isNaN() && !answer.homeLon.isNaN()) {
+            prefs.homeLat = answer.homeLat; prefs.homeLon = answer.homeLon; prefs.homeRadius = answer.homeRadius ?: 200
+            GeofenceWake.sync(app)                 // Android watches home from now on (only registered again when home changes)
+        }
         answer.roomOn?.let { prefs.roomOn = it }          // the model was started or stopped on the website or the tablet: follow it
         answer.roomAuto?.let { prefs.roomAuto = it }      // auto-improve switched on the website: follow it
         val delay = Logic.batteryDelay(pct, charging, answer.live, Logic.clampDelay(answer.nextCheckSec, answer.live, answer.precise), powerSave(app), answer.state == "coming")
         prefs.lastDelaySec = delay
         prefs.answerAt = System.currentTimeMillis()
         Notices.show(app, answer.notices)
-        Scheduler.next(app, delay, answer.live)
+        Scheduler.next(app, delay, answer.live, answer.state == "coming")
         StatusService.retune()          // IDLE (no request of its own) or ACTIVE (close watch), as the new answer asks
         return Result.Sent(Logic.statusText(answer.state, answer.distanceKm, answer.etaMinutes))
     }
@@ -184,11 +200,20 @@ object Reporter {
         return (if (level >= 0 && scale > 0) level * 100 / scale else -1) to charging
     }
 
+    /** Whole-phone battery use in % per hour, measured between two readings of the same unplugged stretch (reset by charging or after 6 hours). */
+    private fun trackDrain(prefs: Prefs, pct: Int, charging: Boolean, now: Long) {
+        if (pct < 0) return
+        if (charging || prefs.drainBasePct < 0 || pct > prefs.drainBasePct || now - prefs.drainBaseAt > 6 * 3600_000L) { prefs.drainBasePct = pct; prefs.drainBaseAt = now; return }
+        Logic.drainPerHour(prefs.drainBasePct, prefs.drainBaseAt, pct, now)?.let { prefs.drainRate = it }
+    }
+
     private fun extras(ctx: Context, json: JSONObject, pct: Int, charging: Boolean, scan: JSONObject? = null): JSONObject {
         val (wifi, ip) = wifi(ctx)
         json.put("battery", JSONObject().put("pct", if (pct >= 0) pct else JSONObject.NULL).put("charging", charging))
         json.put("wifi", JSONObject().put("connected", wifi).put("ip", ip).put("bssid", if (wifi) currentBssid(ctx) else ""))
-        json.put("health", Health.collect(ctx))
+        // The health report is long and rarely changes: at most every 20 minutes (or at once when something went wrong).
+        val pr = Prefs(ctx); val t = System.currentTimeMillis()
+        if (t - pr.healthAt >= 20 * 60_000L || pr.lastError.isNotEmpty()) { json.put("health", Health.collect(ctx)); pr.healthAt = t }
         Prefs(ctx).fcmToken.takeIf { it.isNotEmpty() }?.let { json.put("fcm", it) }
         if (scan != null) json.put("scan", scan)
         return json
@@ -197,6 +222,8 @@ object Reporter {
     private fun body(ctx: Context, fix: Fix, pct: Int, charging: Boolean, scan: JSONObject? = null): JSONObject {
         val json = JSONObject().put("lat", fix.lat).put("lon", fix.lon).put("acc", fix.acc.toDouble()).put("at", fix.at)
         if (fix.speed != null) json.put("speed", fix.speed.toDouble())
+        val trail = Trail.toJson(Prefs(ctx).trail, fix.at)
+        if (trail.length() > 0) json.put("trail", trail)
         return extras(ctx, json, pct, charging, scan)
     }
 

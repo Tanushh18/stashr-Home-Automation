@@ -75,6 +75,8 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         Scheduler.registerPassive(this)
+        com.tanush.stashr.where.work.ActivityWake.register(this)
+        com.tanush.stashr.where.work.GeofenceWake.sync(this)
         StatusService.sync(this)
         render()
         if (Prefs(this).alwaysOn) autoAsk()
@@ -94,6 +96,8 @@ class MainActivity : Activity() {
             !(fine || coarse) -> { asking = true; requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1) }
             Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS) -> { asking = true; requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2) }
             !batteryExempt() -> { asking = true; askBatteryExemption() }
+            // Last and optional: lets the phone itself tell still / walking / driving, so it listens closely only while driving.
+            Build.VERSION.SDK_INT >= 29 && !com.tanush.stashr.where.work.ActivityWake.permitted(this) && !prefs.askedActivity -> { asking = true; prefs.askedActivity = true; requestPermissions(arrayOf(Manifest.permission.ACTIVITY_RECOGNITION), 4) }
         }
         main.postDelayed({ asking = false }, 1500)
     }
@@ -118,6 +122,7 @@ class MainActivity : Activity() {
         }
         status.addView(ui.text(line, 18f, ui.c.text, bold = true))
         status.addView(ui.dim("Last shared: " + Logic.ago(maxOf(prefs.upAt, prefs.callAt)) + if (prefs.fixAcc > 0) " · accuracy about ${prefs.fixAcc.toInt()} m" else ""))
+        if (prefs.drainRate >= 0f) status.addView(ui.dim("Phone battery use lately: about ${"%.1f".format(prefs.drainRate)}% per hour (the whole phone)"))
         if (prefs.lastWasSame && prefs.callAt > 0) status.addView(ui.dim("Last check: still at the same place (no new location needed)"))
         if (prefs.live && System.currentTimeMillis() - prefs.upAt < 2 * 60_000) status.addView(ui.dim("Live view is on (your family is looking at the map)"))
         if (prefs.lastError.isNotEmpty()) status.addView(ui.text(prefs.lastError, 13f, ui.c.warn))

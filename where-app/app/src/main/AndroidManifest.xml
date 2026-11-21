@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Still / walking / driving, worked out by the phone itself: close watch only while driving. -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- The quiet "connected to your home" notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -47,6 +49,8 @@
 
         <receiver android:name=".work.PassiveReceiver" android:exported="false" />
         <receiver android:name=".work.LiveAlarmReceiver" android:exported="false" />
+        <receiver android:name=".work.GeofenceReceiver" android:exported="false" />
+        <receiver android:name=".work.ActivityReceiver" android:exported="false" />
         <receiver android:name=".work.NetworkReceiver" android:exported="false" />
         <receiver android:name=".work.BootReceiver" android:exported="true">
             <intent-filter>

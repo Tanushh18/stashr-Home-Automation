@@ -210,4 +210,60 @@ class LogicTest {
         assertFalse(Logic.passiveWorthUploading(100.0, 60_000, true))
         assertFalse(Logic.passiveWorthUploading(500.0, 30_000, true))
     }
+
+    // ---- what the phone itself knows: activity, glitches, milestones, battery use, trail ----
+
+    @Test fun stillStaysQuietAndDrivingStaysCloseWhateverTheClockSays() {
+        assertEquals(Logic.Mode.IDLE, Logic.mode("away", false, false, now + 600_000, now, 80, false, false, Logic.ACT_STILL))
+        assertEquals(Logic.Mode.ACTIVE, Logic.mode("away", false, false, 0, now, 80, false, false, Logic.ACT_DRIVE))
+        assertEquals(Logic.Mode.IDLE, Logic.mode("away", false, false, 0, now, 15, false, false, Logic.ACT_DRIVE))        // a nearly empty phone does not follow the drive
+        assertEquals(Logic.Mode.ACTIVE, Logic.mode("coming", false, false, 0, now, 80, false, false, Logic.ACT_STILL))     // heading home beats "still" (a red light)
+        assertEquals(Logic.Mode.ACTIVE, Logic.mode("away", false, true, 0, now, 80, false, false, Logic.ACT_STILL))        // near a place with a time: always
+    }
+
+    @Test fun aGlitchIsThrownAwayButARealDriveIsKept() {
+        assertFalse(Logic.fixPlausible(2500f, null, 0, false))                    // 2.5 km accuracy: useless
+        assertTrue(Logic.fixPlausible(2500f, null, 0, true))                      // unless it was asked for by force
+        assertFalse(Logic.fixPlausible(300f, 8000.0, 30_000, false))              // 8 km in 30 s with a 300 m fix
+        assertTrue(Logic.fixPlausible(20f, 8000.0, 30_000, false))                // a good fix is believed
+        assertTrue(Logic.fixPlausible(300f, 1500.0, 60_000, false))               // 90 km/h
+        assertTrue(Logic.fixPlausible(300f, 8000.0, 3_600_000, false))            // a long gap
+    }
+
+    @Test fun aMilestoneCrossedAsksForAFreshFix() {
+        assertTrue(Logic.milestoneCrossed(16, 15))
+        assertTrue(Logic.milestoneCrossed(7, 4))
+        assertFalse(Logic.milestoneCrossed(14, 12))
+        assertFalse(Logic.milestoneCrossed(null, 3))
+        assertTrue(Logic.passiveWorthUploading(10.0, 30_000, true, true))        // a milestone: even a tiny move after 20 s
+        assertFalse(Logic.passiveWorthUploading(10.0, 10_000, true, true))
+        assertFalse(Logic.passiveWorthUploading(10.0, 60_000, true, false))
+    }
+
+    @Test fun batteryUseIsMeasuredOverAtLeastHalfAnHour() {
+        assertNull(Logic.drainPerHour(80, now, 79, now + 10 * 60_000))            // too short
+        assertEquals(2f, Logic.drainPerHour(80, now, 78, now + 3_600_000)!!, 0.01f)
+        assertNull(Logic.drainPerHour(80, now, 85, now + 3_600_000))              // it was charged in between
+        assertNull(Logic.drainPerHour(-1, 0, 50, now))
+    }
+
+    @Test fun theTrailKeepsDistinctPointsOldestFirstAndSendsOnlyTheOlderOnes() {
+        var t = ""
+        t = com.tanush.stashr.where.core.Trail.add(t, 28.7, 77.2, 20f, 1_000_000)
+        t = com.tanush.stashr.where.core.Trail.add(t, 28.70001, 77.2, 20f, 1_010_000)       // same place 10 s later: not kept
+        t = com.tanush.stashr.where.core.Trail.add(t, 28.69, 77.2, 20f, 1_100_000)
+        t = com.tanush.stashr.where.core.Trail.add(t, 28.68, 77.2, 20f, 1_050_000)          // older than the last: not kept
+        assertEquals(2, t.lines().size)
+        assertEquals(1, com.tanush.stashr.where.core.Trail.toJson(t, 1_100_000).length())   // the point at the upload's own time stays out
+        assertEquals(2, com.tanush.stashr.where.core.Trail.toJson(t, 2_000_000).length())
+        var many = ""
+        for (i in 1..30) many = com.tanush.stashr.where.core.Trail.add(many, 28.0 + i * 0.01, 77.2, 20f, 1_000_000L + i * 120_000L)
+        assertEquals(com.tanush.stashr.where.core.Trail.MAX, many.lines().size)
+    }
+
+    @Test fun theAnswerCarriesHomeForTheGeofence() {
+        val a = Logic.parseAnswer(JSONObject("""{"state":"away","home":{"set":true,"lat":28.6139,"lon":77.209,"radius":200}}"""))
+        assertEquals(28.6139, a.homeLat!!, 1e-9); assertEquals(200, a.homeRadius)
+        assertNull(Logic.parseAnswer(JSONObject("""{"state":"away","home":{"set":false}}""")).homeLat)
+    }
 }

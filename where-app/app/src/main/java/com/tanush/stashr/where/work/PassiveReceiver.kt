@@ -17,7 +17,7 @@ class PassiveReceiver : BroadcastReceiver() {
             else @Suppress("DEPRECATION") intent.getParcelableExtra(LocationManager.KEY_LOCATION_CHANGED)
         if (loc == null) return
         val f = Locator.toFix(loc)
-        prefs.pendingLat = f.lat; prefs.pendingLon = f.lon; prefs.pendingAcc = f.acc; prefs.pendingAt = f.at; prefs.pendingSpeed = f.speed ?: -1f
+        prefs.notePending(f.lat, f.lon, f.acc, f.at, f.speed ?: -1f)
         Scheduler.uploadPassive(ctx)
     }
 }

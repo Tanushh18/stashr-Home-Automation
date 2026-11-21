@@ -24,7 +24,8 @@ const OFFLINE = process.argv.includes("--offline");
 const ORIGINS = [
     ["Connaught Place -> home 3 km", 28.6304, 77.2177], ["Noida Sec 62 -> home ~16 km", 28.6280, 77.3649], ["Gurugram -> home ~23 km", 28.4595, 77.0266],
     ["Faridabad -> home ~27 km", 28.4089, 77.3178], ["Ghaziabad -> home ~18 km", 28.6692, 77.4538], ["Dwarka -> home ~15 km", 28.5921, 77.046],
-    ["Rohini -> home ~13 km", 28.7383, 77.0822], ["Greater Noida -> home ~35 km", 28.4744, 77.5040]
+    ["Rohini -> home ~13 km", 28.7383, 77.0822], ["Greater Noida -> home ~35 km", 28.4744, 77.5040],
+    ["Vasant Kunj -> home ~11 km", 28.5200, 77.1590], ["Pitampura -> home ~13 km", 28.7007, 77.1318], ["Indirapuram -> home ~14 km", 28.6460, 77.3700], ["Noida Sec 18 -> home ~12 km", 28.5700, 77.3200]
 ];
 
 // ---- seeded random numbers: the same trips every run ----
@@ -146,14 +147,14 @@ function stats(list) {
     const congestions = [1.0, 1.25, 1.5, 1.9];
     const rows = [];
     let seed = 1;
-    for (const [name, route] of routes) for (const c of congestions) for (let k = 0; k < 3; k++) rows.push(replay(name, route, c, seed++));
+    for (const [name, route] of routes) for (const c of congestions) for (let k = 0; k < 5; k++) rows.push(replay(name, route, c, seed++));
     const pick = (f) => rows.filter(f);
     const fmt = (v, p = 1) => (typeof v === "number" ? v.toFixed(p) : "-");
     const line = (label, which, subset) => {
         const s = stats(subset.flatMap((x) => x.err[which]));
         return `${label.padEnd(26)} ${String(s.n).padStart(5)}  MAE ${fmt(s.maeMin)} min  median ${fmt(s.medMin)}  bias ${fmt(s.biasMin, 1)}  within 3 min ${fmt(s.within3 * 100, 0)}%  within 20% ${fmt(s.within20 * 100, 0)}%  >40% too fast ${fmt(s.tooFast * 100, 1)}%`;
     };
-    console.log(`Trips: ${rows.length} (${routes.length} real routes x ${congestions.length} congestion levels x 3 seeds)\n`);
+    console.log(`Trips: ${rows.length} (${routes.length} real routes x ${congestions.length} congestion levels x 5 seeds)\n`);
     console.log("ARRIVAL TIME ERROR at every check while heading home (negative bias = too hopeful)");
     for (const which of ["old", "neu"]) console.log(line(which === "old" ? "OLD rule" : "NEW model", which, rows));
     console.log("\nBy congestion (1.0 = empty roads, 1.9 = heavy jam):");

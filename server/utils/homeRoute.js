@@ -32,7 +32,23 @@ async function mapbox(from, to, timeoutMs, geometry) {
     return { seconds: Math.round(r.duration), meters: Math.round(r.distance), traffic: true, ...(geometry ? { line: line(r) } : {}) };
 }
 
-async function drivingRoute(from, to, { timeoutMs = 2500, geometry = false } = {}) {
+// One routing answer is shared by the whole family for 2 minutes and about 100 m (everyone goes to the same home): fewer calls to the free routing server.
+const cache = new Map();
+const keyOf = (a, b) => `${a.lat.toFixed(3)},${a.lon.toFixed(3)}>${b.lat.toFixed(3)},${b.lon.toFixed(3)}`;
+
+async function drivingRoute(from, to, opts = {}) {
+    const { geometry = false } = opts;
+    if (override || geometry || process.env.HOME_ROUTING === "off") return route(from, to, opts);
+    const ok = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lon);
+    if (!ok(from) || !ok(to)) return route(from, to, opts);
+    const k = keyOf(from, to), hit = cache.get(k);
+    if (hit && Date.now() - hit.at < 120000) return { ...hit.r, seconds: Math.max(60, hit.r.seconds - Math.round((Date.now() - hit.at) / 1000)) };
+    const r = await route(from, to, opts);
+    if (r) { cache.set(k, { at: Date.now(), r }); if (cache.size > 300) cache.delete(cache.keys().next().value); }
+    return r;
+}
+
+async function route(from, to, { timeoutMs = 2500, geometry = false } = {}) {
     if (process.env.HOME_ROUTING === "off" && !override) return null;
     const ok = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lon) && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180;
     if (!ok(from) || !ok(to)) return null;
@@ -49,4 +65,4 @@ async function drivingRoute(from, to, { timeoutMs = 2500, geometry = false } = {
     } catch (e) { return null; }
 }
 
-module.exports = { drivingRoute, use, hasTraffic: () => /^pk\./.test(String(process.env.MAPBOX_TOKEN || "").trim()) };
+module.exports = { drivingRoute, use, clear: () => cache.clear(), hasTraffic: () => /^pk\./.test(String(process.env.MAPBOX_TOKEN || "").trim()) };

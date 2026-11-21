@@ -249,6 +249,28 @@ describe("keep every Money entry for life", () => {
     });
 });
 
+describe("deleting a manual entry", () => {
+    test("only an entry added by hand can be deleted", async () => {
+        const auth = await signUp();
+        const day = new Date(Date.now() + 5.5 * 3600000 - 86400000).toISOString().slice(0, 10);
+        expect((await request(app).post("/expenses/manual").set(auth).send({ type: "Debit", amount: 150, date: day, merchant: "Tea stall" })).status).toBe(200);
+        const tx = (await request(app).get("/expenses").set(auth)).body.rows.find((r) => r.amount === 150);
+        expect((await request(app).delete("/expenses/manual").set(auth).send({})).status).toBe(400);
+        // an entry that came from a statement is refused (it would only come back)
+        const user = await User.findOne({ email: "ana@example.com" });
+        const st = require("../utils/expenseStore").dbStore(user._id, await user.getDataKey());
+        const ex = require("../utils/expenses");
+        await st.append([ex.makeTx({ date: day, time: "", amount: 777, type: "Debit", counterparty: "Shop", method: "UPI", ref: "STMTDEL1" }, "Other", "Statement", "Verified", "", 0, [])]);
+        const sRow = (await request(app).get("/expenses").set(auth)).body.rows.find((r) => r.amount === 777);
+        const refused = await request(app).delete("/expenses/manual").set(auth).send({ index: sRow.index });
+        expect(refused.status).toBe(400); expect(refused.body.error).toMatch(/added by hand/);
+        const ok = await request(app).delete("/expenses/manual").set(auth).send({ index: tx.index });
+        expect(ok.status).toBe(200);
+        expect((await request(app).get("/expenses").set(auth)).body.rows.find((r) => r.amount === 150)).toBe(undefined);
+        expect((await request(app).delete("/expenses/manual").set(auth).send({ index: tx.index })).status).toBe(404);
+    });
+});
+
 describe("editing the amount of a manual entry", () => {
     test("only entries added by hand can be edited", async () => {
         const auth = await signUp();

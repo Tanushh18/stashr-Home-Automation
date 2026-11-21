@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getBills, getGmailStatements, startGmailStatements, saveGmailStatements, importGmailStatements, disconnectGmailStatements, getExpenseSettings, saveExpenseSheet, setExpenseStorage, setExpenseForever, unlinkExpenseSheet, exportExpenseSheet, setExpenseStart, setExpenseAmount, changeExpenseStart, removeUnmatchedExpenses, uploadStatementAsync, getStatementJob, recheckStatements, getSavedStatements, searchStatements, deleteSavedStatement, postExpenseSms, requestExpenseSync, getExpenses, getUncategorized, setExpenseDescription, setExpenseCategory, reviewExpense, uploadStatement
+  getBills, getGmailStatements, startGmailStatements, saveGmailStatements, importGmailStatements, disconnectGmailStatements, getExpenseSettings, saveExpenseSheet, setExpenseStorage, setExpenseForever, unlinkExpenseSheet, exportExpenseSheet, setExpenseStart, setExpenseAmount, deleteManualExpense, changeExpenseStart, removeUnmatchedExpenses, uploadStatementAsync, getStatementJob, recheckStatements, getSavedStatements, searchStatements, deleteSavedStatement, postExpenseSms, requestExpenseSync, getExpenses, getUncategorized, setExpenseDescription, setExpenseCategory, reviewExpense, uploadStatement
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
@@ -416,6 +416,11 @@ function TxRow({ tx, categories, onChanged }) {
         <button type="button" className={"mn-cat" + (uncategorized ? " is-uncat" : "")} onClick={() => setEditing(!editing)} aria-label={`Category ${tx.category}. Change`}>{tx.category}</button>
         <span className={"mn-amt " + (tx.type === "Credit" ? "is-credit" : "")}>{tx.type === "Credit" ? "+" : ""}{inr(tx.amount)}</span>
         {tx.source === "Manual" ? <button type="button" className="mn-desc" onClick={() => { setAmountText(String(tx.amount)); setAmountOpen(!amountOpen); }} aria-label="Edit amount">✎ amount</button> : null}
+        {tx.source === "Manual" ? <button type="button" className="mn-desc" aria-label="Delete this entry" onClick={async () => {
+          if (!window.confirm(`Delete ${tx.merchant || "this payment"} (${inr(tx.amount)})? You added it by hand, so it will be removed for good.`)) return;
+          try { await deleteManualExpense(tx.index); toast.success("Deleted"); onChanged(); }
+          catch (err) { toast.error(errorMessage(err, "Could not delete the payment.")); }
+        }}>🗑 delete</button> : null}
         <span className={"mn-badge is-" + statusTone(tx.status)}>{STATUS_LABEL[tx.status] || tx.status || "Unverified"}</span>
       </div>
       {amountOpen ? (

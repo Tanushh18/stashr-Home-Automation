@@ -18,6 +18,9 @@ data class Answer(
     val live: Boolean = false,  // a family TV is showing the live map: look every few seconds
     val precise: Boolean = false, // near one of the family's places during an arrive/leave time: a real, fresh fix every check, no "same Wi-Fi" shortcut
     val roomOn: Boolean? = null,  // the server's Start / Stop of the room model for this phone (null: an older server that does not say)
+    val homeLat: Double? = null,  // where home is (the family's own server says so): the phone asks its OS to watch that circle
+    val homeLon: Double? = null,
+    val homeRadius: Int? = null,
     val roomAuto: Boolean? = null // auto-improve for this phone, switched on the website (null: an older server that does not say)
 )
 
@@ -60,6 +63,9 @@ object Logic {
             homeSet = json.optJSONObject("home")?.optBoolean("set", true) ?: (json.optString("state") != "unset"),
             live = json.optBoolean("live", false),
             precise = json.optBoolean("precise", false),
+            homeLat = json.optJSONObject("home")?.takeIf { it.has("lat") }?.optDouble("lat"),
+            homeLon = json.optJSONObject("home")?.takeIf { it.has("lon") }?.optDouble("lon"),
+            homeRadius = json.optJSONObject("home")?.takeIf { it.has("radius") }?.optInt("radius"),
             roomOn = if (json.has("roomOn") && !json.isNull("roomOn")) json.optBoolean("roomOn") else null,
             roomAuto = if (json.has("roomAuto") && !json.isNull("roomAuto")) json.optBoolean("roomAuto") else null
         )
@@ -91,8 +97,9 @@ object Logic {
      * A passive fix is worth an upload only after moving more than 300 m and 2 minutes since the last upload;
      * on the way home (coming) 150 m and 45 seconds, because the arrival time is only as good as the newest position.
      */
-    fun passiveWorthUploading(movedM: Double?, sinceLastUploadMs: Long, coming: Boolean = false): Boolean =
-        sinceLastUploadMs > (if (coming) 45_000 else 2 * 60_000) && (movedM == null || movedM > (if (coming) 150 else 300))
+    fun passiveWorthUploading(movedM: Double?, sinceLastUploadMs: Long, coming: Boolean = false, milestone: Boolean = false): Boolean =
+        if (milestone && coming) sinceLastUploadMs > 20_000
+        else sinceLastUploadMs > (if (coming) 45_000 else 2 * 60_000) && (movedM == null || movedM > (if (coming) 150 else 300))
 
     /** Time home as the phone shows it: what the server said, counted down by the time since that answer (never below 1 while out). */
     fun etaLeft(etaMinutes: Int?, answerAt: Long, now: Long = System.currentTimeMillis()): Int? {
@@ -119,10 +126,35 @@ object Logic {
      * the network provider is asked every so often so the position is never old.
      * A nearly empty phone or battery saver stays IDLE unless it is heading home or showing the live map.
      */
-    fun mode(state: String, live: Boolean, precise: Boolean, movingUntil: Long, now: Long, pct: Int, charging: Boolean, powerSave: Boolean): Mode {
+    fun mode(state: String, live: Boolean, precise: Boolean, movingUntil: Long, now: Long, pct: Int, charging: Boolean, powerSave: Boolean, activity: String = ""): Mode {
         if (live || state == "coming") return Mode.ACTIVE
         if (lowBattery(pct, charging, false) || (powerSave && !charging)) return Mode.IDLE
-        return if (precise || now < movingUntil) Mode.ACTIVE else Mode.IDLE
+        if (precise) return Mode.ACTIVE
+        if (activity == ACT_STILL) return Mode.IDLE                      // the phone itself says it is still: no matter what the clock says
+        if (activity == ACT_DRIVE) return Mode.ACTIVE                    // driving: close watch for as long as it lasts
+        return if (now < movingUntil) Mode.ACTIVE else Mode.IDLE
+    }
+
+    const val ACT_STILL = "still"
+    const val ACT_WALK = "walk"
+    const val ACT_DRIVE = "drive"
+
+    /** A fix to throw away: a very poor one (2 km or worse) when nothing forces it, or an impossible jump (over 250 km/h) with a poor fix. */
+    fun fixPlausible(acc: Float, movedM: Double?, dtMs: Long, force: Boolean): Boolean {
+        if (acc > 2000f && !force) return false
+        if (movedM != null && dtMs > 0 && dtMs < 600_000 && movedM / (dtMs / 1000.0) > 70.0 && acc > 50f) return false
+        return true
+    }
+
+    val MILESTONES = intArrayOf(15, 10, 5, 3, 2, 1)
+    /** The countdown crossed one of the "arriving in N minutes" notices since the last upload: a fresh position is worth sending now. */
+    fun milestoneCrossed(before: Int?, now: Int?): Boolean = before != null && now != null && MILESTONES.any { before > it && now <= it }
+
+    /** Whole-phone battery use in % per hour between two readings (not charging, at least 30 minutes apart); null when it cannot be told. */
+    fun drainPerHour(basePct: Int, baseAt: Long, pct: Int, now: Long): Float? {
+        val h = (now - baseAt) / 3_600_000f
+        if (basePct < 0 || pct < 0 || baseAt <= 0 || h < 0.5f || pct > basePct) return null
+        return (basePct - pct) / h
     }
 
     /** How often the network provider is asked while ACTIVE: half the server's delay (30 s to 5 min) when heading home, every 2 minutes when only moving. */

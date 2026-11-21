@@ -564,6 +564,7 @@ export const removeUnmatchedExpenses = () => instance.post("/expenses/remove-unm
 export const requestExpenseSync = () => instance.post("/expenses/sync-request").then((r) => r.data);
 export const postExpenseSms = (messages) => instance.post("/expenses/sms", { messages }).then((r) => r.data);
 export const getExpenses = (month) => instance.get("/expenses", { params: month ? { month } : {} }).then((r) => r.data);
+export const deleteManualExpense = (index) => instance.delete("/expenses/manual", { data: { index } }).then((r) => r.data);
 export const setExpenseAmount = (index, amount) => instance.put("/expenses/amount", { index, amount }).then((r) => r.data);
 export const setExpenseDescription = (index, description) => instance.put("/expenses/description", { index, description }).then((r) => r.data);
 export const getUncategorized = (month) => instance.get("/expenses/uncategorized", { params: month ? { month } : {} }).then((r) => r.data);

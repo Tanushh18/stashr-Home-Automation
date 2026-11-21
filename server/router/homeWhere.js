@@ -139,7 +139,7 @@ function answer(res, out, settings, where, now, device, loc, batt, tog) {
     return res.json({
         roomOn: Boolean(device && device.roomOn), roomAuto: device ? roomLive.autoOf(device).on : true, live: liveOn, ok: true, state: where.state, traffic: Boolean(where.traffic), etaOld: Boolean(where.etaOld), etaSec: where.etaSec ?? null, distanceKm: where.distanceKm ?? null, etaMinutes: where.state === "home" ? 0 : where.etaMinutes ?? null,
         nextCheckSec: liveOn ? 8 : watch.near ? Math.min(automation.checkInterval(where, batt), watch.sec)
-            : together.nextCheck(automation.checkInterval(where, batt), !tog || tog.isLead, Boolean(tog && tog.grouped), where.state === "coming" && Number(where.distanceKm) <= 5), home: { set: where.state !== "unset" },
+            : together.nextCheck(automation.checkInterval(where, batt), !tog || tog.isLead, Boolean(tog && tog.grouped), where.state === "coming" && Number(where.distanceKm) <= 5), home: { set: where.state !== "unset", ...(settings.homeSpot && Number.isFinite(settings.homeSpot.lat) ? { lat: settings.homeSpot.lat, lon: settings.homeSpot.lon, radius: settings.homeSpot.radius || 200 } : {}) },
         together: Boolean(tog && tog.grouped),
         // near one of its places during an arrive/leave window: look closely (every 3 minutes, a real fix every time)
         precise: watch.near,
@@ -190,6 +190,12 @@ router.post("/home/agent/location", agentLimiter, (req, res, next) => homeRouter
         if (!Number.isFinite(at) || at > now + 60_000 || at < now - 24 * 3600_000) at = now;
         const loc = { lat, lon, acc: Math.min(Math.max(num(b.acc) || 0, 0), 100000), at };
         if (Number.isFinite(num(b.speed)) && num(b.speed) >= 0) loc.speed = Math.min(num(b.speed), 100);
+        // An impossible jump with a poor fix (over 250 km/h, accuracy worse than 50 m) is a GPS glitch: it is not stored and changes nothing.
+        if (prev && Number.isFinite(prev.lat) && Number.isFinite(Number(prev.at)) && automation.etaModel.glitch(automation.distanceM({ lat: Number(prev.lat), lon: Number(prev.lon) }, { lat, lon }), (at - Number(prev.at)) / 1000, loc.acc)) {
+            const settings = await automation.settingsOf(d.owner);
+            const where = automation.whereIs(settings, d.toObject(), now);
+            return answer(res, { commands: [] }, settings, where, now, d, prev, { pct: (d.status || {}).battery, charging: (d.status || {}).charging === true }, togetherInfo(d, await devicesOf(d.owner, now), settings.etaState, settings, now));
+        }
         const status = { agent: "stashr-where", location: loc };
         // Stored the way every family phone reports it: a number, plus `charging`.
         if (b.battery && Number.isFinite(num(b.battery.pct))) { status.battery = Math.min(Math.max(Math.round(num(b.battery.pct)), 0), 100); status.charging = b.battery.charging === true; }
@@ -212,6 +218,12 @@ router.post("/home/agent/location", agentLimiter, (req, res, next) => homeRouter
         await insights().keepFix(d.owner, d, d.person || d.name, loc, settings).catch(() => {});
         const me = all.find((x) => String(x._id) === String(d._id)) || d;
         const where = automation.whereIs({ ...settings, etaState: state }, me, now);
+        // Fixes the phone kept since its last upload (it sends them together, so its radio wakes less often): they go into the trail oldest first.
+        if (Array.isArray(b.trail)) {
+            const pts = b.trail.slice(0, 30).map((p) => ({ lat: num(p && p.lat), lon: num(p && p.lon), at: num(p && p.at), acc: num(p && p.acc) || 0 }))
+                .filter((p) => p.lat >= -90 && p.lat <= 90 && p.lon >= -180 && p.lon <= 180 && p.at > now - 24 * 3600_000 && p.at < at).sort((x, y) => x.at - y.at);
+            for (const p of pts) await placeFixes.keep(d.owner, d._id, p, { now: p.at }).catch(() => {});
+        }
         void placeFixes.keep(d.owner, d._id, loc, { now }).catch(() => {});
         // Phones travelling together share one position: this fix also becomes the position of a mate whose own fix is older (never a phone with syncing off).
         const tog = togetherInfo(d, all, state, settings, now);
@@ -338,6 +350,23 @@ router.get("/home/where", authenticate, async (req, res) => {
             }).sort((a, b) => ({ coming: 0, away: 1, home: 2, unknown: 3, unset: 4, paused: 5 }[a.state] - { coming: 0, away: 1, home: 2, unknown: 3, unset: 4, paused: 5 }[b.state]) || a.name.localeCompare(b.name))
         });
     } catch (e) { return fail(res, e, "Could not load where everyone is."); }
+});
+
+// How right the arrival times were: every finished trip leaves what was promised at 20, 10 and 5 minutes before arrival and what really happened.
+// { people: [{ name, factor, byPart, summary, trips }], all: summary }
+router.get("/home/eta-accuracy", authenticate, async (req, res) => {
+    try {
+        res.set("Cache-Control", "no-store");
+        const owner = req.rootUser._id;
+        const s = await automation.settingsOf(owner);
+        const phones = (await HomeDevice.find({ owner, kind: "phone" }).lean()).filter((p) => !p.syncPaused);
+        const people = phones.map((p) => {
+            const e = (s.etaState || {})[String(p._id)] || {};
+            return { name: p.person || p.name, factor: e.calib ? e.calib.ratio : null, tripsLearned: e.calib ? e.calib.n : 0, byPart: e.calibH || {}, summary: automation.etaModel.summarize(e.trips), trips: (e.trips || []).slice(-15) };
+        });
+        const all = automation.etaModel.summarize(phones.flatMap((p) => ((s.etaState || {})[String(p._id)] || {}).trips || []));
+        return res.json({ ok: true, all, people });
+    } catch (e) { return fail(res, e, "Could not load the arrival-time accuracy."); }
 });
 
 module.exports = router;
