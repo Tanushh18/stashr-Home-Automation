@@ -24,7 +24,7 @@ const cellValue = (k, v) => (k === "flags" ? (v || []).join(" | ") : v == null ?
 
 const SECRET = ["time", "amount", "type", "merchant", "category", "account", "method", "ref", "balance", "source", "note", "description", "received", "flags"];
 const expireAtOf = (date) => new Date(Date.parse(`${date}T00:00:00+05:30`) + RETENTION_DAYS * DAY);
-const hashKey = (t) => (t.ref ? `ref:${t.ref}|${t.amount}` : `k:${t.date}|${t.time}|${t.amount}|${ex.norm(t.merchant)}`);
+const hashKey = (t) => (t.ref ? `ref:${t.ref}|${t.amount}` : `k:${t.date}|${t.time}|${t.amount}|${ex.norm(t.merchant)}${t.balance != null ? `|b${t.balance}` : ""}`);   // the balance-after tells two same-minute payments of the same amount apart
 
 function dbStore(owner, dataKey) {
     const hash = (t) => crypto.createHmac("sha256", dataKey).update(hashKey(t)).digest("hex");

@@ -35,6 +35,22 @@ export function dayLabel(date) {
   return `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getUTCDay()]}, ${Number(m[3])} ${MONTHS[Number(m[2]) - 1]}`;
 }
 
+/** The Monday of the week a YYYY-MM-DD date is in. */
+export function weekStart(date) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+/** The weeks (Monday to Sunday) that have payments, newest first: [{ start, end, count }]. */
+export function weeksOf(rows) {
+  const map = new Map();
+  for (const r of rows || []) { const w = weekStart(r.date); map.set(w, (map.get(w) || 0) + 1); }
+  return [...map.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([start, count]) => {
+    const e = new Date(`${start}T00:00:00Z`); e.setUTCDate(e.getUTCDate() + 6);
+    return { start, end: e.toISOString().slice(0, 10), count };
+  });
+}
+
 /** Rows (newest first) grouped by date: [{ date, debit, credit, rows }]. Flagged rows are not part of a day's total. */
 export function groupByDay(rows) {
   const map = new Map();
@@ -46,6 +62,7 @@ export function groupByDay(rows) {
   }
   const days = [...map.values()].sort((a, b) => (a.date < b.date ? 1 : -1));
   for (const g of days) {
+    g.rows.sort((a, b) => String(b.time || "").localeCompare(String(a.time || "")));     // newest time first inside a day
     g.debit = Math.round(g.debit * 100) / 100;
     g.credit = Math.round(g.credit * 100) / 100;
     g.rows.sort((a, b) => ((b.time || "") < (a.time || "") ? -1 : (b.time || "") > (a.time || "") ? 1 : b.index - a.index));

@@ -5,7 +5,7 @@ import {
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
-import { inr, monthLabel, shiftMonth, dayLabel, groupByDay, withShares, startDateChip, STATUS_LABEL, statusTone, storageNote } from "../../lib/money";
+import { inr, monthLabel, shiftMonth, dayLabel, groupByDay, weekStart, weeksOf, withShares, startDateChip, STATUS_LABEL, statusTone, storageNote } from "../../lib/money";
 import { BillRow } from "../Bills/Bills";
 import "../Render/RenderDashboard.css";
 import "../Bills/Bills.css";
@@ -29,62 +29,14 @@ const monthNow = () => today().slice(0, 7);
 /** Bills to pay, inside Money: "Mark paid" here adds the expense to this list and marks the bill on the Bills page (the same action). */
 function BillsCard({ onPaid }) {
   const [bills, setBills] = useState(null);
-  const load = useCallback(() => getBills().then((d) => setBills((d.bills || []).filter((b) => b.status === "unpaid"))).catch(() => setBills([])), []);
-  useEffect(() => { load(); }, [load]);
-  if (!bills || !bills.length) return null;
+  const load = useCallback(() => getBills().then((d) => setBills(d.bills || [])).catch(() => setBills([])), []);
+  useEffect(() => { load(); window.addEventListener("stashr-bills-changed", load); return () => window.removeEventListener("stashr-bills-changed", load); }, [load]);
+  if (!bills) return null;
+  const unpaid = bills.filter((b) => b.status === "unpaid");
   return (
-    <Section title={`Bills to pay (${bills.length})`} subtitle="Marking a bill paid adds it here as an expense and marks it paid on the Bills page." actions={<a className="rd-btn" href="/bills">Open bills</a>}>
-      <ul className="bl-list">{bills.slice(0, 6).map((b) => <BillRow key={b.id} bill={b} compact onEdit={() => {}} onChanged={() => { load(); onPaid(); }} />)}</ul>
-    </Section>
-  );
-}
-
-
-/** Statement e-mails from the bank: Stashr reads the mail (Gmail, read-only), opens the PDF with the saved password and settles the expenses. */
-function GmailCard({ onDone }) {
-  const [g, setG] = useState(null);
-  const [password, setPassword] = useState("");
-  const [sender, setSender] = useState("");
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
-  const { ask, dialog } = useConfirm();
-  const load = useCallback(() => getGmailStatements().then((d) => { setG(d); setSender(d.sender || ""); }).catch((e) => setError(errorMessage(e, "Could not load."))), []);
-  useEffect(() => {
-    load();
-    const q = new URLSearchParams(window.location.search).get("google");
-    if (q === "gmail_connected") toast.success("Gmail connected. Save the PDF password, then check the mail.");
-    else if (q === "missing_scope") toast.error("Gmail read access was not allowed, so nothing was connected.");
-    else if (q === "error") toast.error("Could not connect Gmail. Try again.");
-  }, [load]);
-  const run = async (what, fn, ok) => { setBusy(what); setError(""); try { const r = await fn(); if (ok) toast.success(typeof ok === "function" ? ok(r) : ok); return r; } catch (e) { setError(errorMessage(e, "That did not work.")); return null; } finally { setBusy(""); } };
-  if (!g) return null;
-  const last = g.lastResult;
-  return (
-    <Section title="Statements from Gmail" subtitle="When the bank mails your statement (a password-protected PDF), Stashr reads the mail, opens the PDF with the password you save here and settles your expenses. It only reads mail from the bank's address, only PDFs, and keeps nothing from the mail.">
-      {!g.configured ? <p className="mn-dim">Google sign-in is not set up on this server yet (the server needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, with the Gmail API enabled).</p> : !g.connected ? (
-        <div className="mn-row"><button type="button" className="rd-btn rd-btn--primary" disabled={Boolean(busy)} onClick={async () => { const r = await run("connect", startGmailStatements); if (r && r.url) window.location.href = r.url; }}>Connect Gmail (read-only)</button></div>
-      ) : (
-        <>
-          <p className="mn-dim">Connected as <b>{g.email}</b>. Stashr can read your Gmail but cannot send, delete or change mail; remove access any time from your Google account.</p>
-          <div className="mn-row">
-            <input type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={g.hasPassword ? "PDF password saved (type to change)" : "PDF password of the statement"} aria-label="Statement PDF password" />
-            <button type="button" className="rd-btn" disabled={Boolean(busy) || !password} onClick={async () => { const r = await run("pw", () => saveGmailStatements({ password }), "Password saved (encrypted)."); if (r) { setPassword(""); setG(r); } }}>Save password</button>
-            {g.hasPassword && <button type="button" className="rd-btn rd-btn--danger-quiet" disabled={Boolean(busy)} onClick={async () => { if (await ask({ message: "Forget the saved PDF password?", confirmLabel: "Forget" })) { const r = await run("pw", () => saveGmailStatements({ password: "" }), "Password forgotten."); if (r) setG(r); } }}>Forget password</button>}
-          </div>
-          <div className="mn-row">
-            <input type="email" value={sender} onChange={(e) => setSender(e.target.value)} placeholder="Bank's e-mail address" aria-label="Bank sender address" />
-            <button type="button" className="rd-btn" disabled={Boolean(busy) || sender.trim() === g.sender} onClick={async () => { const r = await run("sender", () => saveGmailStatements({ sender }), "Saved."); if (r) setG(r); }}>Save address</button>
-            <label className="mn-field"><span><input type="checkbox" checked={g.auto} onChange={async (e) => { const r = await run("auto", () => saveGmailStatements({ auto: e.target.checked })); if (r) setG(r); }} /> Look by itself (about every 6 hours)</span></label>
-          </div>
-          <div className="mn-row">
-            <button type="button" className="rd-btn rd-btn--primary" disabled={Boolean(busy) || !g.hasPassword} onClick={async () => { const r = await run("import", importGmailStatements, (x) => x.result.checked ? `Checked ${x.result.checked} statement${x.result.checked > 1 ? "s" : ""}.` : x.result.message); if (r) { setG(r.gmail); if (r.result.checked) onDone(); } }}>{busy === "import" ? "Reading the mail…" : "Check the mail now"}</button>
-            <button type="button" className="rd-btn rd-btn--danger-quiet" disabled={Boolean(busy)} onClick={async () => { if (await ask({ message: "Disconnect Gmail and forget the saved password?", confirmLabel: "Disconnect", danger: true })) { await run("off", disconnectGmailStatements, "Disconnected."); load(); } }}>Disconnect</button>
-          </div>
-          {last && <p className="mn-dim">Last look: {new Date(g.lastRunAt || last.at).toLocaleString()}. {last.message || (last.checked ? `Checked ${last.checked} statement${last.checked > 1 ? "s" : ""}.` : "")}</p>}
-        </>
-      )}
-      {error && <p className="mn-bad" role="alert">{error}</p>}
-      {dialog}
+    <Section title={`Bills to pay (${unpaid.length})`} subtitle="Bills you add on the Bills page (electricity, water, gas...) are listed here. Marking one paid adds it here as an expense and marks it paid on the Bills page." actions={<a className="rd-btn" href="/bills">{unpaid.length ? "Open My bills" : "Add a bill"}</a>}>
+      {unpaid.length ? <ul className="bl-list">{unpaid.slice(0, 8).map((b) => <BillRow key={b.id} bill={b} compact onEdit={() => {}} onChanged={() => { load(); onPaid(); }} />)}</ul> : <p className="mn-dim">No unpaid bills. Add one on the My bills page.</p>}
+      {unpaid.length > 8 ? <p className="mn-dim">+{unpaid.length - 8} more on the My bills page.</p> : null}
     </Section>
   );
 }
@@ -451,13 +403,28 @@ function QuickSortCard({ categories, onChanged, refreshKey, month }) {
   );
 }
 
-function TxList({ rows, categories, filter, onClear, onChanged, uncategorized }) {
+function TxList({ rows, categories, filter, onClear, onChanged, uncategorized, reversedPairs = 0 }) {
   const shown = filter ? rows.filter((r) => r.category === filter) : rows;
-  const days = useMemo(() => groupByDay(shown), [shown]);
+  const weeks = useMemo(() => weeksOf(shown), [shown]);
+  const [wk, setWk] = useState(0);                                  // 0 = the newest week
+  useEffect(() => { setWk(0); }, [filter, weeks.length ? weeks[0].start : ""]);
+  const at = Math.min(wk, Math.max(0, weeks.length - 1)), week = weeks[at];
+  const pageRows = useMemo(() => (week ? shown.filter((r) => weekStart(r.date) === week.start) : []), [shown, week]);
+  const days = useMemo(() => groupByDay(pageRows), [pageRows]);
+  const range = week ? `${dayLabel(week.start)} to ${dayLabel(week.end)}` : "";
   return (
-    <Section title={filter ? `${filter} payments` : "Payments"} subtitle={`${shown.length} ${shown.length === 1 ? "entry" : "entries"}`}
+    <Section title={filter ? `${filter} payments` : "Payments"} subtitle={`${shown.length} ${shown.length === 1 ? "entry" : "entries"} this month, a week at a time, newest first`}
       actions={filter ? <button type="button" className="rd-btn rd-btn--quiet" onClick={onClear}>Show all</button> : null}>
       {uncategorized > 0 ? <p className="mn-banner">{uncategorized} {uncategorized === 1 ? "payment is" : "payments are"} not sorted yet. Tap its category to choose one; Stashr remembers it for that merchant.</p> : null}
+      {reversedPairs > 0 ? <p className="mn-dim">{reversedPairs} debit and credit {reversedPairs === 1 ? "pair" : "pairs"} of the same amount at the same minute cancel each other (category: Reversed) and are not shown or counted.</p> : null}
+      {weeks.length > 1 && (
+        <div className="mn-row" role="navigation" aria-label="Weeks">
+          <button type="button" className="rd-btn" disabled={at <= 0} onClick={() => setWk(at - 1)}>← Newer week</button>
+          <select value={at} onChange={(e) => setWk(Number(e.target.value))} aria-label="Pick a week">{weeks.map((w, i) => <option key={w.start} value={i}>{dayLabel(w.start)} to {dayLabel(w.end)} ({w.count})</option>)}</select>
+          <button type="button" className="rd-btn" disabled={at >= weeks.length - 1} onClick={() => setWk(at + 1)}>Older week →</button>
+        </div>
+      )}
+      {week && weeks.length === 1 ? <p className="mn-dim">Week of {range}</p> : null}
       {!days.length ? <p className="mn-dim">No payments here.</p> : days.map((d) => (
         <div key={d.date} className="mn-day">
           <h4><span>{dayLabel(d.date)}</span><em>{d.debit ? "Spent " + inr(d.debit) : ""}{d.debit && d.credit ? " · " : ""}{d.credit ? "Received " + inr(d.credit) : ""}</em></h4>
@@ -823,12 +790,12 @@ export default function Money() {
       {error ? <p className="mn-bad" role="alert">{error}</p> : null}
       {!settings ? <Skeleton lines={4} /> : (
         <>
+          <CardBoundary><BillsCard onPaid={() => { if (ready) loadData(month); }} /></CardBoundary>
           <CardBoundary><StorageCard settings={settings} onSaved={(s) => { setSettings(s); }} /></CardBoundary>
           {settings.configured && settings.needsStartDate ? <CardBoundary><StartDateCard onDone={loadSettings} /></CardBoundary> : null}
           {settings.configured && !settings.needsStartDate ? (
             <>
               <StartDateLine settings={settings} onChanged={async () => { await loadSettings(); refreshWithPhone(); }} />
-              <CardBoundary><BillsCard onPaid={reload} /></CardBoundary>
               <MonthBar month={month} months={data && data.months} onChange={(m) => { setMonth(m); setFilter(""); }} onRefresh={refreshWithPhone} busy={busy || asking} />
               <PhoneStatus phone={phone} settings={settings} />
               {!data ? <Skeleton lines={5} /> : (
@@ -837,7 +804,7 @@ export default function Money() {
                   <CardBoundary><FlaggedCard rows={data.flagged || []} onChanged={reload} /></CardBoundary>
                   <CardBoundary><QuickSortCard month={month} categories={categories} onChanged={reload} refreshKey={data.rows} /></CardBoundary>
                   <CardBoundary><CategoryBars totals={data.totals} selected={filter} onSelect={setFilter} /></CardBoundary>
-                  <CardBoundary><TxList rows={data.rows || []} categories={categories} filter={filter} onClear={() => setFilter("")} onChanged={reload} uncategorized={data.uncategorized || 0} /></CardBoundary>
+                  <CardBoundary><TxList rows={data.rows || []} categories={categories} filter={filter} onClear={() => setFilter("")} onChanged={reload} uncategorized={data.uncategorized || 0} reversedPairs={data.reversedPairs || 0} /></CardBoundary>
                 </>
               )}
               <CardBoundary><GmailCard onDone={() => { setStatementsAt(Date.now()); reload(); }} /></CardBoundary>

@@ -281,9 +281,10 @@ router.get("/expenses", authenticate, async (req, res) => {
         const all = await st.list();
         const months = [...new Set(all.map((t) => t.month).filter(Boolean))].sort().reverse();
         const month = /^\d{4}-\d{2}$/.test(String(req.query.month || "")) ? String(req.query.month) : ex.ist(Date.now()).slice(0, 7);
-        const rows = all.filter((t) => t.month === month).sort((a, b) => key(b).localeCompare(key(a)));
+        const { hidden } = ex.reversedPairs(all);           // a debit and a credit at the same minute cancel: both are left out
+        const rows = all.filter((t) => t.month === month && !hidden.has(t.index)).sort((a, b) => key(b).localeCompare(key(a)));
         return res.json({
-            month, months: months.includes(month) ? months : [month, ...months], rows, flagged: all.filter((t) => ex.DOUBTFUL.includes(t.status)).sort((a, b) => key(b).localeCompare(key(a))),
+            month, months: months.includes(month) ? months : [month, ...months], rows, reversedPairs: all.filter((t) => t.month === month && hidden.has(t.index)).length / 2, flagged: all.filter((t) => ex.DOUBTFUL.includes(t.status)).sort((a, b) => key(b).localeCompare(key(a))),
             totals: ex.summarize(rows), uncategorized: rows.filter((t) => !ex.DOUBTFUL.includes(t.status) && t.category === "Uncategorized").length
         });
     } catch (e) { return fail(res, e, "Could not read your transactions."); }

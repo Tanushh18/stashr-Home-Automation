@@ -203,6 +203,7 @@ function isTwin(a, b) {
     if (a.source === "Statement" && b.source === "Statement") return false;     // two lines of the bank's own statement are two payments
     const ra = refKey(a.ref), rb = refKey(b.ref);
     if (ra && rb) return ra === rb;                 // two different references are two payments, whatever else matches
+    if (a.balance != null && b.balance != null && Math.abs(a.balance - b.balance) >= 0.005 && a.source !== "Statement" && b.source !== "Statement") return false;   // two messages with different balance-after are two payments, even for the same amount, name and minute
     if (a.balance != null && b.balance != null && Math.abs(a.balance - b.balance) < 0.005 && dayGapOf(a.date, b.date) <= 1) {
         const ta0 = minutesOf(a.time), tb0 = minutesOf(b.time);
         if (ta0 == null || tb0 == null || Math.abs(ta0 - tb0) <= 5) return true;     // same balance-after, and not hours apart (debit, credit, debit can repeat a balance)
@@ -214,7 +215,7 @@ function isTwin(a, b) {
     return !na || !nb || na === nb || na.includes(nb) || nb.includes(na);
 }
 
-const sameTx = (a, b) => isTwin(a, b) || (a.ref && b.ref ? a.ref === b.ref : a.date === b.date && a.time === b.time && a.amount === b.amount && norm(a.merchant) === norm(b.merchant));
+const sameTx = (a, b) => isTwin(a, b) || (a.ref && b.ref ? a.ref === b.ref : a.date === b.date && a.time === b.time && a.amount === b.amount && norm(a.merchant) === norm(b.merchant) && !(a.balance != null && b.balance != null && Math.abs(a.balance - b.balance) >= 0.005));
 
 const RANK = { Verified: 5, Confirmed: 4, Unverified: 3, Flagged: 1, "Not in statement": 0, Mismatch: 0 };
 const richness = (t) => (RANK[t.status] ?? 2) * 10 + (t.ref ? 3 : 0) + (t.time ? 2 : 0) + (t.balance != null ? 1 : 0) + (t.source === "Manual" ? 4 : 0) + (t.category && t.category !== "Uncategorized" ? 1 : 0);
@@ -261,6 +262,25 @@ function summarize(rows) {
         else if (t.type === "Credit") credit += t.amount;
     }
     return { flagged, debit: round2(debit), credit: round2(credit), net: round2(credit - debit), byCategory: [...by.values()].sort((a, b) => b.amount - a.amount) };
+}
+
+/**
+ * A debit and a credit of the SAME amount at the SAME date and minute cancel each other (a reversal, a refund, a bounce-back, money moved and
+ * moved back). Both go in one category ("Reversed") and are left out of the list and the totals. Only entries with a time can pair, and
+ * doubtful ones never do. Each entry is used once. -> { hidden: Set of tx.index, pairs: n }
+ */
+const REVERSED = "Reversed";
+function reversedPairs(rows) {
+    const open = new Map(), hidden = new Set();
+    let pairs = 0;
+    const sorted = rows.filter((t) => t.time && t.date && t.amount > 0 && !DOUBTFUL.includes(t.status) && (t.type === "Debit" || t.type === "Credit")).sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+    for (const t of sorted) {
+        const k = `${t.date}|${String(t.time).slice(0, 5)}|${t.amount}`, other = t.type === "Debit" ? "Credit" : "Debit";
+        const q = open.get(`${k}|${other}`);
+        if (q && q.length) { const m = q.shift(); hidden.add(m.index); hidden.add(t.index); pairs++; }
+        else { const mk = `${k}|${t.type}`; if (!open.has(mk)) open.set(mk, []); open.get(mk).push(t); }
+    }
+    return { hidden, pairs };
 }
 
 /* ───────── bank statements (CSV or Excel) ───────── */
@@ -313,10 +333,11 @@ function parseXlsx(buf) {
 function statementRows(table) {
     const low = (v) => String(v ?? "").toLowerCase().replace(/[._]/g, " ").replace(/\s+/g, " ").trim();
     const rolesOf = (cells) => {
-        const r = { date: -1, valueDate: -1, desc: -1, deb: -1, cred: -1, amt: -1, dc: -1, bal: -1, id: -1 };
+        const r = { time: -1, date: -1, valueDate: -1, desc: -1, deb: -1, cred: -1, amt: -1, dc: -1, bal: -1, id: -1 };
         cells.forEach((c, i) => {
             if (!c) return;
-            if (/^value ?date$|^val date$/.test(c)) { if (r.valueDate < 0) r.valueDate = i; }
+            if (/^(txn |tran |transaction |posting )?time$/.test(c)) { if (r.time < 0) r.time = i; }
+            else if (/^value ?date$|^val date$/.test(c)) { if (r.valueDate < 0) r.valueDate = i; }
             else if (/^(txn|tran|trans|transaction|posting|post)? ?date$/.test(c)) { if (r.date < 0) r.date = i; }
             else if (/dr ?\/ ?cr|cr ?\/ ?dr|^type$|^indicator$|debit ?\/ ?credit|credit ?\/ ?debit/.test(c)) { if (r.dc < 0) r.dc = i; }
             else if (/particular|narration|description|details|remark/.test(c)) { if (r.desc < 0) r.desc = i; }
@@ -338,7 +359,7 @@ function statementRows(table) {
     if (R.desc < 0) {                                         // no recognisable narration column: the widest text column is it
         let best = -1, bestLen = 0;
         for (let c = 0; c < (table[h] || []).length; c++) {
-            if ([R.date, R.valueDate, R.deb, R.cred, R.amt, R.dc, R.bal, R.id].includes(c)) continue;
+            if ([R.time, R.date, R.valueDate, R.deb, R.cred, R.amt, R.dc, R.bal, R.id].includes(c)) continue;
             const len = body.slice(0, 40).reduce((n, r) => n + String(r[c] ?? "").length, 0);
             if (len > bestLen) { best = c; bestLen = len; }
         }
@@ -368,7 +389,10 @@ function statementRows(table) {
         const idCell = R.id >= 0 ? String(r[R.id] ?? "") : "";
         const ref = (/\b(\d{12})\b/.exec(`${text} ${idCell}`) || /\b([A-Z]{4}[A-Z0-9]\d{11})\b/.exec(`${text} ${idCell}`) || [])[1] || "";
         const bal = R.bal >= 0 ? kit.money(r[R.bal]) : null;
-        last = { date, desc: text, amount: round2(amount), type, balance: bal == null ? null : round2(bal), ref };
+        // the time, when the statement has one: its own column, the date cell ("21/11/2026 20:04:11"), or hh:mm:ss in the narration
+        const hm = (v) => { const m = /(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?!\d)/.exec(String(v ?? "")); return m ? `${m[1].padStart(2, "0")}:${m[2]}` : ""; };
+        const tm = (R.time >= 0 ? hm(r[R.time]) : "") || hm(r[R.date]) || (/\b(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\b/.test(text) ? hm(/\b(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\b/.exec(text)[0]) : "");
+        last = { date, ...(tm ? { time: tm } : {}), desc: text, amount: round2(amount), type, balance: bal == null ? null : round2(bal), ref };
         out.push(last);
     }
     // oldest first: by the dates, or (a single day) by whichever order the running balance follows
@@ -454,6 +478,7 @@ function reconcile(sheetRows, stmt, userRules = [], opts = {}) {
         if (Math.abs(t.amount - s.amount) >= 0.005) { fields.amount = s.amount; notes.push(`amount ${t.amount} → ${s.amount}`); }
         if (t.type !== s.type) { fields.type = s.type; notes.push(`${t.type} → ${s.type}`); }
         if (!t.ref && s.ref) fields.ref = s.ref;
+        if (!t.time && s.time) fields.time = s.time;
         if (s.balance != null && t.balance !== s.balance) fields.balance = s.balance;
         const name = kit.betterName(t.merchant, info[i].merchant);
         if (name && name !== t.merchant) { fields.merchant = name; renamed++; }
@@ -473,7 +498,7 @@ function reconcile(sheetRows, stmt, userRules = [], opts = {}) {
     stmt.forEach((s, i) => {
         if (pairs.has(i)) return;
         const merchant = info[i].merchant || s.desc.slice(0, 40);
-        const t = { date: s.date, time: "", amount: s.amount, type: s.type, counterparty: merchant, account: "", method: info[i].method, ref: s.ref, balance: s.balance };
+        const t = { date: s.date, time: s.time || "", amount: s.amount, type: s.type, counterparty: merchant, account: "", method: info[i].method, ref: s.ref, balance: s.balance };
         const add = { ...t, category: categorize(merchant, s.type, info[i].method, userRules) };
         additions.push(add);
         finalRows.push({ date: s.date, amount: s.amount, type: s.type, status: "Verified", category: add.category });
@@ -518,4 +543,4 @@ function reconcile(sheetRows, stmt, userRules = [], opts = {}) {
         closingBalance: stmt.length ? stmt[stmt.length - 1].balance : null, balanceBreaks: breaks.slice(0, 20), balanceBreakCount: breaks.length } };
 }
 
-module.exports = { vpaOf, makeTx, txToRow, assess, bankSender, ist, parseDate, parseSms, categorize, ruleKey, norm, DEFAULT_CATEGORIES, DEFAULT_RULES, HEADERS, rowFromTx, txFromRow, sameTx, isTwin, refKey, findDuplicates, isSalary, reclearBalanceFlags, DOUBTFUL, limitStatement, summarize, parseCsv, parseXlsx, statementRows, reconcile, round2 };
+module.exports = { reversedPairs, REVERSED, vpaOf, makeTx, txToRow, assess, bankSender, ist, parseDate, parseSms, categorize, ruleKey, norm, DEFAULT_CATEGORIES, DEFAULT_RULES, HEADERS, rowFromTx, txFromRow, sameTx, isTwin, refKey, findDuplicates, isSalary, reclearBalanceFlags, DOUBTFUL, limitStatement, summarize, parseCsv, parseXlsx, statementRows, reconcile, round2 };
