@@ -43,6 +43,7 @@ router.get("/bills", authenticate, async (req, res) => {
     try {
         res.set("Cache-Control", "no-store");
         const days = daysOf(req.query.days), today = bills.ist(nowOf(req));
+        await autoSettle(req);
         const docs = await Bill.find({ owner: req.rootUser._id }).sort({ dueDate: 1 }).limit(500).lean();
         const list = (await view(req, docs, days)).sort(bills.dueSort);
         res.json({ today, days, bills: list, due: list.filter((b) => b.state === "overdue" || b.state === "today" || b.state === "soon") });
@@ -53,10 +54,19 @@ router.get("/bills/due", authenticate, async (req, res) => {
     try {
         res.set("Cache-Control", "no-store");
         const days = daysOf(req.query.days), today = bills.ist(nowOf(req));
+        await autoSettle(req);
         const docs = await bills.dueList(req.rootUser._id, today, days);
         const due = (await view(req, docs, days)).map(({ account, notes, ...rest }) => rest);       // the banner never needs the number
         res.json({ today, days, due });
     } catch (e) { fail(res, e, "Could not load the bills."); }
+});
+
+router.get("/bills/settings", authenticate, async (req, res) => {
+    try { res.set("Cache-Control", "no-store"); res.json(await require("../utils/billsWhatsapp").settingsOf(req.rootUser._id)); } catch (e) { fail(res, e, "Could not load the reminder settings."); }
+});
+
+router.put("/bills/settings", authenticate, writeLimiter, async (req, res) => {
+    try { res.json(await require("../utils/billsWhatsapp").saveSettings(req.rootUser._id, req.body)); } catch (e) { fail(res, e, "Could not save the reminder settings."); }
 });
 
 router.post("/bills", authenticate, writeLimiter, async (req, res) => {
@@ -78,7 +88,7 @@ router.patch("/bills/:id", authenticate, writeLimiter, async (req, res) => {
         for (const k of ["name", "dueDate", "billDate", "amount", "repeat"]) if (f[k] !== undefined) doc[k] = f[k];
         if (doc.billDate && doc.billDate > doc.dueDate) return res.status(400).json({ error: "The due date cannot be before the bill date." });
         if (f.account !== undefined || f.notes !== undefined) { const cur = bills.openSecret(key, doc.enc); doc.enc = bills.seal(key, { account: f.account !== undefined ? f.account : cur.account, notes: f.notes !== undefined ? f.notes : cur.notes }); }
-        if (f.dueDate !== undefined) doc.notifiedDay = "";      // a new due date can be told about again
+        if (f.dueDate !== undefined) { doc.notifiedDay = ""; doc.waSent = []; }      // a new due date can be told about again
         await doc.save();
         res.json((await view(req, [doc], bills.DEFAULT_DAYS))[0]);
     } catch (e) { fail(res, e, "Could not save the bill."); }
@@ -87,6 +97,34 @@ router.patch("/bills/:id", authenticate, writeLimiter, async (req, res) => {
 router.delete("/bills/:id", authenticate, writeLimiter, async (req, res) => {
     try { const doc = await mine(req); await doc.deleteOne(); res.json({ ok: true }); } catch (e) { fail(res, e, "Could not delete the bill."); }
 });
+
+const repeatNext = async (doc) => {
+    if (!doc.repeat || await Bill.exists({ owner: doc.owner, nextOf: doc._id })) return null;
+    return Bill.create({ owner: doc.owner, name: doc.name, enc: doc.enc, amount: doc.amount, billDate: doc.billDate ? bills.addMonth(doc.billDate, 1) : "", dueDate: bills.addMonth(doc.dueDate, 1), repeat: true, nextOf: doc._id });
+};
+
+// Auto-settle: an unpaid bill with a known amount whose payment already shows in Money (an SMS or a statement row) is marked paid.
+// It links nothing it made, so "Undo" never deletes the real bank entry. At most once a minute per account; never breaks the page.
+const lastAuto = new Map();
+async function autoSettle(req) {
+    const owner = req.rootUser._id, now = nowOf(req), k = String(owner);
+    if (now - (lastAuto.get(k) || 0) < 60000) return 0;
+    lastAuto.set(k, now);
+    try {
+        const open = await Bill.find({ owner, status: "unpaid", amount: { $gt: 0 }, noAuto: { $ne: true } });
+        if (!open.length) return 0;
+        const R = expenses(), s = await R.settingsOf(owner), { st } = await R.storeFor(req, s);
+        const txs = await st.list();
+        let n = 0;
+        for (const b of open) {
+            const t = bills.findPayment(b, txs);
+            if (!t) continue;
+            b.status = "paid"; b.paidAt = t.date; b.paidAmount = t.amount; b.txIndex = ""; b.autoPaid = true;
+            await b.save(); await repeatNext(b); n++;
+        }
+        return n;
+    } catch (e) { console.log("[bills] auto-settle skipped:", e && e.message); return 0; }
+}
 
 // Pay: the expense goes into Money first, then the bill is marked. A repeat bill makes next month's.
 router.post("/bills/:id/pay", authenticate, writeLimiter, async (req, res) => {
@@ -101,7 +139,7 @@ router.post("/bills/:id/pay", authenticate, writeLimiter, async (req, res) => {
         const R = expenses();
         const s = await R.settingsOf(owner);
         const { st, copy } = await R.storeFor(req, s);
-        if (st.mode === "db" && date < R.cutoffDate(now)) return res.status(400).json({ error: "That date is older than 4 months; Stashr keeps only the last 4 months in Money." });
+        if (st.mode === "db" && date < R.cutoffDate(now, s)) return res.status(400).json({ error: "That date is older than 4 months; Stashr keeps only the last 4 months in Money." });
         const tx = ex.makeTx({ date, time: "", amount, type: "Debit", counterparty: doc.name, account: "", method: "Bill", ref: `bill:${doc._id}:${doc.dueDate}`, balance: null }, "Bills & Recharge", "Manual", "Confirmed", `Bill: ${doc.name}`, 0, []);
         const saved = await st.append([tx]);
         if (!saved.added && !saved.duplicates) return res.status(500).json({ error: "Could not add it to Money." });
@@ -109,13 +147,7 @@ router.post("/bills/:id/pay", authenticate, writeLimiter, async (req, res) => {
         doc.status = "paid"; doc.paidAt = date; doc.paidAmount = amount; doc.txIndex = saved.stored[0] ? saved.stored[0].index : "";
         if (doc.amount == null) doc.amount = amount;
         await doc.save();
-        let next = null;
-        if (doc.repeat) {
-            const due = bills.addMonth(doc.dueDate, 1);
-            if (!(await Bill.exists({ owner, nextOf: doc._id }))) {
-                next = await Bill.create({ owner, name: doc.name, enc: doc.enc, amount: doc.amount, billDate: doc.billDate ? bills.addMonth(doc.billDate, 1) : "", dueDate: due, repeat: true, nextOf: doc._id });
-            }
-        }
+        const next = await repeatNext(doc);
         res.json({ bill: (await view(req, [doc], bills.DEFAULT_DAYS))[0], next: next ? (await view(req, [next], bills.DEFAULT_DAYS))[0] : null });
     } catch (e) { fail(res, e, "Could not mark the bill paid."); }
 });
@@ -127,7 +159,8 @@ router.post("/bills/:id/unpay", authenticate, writeLimiter, async (req, res) => 
         if (doc.txIndex) {
             try { const R = expenses(); const { st } = await R.storeFor(req, await R.settingsOf(req.rootUser._id)); await st.remove(doc.txIndex); } catch (e) { console.log("[bills] could not remove the Money entry"); }
         }
-        doc.status = "unpaid"; doc.paidAt = ""; doc.paidAmount = null; doc.txIndex = "";
+        if (doc.autoPaid) doc.noAuto = true;
+        doc.status = "unpaid"; doc.paidAt = ""; doc.paidAmount = null; doc.txIndex = ""; doc.autoPaid = false;
         await doc.save();
         await Bill.deleteOne({ owner: req.rootUser._id, nextOf: doc._id, status: "unpaid" });     // the repeat made by paying it
         res.json((await view(req, [doc], bills.DEFAULT_DAYS))[0]);

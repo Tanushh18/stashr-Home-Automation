@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
-import { getBills, addBill, saveBill, deleteBill, payBill, unpayBill, readBillText, readBillPdf } from "../../api/client";
+import { getBills, addBill, saveBill, deleteBill, payBill, unpayBill, getBillSettings, saveBillSettings, readBillText, readBillPdf } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
 import { inr } from "../../lib/money";
@@ -10,6 +10,30 @@ import "./Bills.css";
 
 const changed = () => window.dispatchEvent(new Event("stashr-bills-changed"));
 const EMPTY = { name: "", account: "", amount: "", billDate: "", dueDate: "", notes: "", repeat: false };
+
+/** Reminders to a WhatsApp group (the tablet sends them with normal WhatsApp): the group's name and how many days before the due date. */
+function WhatsAppReminders() {
+  const [cfg, setCfg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { getBillSettings().then(setCfg).catch(() => setCfg({ group: "", days: [3, 1, 0] })); }, []);
+  if (!cfg) return null;
+  const save = async (e) => {
+    e.preventDefault(); setBusy(true);
+    try {
+      const days = String(cfg.daysText ?? cfg.days.join(",")).split(/[ ,]+/).filter(Boolean).map(Number);
+      setCfg(await saveBillSettings({ group: cfg.group, days })); toast.success(cfg.group ? "Saved. Reminders will go to the group." : "Saved. No group reminders.");
+    } catch (err) { toast.error(errorMessage(err, "Could not save.")); } finally { setBusy(false); }
+  };
+  return (
+    <Section title="WhatsApp group reminders" subtitle="As a bill's due date comes close, Stashr sends its name, amount and last date to your WhatsApp group (from 9 am, once per step). Leave the group empty to turn this off. Needs your home tablet online.">
+      <form className="bl-form" onSubmit={save}>
+        <label>Group name (exactly as in WhatsApp)<input value={cfg.group} maxLength={80} onChange={(e) => setCfg({ ...cfg, group: e.target.value })} placeholder="We three" /></label>
+        <label>Days before the due date (0 = the day itself)<input value={cfg.daysText ?? cfg.days.join(", ")} onChange={(e) => setCfg({ ...cfg, daysText: e.target.value })} placeholder="3, 1, 0" /></label>
+        <button type="submit" className="rd-btn" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+      </form>
+    </Section>
+  );
+}
 
 /** Add or edit one bill. "Fill from a bill" reads pasted text or a bill PDF in Stashr; nothing is fetched from the provider and nothing is saved until you press Save. */
 function BillForm({ initial, onDone, onCancel }) {
@@ -126,6 +150,7 @@ export default function Bills() {
         {!editing && <button className="rd-btn rd-btn--primary" onClick={() => setEditing({})}>Add a bill</button>}
       </header>
       {error && <p className="bl-bad" role="alert">{error}</p>}
+      <WhatsAppReminders />
       {editing && <BillForm initial={editing} onCancel={() => setEditing(null)} onDone={() => { setEditing(null); load(); }} />}
       {!data ? <Skeleton lines={4} /> : (
         <>

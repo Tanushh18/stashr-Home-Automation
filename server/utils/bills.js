@@ -59,7 +59,7 @@ function stateOf(bill, today, days = DEFAULT_DAYS) {
 function publicBill(doc, key, today, days = DEFAULT_DAYS) {
     const s = openSecret(key, doc.enc);
     const st = stateOf(doc, today, days);
-    return { id: String(doc._id), name: doc.name, account: s.account, notes: s.notes, amount: doc.amount, billDate: doc.billDate, dueDate: doc.dueDate, status: doc.status, paidAt: doc.paidAt, paidAmount: doc.paidAmount, repeat: Boolean(doc.repeat), inMoney: Boolean(doc.txIndex), state: st.state, daysLeft: st.days };
+    return { id: String(doc._id), name: doc.name, account: s.account, notes: s.notes, amount: doc.amount, billDate: doc.billDate, dueDate: doc.dueDate, status: doc.status, paidAt: doc.paidAt, paidAmount: doc.paidAmount, repeat: Boolean(doc.repeat), inMoney: Boolean(doc.txIndex), autoPaid: Boolean(doc.autoPaid), state: st.state, daysLeft: st.days };
 }
 
 const dueSort = (a, b) => (a.status === b.status ? a.dueDate.localeCompare(b.dueDate) : a.status === "unpaid" ? -1 : 1);
@@ -159,4 +159,24 @@ function pdfText(buffer, password) {
     return out.join("\n");
 }
 
-module.exports = { DEFAULT_DAYS, ist, isDay, daysBetween, addMonth, cleanFields, openSecret, seal, stateOf, publicBill, dueSort, dueList, noteText, dailyNote, parseBillText, firstDate, pdfText, minutesIST };
+/**
+ * Finds the Money debit that paid a bill. Pure. A debit matches when its amount is the bill's (within 50 paise, or 0.5%), it is dated
+ * from 35 days before the due date to 15 days after, it is not one of the bill entries Stashr made itself, and EITHER the bill's name
+ * shares a word (4+ letters) with the merchant/note OR the amount is exact and no other debit in the window has that same amount.
+ * Returns the debit or null. Several equally good matches mean "not sure", so nothing is marked.
+ */
+function findPayment(bill, txs) {
+    if (!bill || bill.amount == null || bill.amount <= 0 || !isDay(bill.dueDate)) return null;
+    const lo = ist(Date.parse(`${bill.dueDate}T00:00:00Z`) - 35 * DAY), hi = ist(Date.parse(`${bill.dueDate}T00:00:00Z`) + 15 * DAY);
+    const tol = Math.max(0.5, bill.amount * 0.005);
+    const words = String(bill.name || "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !["bill", "payment", "electricity", "broadband", "recharge"].includes(w));
+    const inWin = (txs || []).filter((t) => t.type === "Debit" && t.date >= lo && t.date <= hi && !String(t.ref || "").startsWith("bill:") && !(t.flags || []).length);
+    const close = inWin.filter((t) => Math.abs(t.amount - bill.amount) <= tol);
+    const named = close.filter((t) => { const hay = `${t.merchant} ${t.note}`.toLowerCase(); return words.some((w) => hay.includes(w)); });
+    if (named.length === 1) return named[0];
+    if (named.length > 1) return null;
+    const exact = close.filter((t) => Math.abs(t.amount - bill.amount) < 0.005);
+    return exact.length === 1 && inWin.filter((t) => Math.abs(t.amount - bill.amount) < 0.005).length === 1 ? exact[0] : null;
+}
+
+module.exports = { findPayment, DEFAULT_DAYS, ist, isDay, daysBetween, addMonth, cleanFields, openSecret, seal, stateOf, publicBill, dueSort, dueList, noteText, dailyNote, parseBillText, firstDate, pdfText, minutesIST };

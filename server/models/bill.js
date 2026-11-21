@@ -14,9 +14,12 @@ const billSchema = new mongoose.Schema({
     paidAt: { type: String, default: "" },                                 // YYYY-MM-DD the money went out
     paidAmount: { type: Number, default: null },
     txIndex: { type: String, default: "" },                                // the Money entry made when it was paid
+    autoPaid: { type: Boolean, default: false },                           // marked paid by matching a Money entry (no entry of its own)
+    noAuto: { type: Boolean, default: false },                             // the user undid an automatic match: never match this one again
     repeat: { type: Boolean, default: false },                             // monthly: paying it makes next month's bill
     nextOf: { type: mongoose.Schema.Types.ObjectId, default: null },       // the bill this one was repeated from
-    notifiedDay: { type: String, default: "" }                             // the last day Telegram was told about it
+    notifiedDay: { type: String, default: "" },                            // the last day Telegram was told about it
+    waSent: { type: [String], default: [] }                                // WhatsApp group reminders already sent ("3", "1", "0", "over")
 }, { timestamps: true });
 billSchema.index({ owner: 1, status: 1, dueDate: 1 });
 

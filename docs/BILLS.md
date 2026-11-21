@@ -41,3 +41,9 @@ What I did **not** build, and why (from general knowledge of these systems; I di
 - A bill's amount may be unknown; then "Mark paid" asks for the amount.
 - Money keeps only the last 4 months, so a payment date older than that is refused for Money.
 - Marking a Money entry as deleted elsewhere does not un-pay the bill; use "Undo" on the bill.
+
+## WhatsApp group reminders and automatic "paid"
+
+**Group reminders.** On the My bills page, "WhatsApp group reminders" takes the group's name (exactly as in WhatsApp) and the days before the due date to remind (default 3, 1 and 0 = the day itself). From 09:00 India time the once-a-minute home sweep queues a `send_whatsapp` command on the online home tablet, the same way the place messages go. The text has the bill's name, amount and last date, never the account number. Each step is claimed on the bill first (`waSent`), so it goes once; if the tablet is offline the claim is released and it is tried again. A bill that is overdue gets one "overdue" message. Changing a bill's due date lets it be reminded again. No group name means no WhatsApp message (Telegram is unchanged).
+
+**Automatic paid.** When Bills, the banner or Money's bill card loads (at most once a minute), an unpaid bill with a known amount is matched against the Money list: a debit of the same amount (within 50 paise or 0.5%) dated from 35 days before to 15 days after the due date. It counts if the bill name shares a word with the merchant/note, or if the amount is exact and is the only debit like it in that window. Two equally good matches mean nothing is marked. The bill is marked paid (`autoPaid`) without creating a second Money entry, and a monthly bill makes next month's. "Undo" on such a bill never deletes the real bank entry and stops it being matched again.

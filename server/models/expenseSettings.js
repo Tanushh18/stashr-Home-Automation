@@ -13,6 +13,7 @@ const expenseSettingsSchema = new mongoose.Schema({
     categories: { type: [String], default: [] },                      // extra categories the owner added
     startDate: { type: String, default: "" },                       // chosen once: SMS older than this are never read
     knownAccounts: { type: [String], default: [] },                  // account endings (X9229) seen on genuine messages
+    keepForever: { type: Boolean, default: false },   // keep every entry for life (no 4-month deletion) in Stashr storage
     lastArchiveDay: { type: String, default: "" },
     retentionMonths: { type: Number, default: 4 },
     lastSmsAt: { type: Number, default: 0 },                          // newest SMS time already handled (ms)

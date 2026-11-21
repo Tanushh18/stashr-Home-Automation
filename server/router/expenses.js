@@ -31,7 +31,7 @@ const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 40, message: "Too man
 const smsLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, message: "Too many syncs. Wait a minute." });
 const fail = (res, e, fallback) => res.status(Number.isInteger(e.status) ? e.status : 500).json({ error: Number.isInteger(e.status) ? e.message : fallback });
 const RETENTION_DAYS = 120;
-const cutoffDate = (now = Date.now()) => ex.ist(now - RETENTION_DAYS * 86400000);
+const cutoffDate = (now = Date.now(), s = null) => (s && s.keepForever ? "1970-01-01" : ex.ist(now - RETENTION_DAYS * 86400000));
 
 async function settingsOf(owner) {
     return (await Settings.findOne({ owner }).lean()) || (await Settings.create({ owner })).toObject();
@@ -51,7 +51,7 @@ const publicSettings = (s) => {
         sheetReady: sheets.ready(), serviceAccountEmail: sheets.serviceEmail(), sheetUrl: s.sheetUrl || "", sheetId: s.sheetId || "", sheetCopy: mode === "db" && Boolean(s.sheetId),
         copyErrors: s.copyErrors || 0, lastCopyError: s.lastCopyError || "", lastCopyAt: s.lastCopyAt || null,
         startDate: s.startDate || "", needsStartDate: (mode === "db" || Boolean(s.sheetId)) && !s.startDate, lastSyncAt: s.lastSyncAt || null, lastSmsAt: s.lastSmsAt || 0,
-        retentionMonths: 4, retention: RETENTION[mode], categories: allCategories(s), rules: userRules(s).map((r) => ({ match: r.match, category: r.category })), lastStatement: s.lastStatement || null,
+        keepForever: mode === "db" && Boolean(s.keepForever), retentionMonths: s.keepForever && mode === "db" ? 0 : 4, retention: s.keepForever && mode === "db" ? "Kept for life" : RETENTION[mode], categories: allCategories(s), rules: userRules(s).map((r) => ({ match: r.match, category: r.category })), lastStatement: s.lastStatement || null,
         rescanToken: s.rescanToken || 0, syncRequestedAt: s.syncRequestedAt || 0, syncAckAt: s.syncAckAt || 0, phoneResult: s.phoneResult || null
     };
 };
@@ -63,7 +63,7 @@ async function storeFor(req, s) {
         if (!s.sheetId) throw Object.assign(new Error("Add your Google Sheet link first."), { status: 400 });
         return { st: stores.sheetStore(s.sheetId, cutoffDate()), copy: null };
     }
-    const st = stores.dbStore(owner, await req.rootUser.getDataKey());
+    const st = stores.dbStore(owner, await req.rootUser.getDataKey(), { forever: Boolean(s.keepForever) });
     const copy = s.sheetId && sheets.ready() ? stores.mirror(s.sheetId, async (err) => {
         await Settings.updateOne({ owner }, err ? { $inc: { copyErrors: 1 }, $set: { lastCopyError: String(err.message || err).slice(0, 200) } } : { $set: { copyErrors: 0, lastCopyError: "", lastCopyAt: new Date() } });
     }) : null;
@@ -112,6 +112,17 @@ router.delete("/expenses/sheet", authenticate, writeLimiter, async (req, res) =>
         await Settings.updateOne({ owner }, { $set: { sheetId: "", sheetUrl: "", copyErrors: 0, lastCopyError: "" } });
         return res.json(publicSettings(await settingsOf(owner)));
     } catch (e) { return fail(res, e, "Could not unlink the sheet."); }
+});
+
+// Keep every entry for life (Stashr storage only). Off again: the 4-month rule applies by each entry's own date, so older ones go.
+router.put("/expenses/forever", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const owner = req.rootUser._id, s = await settingsOf(owner), on = Boolean(req.body && req.body.on === true);
+        if (modeOf(s) !== "db") return res.status(400).json({ error: "This is for Stashr storage. In Google Sheet mode your sheet already keeps everything (older rows go to its Archive tab)." });
+        await Settings.updateOne({ owner }, { $set: { keepForever: on } });
+        await stores.setForever(owner, on);
+        return res.json(publicSettings(await settingsOf(owner)));
+    } catch (e) { console.log("[money] keep-for-life failed:", e && e.message); return fail(res, e, "Could not change how long entries are kept."); }
 });
 
 // Switching never moves anything by itself: each store keeps what it has. The message says so.
@@ -208,7 +219,7 @@ router.post("/expenses/sms", authenticate, smsLimiter, async (req, res) => {
         if (!s.startDate) return res.json({ needsStartDate: true, added: 0, flagged: 0, duplicates: 0, ignored: 0, unparsed: [], lastSmsAt: s.lastSmsAt || 0 });
         const list = Array.isArray(req.body && req.body.messages) ? req.body.messages : null;
         if (!list || list.length > 200) return res.status(400).json({ error: "Send up to 200 messages at a time." });
-        const rules = userRules(s), now = Date.now(), cut = cutoffDate(now);
+        const rules = userRules(s), now = Date.now(), cut = cutoffDate(now, s);
         let ignored = 0, duplicates = 0, flaggedCount = 0, newest = s.lastSmsAt || 0;
         const unparsed = [];
         const parsed = [];
@@ -424,7 +435,7 @@ router.post("/expenses/manual", authenticate, writeLimiter, async (req, res) => 
         if (!type) return res.status(400).json({ error: "Choose money in (Credit) or money out (Debit)." });
         if (!Number.isFinite(amount) || amount <= 0 || amount > 1e9) return res.status(400).json({ error: "Enter an amount above zero." });
         if (!date || date > ex.ist(Date.now() + 86400000)) return res.status(400).json({ error: "Pick a date that is not in the future." });
-        if (st.mode === "db" && date < cutoffDate()) return res.status(400).json({ error: "That date is older than 4 months; Stashr keeps only the last 4 months." });
+        if (st.mode === "db" && date < cutoffDate(Date.now(), s)) return res.status(400).json({ error: "That date is older than 4 months; Stashr keeps only the last 4 months." });
         const time = /^\d{1,2}:\d{2}$/.test(String(b.time || "")) ? String(b.time).padStart(5, "0") : "";
         const merchant = clean(b.merchant, 60);
         const asSalary = b.salary === true || b.category === "Salary";
@@ -477,7 +488,7 @@ const statementPdf = require("../utils/statementPdf");
 
 /** The statement check for this account, with its rules, the 4-month cut-off and where the result summary is saved. */
 const processStatement = async ({ owner, s, st, copy, bytes, table = null, lines = null, source = "", progress, month = "", filename = "", dataKey }) => { const done = await runStatement({
-    s, st, copy, bytes, table, lines, source, progress, month, rules: userRules(s), cutoff: cutoffDate(),
+    s, st, copy, bytes, table, lines, source, progress, month, rules: userRules(s), cutoff: cutoffDate(Date.now(), s),
     saveSummary: (summary) => Settings.updateOne({ owner }, { $set: { lastStatement: summary } }),
     saveLines: lines ? async () => {} : ({ lines: got }) => saved.saveStatement(owner, dataKey, { filename, month, lines: got })     // kept (encrypted) so it can be searched later (not again when these ARE the saved lines)
 });

@@ -552,6 +552,9 @@ export const redeployHostLink = (projectId, linkId, branch) => instance.post("/h
 /* ───────── money: UPI / bank messages and statements, kept only in the owner's Google Sheet ───────── */
 export const getExpenseSettings = () => instance.get("/expenses/settings").then((r) => r.data);
 export const saveExpenseSheet = (sheetUrl) => instance.put("/expenses/sheet", { sheetUrl }).then((r) => r.data);
+export const setExpenseForever = (on) => instance.put("/expenses/forever", { on: Boolean(on) }).then((r) => r.data);
+export const getBillSettings = () => instance.get("/bills/settings").then((r) => r.data);
+export const saveBillSettings = (body) => instance.put("/bills/settings", body).then((r) => r.data);
 export const setExpenseStorage = (mode) => instance.put("/expenses/storage", { mode }).then((r) => r.data);
 export const unlinkExpenseSheet = () => instance.delete("/expenses/sheet").then((r) => r.data);
 export const exportExpenseSheet = () => instance.post("/expenses/export-sheet").then((r) => r.data);

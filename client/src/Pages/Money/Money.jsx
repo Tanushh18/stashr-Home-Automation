@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getBills, getGmailStatements, startGmailStatements, saveGmailStatements, importGmailStatements, disconnectGmailStatements, getExpenseSettings, saveExpenseSheet, setExpenseStorage, unlinkExpenseSheet, exportExpenseSheet, setExpenseStart, changeExpenseStart, removeUnmatchedExpenses, uploadStatementAsync, getStatementJob, recheckStatements, getSavedStatements, searchStatements, deleteSavedStatement, postExpenseSms, requestExpenseSync, getExpenses, getUncategorized, setExpenseDescription, setExpenseCategory, reviewExpense, uploadStatement
+  getBills, getGmailStatements, startGmailStatements, saveGmailStatements, importGmailStatements, disconnectGmailStatements, getExpenseSettings, saveExpenseSheet, setExpenseStorage, setExpenseForever, unlinkExpenseSheet, exportExpenseSheet, setExpenseStart, changeExpenseStart, removeUnmatchedExpenses, uploadStatementAsync, getStatementJob, recheckStatements, getSavedStatements, searchStatements, deleteSavedStatement, postExpenseSms, requestExpenseSync, getExpenses, getUncategorized, setExpenseDescription, setExpenseCategory, reviewExpense, uploadStatement
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
@@ -37,6 +37,55 @@ function BillsCard({ onPaid }) {
     <Section title={`Bills to pay (${unpaid.length})`} subtitle="Bills you add on the Bills page (electricity, water, gas...) are listed here. Marking one paid adds it here as an expense and marks it paid on the Bills page." actions={<a className="rd-btn" href="/bills">{unpaid.length ? "Open My bills" : "Add a bill"}</a>}>
       {unpaid.length ? <ul className="bl-list">{unpaid.slice(0, 8).map((b) => <BillRow key={b.id} bill={b} compact onEdit={() => {}} onChanged={() => { load(); onPaid(); }} />)}</ul> : <p className="mn-dim">No unpaid bills. Add one on the My bills page.</p>}
       {unpaid.length > 8 ? <p className="mn-dim">+{unpaid.length - 8} more on the My bills page.</p> : null}
+    </Section>
+  );
+}
+
+/** Statement e-mails from the bank: Stashr reads the mail (Gmail, read-only), opens the PDF with the saved password and settles the expenses. */
+function GmailCard({ onDone }) {
+  const [g, setG] = useState(null);
+  const [password, setPassword] = useState("");
+  const [sender, setSender] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const { ask, dialog } = useConfirm();
+  const load = useCallback(() => getGmailStatements().then((d) => { setG(d); setSender(d.sender || ""); }).catch((e) => setError(errorMessage(e, "Could not load."))), []);
+  useEffect(() => {
+    load();
+    const q = new URLSearchParams(window.location.search).get("google");
+    if (q === "gmail_connected") toast.success("Gmail connected. Save the PDF password, then check the mail.");
+    else if (q === "missing_scope") toast.error("Gmail read access was not allowed, so nothing was connected.");
+    else if (q === "error") toast.error("Could not connect Gmail. Try again.");
+  }, [load]);
+  const run = async (what, fn, ok) => { setBusy(what); setError(""); try { const r = await fn(); if (ok) toast.success(typeof ok === "function" ? ok(r) : ok); return r; } catch (e) { setError(errorMessage(e, "That did not work.")); return null; } finally { setBusy(""); } };
+  if (!g) return null;
+  const last = g.lastResult;
+  return (
+    <Section title="Statements from Gmail" subtitle="When the bank mails your statement (a password-protected PDF), Stashr reads the mail, opens the PDF with the password you save here and settles your expenses. It only reads mail from the bank's address, only PDFs, and keeps nothing from the mail.">
+      {!g.configured ? <p className="mn-dim">Google sign-in is not set up on this server yet (the server needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, with the Gmail API enabled).</p> : !g.connected ? (
+        <div className="mn-row"><button type="button" className="rd-btn rd-btn--primary" disabled={Boolean(busy)} onClick={async () => { const r = await run("connect", startGmailStatements); if (r && r.url) window.location.href = r.url; }}>Connect Gmail (read-only)</button></div>
+      ) : (
+        <>
+          <p className="mn-dim">Connected as <b>{g.email}</b>. Stashr can read your Gmail but cannot send, delete or change mail; remove access any time from your Google account.</p>
+          <div className="mn-row">
+            <input type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={g.hasPassword ? "PDF password saved (type to change)" : "PDF password of the statement"} aria-label="Statement PDF password" />
+            <button type="button" className="rd-btn" disabled={Boolean(busy) || !password} onClick={async () => { const r = await run("pw", () => saveGmailStatements({ password }), "Password saved (encrypted)."); if (r) { setPassword(""); setG(r); } }}>Save password</button>
+            {g.hasPassword && <button type="button" className="rd-btn rd-btn--danger-quiet" disabled={Boolean(busy)} onClick={async () => { if (await ask({ message: "Forget the saved PDF password?", confirmLabel: "Forget" })) { const r = await run("pw", () => saveGmailStatements({ password: "" }), "Password forgotten."); if (r) setG(r); } }}>Forget password</button>}
+          </div>
+          <div className="mn-row">
+            <input type="email" value={sender} onChange={(e) => setSender(e.target.value)} placeholder="Bank's e-mail address" aria-label="Bank sender address" />
+            <button type="button" className="rd-btn" disabled={Boolean(busy) || sender.trim() === g.sender} onClick={async () => { const r = await run("sender", () => saveGmailStatements({ sender }), "Saved."); if (r) setG(r); }}>Save address</button>
+            <label className="mn-field"><span><input type="checkbox" checked={g.auto} onChange={async (e) => { const r = await run("auto", () => saveGmailStatements({ auto: e.target.checked })); if (r) setG(r); }} /> Look by itself (about every 6 hours)</span></label>
+          </div>
+          <div className="mn-row">
+            <button type="button" className="rd-btn rd-btn--primary" disabled={Boolean(busy) || !g.hasPassword} onClick={async () => { const r = await run("import", importGmailStatements, (x) => x.result.checked ? `Checked ${x.result.checked} statement${x.result.checked > 1 ? "s" : ""}.` : x.result.message); if (r) { setG(r.gmail); if (r.result.checked) onDone(); } }}>{busy === "import" ? "Reading the mail…" : "Check the mail now"}</button>
+            <button type="button" className="rd-btn rd-btn--danger-quiet" disabled={Boolean(busy)} onClick={async () => { if (await ask({ message: "Disconnect Gmail and forget the saved password?", confirmLabel: "Disconnect", danger: true })) { await run("off", disconnectGmailStatements, "Disconnected."); load(); } }}>Disconnect</button>
+          </div>
+          {last && <p className="mn-dim">Last look: {new Date(g.lastRunAt || last.at).toLocaleString()}. {last.message || (last.checked ? `Checked ${last.checked} statement${last.checked > 1 ? "s" : ""}.` : "")}</p>}
+        </>
+      )}
+      {error && <p className="mn-bad" role="alert">{error}</p>}
+      {dialog}
     </Section>
   );
 }
@@ -106,9 +155,17 @@ function StorageCard({ settings, onSaved }) {
   return (
     <Section title="Storage" subtitle={storageNote(settings)}>
       <div className="mn-chips" role="radiogroup" aria-label="Where to keep the entries">
-        <label className={"mn-chip" + (!sheetOnly ? " is-on" : "")}><input type="radio" name="mn-storage" checked={!sheetOnly} onChange={() => chooseMode("db")} disabled={Boolean(busy)} /> Stashr (encrypted, kept 4 months)</label>
+        <label className={"mn-chip" + (!sheetOnly ? " is-on" : "")}><input type="radio" name="mn-storage" checked={!sheetOnly} onChange={() => chooseMode("db")} disabled={Boolean(busy)} /> Stashr (encrypted, {settings.keepForever ? "kept for life" : "kept 4 months"})</label>
         <label className={"mn-chip" + (sheetOnly ? " is-on" : "")}><input type="radio" name="mn-storage" checked={sheetOnly} onChange={() => chooseMode("sheet")} disabled={Boolean(busy) || !hasSheet} title={hasSheet ? "" : "Add your sheet link first"} /> My Google Sheet only</label>
       </div>
+      {!sheetOnly ? (
+        <label className="mn-line"><input type="checkbox" checked={Boolean(settings.keepForever)} disabled={Boolean(busy)} onChange={async (e) => {
+          const on = e.target.checked;
+          if (!on && !(await ask({ title: "Go back to 4 months?", message: "Entries older than 4 months will be deleted from Stashr.", confirmLabel: "Delete old entries" }))) return;
+          const next = await run("forever", () => setExpenseForever(on), on ? "Every entry is now kept for life." : "Back to 4 months.");
+          if (next) onSaved(next);
+        }} /> Keep every entry for life (no 4-month deletion). Then a statement adds all its rows, however old.</label>
+      ) : null}
       <h4 className="mn-sub">{sheetOnly ? "Your Google Sheet" : "Also keep a copy in a Google Sheet (optional)"}</h4>
       {sheetForm}
       {settings.copyErrors ? <p className="mn-bad" role="alert">The last {settings.copyErrors} write{settings.copyErrors > 1 ? "s" : ""} to your sheet failed ({settings.lastCopyError || "unknown error"}). Nothing was lost: the entries are safe in Stashr. Use “Send the last 4 months to the sheet now” to catch up.</p> : null}
@@ -607,9 +664,17 @@ function StatementCard({ settings, onDone }) {
     if (!(await ask({ title: `Delete ${r.notInStatement} entries?`, message: "Your bank statement does not have them, so they are most likely duplicates or fake messages. They will be removed.", confirmLabel: "Delete them all", danger: true }))) return;
     try { const x = await removeUnmatchedExpenses(); toast.success(`Removed ${x.removed}.`); setReport({ ...r, notInStatement: 0 }); onDone(); } catch (err) { toast.error(errorMessage(err, "Could not remove them.")); }
   };
+  const [forever, setForever] = useState(Boolean(settings.keepForever));
+  useEffect(() => { setForever(Boolean(settings.keepForever)); }, [settings.keepForever]);
+  const canForever = settings.storage !== "sheet";
+  const toggleForever = async (on) => {
+    try { await setExpenseForever(on); setForever(on); toast.success(on ? "Every entry in a statement will be added, however old." : "Back to the last 4 months."); onDone(); }
+    catch (err) { setError(errorMessage(err, "Could not change that.")); }
+  };
   return (
     <Section title="Check against a bank statement" subtitle="Download your Federal Bank statement from net banking (PDF, Excel or CSV, locked or not) and upload it. The statement is treated as the truth: what it confirms takes its date, amount and name, what is missing is added, and what it does not have is set aside.">
       {dialog}
+      {canForever ? <label className="mn-line"><input type="checkbox" checked={forever} onChange={(e) => toggleForever(e.target.checked)} /> Add every entry in the PDF, however old (keeps all entries for life instead of 4 months)</label> : <p className="mn-dim">Your Google Sheet keeps every row; older ones move to its Archive tab.</p>}
       <div className="mn-row">
         <label className="mn-field">Month to match
           <select value={month} onChange={(e) => setMonth(e.target.value)} disabled={busy || Boolean(locked)} aria-label="Which month of the statement to match">

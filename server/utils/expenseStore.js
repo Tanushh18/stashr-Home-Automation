@@ -23,10 +23,16 @@ const cellValue = (k, v) => (k === "flags" ? (v || []).join(" | ") : v == null ?
 /* ───────── Stashr storage (MongoDB, encrypted) ───────── */
 
 const SECRET = ["time", "amount", "type", "merchant", "category", "account", "method", "ref", "balance", "source", "note", "description", "received", "flags"];
-const expireAtOf = (date) => new Date(Date.parse(`${date}T00:00:00+05:30`) + RETENTION_DAYS * DAY);
+const FOREVER = new Date(Date.UTC(2200, 0, 1));
+const expireAtOf = (date, forever = false) => (forever ? FOREVER : new Date(Date.parse(`${date}T00:00:00+05:30`) + RETENTION_DAYS * DAY));
+
+/** Turns "keep for life" on (no entry is ever deleted by the database) or off (the 4-month rule applies again, by each entry's own date). */
+async function setForever(owner, on) {
+    await ExpenseTx.updateMany({ owner }, on ? { $set: { expireAt: FOREVER } } : [{ $set: { expireAt: { $add: [{ $dateFromString: { dateString: "$date", timezone: "+05:30" } }, RETENTION_DAYS * DAY] } } }], { updatePipeline: true });
+}
 const hashKey = (t) => (t.ref ? `ref:${t.ref}|${t.amount}` : `k:${t.date}|${t.time}|${t.amount}|${ex.norm(t.merchant)}${t.balance != null ? `|b${t.balance}` : ""}`);   // the balance-after tells two same-minute payments of the same amount apart
 
-function dbStore(owner, dataKey) {
+function dbStore(owner, dataKey, { forever = false } = {}) {
     const hash = (t) => crypto.createHmac("sha256", dataKey).update(hashKey(t)).digest("hex");
     const open = (doc) => {
         let secret = {};
@@ -47,7 +53,7 @@ function dbStore(owner, dataKey) {
             for (const t of txs) {
                 if (!t.date) continue;
                 try {
-                    const doc = await ExpenseTx.create({ owner, month: t.date.slice(0, 7), date: t.date, status: t.status, refHash: hash(t), enc: seal(t), expireAt: expireAtOf(t.date) });
+                    const doc = await ExpenseTx.create({ owner, month: t.date.slice(0, 7), date: t.date, status: t.status, refHash: hash(t), enc: seal(t), expireAt: expireAtOf(t.date, forever) });
                     added++; stored.push({ ...t, index: String(doc._id) });
                 } catch (e) { if (e && e.code === 11000) duplicates++; else throw e; }
             }
@@ -63,7 +69,7 @@ function dbStore(owner, dataKey) {
                 const cur = open(doc);
                 const next = { ...cur, ...it.fields };
                 doc.status = next.status; doc.enc = seal(next);
-                if (next.date && next.date !== cur.date) { doc.date = next.date; doc.month = next.date.slice(0, 7); doc.expireAt = expireAtOf(next.date); }
+                if (next.date && next.date !== cur.date) { doc.date = next.date; doc.month = next.date.slice(0, 7); doc.expireAt = expireAtOf(next.date, forever); }
                 // the keyed hash that skips duplicates follows what identifies the payment
                 if (["date", "time", "amount", "ref", "merchant"].some((k) => it.fields[k] !== undefined && it.fields[k] !== cur[k])) doc.refHash = hash(next);
                 try { await doc.save(); n++; }
@@ -155,4 +161,4 @@ async function exportToSheet(sheetId, txs) {
     return sorted.length;
 }
 
-module.exports = { dbStore, sheetStore, mirror, exportToSheet, idle, RETENTION_DAYS };
+module.exports = { setForever, dbStore, sheetStore, mirror, exportToSheet, idle, RETENTION_DAYS };

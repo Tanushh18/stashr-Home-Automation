@@ -30,6 +30,7 @@ function startHomeSweep() {
         automation.tickAll().catch((e) => console.log("[home] automations failed:", e.message));
         require("./waSender").tickAll().catch((e) => console.log("[wa] sender failed:", e.message));
         require("./bills").dailyNote({ send: automation.sendTelegram }).catch((e) => console.log("[bills] note failed:", e.message));
+        require("./billsWhatsapp").groupTick().catch((e) => console.log("[bills] whatsapp note failed:", e.message));
         require("../router/expensesGmail").autoTick().catch((e) => console.log("[gmail] auto check failed:", e.message));
         phonePush.nudgeStale().catch((e) => console.log("[home] phone push failed:", e.message));
     }, 60 * 1000);

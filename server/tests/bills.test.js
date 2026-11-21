@@ -173,3 +173,78 @@ describe("daily Telegram note", () => {
         expect(sent[0]).toContain("Net"); expect(sent[0]).not.toContain("Gas");
     });
 });
+
+describe("WhatsApp group reminders", () => {
+    const wa = require("../utils/billsWhatsapp");
+    const tick = async (now, sent, ok = true) => wa.groupTick({ now, send: async (owner, group, text) => { sent.push({ group, text }); return ok; } });
+
+    test("nothing is sent until a group is saved; then each step goes once, from 09:00, without the account number", async () => {
+        const auth = await signUp();
+        await add(auth, { name: "Power", dueDate: "2026-06-13", amount: 2340 });
+        const sent = [];
+        expect(await tick(at(TODAY, "10:00"), sent)).toBe(0);                      // no group yet
+        expect((await request(app).put("/bills/settings").set(auth).send({ group: "We three", days: [3, 1, 0] })).body.group).toBe("We three");
+        expect(await tick(at(TODAY, "08:00"), sent)).toBe(0);                      // too early
+        expect(await tick(at(TODAY, "10:00"), sent)).toBe(1);                      // 3 days before
+        expect(await tick(at(TODAY, "10:01"), sent)).toBe(0);                      // not twice
+        expect(sent[0].group).toBe("We three");
+        expect(sent[0].text).toContain("Power"); expect(sent[0].text).toContain("2,340"); expect(sent[0].text).toContain("13 Jun 2026");
+        expect(sent[0].text).not.toContain("150322009");
+        expect(await tick(at("2026-06-12", "10:00"), sent)).toBe(1);               // 1 day before
+        expect(await tick(at("2026-06-13", "10:00"), sent)).toBe(1);               // the day
+        expect(await tick(at("2026-06-15", "10:00"), sent)).toBe(1);               // overdue, once
+        expect(await tick(at("2026-06-16", "10:00"), sent)).toBe(0);
+    });
+
+    test("a failed send (tablet offline) is tried again; a paid bill is not reminded", async () => {
+        const auth = await signUp();
+        const b = (await add(auth, { name: "Gas", dueDate: "2026-06-11" })).body;
+        await request(app).put("/bills/settings").set(auth).send({ group: "We three" });
+        const sent = [];
+        expect(await tick(at(TODAY, "10:00"), sent, false)).toBe(0);
+        expect(await tick(at(TODAY, "10:01"), sent, true)).toBe(1);
+        const c = (await add(auth, { name: "Net", dueDate: "2026-06-11" })).body;
+        await request(app).post(`/bills/${c.id}/pay`).set(auth).send({});
+        expect(await tick(at(TODAY, "10:02"), sent)).toBe(0);
+        expect(b.id).toBeTruthy();
+    });
+});
+
+describe("bills are marked paid when their payment is already in Money", () => {
+    test("a matching debit settles the bill, Undo keeps the bank entry and stops matching", async () => {
+        const auth = await signUp();
+        const real = Date.now();
+        app.set("billsNow", () => real);
+        const day = (n) => new Date(real + 5.5 * 3600000 + n * 86400000).toISOString().slice(0, 10);
+        const bill = (await add(auth, { name: "Electricity - DHBVN", dueDate: day(3), amount: 2340, repeat: true })).body;
+        expect((await request(app).get("/bills").set(auth)).body.bills[0].status).toBe("unpaid");
+        await request(app).post("/expenses/manual").set(auth).send({ type: "Debit", amount: 2340, date: day(-1), merchant: "DHBVN Billdesk" });
+        app.get("billsNow");                                                       // the once-a-minute guard is per clock reading
+        app.set("billsNow", () => real + 120000);
+        const list = (await request(app).get("/bills").set(auth)).body.bills;
+        const paid = list.find((x) => x.id === bill.id);
+        expect(paid.status).toBe("paid"); expect(paid.autoPaid).toBe(true); expect(paid.inMoney).toBe(false);
+        expect(list.filter((x) => x.status === "unpaid").length).toBe(1);          // next month's, made by the repeat
+        expect(await ExpenseTx.countDocuments({})).toBe(1);                        // no second Money entry
+        await request(app).post(`/bills/${bill.id}/unpay`).set(auth).send({});
+        expect(await ExpenseTx.countDocuments({})).toBe(1);                        // the bank entry stays
+        app.set("billsNow", () => real + 300000);
+        expect((await request(app).get("/bills").set(auth)).body.bills.find((x) => x.id === bill.id).status).toBe("unpaid");
+    });
+});
+
+describe("keep every Money entry for life", () => {
+    test("off: a 6-month-old entry is refused; on: it is kept with no expiry; off again: the 4-month rule returns", async () => {
+        const auth = await signUp();
+        const old = new Date(Date.now() + 5.5 * 3600000 - 200 * 86400000).toISOString().slice(0, 10);
+        const body = { type: "Debit", amount: 321, date: old, merchant: "Old shop" };
+        expect((await request(app).post("/expenses/manual").set(auth).send(body)).status).toBe(400);
+        const on = await request(app).put("/expenses/forever").set(auth).send({ on: true });
+        expect(on.body.keepForever).toBe(true); expect(on.body.retention).toBe("Kept for life");
+        expect((await request(app).post("/expenses/manual").set(auth).send(body)).status).toBe(200);
+        expect((await ExpenseTx.findOne({})).expireAt.getUTCFullYear()).toBe(2200);
+        const off = await request(app).put("/expenses/forever").set(auth).send({ on: false });
+        expect(off.body.keepForever).toBe(false);
+        expect((await ExpenseTx.findOne({})).expireAt.getUTCFullYear() < 2100).toBe(true);
+    });
+});

@@ -40,7 +40,7 @@ async function runFor(user, link) {
     const key = await user.getDataKey();
     const s = await money_.settingsOf(owner);
     const { st, copy } = await money_.storeFor({ rootUser: user }, s);
-    const after = ex.parseDate(s.startDate) && s.startDate > money_.cutoffDate(deps.now()) ? s.startDate : money_.cutoffDate(deps.now());
+    const after = ex.parseDate(s.startDate) && s.startDate > money_.cutoffDate(deps.now(), s) ? s.startDate : money_.cutoffDate(deps.now(), s);
     return gm.importNow({
         link, key, afterDay: after, fetchFn: deps.fetch, now: deps.now(),
         check: ({ bytes, table, source, filename }) => money_.processStatement({ owner, s, st, copy, bytes, table, source, filename, dataKey: key })
