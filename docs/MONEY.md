@@ -133,3 +133,7 @@ The Money screen now has the same four things as the website: payments paged one
 ## Check a statement on your own computer
 
 `node server/scripts/statement-check.js "<statement file>"` reads a statement (PDF, Excel or CSV) locally and prints how many lines it read, whether every balance follows from the one above it (previous balance + credit - debit), each line that does not (with how far off it is) and the closing balance of every month, to compare with your bank. It asks for the PDF password without showing it (or reads `STATEMENT_PASSWORD`). It uses no database and no network, and `--json rows.json` saves the rows it read.
+
+## Re-checking saved statements from your own computer
+
+`server/scripts/money-recheck.js --api https://<your Stashr server> --email <you>` signs in as you (password typed hidden, sent only to your own server), turns on "keep every entry for life" if it is off, runs "Check again with my saved statements" for the whole statement and prints the progress and each month's result. `server/scripts/money-progress.js --email <you> --watch` is a read-only live count of the stored entries per month; it needs your database link in your own terminal (`export MONGODB_URI=...`), never in a file. It reads only month, date and status and decrypts nothing.
