@@ -35,7 +35,7 @@ async function processStatement({ s, st, copy, bytes, table: given = null, lines
     }
     const everyLine = stmt;                                   // what is kept for searching later, before the start date and the 4-month rule cut it
     // only as much of the statement as the limits allow: the start date, and (Stashr storage) the 4-month rule
-    const limited = ex.limitStatement(stmt, { startDate: s.startDate, cutoff, keepsOld: st.keepsOld });
+    const limited = ex.limitStatement(stmt, { startDate: s.keepForever ? "" : s.startDate, cutoff, keepsOld: st.keepsOld });     // "keep every entry for life": the statement adds all its rows (the start date is for reading SMS)
     stmt = limited.kept;
     if (!stmt.length) throw bad("No transactions found in that statement (after your start date" + (st.keepsOld ? "" : " and within the last 4 months") + ").");
 
@@ -67,7 +67,7 @@ async function processStatement({ s, st, copy, bytes, table: given = null, lines
 
     progress({ stage: "finishing", text: "Finishing…", pct: 95 });
     report.source = source || "";
-    report.skipped = { beforeStart: limited.beforeStart, tooOld: limited.tooOld, startDate: s.startDate || "", cutoff: st.keepsOld ? "" : cutoff };
+    report.skipped = { beforeStart: limited.beforeStart, tooOld: limited.tooOld, startDate: s.keepForever ? "" : s.startDate || "", cutoff: st.keepsOld ? "" : cutoff };
         const summary = { at: new Date().toISOString(), skipped: report.skipped, from: report.from, to: report.to, lines: report.lines, verified: report.verified, mismatched: report.mismatched, added: report.added, renamed: report.renamed, notInStatement: report.notInStatement, months: report.months, allMonthsMatch: report.allMonthsMatch, closingBalance: report.closingBalance, balanceBreakCount: report.balanceBreakCount };
     await saveSummary(summary);
     try { await saveLines({ lines: everyLine, month }); report.saved = everyLine.length; }

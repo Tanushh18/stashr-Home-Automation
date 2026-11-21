@@ -32,6 +32,11 @@ describe("a refund and the payment it undoes share a reference", () => {
         expect(rows.filter((t) => t.type === "Credit").length).toBe(1); // the types were not swapped
         expect(rows.find((t) => t.type === "Credit").date).toBe("2026-01-16");
     });
+    test("with keep-for-life the statement is not cut at the SMS start date", async () => {
+        const run = async (s) => (await processStatement({ s, st: stores.dbStore(new mongoose.Types.ObjectId(), crypto.randomBytes(32), { forever: true }), copy: null, lines, source: "pdf", rules: [], cutoff: "1970-01-01" })).report;
+        expect((await run({ startDate: "2026-01-16" })).lines).toBe(2);                       // SMS start date applies
+        expect((await run({ startDate: "2026-01-16", keepForever: true })).lines).toBe(3);    // every row of the statement
+    });
     test("reconcile pairs a same-reference line with the entry of its own type first", () => {
         const rows = [
             { index: "1", date: "2026-01-16", type: "Credit", amount: 1, ref: "089867427513", merchant: "", balance: 100, status: "Unverified", source: "Statement", flags: [] },
