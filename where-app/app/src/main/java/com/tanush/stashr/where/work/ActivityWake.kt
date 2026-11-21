@@ -30,7 +30,8 @@ object ActivityWake {
 
     /** Maps what Android detected to our three words. */
     fun word(type: Int): String? = when (type) {
-        DetectedActivity.IN_VEHICLE, DetectedActivity.ON_BICYCLE -> Logic.ACT_DRIVE
+        DetectedActivity.IN_VEHICLE -> Logic.ACT_DRIVE
+        DetectedActivity.ON_BICYCLE -> Logic.ACT_BIKE
         DetectedActivity.WALKING, DetectedActivity.RUNNING, DetectedActivity.ON_FOOT -> Logic.ACT_WALK
         DetectedActivity.STILL -> Logic.ACT_STILL
         else -> null
@@ -62,12 +63,12 @@ class ActivityReceiver : BroadcastReceiver() {
         prefs.activity = w
         val now = System.currentTimeMillis()
         when (w) {
-            Logic.ACT_DRIVE -> prefs.movingUntil = now + 30 * 60_000L
-            Logic.ACT_WALK -> prefs.movingUntil = maxOf(prefs.movingUntil, now + 5 * 60_000L)
+            Logic.ACT_DRIVE, Logic.ACT_BIKE -> prefs.movingUntil = now + 30 * 60_000L
+            Logic.ACT_WALK -> prefs.movingUntil = maxOf(prefs.movingUntil, now + 15 * 60_000L)
             Logic.ACT_STILL -> prefs.movingUntil = 0L
         }
         StatusService.retune()
         // It started to drive: one real check now so a trip is seen at its start. It stopped: one more, so the parking spot is known.
-        if (w != before && (w == Logic.ACT_DRIVE || w == Logic.ACT_STILL)) Scheduler.geo(ctx)
+        if (w != before && (w == Logic.ACT_DRIVE || w == Logic.ACT_BIKE || w == Logic.ACT_WALK || w == Logic.ACT_STILL)) Scheduler.geo(ctx)
     }
 }

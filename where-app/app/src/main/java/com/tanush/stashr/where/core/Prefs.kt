@@ -122,7 +122,10 @@ class Prefs(ctx: Context) {
     /** The geofence that is registered with Android now ("lat,lon,radius"): it is only registered again when home changes. */
     var geoKey: String get() = p.getString("geoKey", "") ?: ""; set(v) = p.edit().putString("geoKey", v).apply()
     /** What the phone itself says it is doing: still, walk, drive ("" = unknown). */
-    var activity: String get() = p.getString("activity", "") ?: ""; set(v) = p.edit().putString("activity", v).apply()
+    var activity: String get() = p.getString("activity", "") ?: ""; set(v) = p.edit().putString("activity", v).apply().also { p.edit().putLong("activityAt", System.currentTimeMillis()).apply() }
+    var activityAt: Long get() = p.getLong("activityAt", 0L); set(v) = p.edit().putLong("activityAt", v).apply()
+    /** The activity if it is recent, "" otherwise. */
+    val activityNow: String get() = Logic.activityNow(activity, activityAt, System.currentTimeMillis())
     /** Fixes kept since the last upload (see core/Trail.kt). */
     var trail: String get() = p.getString("trail", "") ?: ""; set(v) = p.edit().putString("trail", v).apply()
     /** When the health report last went up (it is sent at most every 20 minutes). */

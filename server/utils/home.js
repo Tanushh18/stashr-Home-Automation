@@ -266,6 +266,7 @@ const TAGS = ["mine", "family", "guest", "unknown"];
  */
 /** A location fix older than this is not trusted to say where somebody is now. */
 const FIX_FRESH_MS = 12 * 60 * 1000;
+const OFFWIFI_HOLD_MS = 6 * 3600 * 1000;
 /** A phone's own Wi-Fi report (its address on the home network) older than this no longer proves it is home. */
 const PHONE_WIFI_MS = 8 * 60 * 1000;
 
@@ -339,7 +340,8 @@ function presence(hubs, phones, now = Date.now(), spot = null) {
             if (age <= FIX_FRESH_MS) {
                 const acc = Math.min(rawAcc, 300);
                 // "in" needs a precise fix; a rough one inside the circle stays undecided.
-                const verdict = precise && d <= radius + acc ? "in" : d > radius + Math.max(120, acc) ? "out" : gps.get(p.person) || "";
+                // "out" needs the distance to beat the fix's own doubt (a cell-tower fix at night can be 1 km off): a rough fix near home is never "left".
+                const verdict = precise && d <= radius + acc ? "in" : d > radius + Math.max(120, Math.min(rawAcc, 1500)) ? "out" : gps.get(p.person) || "";
                 if (verdict && gps.get(p.person) !== "in") gps.set(p.person, verdict);
             }
         }
@@ -349,7 +351,9 @@ function presence(hubs, phones, now = Date.now(), spot = null) {
         if (w && !(g === "out" && p.distanceM > 2000)) { p.home = true; p.by = g === "in" ? "wifi+gps" : "wifi"; }
         else if (g === "in") { p.home = true; p.by = "gps"; }
         else if (g === "out") { p.home = false; p.by = "gps"; }
-        else if (p.offWifi) { p.home = false; p.by = "nowifi"; }
+        // Off the home Wi-Fi is only a hint (phones switch to mobile data at night): it means "out" only when the last known place was not inside the circle
+        // too. A phone that was inside a few hours ago and has not been seen outside stays home until a fix says it is far.
+        else if (p.offWifi && !(p.lastIn && p.fixAt !== undefined && now - p.fixAt <= OFFWIFI_HOLD_MS)) { p.home = false; p.by = "nowifi"; }
         else if (lanSeen.get(p.person) && !(hasPhone.get(p.person) && p.fixAt !== undefined && now - p.fixAt <= FIX_FRESH_MS)) { p.home = true; p.by = "wifi"; p.wifi = true; }
         // No fresh fix and no Wi-Fi proof, but the last known fix (under 24 h old) was inside the circle: still shown as home
         // (the phone has not said it left), flagged stale so the page says the location is not updating.

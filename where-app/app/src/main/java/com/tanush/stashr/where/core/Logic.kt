@@ -131,13 +131,17 @@ object Logic {
         if (lowBattery(pct, charging, false) || (powerSave && !charging)) return Mode.IDLE
         if (precise) return Mode.ACTIVE
         if (activity == ACT_STILL) return Mode.IDLE                      // the phone itself says it is still: no matter what the clock says
-        if (activity == ACT_DRIVE) return Mode.ACTIVE                    // driving: close watch for as long as it lasts
+        if (activity == ACT_DRIVE || activity == ACT_BIKE) return Mode.ACTIVE   // driving or cycling: close watch for as long as it lasts
         return if (now < movingUntil) Mode.ACTIVE else Mode.IDLE
     }
 
     const val ACT_STILL = "still"
     const val ACT_WALK = "walk"
     const val ACT_DRIVE = "drive"
+    const val ACT_BIKE = "bike"
+
+    /** What the phone said it was doing, unless that was long ago (a missed "still" must never keep the close watch on for hours). */
+    fun activityNow(activity: String, at: Long, now: Long): String = if (activity.isNotEmpty() && now - at < 3 * 3600_000L) activity else ""
 
     /** A fix to throw away: a very poor one (2 km or worse) when nothing forces it, or an impossible jump (over 250 km/h) with a poor fix. */
     fun fixPlausible(acc: Float, movedM: Double?, dtMs: Long, force: Boolean): Boolean {

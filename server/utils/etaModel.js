@@ -125,6 +125,20 @@ function factorFor(calib, calibH, b) {
     return DEFAULT_FACTOR;
 }
 
+/** Walking and cycling speeds on the road (m/s), when the phone itself says it is walking or cycling. */
+const FOOT = 1.4, BIKE = 4.5;
+
+/**
+ * How far off the time can be, as a fraction: a trip already measured for 10 minutes is sure to about 12%, the routing's time alone 22%, a straight line 40%,
+ * and the older the last fix, the wider. Shown as "10-14 min" instead of a false "12 min" when the doubt is 2 minutes or more.
+ * -> { lo, hi } in seconds
+ */
+function range(sec, source, fixAgeSec) {
+    const base = { "route+trip": 0.12, "route+motion": 0.2, route: 0.22, "line+motion": 0.3, line: 0.4, walk: 0.25 }[source] || 0.3;
+    const f = Math.min(0.6, base + Math.min(0.3, Math.max(0, fixAgeSec || 0) / 3600));
+    return { lo: Math.round(sec * (1 - f)), hi: Math.round(sec * (1 + f)) };
+}
+
 /** Impossible jump: the phone cannot have covered this many metres in this many seconds (over 250 km/h) with a poor fix. */
 function glitch(movedM, dtSec, acc) {
     return dtSec > 0 && dtSec < 600 && movedM / dtSec > 70 && (Number(acc) || 0) > 50;
@@ -182,4 +196,4 @@ function nextCheckSec({ state, distanceM, etaSec, still, speed, habit }) {
     return 900;
 }
 
-module.exports = { bucket, factorFor, glitch, habitNear, checkpoints, tripRows, summarize, estimate, observed, congestion, remaining, learn, nextCheckSec, detour, vmax, fallbackSpeed, DEFAULT_FACTOR };
+module.exports = { range, FOOT, BIKE, bucket, factorFor, glitch, habitNear, checkpoints, tripRows, summarize, estimate, observed, congestion, remaining, learn, nextCheckSec, detour, vmax, fallbackSpeed, DEFAULT_FACTOR };

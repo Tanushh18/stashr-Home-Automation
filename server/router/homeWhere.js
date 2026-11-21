@@ -20,6 +20,7 @@ const together = require("../utils/homeTogether");
 const automation = require("../utils/homeAutomation");
 const { record } = require("../utils/homeEvents");
 const route = require("../utils/homeRoute");
+const trainLog = require("../utils/homeTrainLog");
 const phonePush = require("../utils/phonePush");
 const houseMap = require("../utils/homeMap");
 const roomLive = require("../utils/roomLive");
@@ -137,7 +138,7 @@ function answer(res, out, settings, where, now, device, loc, batt, tog) {
     const liveOn = tvLiveOn || locateOn;
     const watch = !liveOn && device ? placeTrail.watchFor(settings.places, device._id, loc, automation.localParts(now, settings.timezone || "Asia/Kolkata").minutes, batt) : { near: false };
     return res.json({
-        roomOn: Boolean(device && device.roomOn), roomAuto: device ? roomLive.autoOf(device).on : true, live: liveOn, ok: true, state: where.state, traffic: Boolean(where.traffic), etaOld: Boolean(where.etaOld), etaSec: where.etaSec ?? null, distanceKm: where.distanceKm ?? null, etaMinutes: where.state === "home" ? 0 : where.etaMinutes ?? null,
+        roomOn: Boolean(device && device.roomOn), roomAuto: device ? roomLive.autoOf(device).on : true, live: liveOn, ok: true, state: where.state, traffic: Boolean(where.traffic), etaOld: Boolean(where.etaOld), etaSec: where.etaSec ?? null, etaLow: where.etaLow ?? null, etaHigh: where.etaHigh ?? null, distanceKm: where.distanceKm ?? null, etaMinutes: where.state === "home" ? 0 : where.etaMinutes ?? null,
         nextCheckSec: liveOn ? 8 : watch.near ? Math.min(automation.checkInterval(where, batt), watch.sec)
             : together.nextCheck(automation.checkInterval(where, batt), !tog || tog.isLead, Boolean(tog && tog.grouped), where.state === "coming" && Number(where.distanceKm) <= 5), home: { set: where.state !== "unset", ...(settings.homeSpot && Number.isFinite(settings.homeSpot.lat) ? { lat: settings.homeSpot.lat, lon: settings.homeSpot.lon, radius: settings.homeSpot.radius || 200 } : {}) },
         together: Boolean(tog && tog.grouped),
@@ -171,6 +172,7 @@ router.post("/home/agent/location", agentLimiter, (req, res, next) => homeRouter
             }
             const fcm = cleanFcm(b.fcm); if (fcm) { set.fcmToken = fcm; set.fcmSet = true; set.fcmSeenAt = new Date(now); }
             await HomeDevice.updateOne({ _id: d._id }, { $set: set });
+            void trainLog.note(d.owner, d._id, "same", { battery: set["status.battery"] ?? null, charging: set["status.charging"] ?? null, wifi: set["status.wifi"] ?? null, bssid: set["status.bssid"] || "", act: ["still", "walk", "bike", "drive"].includes(b.activity) ? b.activity : "" }, now);
             if (b.scan && d.roomOn) void roomLive.update(d.toObject(), b.scan, now);
             const settings = await automation.settingsOf(d.owner);
             const fresh = await HomeDevice.findById(d._id).select("commands").lean();
@@ -190,10 +192,12 @@ router.post("/home/agent/location", agentLimiter, (req, res, next) => homeRouter
         if (!Number.isFinite(at) || at > now + 60_000 || at < now - 24 * 3600_000) at = now;
         const loc = { lat, lon, acc: Math.min(Math.max(num(b.acc) || 0, 0), 100000), at };
         if (Number.isFinite(num(b.speed)) && num(b.speed) >= 0) loc.speed = Math.min(num(b.speed), 100);
+        if (["still", "walk", "bike", "drive"].includes(b.activity)) loc.act = b.activity;       // what the phone itself says it is doing
         // An impossible jump with a poor fix (over 250 km/h, accuracy worse than 50 m) is a GPS glitch: it is not stored and changes nothing.
         if (prev && Number.isFinite(prev.lat) && Number.isFinite(Number(prev.at)) && automation.etaModel.glitch(automation.distanceM({ lat: Number(prev.lat), lon: Number(prev.lon) }, { lat, lon }), (at - Number(prev.at)) / 1000, loc.acc)) {
             const settings = await automation.settingsOf(d.owner);
             const where = automation.whereIs(settings, d.toObject(), now);
+            void trainLog.note(d.owner, d._id, "glitch", { lat, lon, acc: loc.acc, prevLat: prev.lat, prevLon: prev.lon, dtSec: Math.round((at - Number(prev.at)) / 1000) }, now);
             return answer(res, { commands: [] }, settings, where, now, d, prev, { pct: (d.status || {}).battery, charging: (d.status || {}).charging === true }, togetherInfo(d, await devicesOf(d.owner, now), settings.etaState, settings, now));
         }
         const status = { agent: "stashr-where", location: loc };
@@ -362,11 +366,21 @@ router.get("/home/eta-accuracy", authenticate, async (req, res) => {
         const phones = (await HomeDevice.find({ owner, kind: "phone" }).lean()).filter((p) => !p.syncPaused);
         const people = phones.map((p) => {
             const e = (s.etaState || {})[String(p._id)] || {};
-            return { name: p.person || p.name, factor: e.calib ? e.calib.ratio : null, tripsLearned: e.calib ? e.calib.n : 0, byPart: e.calibH || {}, summary: automation.etaModel.summarize(e.trips), trips: (e.trips || []).slice(-15) };
+            return { name: p.person || p.name, factor: e.calib ? e.calib.ratio : null, tripsLearned: e.calib ? e.calib.n : 0, byPart: e.calibH || {}, summary: automation.etaModel.summarize(e.trips), trips: (e.trips || []).slice(-15), arrivals: e.q || {} };
         });
         const all = automation.etaModel.summarize(phones.flatMap((p) => ((s.etaState || {})[String(p._id)] || {}).trips || []));
         return res.json({ ok: true, all, people });
     } catch (e) { return fail(res, e, "Could not load the arrival-time accuracy."); }
+});
+
+// Everything kept for training a model later, as newline-separated JSON: ?since=<ms or ISO>&kind=fix,left,arrived&limit=20000
+router.get("/home/training-data", authenticate, async (req, res) => {
+    try {
+        res.set("Cache-Control", "no-store").type("application/x-ndjson");
+        const since = req.query.since ? (Number.isFinite(Number(req.query.since)) ? Number(req.query.since) : String(req.query.since)) : null;
+        const kinds = req.query.kind ? String(req.query.kind).split(",").map((k) => k.trim()).filter(Boolean).slice(0, 10) : null;
+        return res.send(await trainLog.exportRows(req.rootUser._id, { since, kinds, limit: Number(req.query.limit) || 20000 }));
+    } catch (e) { return fail(res, e, "Could not read the training data."); }
 });
 
 module.exports = router;

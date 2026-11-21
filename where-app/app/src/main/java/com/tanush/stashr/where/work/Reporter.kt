@@ -216,6 +216,7 @@ object Reporter {
         if (t - pr.healthAt >= 20 * 60_000L || pr.lastError.isNotEmpty()) { json.put("health", Health.collect(ctx)); pr.healthAt = t }
         Prefs(ctx).fcmToken.takeIf { it.isNotEmpty() }?.let { json.put("fcm", it) }
         if (scan != null) json.put("scan", scan)
+        Prefs(ctx).activityNow.takeIf { it.isNotEmpty() }?.let { json.put("activity", it) }     // still / walk / bike / drive, as the phone itself says
         return json
     }
 

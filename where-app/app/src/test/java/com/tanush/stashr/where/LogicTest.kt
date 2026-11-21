@@ -266,4 +266,11 @@ class LogicTest {
         assertEquals(28.6139, a.homeLat!!, 1e-9); assertEquals(200, a.homeRadius)
         assertNull(Logic.parseAnswer(JSONObject("""{"state":"away","home":{"set":false}}""")).homeLat)
     }
+
+    @Test fun cyclingKeepsTheCloseWatchAndAnOldActivityIsForgotten() {
+        assertEquals(Logic.Mode.ACTIVE, Logic.mode("away", false, false, 0, now, 80, false, false, Logic.ACT_BIKE))
+        assertEquals(Logic.ACT_DRIVE, Logic.activityNow(Logic.ACT_DRIVE, now - 60_000, now))
+        assertEquals("", Logic.activityNow(Logic.ACT_DRIVE, now - 4 * 3600_000L, now))      // a missed "still" cannot keep it on for hours
+        assertEquals("", Logic.activityNow("", now, now))
+    }
 }

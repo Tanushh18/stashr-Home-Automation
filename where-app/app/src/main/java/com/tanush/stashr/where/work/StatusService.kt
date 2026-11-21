@@ -100,7 +100,7 @@ class StatusService : Service() {
             val prefs = Prefs(this)
             val (pct, charging) = Reporter.battery(this)
             val powerSave = (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true
-            val mode = Logic.mode(prefs.state, prefs.live, prefs.precise, prefs.movingUntil, System.currentTimeMillis(), pct, charging, powerSave, prefs.activity)
+            val mode = Logic.mode(prefs.state, prefs.live, prefs.precise, prefs.movingUntil, System.currentTimeMillis(), pct, charging, powerSave, prefs.activityNow)
             val active = mode == Logic.Mode.ACTIVE
             val interval = Logic.activeIntervalMs(prefs.state, prefs.live, prefs.lastDelaySec)
             val dist = Logic.activeMinDistanceM(prefs.state, prefs.live)

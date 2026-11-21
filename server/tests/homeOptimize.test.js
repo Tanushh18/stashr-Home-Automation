@@ -37,6 +37,7 @@ const pair = async (auth, kind = "hub", name = "Hall tablet") => {
 const bearer = (t) => ({ Authorization: `Bearer ${t}` });
 
 const HomePlaceFix = require("../models/homePlaceFix");
+const HomeTrainLog = require("../models/homeTrainLog");
 const routeMod = require("../utils/homeRoute");
 const model = require("../utils/etaModel");
 
@@ -76,7 +77,7 @@ describe("optimizations: pure rules", () => {
 });
 
 describe("optimizations: through the server", () => {
-    beforeEach(async () => { for (const M of [User, HomeDevice, HomeEvent, HomeSettings, HomeClaim, HomePlaceFix]) await M.deleteMany({}); routeMod.clear(); });
+    beforeEach(async () => { for (const M of [User, HomeDevice, HomeEvent, HomeSettings, HomeClaim, HomePlaceFix, HomeTrainLog]) await M.deleteMany({}); routeMod.clear(); });
     const setup = async (name = "Papa") => {
         const auth = await signUp();
         const code = (await request(app).get("/home/location-code").set(auth)).body.code;
@@ -141,6 +142,28 @@ describe("optimizations: through the server", () => {
             expect(calls).toBe(2);
             expect(a.meters).toBe(14000); expect(b.meters).toBe(14000); expect(c.meters).toBe(14000);
         } finally { global.fetch = realFetch; process.env.HOME_ROUTING = "off"; }
+    });
+
+    test("every fix and decision is kept for training a model later, and can be downloaded", async () => {
+        const { auth, loc } = await setup();
+        const t0 = Date.now() - 300_000;
+        await loc({ lat: 28.70, lon: 77.209, at: t0, speed: 0, activity: "still" });
+        await loc({ lat: 28.6139, lon: 77.209, at: t0 + 60_000, speed: 1 });
+        await loc({ same: true, battery: { pct: 79, charging: false } });
+        await new Promise((r) => setTimeout(r, 200));
+        const r = await request(app).get("/home/training-data").set(auth);
+        expect(r.status).toBe(200);
+        const rows = r.text.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+        const fixes = rows.filter((x) => x.kind === "fix");
+        expect(fixes.length).toBe(2);
+        expect(fixes[0]).toMatchObject({ lat: 28.7, acc: 20, act: "still", state: "away", atHome: false });
+        expect(fixes[1]).toMatchObject({ state: "home", atHome: true });
+        expect(typeof fixes[0].distM).toBe("number"); expect("truthHome" in fixes[0]).toBe(true); expect("nextCheckSec" in fixes[0]).toBe(true);
+        expect(rows.some((x) => x.kind === "same" && x.battery === 79)).toBe(true);
+        expect(rows.some((x) => x.kind === "arrived" && x.d < 200)).toBe(true);     // away, then inside the circle with a good fix: the arrival and its evidence are kept
+        const only = await request(app).get("/home/training-data?kind=same").set(auth);
+        expect(only.text.split("\n").filter(Boolean).every((l) => JSON.parse(l).kind === "same")).toBe(true);
+        expect((await request(app).get("/home/training-data")).status).toBe(401);
     });
 
     test("a finished trip leaves rows, and the accuracy page reads them", async () => {

@@ -13,6 +13,7 @@ const home = require("./home");
 const weather = require("./homeWeather");
 const route = require("./homeRoute");
 const etaModel = require("./etaModel");
+const trainLog = require("./homeTrainLog");
 const { record } = require("./homeEvents");
 const placeTrail = require("./placeTrail");
 
@@ -422,9 +423,13 @@ async function etaTick(owner, now, settings, devices) {
             if (atHome) { coming = false; approach = 0; approachM = 0; }
             else if (old.d !== undefined && d < old.d - 30) { approach += 1; approachM += old.d - d; }
             else if (old.d !== undefined && d > old.d + 100) { coming = false; approach = 0; approachM = 0; }
-            const driving = Number(loc.speed) >= 2.5;
-            if (!atHome && !coming && ((driving && approach >= 1) || (approach >= 2 && approachM >= 400))) coming = true;
-            if (coming && (next.still || 0) >= 2 && !(Number(loc.speed) >= 2.5)) { coming = false; approach = 0; approachM = 0; }
+            // What the phone itself says it is doing (still / walk / bike / drive) beats guessing from the speed.
+            const act = ["still", "walk", "bike", "drive"].includes(loc.act) ? loc.act : "";
+            const driving = Number(loc.speed) >= 2.5 || act === "drive";
+            const walker = act === "walk" || act === "bike";
+            if (!atHome && !coming && ((driving && approach >= 1) || (walker && approach >= 1 && approachM >= 150) || (approach >= 2 && approachM >= 400))) coming = true;
+            if (coming && (next.still || 0) >= 2 && !(Number(loc.speed) >= 2.5) && !walker) { coming = false; approach = 0; approachM = 0; }
+            next.act = act;
             next.approach = approach; next.approachM = approachM;
             // The time home (utils/etaModel.js): by road, with the family's learned congestion factor, what the phone really did in the last
             // minutes blended in, never faster than a car can drive that road. It is asked of the routing service again only after 400 m or 3 minutes.
@@ -444,9 +449,12 @@ async function etaTick(owner, now, settings, devices) {
             if (got && next.route && next.route.at && next.route.lat === Number(loc.lat) && next.route.lon === Number(loc.lon)) hist[hist.length - 1].rs = got.seconds;     // a fresh routing time: it also measures the traffic
             const est = etaModel.estimate({ straightM: d, route: got, obs: etaModel.observed(hist, Number(loc.at)), cong: etaModel.congestion(hist, Number(loc.at)), factor, gpsSpeed: Number(loc.speed) });
             // A walker is on foot: the car estimate does not apply, keep to 5 km/h... 1.4 m/s on the road distance.
-            const walking = Number(loc.speed) >= 0.3 && Number(loc.speed) < 2.5 && d < 3000;
-            const sec = walking ? Math.round(est.meters / 1.4) : est.sec;
-            next = { ...next, coming: coming && d <= (eta.maxKm || 40) * 1000, etaSec: sec, etaAt: Number(loc.at), minutes: Math.max(1, Math.round(sec / 60)), km: Math.round(est.meters / 100) / 10, road: Boolean(got), traffic: Boolean(got && got.traffic), src: est.source, fired: coming ? (old.fired || []) : [] };
+            // On foot or by bike (the phone says so, or a walking speed close to home): the road distance at that speed, however far.
+            const walking = act === "walk" || (!act && Number(loc.speed) >= 0.3 && Number(loc.speed) < 2.5 && d < 3000);
+            const biking = act === "bike";
+            const sec = walking ? Math.round(est.meters / etaModel.FOOT) : biking ? Math.round(est.meters / etaModel.BIKE) : est.sec;
+            const rg = etaModel.range(sec, walking || biking ? "walk" : est.source, (now - Number(loc.at)) / 1000);
+            next = { ...next, coming: coming && d <= (eta.maxKm || 40) * 1000, etaSec: sec, etaLoSec: rg.lo, etaHiSec: rg.hi, etaAt: Number(loc.at), minutes: Math.max(1, Math.round(sec / 60)), km: Math.round(est.meters / 100) / 10, road: Boolean(got), traffic: Boolean(got && got.traffic), src: est.source, fired: coming ? (old.fired || []) : [] };
             // Learn from the trip: the first routing time of a trip is what the road alone would take; the arrival says what it really took.
             // The factor is kept for the whole day and for this part of the day, and every trip leaves rows (promised vs real) for the accuracy page.
             if (coming && !old.coming && got) next.trip = { at: Number(loc.at), raw: got.seconds, b: bucket };
@@ -459,7 +467,11 @@ async function etaTick(owner, now, settings, devices) {
                     next.calib = etaModel.learn(old.calib, old.trip.raw, real);
                     next.calibH = { ...(old.calibH || {}), [old.trip.b || bucket]: etaModel.learn((old.calibH || {})[old.trip.b || bucket], old.trip.raw, real) };
                 }
-                if (old.cps && old.coming) next.trips = [...(old.trips || []), ...etaModel.tripRows(old.cps, Number(loc.at))].slice(-45);
+                if (old.cps && old.coming) {
+                    const rows = etaModel.tripRows(old.cps, Number(loc.at));
+                    next.trips = [...(old.trips || []), ...rows].slice(-45);
+                    void trainLog.note(owner, ph._id, "trip", { rows, factor, bucket, raw: old.trip ? old.trip.raw : null, startAt: old.trip ? old.trip.at : null }, Number(loc.at));
+                }
             }
         }
         if (next.coming && !tog && now - Number(loc.at) < 10 * 60 * 1000 && !atHome) {
@@ -468,6 +480,7 @@ async function etaTick(owner, now, settings, devices) {
                 next.fired = [...new Set([...(next.fired || []), ...hit])];
                 const mates = matesOf(key), who = mates.length ? `${person} (with ${mates.join(", ")})` : person;
                 const text = next.minutes <= 1 ? `${who} is about to arrive` : `${who} is arriving in ${next.minutes} mins`;
+                void trainLog.note(owner, ph._id, "eta_notice", { text, minutes: next.minutes, etaSec: next.etaSec, d: Math.round(d), src: next.src, milestones: hit, fixAt: Number(loc.at) }, now);
                 await announce(owner, text, { settings, devices, exceptDevice: ph._id, now });
             }
         }
@@ -482,9 +495,22 @@ async function etaTick(owner, now, settings, devices) {
         if (atHome && old.atHome === false && fresh && !mate && await claim(`arrived:${owner}:${key}:${Math.floor(now / (20 * 60000))}`)) {
             next.coming = false; next.fired = [];
             const mates = matesOf(key);
+            next.arr = { at: now };
+            void trainLog.note(owner, ph._id, "arrived", { d: Math.round(d), acc: Number(loc.acc) || 0, speed: loc.speed ?? null, wifiHome: wifiHome.has(person), near: old.near || 0, fixAt: Number(loc.at) }, now);
             await announce(owner, `Open the door: ${person}${mates.length ? ` (with ${mates.join(", ")})` : ""} arrived home`, { settings, devices, exceptDevice: ph._id, urgent: true, kind: "arrived", now });
         }
+        // Did the arrival turn out right? The home Wi-Fi seeing the phone is a free second opinion: right when it joins, wrong when the phone is out again.
+        if (next.arr && !(next.arr.at === now && atHome && old.atHome === false)) {
+            const q = { ...(next.q || {}) };
+            const verdict = wifiHome.has(person) ? "ok" : !atHome ? "false" : now - next.arr.at > 15 * 60000 ? "unsure" : "";
+            if (verdict) {
+                q[{ ok: "arrOk", false: "arrFalse", unsure: "arrUnsure" }[verdict]] = (q[{ ok: "arrOk", false: "arrFalse", unsure: "arrUnsure" }[verdict]] || 0) + 1;
+                void trainLog.note(owner, ph._id, "arrival_check", { verdict, afterSec: Math.round((now - next.arr.at) / 1000) }, now);
+                delete next.arr; next.q = q;
+            }
+        }
         await lowBatteryNotice(owner, ph, spot, settings, devices, now);
+        if (newFix) void trainLog.note(owner, ph._id, "fix", trainLog.fixRow({ loc, status: ph.status, d, state: next.coming ? "coming" : atHome ? "home" : "away", atHome, truthHome: wifiHome.has(person) ? true : undefined, next, device: ph }), Number(loc.at));
         if (JSON.stringify(next) !== JSON.stringify(old)) { state[key] = next; changed = true; }
     }
     if (changed) await HomeSettings.updateOne({ owner }, { $set: { etaState: state } });
@@ -503,7 +529,9 @@ function whereIs(settings, phone, now = Date.now()) {
     if (e.atHome || d <= (spot.radius || 200)) return { state: "home", distanceKm: Math.round(d / 100) / 10, habit: etaModel.habitNear(e.leaves, localParts(now, settings.timezone || "Asia/Kolkata").minutes), still: e.still || 0, fixAt: Number(loc.at), ageSec, stale };
     // The time home counts down by itself between fixes (never below 1 minute while still out) and is marked old when the last fix is old.
     const left = Number.isFinite(e.etaSec) ? etaModel.remaining(e.etaSec, Number(e.etaAt || loc.at), now) : { minutes: e.minutes || null, old: stale };
-    return { state: e.coming ? "coming" : "away", distanceKm: km, etaMinutes: left.minutes, etaOld: left.old, etaSec: Number.isFinite(e.etaSec) ? Math.max(0, e.etaSec - Math.round((now - Number(e.etaAt || loc.at)) / 1000)) : null, speed: Number(loc.speed) >= 0 ? Number(loc.speed) : null, traffic: Boolean(e.road && e.traffic), still: e.still || 0, fixAt: Number(loc.at), ageSec, stale };
+    const lo = Number.isFinite(e.etaLoSec) ? etaModel.remaining(e.etaLoSec, Number(e.etaAt || loc.at), now).minutes : null;
+    const hi = Number.isFinite(e.etaHiSec) ? etaModel.remaining(e.etaHiSec, Number(e.etaAt || loc.at), now).minutes : null;
+    return { state: e.coming ? "coming" : "away", distanceKm: km, etaMinutes: left.minutes, etaLow: lo, etaHigh: hi, how: e.act || "", etaOld: left.old, etaSec: Number.isFinite(e.etaSec) ? Math.max(0, e.etaSec - Math.round((now - Number(e.etaAt || loc.at)) / 1000)) : null, speed: Number(loc.speed) >= 0 ? Number(loc.speed) : null, traffic: Boolean(e.road && e.traffic), still: e.still || 0, fixAt: Number(loc.at), ageSec, stale };
 }
 
 /**
@@ -657,14 +685,19 @@ async function presenceWatch(owner, settings, devices, now = Date.now()) {
         const was = old[p.person];
         if (!was || typeof was.home !== "boolean") { next[p.person] = { home: p.home }; continue; }
         if (p.home === was.home) { next[p.person] = { home: was.home }; continue; }
-        if (was.pending === p.home) {
+        // Leaving is announced only on the phone's own location (it is really far away, with a fix good enough to say so), never on the Wi-Fi alone,
+        // and only after it has held for 2 minutes. Reaching home keeps the quicker rule.
+        if (!p.home && p.by !== "gps") { next[p.person] = { home: was.home }; continue; }
+        if (was.pending === p.home && (p.home || now - Number(was.pendingAt || 0) >= 120000)) {
             next[p.person] = { home: p.home };
             const far = !p.home && p.distanceKm !== undefined && p.distanceKm >= 0.3 ? ` (${p.distanceKm} km away)` : "";
             said.push({ person: p.person, home: p.home, text: p.home ? `🟢 ${p.person} reached home` : `⚪ ${p.person} left home${far}` });
-        } else next[p.person] = { home: was.home, pending: p.home };
+        } else next[p.person] = was.pending === p.home ? { home: was.home, pending: p.home, pendingAt: was.pendingAt } : { home: was.home, pending: p.home, pendingAt: now };
     }
     if (JSON.stringify(next) !== JSON.stringify(old)) await HomeSettings.updateOne({ owner }, { $set: { presenceState: next } });
     for (const s of said) {
+        const pp = people.find((x) => x.person === s.person) || {};
+        void trainLog.note(owner, null, s.home ? "presence_home" : "left", { person: s.person, by: pp.by, distM: pp.distanceM ?? null, accM: pp.accM ?? null, wifi: Boolean(pp.wifi), fixAgeMin: pp.fixAgeMin ?? null }, now);
         // The arrival logic ("Papa is arriving in 5 mins", "Open the door: Papa arrived home") may have just said it: do not say it twice.
         // The event is still written to the timeline (habits and questions need it), just not sent to Telegram a second time.
         const dup = s.home && await HomeEvent.exists({ owner, at: { $gte: new Date(now - 6 * 60_000) }, text: new RegExp(`${s.person.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*(arrived|about to arrive)`, "i") });

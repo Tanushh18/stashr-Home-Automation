@@ -178,6 +178,26 @@ describe("phones that travel together", () => {
     });
 });
 
+describe("no false 'left home'", () => {
+    const nowT = Date.now();
+    const ph = (over = {}) => ({ _id: "p1", kind: "phone", name: "Papa phone", person: "Papa", lastSeen: new Date(nowT - 60_000), status: { wifi: false, ip: "10.20.30.40", location: { lat: north(30), lon: 77.209, acc: 20, at: nowT - 20 * 60_000 } }, ...over });
+    const tablet = { kind: "hub", lanBook: { "n-x": { ip: "192.168.1.60", up: true, lastSeen: nowT } }, lanLabels: {} };
+    test("a phone that dropped the home Wi-Fi at night (mobile data) but was inside the circle is still home", () => {
+        const p = home.presence([tablet], [ph()], nowT, spot).find((x) => x.person === "Papa");
+        expect(p.home).toBe(true);
+    });
+    test("a rough cell-tower fix far from the circle's edge is not enough to say 'left'", () => {
+        const rough = ph({ status: { wifi: false, ip: "10.20.30.40", location: { lat: north(700), lon: 77.209, acc: 1500, at: nowT - 30_000 } } });
+        const p = home.presence([tablet], [rough], nowT, spot).find((x) => x.person === "Papa");
+        expect(p.by).not.toBe("gps");
+    });
+    test("a good fix clearly outside is still 'left'", () => {
+        const out = ph({ status: { wifi: false, ip: "10.20.30.40", location: { lat: north(900), lon: 77.209, acc: 30, at: nowT - 30_000 } } });
+        const p = home.presence([tablet], [out], nowT, spot).find((x) => x.person === "Papa");
+        expect(p.home).toBe(false); expect(p.by).toBe("gps");
+    });
+});
+
 describe("battery decides how often to look", () => {
     test("charging or above 60% looks sooner; 20% or less looks much later", () => {
         expect(automation.batteryScale({ pct: 80, charging: false })).toBe(0.6);
@@ -317,13 +337,15 @@ describe("tracking through the server", () => {
             await loc(a.token, north(4000), now + 30_000);         // gone
             await watch(now + 40_000);                             // first sighting: waits
             expect(lines).toHaveLength(0);
-            await watch(now + 100_000);                            // second: announced
+            await watch(now + 100_000);                            // a minute later: leaving must hold for 2 minutes, so still waiting
+            expect(lines).toHaveLength(0);
+            await watch(now + 170_000);                            // two minutes and it is still far (by its own location): announced
             expect(lines).toHaveLength(1);
             expect(lines[0]).toMatch(/Papa left home \(4 km away\)/);
-            await watch(now + 160_000);                            // nothing new
+            await watch(now + 230_000);                            // nothing new
             expect(lines).toHaveLength(1);
-            await loc(a.token, north(20), now + 200_000);          // back
-            await watch(now + 210_000); await watch(now + 270_000);
+            await loc(a.token, north(20), now + 260_000);          // back
+            await watch(now + 270_000); await watch(now + 330_000);
             expect(lines).toHaveLength(2);
             expect(lines[1]).toMatch(/Papa arrived home/);   // the arrival logic already said it: no second "reached home"
         } finally { automation.sendTelegram = real; }
