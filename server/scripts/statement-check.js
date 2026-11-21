@@ -62,8 +62,25 @@ const money = (n) => (n == null ? "-" : Number(n).toFixed(2));
     console.log(`Balance check (previous balance ± amount = balance): ${breaks.length ? `${breaks.length} line(s) DO NOT match` : "every balance matches ✓"}  [Stashr's own rule: ${chainBreaks(lines)} break(s)]`);
     for (const b of breaks.slice(0, 40)) console.log(`  line ${b.at}  ${b.date} ${b.time}  ${b.type} ${money(b.amount)}  balance ${money(b.balance)}, should be ${money(b.expected)} (off by ${money(b.off)})  ${b.desc}`);
     if (breaks.length > 40) console.log(`  … and ${breaks.length - 40} more`);
-    console.log("Closing balance of each month:");
-    for (const [m, l] of [...months.entries()].sort()) console.log(`  ${m}  ${money(l.balance)}`);
+    // Month by month: opening balance (the balance before the month's first line), money in, money out, closing balance.
+    // opening + in - out must equal closing, and each month must open where the last one closed.
+    const per = new Map();
+    lines.forEach((l, i) => {
+        const m = String(l.date).slice(0, 7);
+        const row = per.get(m) || { n: 0, credit: 0, debit: 0, opening: i === 0 ? (l.balance == null ? null : l.balance - (l.type === "Credit" ? l.amount : -l.amount)) : lines[i - 1].balance, closing: null };
+        row.n++; if (l.type === "Credit") row.credit += l.amount; else row.debit += l.amount; row.closing = l.balance;
+        per.set(m, row);
+    });
+    let monthBad = 0, prevClose = null;
+    console.log("Month      lines   opening      money in    money out     closing   check");
+    for (const [m, r] of [...per.entries()].sort()) {
+        const ok = r.opening != null && r.closing != null && Math.abs(r.opening + r.credit - r.debit - r.closing) < 0.015;
+        const joins = prevClose == null || r.opening == null || Math.abs(prevClose - r.opening) < 0.015;
+        if (!ok || !joins) monthBad++;
+        console.log(`${m}  ${String(r.n).padStart(5)}  ${money(r.opening).padStart(10)}  ${money(r.credit).padStart(11)}  ${money(r.debit).padStart(11)}  ${money(r.closing).padStart(10)}   ${ok && joins ? "✓" : `✗ ${ok ? "does not open where the last month closed" : "does not add up"}`}`);
+        prevClose = r.closing;
+    }
+    console.log(monthBad ? `${monthBad} month(s) do not reconcile.` : "Every month reconciles: opening + money in - money out = closing, and each month opens where the last one closed ✓");
     if (lines.length >= 2 && lines[0].date > lines[lines.length - 1].date) console.log("Note: the lines are newest-first in this file; compare each month's balance with your bank's.");
     if (jsonOut) { fs.writeFileSync(jsonOut, JSON.stringify(lines, null, 1)); console.log(`Rows saved to ${jsonOut} (it has your transactions: keep it private).`); }
     process.exit(breaks.length ? 1 : 0);

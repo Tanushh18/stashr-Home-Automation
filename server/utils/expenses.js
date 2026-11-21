@@ -215,7 +215,7 @@ function isTwin(a, b) {
     return !na || !nb || na === nb || na.includes(nb) || nb.includes(na);
 }
 
-const sameTx = (a, b) => isTwin(a, b) || (a.ref && b.ref ? a.ref === b.ref : a.date === b.date && a.time === b.time && a.amount === b.amount && norm(a.merchant) === norm(b.merchant) && !(a.balance != null && b.balance != null && Math.abs(a.balance - b.balance) >= 0.005));
+const sameTx = (a, b) => isTwin(a, b) || (a.ref && b.ref ? a.ref === b.ref && a.type === b.type : a.date === b.date && a.time === b.time && a.amount === b.amount && norm(a.merchant) === norm(b.merchant) && !(a.balance != null && b.balance != null && Math.abs(a.balance - b.balance) >= 0.005));
 
 const RANK = { Verified: 5, Confirmed: 4, Unverified: 3, Flagged: 1, "Not in statement": 0, Mismatch: 0 };
 const richness = (t) => (RANK[t.status] ?? 2) * 10 + (t.ref ? 3 : 0) + (t.time ? 2 : 0) + (t.balance != null ? 1 : 0) + (t.source === "Manual" ? 4 : 0) + (t.category && t.category !== "Uncategorized" ? 1 : 0);
@@ -447,11 +447,15 @@ function reconcile(sheetRows, stmt, userRules = [], opts = {}) {
     const dayGap = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
     const pairs = new Map();                                  // statement line index -> stored entry
 
-    stmt.forEach((s, i) => {                                  // 1. the same reference
-        if (!s.ref) return;
-        const hit = sheetRows.find((t) => !used.has(t.index) && t.ref && t.ref === s.ref);
-        if (hit) { pairs.set(i, hit); used.add(hit.index); }
-    });
+    // 1. the same reference. A refund or reversal has the SAME reference as the payment it undoes, so the same type and amount comes first;
+    //    only then a same-reference entry of another type/amount (a message that read the type or amount wrong, for the statement to correct).
+    for (const strict of [true, false]) {
+        stmt.forEach((s, i) => {
+            if (!s.ref || pairs.has(i)) return;
+            const hit = sheetRows.find((t) => !used.has(t.index) && t.ref && t.ref === s.ref && (!strict || (t.type === s.type && Math.abs(t.amount - s.amount) < 0.005)));
+            if (hit) { pairs.set(i, hit); used.add(hit.index); }
+        });
+    }
     for (const maxGap of [0, 1]) {                            // 2. the same day first, then a day either side
         stmt.forEach((s, i) => {
             if (pairs.has(i)) return;

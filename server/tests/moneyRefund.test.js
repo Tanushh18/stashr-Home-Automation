@@ -1,0 +1,44 @@
+const { describe, test, before: beforeAll, after: afterAll } = require("node:test");
+const expect = require("./expect");
+const crypto = require("crypto");
+const { MongoMemoryServer } = require("mongodb-memory-server");
+const mongoose = require("mongoose");
+const ex = require("../utils/expenses");
+const stores = require("../utils/expenseStore");
+const { processStatement } = require("../utils/statementRun");
+
+let mongo;
+beforeAll(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
+afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
+
+// A refund has the SAME bank reference and amount as the payment it undoes. Both are real lines of the statement.
+const lines = [
+    { date: "2026-01-15", desc: "UPI/DR/089867427513/Shop", amount: 1, type: "Debit", balance: 99, ref: "089867427513" },
+    { date: "2026-01-16", desc: "UPIOUT/089867427513 /UPI4W/5817", amount: 1, type: "Credit", balance: 100, ref: "089867427513" },
+    { date: "2026-01-17", desc: "UPI/DR/111111111111/Tea", amount: 20, type: "Debit", balance: 80, ref: "111111111111" }
+];
+
+describe("a refund and the payment it undoes share a reference", () => {
+    test("both are stored, and checking the same statement again changes nothing", async () => {
+        const st = stores.dbStore(new mongoose.Types.ObjectId(), crypto.randomBytes(32), { forever: true });
+        const run = () => processStatement({ s: {}, st, copy: null, lines, source: "pdf", rules: [], cutoff: "1970-01-01" });
+        const first = (await run()).report;
+        expect(first.added).toBe(3);
+        expect((await st.list()).length).toBe(3);                       // the credit was not dropped as a repeat of the debit
+        const again = (await run()).report;
+        expect(again.added).toBe(0); expect(again.mismatched).toBe(0); expect(again.verified).toBe(3);
+        const rows = await st.list();
+        expect(rows.length).toBe(3);
+        expect(rows.filter((t) => t.type === "Credit").length).toBe(1); // the types were not swapped
+        expect(rows.find((t) => t.type === "Credit").date).toBe("2026-01-16");
+    });
+    test("reconcile pairs a same-reference line with the entry of its own type first", () => {
+        const rows = [
+            { index: "1", date: "2026-01-16", type: "Credit", amount: 1, ref: "089867427513", merchant: "", balance: 100, status: "Unverified", source: "Statement", flags: [] },
+            { index: "2", date: "2026-01-15", type: "Debit", amount: 1, ref: "089867427513", merchant: "", balance: 99, status: "Unverified", source: "Statement", flags: [] }
+        ];
+        const r = ex.reconcile(rows, lines.slice(0, 2), [], {});
+        expect(r.report.mismatched).toBe(0);
+        expect(r.updates.every((u) => !/Corrected/.test(u.note || ""))).toBe(true);
+    });
+});

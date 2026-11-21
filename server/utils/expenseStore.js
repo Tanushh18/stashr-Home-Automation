@@ -30,7 +30,7 @@ const expireAtOf = (date, forever = false) => (forever ? FOREVER : new Date(Date
 async function setForever(owner, on) {
     await ExpenseTx.updateMany({ owner }, on ? { $set: { expireAt: FOREVER } } : [{ $set: { expireAt: { $add: [{ $dateFromString: { dateString: "$date", timezone: "+05:30" } }, RETENTION_DAYS * DAY] } } }], { updatePipeline: true });
 }
-const hashKey = (t) => (t.ref ? `ref:${t.ref}|${t.amount}` : `k:${t.date}|${t.time}|${t.amount}|${ex.norm(t.merchant)}${t.balance != null ? `|b${t.balance}` : ""}`);   // the balance-after tells two same-minute payments of the same amount apart
+const hashKey = (t) => (t.ref ? `ref:${t.ref}|${t.amount}${t.type === "Credit" ? "|C" : ""}` : `k:${t.date}|${t.time}|${t.amount}|${ex.norm(t.merchant)}${t.balance != null ? `|b${t.balance}` : ""}`);   // the balance-after tells two same-minute payments of the same amount apart
 
 function dbStore(owner, dataKey, { forever = false } = {}) {
     const hash = (t) => crypto.createHmac("sha256", dataKey).update(hashKey(t)).digest("hex");
