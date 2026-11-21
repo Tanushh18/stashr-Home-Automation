@@ -29,7 +29,7 @@ object Locator {
     fun toFix(l: Location) = Fix(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 0f, if (l.time > 0) l.time else System.currentTimeMillis(), if (l.hasSpeed()) l.speed else null)
 
     @SuppressLint("MissingPermission")
-    suspend fun one(ctx: Context, live: Boolean = false, networkOnly: Boolean = false, precise: Boolean = false): Fix? {
+    suspend fun one(ctx: Context, live: Boolean = false, networkOnly: Boolean = false, precise: Boolean = false, wantSpeed: Boolean = false): Fix? {
         if (!hasPermission(ctx)) return null
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
         return try {
@@ -39,7 +39,8 @@ object Locator {
             val strict = live || precise
             if (safeEnabled(lm, LocationManager.NETWORK_PROVIDER)) best = fresh(lm, LocationManager.NETWORK_PROVIDER, timeout, strict)
             // Live mode wants a fix that is good enough to draw on a map: GPS when the network fix is worse than 100 m.
-            if (!networkOnly && (best == null || (best.hasAccuracy() && best.accuracy > (if (strict) 100f else 300f))) && safeEnabled(lm, LocationManager.GPS_PROVIDER)) {
+            // wantSpeed (heading home): the network fix has no speed, and the arrival time needs one, so GPS is asked for too.
+            if (!networkOnly && (best == null || (wantSpeed && !best.hasSpeed()) || (best.hasAccuracy() && best.accuracy > (if (strict) 100f else 300f))) && safeEnabled(lm, LocationManager.GPS_PROVIDER)) {
                 val gps = fresh(lm, LocationManager.GPS_PROVIDER, timeout, strict)
                 if (gps != null) best = gps
             }

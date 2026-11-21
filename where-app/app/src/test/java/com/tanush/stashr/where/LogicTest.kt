@@ -145,4 +145,69 @@ class LogicTest {
         assertEquals("", Logic.usableBssid("00:00:00:00:00:00"))
         assertEquals("aa:bb:cc:dd:ee:ff", Logic.usableBssid(" AA:BB:CC:DD:EE:FF "))
     }
+
+    // ---- battery: IDLE (no request of its own) vs ACTIVE (close watch) ----
+    private val now = 1_000_000_000L
+
+    @Test fun aPhoneAtHomeOrAtTheOfficeMakesNoLocationRequestOfItsOwn() {
+        assertEquals(Logic.Mode.IDLE, Logic.mode("home", false, false, 0, now, 80, false, false))
+        assertEquals(Logic.Mode.IDLE, Logic.mode("away", false, false, 0, now, 80, false, false))
+        assertEquals(Logic.Mode.IDLE, Logic.mode("unset", false, false, 0, now, 80, false, false))
+    }
+
+    @Test fun headingHomeTheLiveMapAndANearbyPlaceListenClosely() {
+        assertEquals(Logic.Mode.ACTIVE, Logic.mode("coming", false, false, 0, now, 80, false, false))
+        assertEquals(Logic.Mode.ACTIVE, Logic.mode("home", true, false, 0, now, 80, false, false))
+        assertEquals(Logic.Mode.ACTIVE, Logic.mode("away", false, true, 0, now, 80, false, false))
+    }
+
+    @Test fun justMovingListensForTenMinutesThenGoesQuietAgain() {
+        assertEquals(Logic.Mode.ACTIVE, Logic.mode("away", false, false, now + 60_000, now, 80, false, false))
+        assertEquals(Logic.Mode.IDLE, Logic.mode("away", false, false, now - 1, now, 80, false, false))
+    }
+
+    @Test fun aLowBatteryOrBatterySaverStaysQuietExceptWhenHeadingHome() {
+        assertEquals(Logic.Mode.IDLE, Logic.mode("away", false, true, now + 60_000, now, 15, false, false))
+        assertEquals(Logic.Mode.IDLE, Logic.mode("away", false, false, now + 60_000, now, 70, false, true))
+        assertEquals(Logic.Mode.ACTIVE, Logic.mode("coming", false, false, 0, now, 15, false, true))
+        assertEquals(Logic.Mode.ACTIVE, Logic.mode("away", false, false, now + 60_000, now, 70, true, true))   // charging: battery saver does not matter
+    }
+
+    @Test fun theActiveRateFollowsHowCloseHomeIs() {
+        assertEquals(30_000L, Logic.activeIntervalMs("coming", false, 60))
+        assertEquals(300_000L, Logic.activeIntervalMs("coming", false, 900))
+        assertEquals(120_000L, Logic.activeIntervalMs("away", false, 600))
+        assertEquals(10_000L, Logic.activeIntervalMs("away", true, 600))
+        assertEquals(60f, Logic.activeMinDistanceM("coming", false))
+    }
+
+    @Test fun batterySaverLooksAHalfLessOftenButNeverWhenHeadingHome() {
+        assertEquals(900, Logic.batteryDelay(70, false, false, 600, powerSave = true))
+        assertEquals(600, Logic.batteryDelay(70, false, false, 600, powerSave = true, coming = true))
+        assertEquals(600, Logic.batteryDelay(70, true, false, 600, powerSave = true))
+        assertEquals(1200, Logic.batteryDelay(15, false, false, 600, powerSave = true))
+    }
+
+    // ---- arrival time ----
+
+    @Test fun theArrivalTimeCountsDownBetweenAnswers() {
+        assertEquals(20, Logic.etaLeft(20, now, now + 30_000))
+        assertEquals(15, Logic.etaLeft(20, now, now + 5 * 60_000))
+        assertEquals(1, Logic.etaLeft(20, now, now + 45 * 60_000))     // never below 1 while still out
+        assertEquals(20, Logic.etaLeft(20, 0, now))                    // no answer time known: as said
+        assertNull(Logic.etaLeft(null, now, now))
+    }
+
+    @Test fun aFreshFixIsReusedForSecondsWhenMovingAndMinutesWhenStill() {
+        assertEquals(30_000L, Logic.reuseFixMs(14f, false))
+        assertEquals(30_000L, Logic.reuseFixMs(0f, true))
+        assertEquals(Logic.REUSE_FIX_MS, Logic.reuseFixMs(0f, false))
+    }
+
+    @Test fun onTheWayHomePassiveFixesGoOutSoonerAndSmaller() {
+        assertFalse(Logic.passiveWorthUploading(200.0, 60_000, false))
+        assertTrue(Logic.passiveWorthUploading(200.0, 60_000, true))
+        assertFalse(Logic.passiveWorthUploading(100.0, 60_000, true))
+        assertFalse(Logic.passiveWorthUploading(500.0, 30_000, true))
+    }
 }

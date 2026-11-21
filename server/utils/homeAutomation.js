@@ -12,6 +12,7 @@ const HomeSpeed = require("../models/homeSpeed");
 const home = require("./home");
 const weather = require("./homeWeather");
 const route = require("./homeRoute");
+const etaModel = require("./etaModel");
 const { record } = require("./homeEvents");
 const placeTrail = require("./placeTrail");
 
@@ -418,21 +419,31 @@ async function etaTick(owner, now, settings, devices) {
             if (!atHome && !coming && ((driving && approach >= 1) || (approach >= 2 && approachM >= 400))) coming = true;
             if (coming && (next.still || 0) >= 2 && !(Number(loc.speed) >= 2.5)) { coming = false; approach = 0; approachM = 0; }
             next.approach = approach; next.approachM = approachM;
-            let v = Number(loc.speed) > 2 ? Number(loc.speed) : (old.d !== undefined && dt > 20 && old.d - d > 0 ? (old.d - d) / dt : 0);
-            if (!(v > 1.5)) v = 7;                                        // 25 km/h
-            v = Math.min(Math.max(v, 4), 25);
-            next = { ...next, coming: coming && d <= (eta.maxKm || 40) * 1000, minutes: Math.max(1, Math.round((d * 1.3) / v / 60)), km: Math.round(d / 100) / 10, road: false, fired: coming ? (old.fired || []) : [] };
-            // By road, when the phone is within reach and moving at driving speed: the OSRM driving time, asked again only
-            // after 400 m or 3 minutes. Walking pace (< 2.5 m/s) keeps the straight-line estimate.
-            if (eta.routing !== false && !atHome && d <= (eta.maxKm || 40) * 1000 && !(Number(loc.speed) >= 0 && Number(loc.speed) < 2.5 && d < 3000)) {
+            // The time home (utils/etaModel.js): by road, with the family's learned congestion factor, what the phone really did in the last
+            // minutes blended in, never faster than a car can drive that road. It is asked of the routing service again only after 400 m or 3 minutes.
+            const hist = [...(old.hist || []), { t: Number(loc.at), d: Math.round(d) }].filter((p) => Number(loc.at) - p.t <= 12 * 60000).slice(-12);
+            next.hist = hist;
+            const factor = old.calib && old.calib.n >= 2 ? old.calib.ratio : etaModel.DEFAULT_FACTOR;
+            let got = null;
+            const inReach = !atHome && d <= (eta.maxKm || 40) * 1000;
+            if (eta.routing !== false && inReach && !(Number(loc.speed) >= 0 && Number(loc.speed) < 2.5 && d < 3000)) {
                 const r0 = old.route;
                 const reuse = r0 && Date.now() - r0.at < 3 * 60000 && distanceM({ lat: Number(loc.lat), lon: Number(loc.lon) }, { lat: r0.lat, lon: r0.lon }) < 400;
-                const got = reuse ? { seconds: Math.max(60, r0.seconds - Math.round((Date.now() - r0.at) / 1000)), meters: r0.meters } : await route.drivingRoute({ lat: Number(loc.lat), lon: Number(loc.lon) }, { lat: spot.lat, lon: spot.lon });
-                if (got) {
-                    next.minutes = Math.max(1, Math.round(got.seconds / 60)); next.km = Math.round(got.meters / 100) / 10; next.road = true; next.traffic = Boolean(got.traffic) || Boolean(reuse && r0.traffic);
-                    next.route = reuse ? r0 : { at: Date.now(), lat: Number(loc.lat), lon: Number(loc.lon), seconds: got.seconds, meters: got.meters };
-                }
+                got = reuse ? { seconds: Math.max(60, r0.seconds - Math.round((Date.now() - r0.at) / 1000)), meters: r0.meters, traffic: Boolean(r0.traffic) } : await route.drivingRoute({ lat: Number(loc.lat), lon: Number(loc.lon) }, { lat: spot.lat, lon: spot.lon });
+                if (got && !reuse) next.route = { at: Date.now(), lat: Number(loc.lat), lon: Number(loc.lon), seconds: got.seconds, meters: got.meters, traffic: Boolean(got.traffic) };
+                else if (got) next.route = r0;
             }
+            if (got && next.route && next.route.at && next.route.lat === Number(loc.lat) && next.route.lon === Number(loc.lon)) hist[hist.length - 1].rs = got.seconds;     // a fresh routing time: it also measures the traffic
+            const est = etaModel.estimate({ straightM: d, route: got, obs: etaModel.observed(hist, Number(loc.at)), cong: etaModel.congestion(hist, Number(loc.at)), factor, gpsSpeed: Number(loc.speed) });
+            // A walker is on foot: the car estimate does not apply, keep to 5 km/h... 1.4 m/s on the road distance.
+            const walking = Number(loc.speed) >= 0.3 && Number(loc.speed) < 2.5 && d < 3000;
+            const sec = walking ? Math.round(est.meters / 1.4) : est.sec;
+            next = { ...next, coming: coming && d <= (eta.maxKm || 40) * 1000, etaSec: sec, etaAt: Number(loc.at), minutes: Math.max(1, Math.round(sec / 60)), km: Math.round(est.meters / 100) / 10, road: Boolean(got), traffic: Boolean(got && got.traffic), src: est.source, fired: coming ? (old.fired || []) : [] };
+            // Learn from the trip: the first routing time of a trip is what the road alone would take; the arrival says what it really took.
+            if (coming && !old.coming && got) next.trip = { at: Number(loc.at), raw: got.seconds };
+            else if (coming && old.trip) next.trip = old.trip;
+            else if (!coming) delete next.trip;
+            if (atHome && old.atHome === false && old.trip) next.calib = etaModel.learn(old.calib, old.trip.raw, (Number(loc.at) - old.trip.at) / 1000);
         }
         if (next.coming && !tog && now - Number(loc.at) < 10 * 60 * 1000 && !atHome) {
             const hit = milestones.filter((m) => next.minutes <= m && !(next.fired || []).includes(m));
@@ -470,10 +481,12 @@ function whereIs(settings, phone, now = Date.now()) {
     if (!loc || !loc.at) return { state: "unknown" };
     const e = (settings.etaState || {})[String(phone._id)] || {};
     const d = distanceM({ lat: Number(loc.lat), lon: Number(loc.lon) }, { lat: spot.lat, lon: spot.lon });
-    const km = e.road && e.km ? e.km : Math.round(d / 100) / 10;
+    const km = e.road && e.km ? e.km : Math.round((d * etaModel.detour(d)) / 100) / 10;
     const ageSec = Math.max(0, Math.round((now - Number(loc.at)) / 1000)), stale = now - Number(loc.at) > home.FIX_FRESH_MS;
-    if (e.atHome || d <= (spot.radius || 200)) return { state: "home", distanceKm: km, still: e.still || 0, fixAt: Number(loc.at), ageSec, stale };
-    return { state: e.coming ? "coming" : "away", distanceKm: km, etaMinutes: e.minutes || null, traffic: Boolean(e.road && e.traffic), still: e.still || 0, fixAt: Number(loc.at), ageSec, stale };
+    if (e.atHome || d <= (spot.radius || 200)) return { state: "home", distanceKm: Math.round(d / 100) / 10, still: e.still || 0, fixAt: Number(loc.at), ageSec, stale };
+    // The time home counts down by itself between fixes (never below 1 minute while still out) and is marked old when the last fix is old.
+    const left = Number.isFinite(e.etaSec) ? etaModel.remaining(e.etaSec, Number(e.etaAt || loc.at), now) : { minutes: e.minutes || null, old: stale };
+    return { state: e.coming ? "coming" : "away", distanceKm: km, etaMinutes: left.minutes, etaOld: left.old, etaSec: Number.isFinite(e.etaSec) ? Math.max(0, e.etaSec - Math.round((now - Number(e.etaAt || loc.at)) / 1000)) : null, speed: Number(loc.speed) >= 0 ? Number(loc.speed) : null, traffic: Boolean(e.road && e.traffic), still: e.still || 0, fixAt: Number(loc.at), ageSec, stale };
 }
 
 /**
@@ -493,14 +506,14 @@ function batteryScale(batt) {
 /** How long the Stashr Location app should wait before it looks again: often when heading home, rarely when far away. */
 function checkInterval(where, batt) {
     const scale = batteryScale(batt);
-    // Not moving for 3 checks in a row (at home, at the office…): look half as often, at most every 30 minutes.
-    const calm = (sec) => ((where.still || 0) >= 3 ? Math.min(sec * 2, 1800) : sec);
     const fit = (sec, floor = 60) => Math.max(floor, Math.round(sec * scale));
-    if (where.state === "coming") { const k = where.distanceKm; const sec = k > 20 ? 600 : k > 10 ? 300 : k > 3 ? 120 : 60; return scale > 1 ? Math.round(sec * Math.min(scale, 1.5)) : sec; }
-    // Leaving home is noticed by the phone's Wi-Fi change; this is the safety net, so a charged phone looks every 5 minutes.
-    if (where.state === "away") return fit(calm(where.distanceKm < 10 ? 600 : 1500), 120);
-    if (where.state === "home") return fit(calm(600), 300);
-    return fit(900, 120);
+    // utils/etaModel.js nextCheckSec: look a part of the way through the time the family could possibly see a change, not on a fixed clock.
+    const sec = etaModel.nextCheckSec({ state: where.state, distanceM: Number(where.distanceKm) * 1000, etaSec: where.etaSec, still: where.still, speed: where.speed });
+    // Leaving home is noticed by the phone's Wi-Fi change and motion sensor; this is the safety net, so a charged phone looks every 5 minutes.
+    if (where.state === "coming") return scale > 1 ? Math.round(sec * Math.min(scale, 1.5)) : sec;
+    if (where.state === "away") return fit(sec, 300);
+    if (where.state === "home") return fit(sec, 300);
+    return fit(sec, 120);
 }
 
 /** Who is on the way home right now: [{ person, minutes, km, with }]. A phone travelling with another one is folded into it. */
@@ -509,7 +522,7 @@ function comingList(settings, now = Date.now()) {
     const mates = (key) => Object.entries(st).filter(([k, e]) => k !== key && e && e.tog === key).map(([, e]) => e.person).filter(Boolean);
     return Object.entries(st)
         .filter(([, e]) => e && e.coming && !e.tog && now - e.locAt < 40 * 60 * 1000)
-        .map(([key, e]) => ({ person: e.person, minutes: Math.max(1, e.minutes - Math.floor((now - e.locAt) / 60000)), km: e.km, traffic: Boolean(e.road && e.traffic), with: mates(key) }))
+        .map(([key, e]) => ({ person: e.person, minutes: Number.isFinite(e.etaSec) ? etaModel.remaining(e.etaSec, Number(e.etaAt || e.locAt), now).minutes : Math.max(1, e.minutes - Math.floor((now - e.locAt) / 60000)), km: e.km, traffic: Boolean(e.road && e.traffic), with: mates(key) }))
         .sort((a, b) => a.minutes - b.minutes);
 }
 const comingLine = (c) => (c.minutes <= 1 ? `${c.person} bas pahunchne wale hain` : `${c.person} ${c.minutes} minute mein aa rahe hain`) + (c.with && c.with.length ? ` (${c.with.join(", ")} saath mein)` : "");

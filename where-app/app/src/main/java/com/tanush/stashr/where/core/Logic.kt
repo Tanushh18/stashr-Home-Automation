@@ -87,9 +87,50 @@ object Logic {
         return 2 * r * asin(min(1.0, sqrt(h)))
     }
 
-    /** A passive fix is worth an upload only after moving more than 300 m and 2 minutes since the last upload. */
-    fun passiveWorthUploading(movedM: Double?, sinceLastUploadMs: Long): Boolean =
-        sinceLastUploadMs > 2 * 60_000 && (movedM == null || movedM > 300)
+    /**
+     * A passive fix is worth an upload only after moving more than 300 m and 2 minutes since the last upload;
+     * on the way home (coming) 150 m and 45 seconds, because the arrival time is only as good as the newest position.
+     */
+    fun passiveWorthUploading(movedM: Double?, sinceLastUploadMs: Long, coming: Boolean = false): Boolean =
+        sinceLastUploadMs > (if (coming) 45_000 else 2 * 60_000) && (movedM == null || movedM > (if (coming) 150 else 300))
+
+    /** Time home as the phone shows it: what the server said, counted down by the time since that answer (never below 1 while out). */
+    fun etaLeft(etaMinutes: Int?, answerAt: Long, now: Long = System.currentTimeMillis()): Int? {
+        if (etaMinutes == null || etaMinutes <= 0) return etaMinutes
+        if (answerAt <= 0) return etaMinutes
+        val gone = ((now - answerAt) / 60_000L).toInt().coerceAtLeast(0)
+        return (etaMinutes - gone).coerceAtLeast(1)
+    }
+
+    // ---- Battery: when the phone listens for location by itself, and how closely ----
+
+    /** The phone just moved (it said so, or the next upload was far from the last): keep a close watch for this long. */
+    const val MOVING_WINDOW_MS = 10 * 60_000L
+    /** A move bigger than this between two uploads counts as "moving". */
+    const val MOVED_M = 250.0
+
+    enum class Mode { IDLE, ACTIVE }
+
+    /**
+     * IDLE: no location request of its own at all. Only free fixes other apps asked for (passive), the Wi-Fi change, the motion sensor
+     * (which costs nothing while the phone sits still) and the timed checks the server asked for. This is where the phone is most of the day
+     * (at home, at the office), and what saves the battery.
+     * ACTIVE: the phone is on the move or the family is waiting for it (heading home, near a place with an arrive/leave time, live map, just moved):
+     * the network provider is asked every so often so the position is never old.
+     * A nearly empty phone or battery saver stays IDLE unless it is heading home or showing the live map.
+     */
+    fun mode(state: String, live: Boolean, precise: Boolean, movingUntil: Long, now: Long, pct: Int, charging: Boolean, powerSave: Boolean): Mode {
+        if (live || state == "coming") return Mode.ACTIVE
+        if (lowBattery(pct, charging, false) || (powerSave && !charging)) return Mode.IDLE
+        return if (precise || now < movingUntil) Mode.ACTIVE else Mode.IDLE
+    }
+
+    /** How often the network provider is asked while ACTIVE: half the server's delay (30 s to 5 min) when heading home, every 2 minutes when only moving. */
+    fun activeIntervalMs(state: String, live: Boolean, delaySec: Int): Long =
+        if (live) 10_000L else if (state == "coming") (delaySec / 2).coerceIn(30, 300) * 1000L else 120_000L
+
+    /** Least distance (metres) between two active updates: close in, every position matters. */
+    fun activeMinDistanceM(state: String, live: Boolean): Float = if (live) 0f else if (state == "coming") 60f else 200f
 
     const val SAME_MAX_AGE_MS = 6 * 3600_000L          // the same access point counts as "has not moved" for 6 hours
     const val SAME_NEAR_M = 40.0                      // a new fix this close to the last uploaded one is the same place
@@ -125,8 +166,13 @@ object Logic {
     const val WIFI_DEBOUNCE_MS = 90_000L
     /** A Wi-Fi change (left home, came back) asks for a real fix now, unless the battery is low or one just went out. */
     fun wifiTriggerWorthIt(pct: Int, charging: Boolean, sinceUploadMs: Long) = !lowBattery(pct, charging, false) && sinceUploadMs >= WIFI_DEBOUNCE_MS
-    fun batteryDelay(pct: Int, charging: Boolean, live: Boolean, delaySec: Int): Int =
-        if (lowBattery(pct, charging, live)) (delaySec * 2).coerceAtMost(MAX_DELAY_SEC) else delaySec
+    fun batteryDelay(pct: Int, charging: Boolean, live: Boolean, delaySec: Int, powerSave: Boolean = false, coming: Boolean = false): Int =
+        if (lowBattery(pct, charging, live)) (delaySec * 2).coerceAtMost(MAX_DELAY_SEC)
+        else if (powerSave && !charging && !live && !coming) (delaySec * 3 / 2).coerceAtMost(MAX_DELAY_SEC)   // Android battery saver: look a half less often, unless heading home
+        else delaySec
+
+    /** A fix that is only this old can be reused instead of asking again: seconds when the phone is moving or heading home (a minute of driving is a kilometre), minutes otherwise. */
+    fun reuseFixMs(speedMs: Float, coming: Boolean): Long = if (coming || speedMs >= 2f) 30_000L else REUSE_FIX_MS
 
     /** A Wi-Fi BSSID that identifies an access point (not empty, not the placeholder Android returns without permission). */
     fun usableBssid(b: String?): String =

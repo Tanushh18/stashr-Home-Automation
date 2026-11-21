@@ -111,6 +111,10 @@ class Prefs(ctx: Context) {
     var precise: Boolean get() = p.getBoolean("precise", false); set(v) = p.edit().putBoolean("precise", v).apply()
     /** The final location of this low-battery spell has been sent. */
     var lowSent: Boolean get() = p.getBoolean("lowSent", false); set(v) = p.edit().putBoolean("lowSent", v).apply()
+    /** When the last server answer arrived (the arrival time shown on screen counts down from it). */
+    var answerAt: Long get() = p.getLong("answerAt", 0L); set(v) = p.edit().putLong("answerAt", v).apply()
+    /** Until when the phone counts as "moving" (the motion sensor fired, or the last upload was far from the one before): listens closely until then. */
+    var movingUntil: Long get() = p.getLong("movingUntil", 0L); set(v) = p.edit().putLong("movingUntil", v).apply()
     var lastDelaySec: Int get() = p.getInt("lastDelaySec", Logic.DEFAULT_DELAY_SEC); set(v) = p.edit().putInt("lastDelaySec", v).apply()
 
     /** Notice ids already shown, newest last (so a repeated notice is not shown twice). */

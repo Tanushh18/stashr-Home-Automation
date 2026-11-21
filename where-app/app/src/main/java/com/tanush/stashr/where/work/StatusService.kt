@@ -16,6 +16,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
 import com.tanush.stashr.where.R
+import com.tanush.stashr.where.core.Logic
 import com.tanush.stashr.where.core.Prefs
 import com.tanush.stashr.where.core.StatusText
 import com.tanush.stashr.where.ui.MainActivity
@@ -28,6 +29,8 @@ import com.tanush.stashr.where.ui.MainActivity
  */
 class StatusService : Service() {
     private var listening = false
+    private var activeNow = false
+    private var activeKey = ""
     private val listener = object : LocationListener {
         override fun onLocationChanged(loc: Location) {
             val prefs = Prefs(this@StatusService)
@@ -53,6 +56,7 @@ class StatusService : Service() {
         val n = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat).setContentTitle(StatusText.TITLE).setContentText(text)
             .setOngoing(true).setShowWhen(false).setContentIntent(open).setCategory(Notification.CATEGORY_SERVICE).build()
         if (!startAsForeground(n, prefs.alwaysOn && Locator.hasPermission(this))) { stopSelf(); return START_NOT_STICKY }
+        running = this
         if (prefs.alwaysOn) {
             startListening()
             Scheduler.start(this)
@@ -78,33 +82,56 @@ class StatusService : Service() {
         } catch (_: Exception) { false }
     }
 
+    /**
+     * Listens the way the situation asks (Logic.mode): IDLE = only the free passive fixes and the motion sensor, no request of its own;
+     * ACTIVE = the network provider as often as it is needed (heading home: every 30 s to 5 min, only moving: every 2 min).
+     * Called again whenever the server answers or the motion sensor fires, so it follows the phone through the day.
+     */
     @SuppressLint("MissingPermission")
     private fun startListening() {
-        if (listening || !Locator.hasPermission(this)) return
+        if (!Locator.hasPermission(this)) return
         try {
+            val prefs = Prefs(this)
+            val (pct, charging) = Reporter.battery(this)
+            val powerSave = (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true
+            val mode = Logic.mode(prefs.state, prefs.live, prefs.precise, prefs.movingUntil, System.currentTimeMillis(), pct, charging, powerSave)
+            val active = mode == Logic.Mode.ACTIVE
+            val interval = Logic.activeIntervalMs(prefs.state, prefs.live, prefs.lastDelaySec)
+            val dist = Logic.activeMinDistanceM(prefs.state, prefs.live)
+            val key = if (active) "$interval/$dist" else "idle"
+            if (listening && key == activeKey) return
             val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            // Network provider every minute (cheap); GPS is not held on, the scheduled checks ask for it when needed.
-            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 60_000L, 50f, listener, mainLooper)
-            lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 0L, 0f, listener, mainLooper)
-            listening = true
+            if (listening) lm.removeUpdates(listener)
+            lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 0L, 0f, listener, mainLooper)   // free: only fixes other apps asked for
+            if (active && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, interval, dist, listener, mainLooper)
+            if (active) MotionWake.cancel(this) else MotionWake.arm(this)
+            listening = true; activeNow = active; activeKey = key
         } catch (_: Exception) { }
     }
 
     private fun stopListening() {
+        MotionWake.cancel(this)
         if (!listening) return
         try { (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(listener) } catch (_: Exception) { }
-        listening = false
+        listening = false; activeNow = false; activeKey = ""
     }
 
     /** Swiping the app away must not stop it: come back at once. */
     override fun onTaskRemoved(rootIntent: Intent?) { if (wanted(Prefs(this)) && Prefs(this).alwaysOn) armWatchdog(this, 2_000L); super.onTaskRemoved(rootIntent) }
 
-    override fun onDestroy() { stopListening(); super.onDestroy() }
+    override fun onDestroy() { stopListening(); if (running === this) running = null; super.onDestroy() }
 
     companion object {
         private const val CHANNEL = "status"
         private const val ID = 4001
         private const val WATCHDOG_MS = 10 * 60_000L
+        @Volatile private var running: StatusService? = null
+
+        /** Re-decides how closely to listen (the server just answered, or the phone started to move). Does nothing while the service is not running. */
+        fun retune() {
+            val s = running ?: return
+            android.os.Handler(android.os.Looper.getMainLooper()).post { if (s.listening || Prefs(s).alwaysOn) s.startListening() }
+        }
 
         private fun wanted(p: Prefs) = p.linked && (p.alwaysOn || p.statusOn)
 

@@ -503,24 +503,25 @@ describe("on the way home, and Telegram control", () => {
         const fix = async (lat, when) => { await HomeDevice.updateOne({ _id: phoneId }, { $set: { "status.location": { lat, lon: 77.209, acc: 20, at: when, speed: 10 } } }); await automation.tickOwner(owner, when); };
         await fix(28.70, t0);                        // ~9.6 km north: first sighting, direction unknown
         expect(automation.comingList(await automation.settingsOf(owner), t0)).toEqual([]);
-        await fix(28.68, t0 + 120_000);              // closer: heading home (~7.4 km, 10 m/s)
-        const list = automation.comingList(await automation.settingsOf(owner), t0 + 120_000);
+        await fix(28.68, t0 + 240_000);              // closer: heading home (~7.4 km, 10 m/s)
+        const list = automation.comingList(await automation.settingsOf(owner), t0 + 240_000);
         expect(list.length).toBe(1);
-        expect(list[0].minutes > 10).toBe(true);
+        expect(list[0].minutes > 5).toBe(true);      // fixes are spaced like a real 10 m/s drive
         expect(list[0].minutes < 25).toBe(true);
-        await fix(28.63, t0 + 240_000);              // ~2 km: inside the notify window
+        await fix(28.63, t0 + 840_000);              // ~2 km: inside the notify window
         const ev = await HomeEvent.find({ kind: "eta" }).lean();
-        expect(ev.length).toBe(1);
-        await fix(28.625, t0 + 300_000);             // ~1.2 km, about 3 min: the 3-minute notice
+        expect(ev.map((e) => e.text).join(" | ")).toMatch(/arriving in 13 mins.*arriving in 3 mins/);   // 7 km out: the 15-minute notice (13 min); then the 3-minute one
+        expect(ev.length).toBe(2);
+        await fix(28.625, t0 + 900_000);             // ~1.2 km, about 3 min: already told at the last fix
         expect((await HomeEvent.find({ kind: "eta" }).lean()).length).toBe(2);
-        await fix(28.625, t0 + 330_000);             // same spot again: nothing new to say
+        await fix(28.625, t0 + 930_000);             // same spot again: nothing new to say
         expect((await HomeEvent.find({ kind: "eta" }).lean()).length).toBe(2);
         const r = await request(app).post("/home/assistant").set(auth).send({ text: "papa kab aayenge" });
         expect(r.body.reply).toMatch(/minute mein aa rahe hain/);
         const dash = await request(app).get("/home/agent/dashboard").set(bearer(tab.token));
         expect(dash.body.coming.length).toBe(1);
-        await fix(28.6139, t0 + 360_000);            // home
-        expect(automation.comingList(await automation.settingsOf(owner), t0 + 360_000)).toEqual([]);
+        await fix(28.6139, t0 + 1_000_000);            // home
+        expect(automation.comingList(await automation.settingsOf(owner), t0 + 1_000_000)).toEqual([]);
     });
 
     test("Telegram sentences go to the same assistant", async () => {
@@ -557,10 +558,10 @@ describe("Stashr Location: the location-only app", () => {
         await request(app).put("/home/settings").set(auth).send({ homeSpot: { lat: 28.6139, lon: 77.209, radius: 200 } });
         const far = await loc(t, 28.9, Date.now());                        // ~32 km, first sighting with a home set
         expect(far.body.state).toBe("away");
-        expect(far.body.nextCheckSec).toBe(900);                           // far and not heading home: every 25 minutes, x0.6 for an 80% battery
+        expect(far.body.nextCheckSec).toBe(374);                           // far and not heading home: half the time a car needs, x0.6 for an 80% battery
         const near = await loc(t, 28.75, Date.now() + 1000);               // closer: heading home
         expect(near.body.state).toBe("coming");
-        expect(near.body.nextCheckSec).toBe(300);                          // ~15 km: every 5 minutes
+        expect(near.body.nextCheckSec).toBe(492);                          // ~15 km by road, about 41 minutes away: a fifth of that
         const where = (await request(app).get("/home/where").set(auth)).body;
         expect(where.homeSet).toBe(true);
         expect(where.people[0].name).toBe("Parveen Chawla");
@@ -647,7 +648,7 @@ describe("arrival time by road", () => {
             await loc(28.70, t0);                                    // first sighting
             const r = await loc(28.68, t0 + 1000);                   // ~7 km straight, heading home
             expect(r.body.state).toBe("coming");
-            expect(r.body.etaMinutes).toBe(25);                      // from the road, not 16 from the straight line
+            expect(r.body.etaMinutes).toBe(30);                      // from the road (1500 s x 1.2 congestion), not 16 from the straight line
             expect(r.body.distanceKm).toBe(18);
             const callsBefore = calls;
             await loc(28.679, t0 + 2000);                            // 110 m on, seconds later: reuses the last route
@@ -863,7 +864,7 @@ describe("live map on the TV", () => {
             expect(r.body.devices.length).toBe(1);                            // not Mom
             expect(r.body.devices[0].name).toBe("Papa");
             expect(r.body.devices[0].route.length).toBe(3);
-            expect(r.body.devices[0].etaMinutes).toBe(20);
+            expect(r.body.devices[0].etaMinutes).toBe(21);                // 1200 s with live traffic, x1.05
             expect(r.body.home.lat).toBe(28.6139);
             const web = await request(app).get("/home/live").set(auth);                  // the website: also shows Mom at home
             expect(web.status).toBe(200);

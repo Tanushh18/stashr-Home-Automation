@@ -114,7 +114,7 @@ class MainActivity : Activity() {
         val status = ui.card("Where you are", "Shared with your Stashr only")
         val line = when {
             prefs.state.isEmpty() -> "Waiting for the first check"
-            else -> Logic.statusText(prefs.state, prefs.distanceKm.takeIf { it >= 0 }?.toDouble(), prefs.etaMinutes.takeIf { it >= 0 })
+            else -> Logic.statusText(prefs.state, prefs.distanceKm.takeIf { it >= 0 }?.toDouble(), Logic.etaLeft(prefs.etaMinutes.takeIf { it >= 0 }, prefs.answerAt))
         }
         status.addView(ui.text(line, 18f, ui.c.text, bold = true))
         status.addView(ui.dim("Last shared: " + Logic.ago(maxOf(prefs.upAt, prefs.callAt)) + if (prefs.fixAcc > 0) " · accuracy about ${prefs.fixAcc.toInt()} m" else ""))

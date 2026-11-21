@@ -89,9 +89,9 @@ object Reporter {
             val mine = if (prefs.fixAt > 0) Fix(prefs.fixLat, prefs.fixLon, prefs.fixAcc, prefs.fixAt, prefs.fixSpeed.takeIf { it >= 0 }) else null
             val pend = if (prefs.pendingAt > 0) Fix(prefs.pendingLat, prefs.pendingLon, prefs.pendingAcc, prefs.pendingAt, prefs.pendingSpeed.takeIf { it >= 0 }) else null
             val newest = listOfNotNull(mine, pend).maxByOrNull { it.at }
-            if (newest != null && now - newest.at < Logic.REUSE_FIX_MS && !newest.lat.isNaN()) fix = newest
+            if (newest != null && now - newest.at < Logic.reuseFixMs(newest.speed ?: -1f, prefs.state == "coming") && !newest.lat.isNaN()) fix = newest
         }
-        if (fix == null) fix = Locator.one(app, liveMode, networkOnly = Logic.lowBattery(pct, charging, liveMode) && !finalFix, precise = precise)
+        if (fix == null) fix = Locator.one(app, liveMode, networkOnly = (Logic.lowBattery(pct, charging, liveMode) || powerSave(app)) && !finalFix && !liveMode, precise = precise, wantSpeed = prefs.state == "coming" && !Logic.lowBattery(pct, charging, liveMode))
         if (fix == null) {
             prefs.lastError = if (Locator.hasPermission(app)) "Could not get a location fix" else "Location is not allowed"
             Health.noteStreak("location", "No location fix in 3 checks in a row: ${prefs.lastError}")
@@ -109,6 +109,9 @@ object Reporter {
 
         return try {
             val answer = Logic.parseAnswer(Api(app).location(body(app, fix, pct, charging, roomScan)))
+            // Far from where the last upload was (or the phone itself says it drives): it is on the move, listen closely for a while.
+            val movedFromLast = if (prefs.upAt > 0 && !prefs.upLat.isNaN()) Logic.distanceM(prefs.upLat, prefs.upLon, fix.lat, fix.lon) else 0.0
+            if (movedFromLast > Logic.MOVED_M || (fix.speed ?: 0f) >= 2.5f) prefs.movingUntil = System.currentTimeMillis() + Logic.MOVING_WINDOW_MS
             prefs.upLat = fix.lat; prefs.upLon = fix.lon; prefs.upAt = System.currentTimeMillis(); prefs.upBssid = bssid
             if (finalFix) prefs.lowSent = true
             prefs.callAt = prefs.upAt; prefs.lastWasSame = false
@@ -152,10 +155,12 @@ object Reporter {
         prefs.precise = answer.precise
         answer.roomOn?.let { prefs.roomOn = it }          // the model was started or stopped on the website or the tablet: follow it
         answer.roomAuto?.let { prefs.roomAuto = it }      // auto-improve switched on the website: follow it
-        val delay = Logic.batteryDelay(pct, charging, answer.live, Logic.clampDelay(answer.nextCheckSec, answer.live, answer.precise))
+        val delay = Logic.batteryDelay(pct, charging, answer.live, Logic.clampDelay(answer.nextCheckSec, answer.live, answer.precise), powerSave(app), answer.state == "coming")
         prefs.lastDelaySec = delay
+        prefs.answerAt = System.currentTimeMillis()
         Notices.show(app, answer.notices)
         Scheduler.next(app, delay, answer.live)
+        StatusService.retune()          // IDLE (no request of its own) or ACTIVE (close watch), as the new answer asks
         return Result.Sent(Logic.statusText(answer.state, answer.distanceKm, answer.etaMinutes))
     }
 
@@ -166,6 +171,9 @@ object Reporter {
         prefs.message = message
         Scheduler.stop(ctx)
     }
+
+    /** Android's own Battery saver is on: the phone looks less often and never asks GPS (except heading home). */
+    fun powerSave(ctx: Context): Boolean = try { (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode } catch (e: Exception) { false }
 
     fun battery(ctx: Context): Pair<Int, Boolean> {
         val bat = ctx.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))

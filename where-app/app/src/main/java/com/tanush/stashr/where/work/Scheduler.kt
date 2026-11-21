@@ -37,6 +37,7 @@ object Scheduler {
     private const val LIVE_NOW = "where-live-now"
     private const val WIFI_CHANGED = "where-wifi-changed"
     private const val PUSHED = "where-pushed"
+    private const val MOTION = "where-motion"
 
     fun start(ctx: Context) {
         val app = ctx.applicationContext
@@ -101,6 +102,13 @@ object Scheduler {
         WorkManager.getInstance(ctx.applicationContext).enqueueUniqueWork(LIVE_NOW, ExistingWorkPolicy.KEEP, req)
     }
 
+    /** The phone's motion sensor fired (it started to travel): one real check in a few seconds, unless one just went out. */
+    fun motion(ctx: Context) {
+        val req = OneTimeWorkRequestBuilder<LocationWorker>().setInitialDelay(8, TimeUnit.SECONDS).setInputData(workDataOf("motion" to true))
+            .setConstraints(Constraints.Builder().build()).build()
+        WorkManager.getInstance(ctx.applicationContext).enqueueUniqueWork(MOTION, ExistingWorkPolicy.KEEP, req)
+    }
+
     /** A fix that arrived through the passive provider: upload it soon (the worker checks the 300 m / 2 minute rule). */
     fun uploadPassive(ctx: Context) {
         val req = OneTimeWorkRequestBuilder<LocationWorker>().setInputData(workDataOf("passive" to true))
@@ -117,6 +125,7 @@ object Scheduler {
         unregisterWifi(app)
         wm.cancelUniqueWork(WIFI_CHANGED)
         wm.cancelUniqueWork(PUSHED)
+        wm.cancelUniqueWork(MOTION)
     }
 
     private fun wifiIntent(ctx: Context): PendingIntent =
@@ -170,7 +179,7 @@ class LocationWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         if (!prefs.linked) return Result.success()
         if (inputData.getBoolean("passive", false)) {
             val moved = if (prefs.upAt > 0) Logic.distanceM(prefs.upLat, prefs.upLon, prefs.pendingLat, prefs.pendingLon) else null
-            if (prefs.pendingAt > 0 && Logic.passiveWorthUploading(moved, System.currentTimeMillis() - prefs.upAt)) {
+            if (prefs.pendingAt > 0 && Logic.passiveWorthUploading(moved, System.currentTimeMillis() - prefs.upAt, prefs.state == "coming")) {
                 Reporter.run(applicationContext, Fix(prefs.pendingLat, prefs.pendingLon, prefs.pendingAcc, prefs.pendingAt, prefs.pendingSpeed.takeIf { it >= 0 }))
             }
             return Result.success()
@@ -178,6 +187,12 @@ class LocationWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         if (inputData.getBoolean("push", false)) {
             val force = inputData.getBoolean("force", false)
             if (Logic.pushWorthIt(System.currentTimeMillis() - prefs.callAt, force)) Reporter.run(applicationContext, force = force)
+            return Result.success()
+        }
+        if (inputData.getBoolean("motion", false)) {
+            // The phone started to travel: a real fix now, so a trip is seen at its start. Dropped when the battery is low or one just went out.
+            val (pct, charging) = Reporter.battery(applicationContext)
+            if (!Logic.lowBattery(pct, charging, false) && System.currentTimeMillis() - prefs.upAt >= 45_000L) Reporter.run(applicationContext, force = true)
             return Result.success()
         }
         if (inputData.getBoolean("wifi", false)) {
