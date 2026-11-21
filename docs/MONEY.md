@@ -137,3 +137,7 @@ The Money screen now has the same four things as the website: payments paged one
 ## Re-checking saved statements from your own computer
 
 `server/scripts/money-recheck.js --api https://<your Stashr server> --email <you>` signs in as you (password typed hidden, sent only to your own server), turns on "keep every entry for life" if it is off, runs "Check again with my saved statements" for the whole statement and prints the progress and each month's result. `server/scripts/money-progress.js --email <you> --watch` is a read-only live count of the stored entries per month; it needs your database link in your own terminal (`export MONGODB_URI=...`), never in a file. It reads only month, date and status and decrypts nothing.
+
+## Small mismatches and editing a manual entry
+
+An entry you add by hand has an "Edit amount" button (website and Android; only entries added by hand, never messages or statement lines). When a statement is checked, an entry that has no exact line is also compared with the statement lines it is nearly equal to: the same type, a day either side, an amount within Rs 1 (or 0.5%), not hours apart when both have a time, and with a compatible name when both have a real one ("Unknown" says nothing). If exactly one entry fits exactly one line the statement corrects the amount and the entry's note says which line it was matched to ("matched to statement line <date> <reference>"). Two possible entries for one line, or one entry that fits two lines, are left alone.

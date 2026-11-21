@@ -47,6 +47,8 @@ function Entry({ tx, categories, onChange }) {
   const [pick, setPick] = useState(false);
   const [describe, setDescribe] = useState(false);
   const [text, setText] = useState(tx.description || "");
+  const [amtOpen, setAmtOpen] = useState(false);
+  const [amt, setAmt] = useState("");
   const credit = tx.type === "Credit";
   return (
     <View style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.line, gap: 6 }}>
@@ -60,8 +62,15 @@ function Entry({ tx, categories, onChange }) {
       <Row>
         <Btn label={tx.category} kind={tx.category === "Uncategorized" ? "primary" : "quiet"} onPress={() => setPick(true)} />
         <StatusBadge status={tx.status} />
+        {tx.source === "Manual" ? <Btn label="Edit amount" kind="quiet" onPress={() => { setAmt(String(tx.amount)); setAmtOpen(!amtOpen); }} /> : null}
         <Btn label={tx.description ? "Edit description" : "+ Description"} kind="quiet" onPress={() => { setText(tx.description || ""); setDescribe(!describe); }} />
       </Row>
+      {amtOpen ? (
+        <Row>
+          <View style={{ flex: 1, minWidth: 140 }}><Input value={amt} onChangeText={setAmt} keyboardType="decimal-pad" placeholder="New amount" /></View>
+          <Btn kind="primary" label="Save" onPress={async () => { if (await act(() => money.setAmount(tx.index, Number(amt)), "Amount changed")) { setAmtOpen(false); onChange(); } }} />
+        </Row>
+      ) : null}
       {tx.description && !describe ? <Dim>{tx.description}</Dim> : null}
       {describe ? (
         <Row>

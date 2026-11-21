@@ -352,6 +352,25 @@ router.get("/expenses/uncategorized", authenticate, async (req, res) => {
 });
 
 /** The owner's own description of a payment ("birthday gift for Mom"). Kept encrypted with the entry; Stashr storage only (the sheet has fixed columns). */
+// Edit the amount of an entry you added by hand (a statement or message can never be edited this way).
+router.put("/expenses/amount", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const owner = req.rootUser._id, s = await settingsOf(owner);
+        const { st, copy } = await storeFor(req, s);
+        const index = req.body && req.body.index;
+        const amount = ex.round2(Number(req.body && req.body.amount));
+        if (!Number.isFinite(amount) || amount <= 0 || amount > 1e9) return res.status(400).json({ error: "Enter an amount above zero." });
+        if (!st.isIndex(index)) return res.status(400).json({ error: "Pick a payment." });
+        const row = (await st.list()).find((t) => String(t.index) === String(index));
+        if (!row) return res.status(404).json({ error: "That payment is gone. Reload the list." });
+        if (row.source !== "Manual") return res.status(400).json({ error: "Only an entry you added by hand can be edited. Others follow the bank's messages and statement." });
+        const fields = { amount, note: `Amount edited by you (was ${row.amount})` };
+        await st.updateMany([{ index: row.index, fields, tx: row }]);
+        if (copy) copy.update([{ index: row.index, fields, tx: row }]);
+        return res.json({ ok: true, amount });
+    } catch (e) { return fail(res, e, "Could not change the amount."); }
+});
+
 router.put("/expenses/description", authenticate, writeLimiter, async (req, res) => {
     try {
         const owner = req.rootUser._id, s = await settingsOf(owner);

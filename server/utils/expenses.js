@@ -470,6 +470,30 @@ function reconcile(sheetRows, stmt, userRules = [], opts = {}) {
             if (best) { pairs.set(i, best); used.add(best.index); }
         });
     }
+    // 3. a small mismatch: an entry typed by hand (or read wrongly) a little off the statement, e.g. ₹292 for a ₹291.73 line. Same type, a day
+    //    either side, amount within ₹1 (or 0.5%), and only when it is the single fit both ways (a line with two possible entries, or an entry
+    //    that fits two lines, is left alone). The statement then corrects the amount like any other mismatch.
+    // Is it the SAME payment? Not hours apart when both have a time, and when both have a real name the names must go together
+    // ("Unknown" or a phone number says nothing, so it does not block). Several candidates, or none, means it is left alone.
+    const nearPaired = new Set();
+    const sameWho = (t, s) => {
+        const ta = minutesOf(t.time), tb = minutesOf(s.time);
+        if (ta != null && tb != null && Math.abs(ta - tb) > 10) return false;
+        const info_ = kit.describeLine(s.desc).merchant;
+        const known = (m) => Boolean(m) && !/^unknown$/i.test(String(m).trim()) && /[A-Za-z]{3}/.test(String(m));
+        return !(known(t.merchant) && known(info_)) || kit.nameMatch(t.merchant, info_) > 0;
+    };
+    const near = (t, s) => t.type === s.type && !used.has(t.index) && t.source !== "Statement" && !(t.ref && s.ref && t.ref !== s.ref)
+        && dayGap(t.date, s.date) <= 1 && Math.abs(t.amount - s.amount) >= 0.005 && Math.abs(t.amount - s.amount) <= Math.max(1, s.amount * 0.005)
+        && sameWho(t, s);
+    const fits = new Map();                                   // statement line index -> entries that fit it
+    stmt.forEach((s, i) => { if (!pairs.has(i)) { const f = sheetRows.filter((t) => near(t, s)); if (f.length) fits.set(i, f); } });
+    for (const [i, list] of fits) {
+        if (list.length !== 1) continue;
+        const t = list[0];
+        const lines = [...fits.entries()].filter(([, l]) => l.some((x) => x.index === t.index)).length;
+        if (lines === 1 && !used.has(t.index)) { pairs.set(i, t); used.add(t.index); nearPaired.add(i); }
+    }
 
     let verified = 0, mismatched = 0, renamed = 0;
     const finalRows = [];
@@ -481,6 +505,7 @@ function reconcile(sheetRows, stmt, userRules = [], opts = {}) {
         const wrong = Math.abs(t.amount - s.amount) >= 0.005 || t.type !== s.type;
         if (Math.abs(t.amount - s.amount) >= 0.005) { fields.amount = s.amount; notes.push(`amount ${t.amount} → ${s.amount}`); }
         if (t.type !== s.type) { fields.type = s.type; notes.push(`${t.type} → ${s.type}`); }
+        if (nearPaired.has(i)) notes.push(`matched to statement line ${s.date} ${s.ref || String(s.desc).slice(0, 30)}`);
         if (!t.ref && s.ref) fields.ref = s.ref;
         if (!t.time && s.time) fields.time = s.time;
         if (s.balance != null && t.balance !== s.balance) fields.balance = s.balance;

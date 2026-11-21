@@ -47,3 +47,33 @@ describe("a refund and the payment it undoes share a reference", () => {
         expect(r.updates.every((u) => !/Corrected/.test(u.note || ""))).toBe(true);
     });
 });
+
+describe("a small mismatch is corrected from the statement", () => {
+    const entry = (o) => ({ index: "1", date: "2026-11-18", time: "", type: "Credit", amount: 292, merchant: "Unknown", ref: "", balance: null, status: "Confirmed", source: "Manual", flags: [], category: "Other", method: "Manual", note: "", account: "" , ...o });
+    const line = { date: "2026-11-18", desc: "UPIOUT/186207154574 /UPI4Wv4jtn6YyI/5411", amount: 291.73, type: "Credit", balance: 13514.78, ref: "186207154574" };
+
+    test("a hand-typed 292 becomes the statement's 291.73 and nothing is added", () => {
+        const r = ex.reconcile([entry()], [line], [], {});
+        expect(r.additions.length).toBe(0);
+        const u = r.updates.find((x) => x.index === "1");
+        expect(u.fields.amount).toBe(291.73);
+        expect(u.fields.ref).toBe("186207154574");
+        expect(/amount 292/.test(u.fields.note)).toBe(true);
+    });
+    test("it must be the same payment: another name, or a time hours apart, is not matched", () => {
+        expect(ex.reconcile([entry({ merchant: "Ramesh Traders" })], [{ ...line, desc: "UPI/CR/186207154574/Sunita Stores" }], [], {}).additions.length).toBe(1);
+        expect(ex.reconcile([entry({ time: "09:00" })], [{ ...line, time: "19:00" }], [], {}).additions.length).toBe(1);
+        expect(ex.reconcile([entry({ time: "09:00" })], [{ ...line, time: "09:05" }], [], {}).additions.length).toBe(0);
+        const u = ex.reconcile([entry()], [line], [], {}).updates[0];
+        expect(u.fields.note).toContain("matched to statement line 2026-11-18 186207154574");
+    });
+    test("a day either side counts, a bigger difference or another type does not", () => {
+        expect(ex.reconcile([entry({ date: "2026-11-17" })], [line], [], {}).additions.length).toBe(0);
+        expect(ex.reconcile([entry({ amount: 300 })], [line], [], {}).additions.length).toBe(1);
+        expect(ex.reconcile([entry({ type: "Debit" })], [line], [], {}).additions.length).toBe(1);
+    });
+    test("two entries that fit the same line are left alone", () => {
+        const r = ex.reconcile([entry(), entry({ index: "2", amount: 291.9 })], [line], [], {});
+        expect(r.additions.length).toBe(1);
+    });
+});

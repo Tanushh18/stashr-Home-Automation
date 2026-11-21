@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getBills, getGmailStatements, startGmailStatements, saveGmailStatements, importGmailStatements, disconnectGmailStatements, getExpenseSettings, saveExpenseSheet, setExpenseStorage, setExpenseForever, unlinkExpenseSheet, exportExpenseSheet, setExpenseStart, changeExpenseStart, removeUnmatchedExpenses, uploadStatementAsync, getStatementJob, recheckStatements, getSavedStatements, searchStatements, deleteSavedStatement, postExpenseSms, requestExpenseSync, getExpenses, getUncategorized, setExpenseDescription, setExpenseCategory, reviewExpense, uploadStatement
+  getBills, getGmailStatements, startGmailStatements, saveGmailStatements, importGmailStatements, disconnectGmailStatements, getExpenseSettings, saveExpenseSheet, setExpenseStorage, setExpenseForever, unlinkExpenseSheet, exportExpenseSheet, setExpenseStart, setExpenseAmount, changeExpenseStart, removeUnmatchedExpenses, uploadStatementAsync, getStatementJob, recheckStatements, getSavedStatements, searchStatements, deleteSavedStatement, postExpenseSms, requestExpenseSync, getExpenses, getUncategorized, setExpenseDescription, setExpenseCategory, reviewExpense, uploadStatement
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
@@ -401,6 +401,8 @@ function DescriptionEditor({ tx, onClose, onSaved }) {
 function TxRow({ tx, categories, onChanged }) {
   const [editing, setEditing] = useState(false);
   const [describing, setDescribing] = useState(false);
+  const [amountOpen, setAmountOpen] = useState(false);
+  const [amountText, setAmountText] = useState("");
   const [open, setOpen] = useState(false);
   const uncategorized = tx.category === "Uncategorized";
   return (
@@ -413,8 +415,20 @@ function TxRow({ tx, categories, onChanged }) {
         <button type="button" className="mn-desc" onClick={() => setDescribing(!describing)} aria-label={tx.description ? "Edit description" : "Add description"}>{tx.description ? "✎ " + tx.description : "+ description"}</button>
         <button type="button" className={"mn-cat" + (uncategorized ? " is-uncat" : "")} onClick={() => setEditing(!editing)} aria-label={`Category ${tx.category}. Change`}>{tx.category}</button>
         <span className={"mn-amt " + (tx.type === "Credit" ? "is-credit" : "")}>{tx.type === "Credit" ? "+" : ""}{inr(tx.amount)}</span>
+        {tx.source === "Manual" ? <button type="button" className="mn-desc" onClick={() => { setAmountText(String(tx.amount)); setAmountOpen(!amountOpen); }} aria-label="Edit amount">✎ amount</button> : null}
         <span className={"mn-badge is-" + statusTone(tx.status)}>{STATUS_LABEL[tx.status] || tx.status || "Unverified"}</span>
       </div>
+      {amountOpen ? (
+        <form className="mn-row" onSubmit={async (e) => {
+          e.preventDefault();
+          try { await setExpenseAmount(tx.index, Number(amountText)); toast.success("Amount changed. A statement will also correct it if it differs a little."); setAmountOpen(false); onChanged(); }
+          catch (err) { toast.error(errorMessage(err, "Could not change the amount.")); }
+        }}>
+          <input inputMode="decimal" value={amountText} onChange={(e) => setAmountText(e.target.value)} aria-label="New amount" />
+          <button type="submit" className="rd-btn rd-btn--primary">Save amount</button>
+          <button type="button" className="rd-btn" onClick={() => setAmountOpen(false)}>Cancel</button>
+        </form>
+      ) : null}
       {describing ? <DescriptionEditor tx={tx} onClose={() => setDescribing(false)} onSaved={() => { setDescribing(false); onChanged(); }} /> : null}
       {editing ? <CategoryEditor tx={tx} categories={categories} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); }} /> : null}
       {open ? (

@@ -248,3 +248,21 @@ describe("keep every Money entry for life", () => {
         expect((await ExpenseTx.findOne({})).expireAt.getUTCFullYear() < 2100).toBe(true);
     });
 });
+
+describe("editing the amount of a manual entry", () => {
+    test("only entries added by hand can be edited", async () => {
+        const auth = await signUp();
+        const day = new Date(Date.now() + 5.5 * 3600000 - 86400000).toISOString().slice(0, 10);
+        expect((await request(app).post("/expenses/manual").set(auth).send({ type: "Credit", amount: 292, date: day, merchant: "Unknown" })).status).toBe(200);
+        const list = (await request(app).get("/expenses").set(auth)).body;
+        const tx = list.rows.find((r) => r.amount === 292);
+        expect((await request(app).put("/expenses/amount").set(auth).send({ index: tx.index, amount: 0 })).status).toBe(400);
+        const ok = await request(app).put("/expenses/amount").set(auth).send({ index: tx.index, amount: 291.73 });
+        expect(ok.status).toBe(200); expect(ok.body.amount).toBe(291.73);
+        const after = (await request(app).get("/expenses").set(auth)).body.rows.find((r) => r.index === tx.index);
+        expect(after.amount).toBe(291.73); expect(after.note).toContain("was 292");
+        // an entry that did not come from a manual add is refused
+        await ExpenseTx.deleteMany({});
+        expect((await request(app).put("/expenses/amount").set(auth).send({ index: tx.index, amount: 5 })).status).toBe(404);
+    });
+});
