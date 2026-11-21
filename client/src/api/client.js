@@ -653,3 +653,10 @@ export const readBillPdf = (file, password) => instance.post("/bills/read", file
   transformRequest: [(data) => data],
   timeout: 60000
 }).then((r) => r.data);
+
+/* Money: statement PDFs from Gmail (read-only), opened with a saved password and checked like an upload. */
+export const getGmailStatements = () => instance.get("/expenses/gmail").then((r) => r.data);
+export const startGmailStatements = () => instance.post("/expenses/gmail/start").then((r) => r.data);
+export const saveGmailStatements = (body) => instance.put("/expenses/gmail", body).then((r) => r.data);
+export const importGmailStatements = () => instance.post("/expenses/gmail/import", null, { timeout: 180000 }).then((r) => r.data);
+export const disconnectGmailStatements = () => instance.delete("/expenses/gmail").then((r) => r.data);

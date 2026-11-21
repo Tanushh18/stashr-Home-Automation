@@ -606,4 +606,4 @@ router.idle = stores.idle;
 module.exports = router;
 
 // Shared with the Bills routes: paying a bill writes its expense through the same store.
-router.storeFor = storeFor; router.settingsOf = settingsOf; router.cutoffDate = cutoffDate;
+router.processStatement = processStatement; router.userRules = userRules; router.storeFor = storeFor; router.settingsOf = settingsOf; router.cutoffDate = cutoffDate;

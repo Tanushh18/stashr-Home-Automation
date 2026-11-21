@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getBills, getExpenseSettings, saveExpenseSheet, setExpenseStorage, unlinkExpenseSheet, exportExpenseSheet, setExpenseStart, changeExpenseStart, removeUnmatchedExpenses, uploadStatementAsync, getStatementJob, recheckStatements, getSavedStatements, searchStatements, deleteSavedStatement, postExpenseSms, requestExpenseSync, getExpenses, getUncategorized, setExpenseDescription, setExpenseCategory, reviewExpense, uploadStatement
+  getBills, getGmailStatements, startGmailStatements, saveGmailStatements, importGmailStatements, disconnectGmailStatements, getExpenseSettings, saveExpenseSheet, setExpenseStorage, unlinkExpenseSheet, exportExpenseSheet, setExpenseStart, changeExpenseStart, removeUnmatchedExpenses, uploadStatementAsync, getStatementJob, recheckStatements, getSavedStatements, searchStatements, deleteSavedStatement, postExpenseSms, requestExpenseSync, getExpenses, getUncategorized, setExpenseDescription, setExpenseCategory, reviewExpense, uploadStatement
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
@@ -35,6 +35,56 @@ function BillsCard({ onPaid }) {
   return (
     <Section title={`Bills to pay (${bills.length})`} subtitle="Marking a bill paid adds it here as an expense and marks it paid on the Bills page." actions={<a className="rd-btn" href="/bills">Open bills</a>}>
       <ul className="bl-list">{bills.slice(0, 6).map((b) => <BillRow key={b.id} bill={b} compact onEdit={() => {}} onChanged={() => { load(); onPaid(); }} />)}</ul>
+    </Section>
+  );
+}
+
+
+/** Statement e-mails from the bank: Stashr reads the mail (Gmail, read-only), opens the PDF with the saved password and settles the expenses. */
+function GmailCard({ onDone }) {
+  const [g, setG] = useState(null);
+  const [password, setPassword] = useState("");
+  const [sender, setSender] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const { ask, dialog } = useConfirm();
+  const load = useCallback(() => getGmailStatements().then((d) => { setG(d); setSender(d.sender || ""); }).catch((e) => setError(errorMessage(e, "Could not load."))), []);
+  useEffect(() => {
+    load();
+    const q = new URLSearchParams(window.location.search).get("google");
+    if (q === "gmail_connected") toast.success("Gmail connected. Save the PDF password, then check the mail.");
+    else if (q === "missing_scope") toast.error("Gmail read access was not allowed, so nothing was connected.");
+    else if (q === "error") toast.error("Could not connect Gmail. Try again.");
+  }, [load]);
+  const run = async (what, fn, ok) => { setBusy(what); setError(""); try { const r = await fn(); if (ok) toast.success(typeof ok === "function" ? ok(r) : ok); return r; } catch (e) { setError(errorMessage(e, "That did not work.")); return null; } finally { setBusy(""); } };
+  if (!g) return null;
+  const last = g.lastResult;
+  return (
+    <Section title="Statements from Gmail" subtitle="When the bank mails your statement (a password-protected PDF), Stashr reads the mail, opens the PDF with the password you save here and settles your expenses. It only reads mail from the bank's address, only PDFs, and keeps nothing from the mail.">
+      {!g.configured ? <p className="mn-dim">Google sign-in is not set up on this server yet (the server needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, with the Gmail API enabled).</p> : !g.connected ? (
+        <div className="mn-row"><button type="button" className="rd-btn rd-btn--primary" disabled={Boolean(busy)} onClick={async () => { const r = await run("connect", startGmailStatements); if (r && r.url) window.location.href = r.url; }}>Connect Gmail (read-only)</button></div>
+      ) : (
+        <>
+          <p className="mn-dim">Connected as <b>{g.email}</b>. Stashr can read your Gmail but cannot send, delete or change mail; remove access any time from your Google account.</p>
+          <div className="mn-row">
+            <input type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={g.hasPassword ? "PDF password saved (type to change)" : "PDF password of the statement"} aria-label="Statement PDF password" />
+            <button type="button" className="rd-btn" disabled={Boolean(busy) || !password} onClick={async () => { const r = await run("pw", () => saveGmailStatements({ password }), "Password saved (encrypted)."); if (r) { setPassword(""); setG(r); } }}>Save password</button>
+            {g.hasPassword && <button type="button" className="rd-btn rd-btn--danger-quiet" disabled={Boolean(busy)} onClick={async () => { if (await ask({ message: "Forget the saved PDF password?", confirmLabel: "Forget" })) { const r = await run("pw", () => saveGmailStatements({ password: "" }), "Password forgotten."); if (r) setG(r); } }}>Forget password</button>}
+          </div>
+          <div className="mn-row">
+            <input type="email" value={sender} onChange={(e) => setSender(e.target.value)} placeholder="Bank's e-mail address" aria-label="Bank sender address" />
+            <button type="button" className="rd-btn" disabled={Boolean(busy) || sender.trim() === g.sender} onClick={async () => { const r = await run("sender", () => saveGmailStatements({ sender }), "Saved."); if (r) setG(r); }}>Save address</button>
+            <label className="mn-field"><span><input type="checkbox" checked={g.auto} onChange={async (e) => { const r = await run("auto", () => saveGmailStatements({ auto: e.target.checked })); if (r) setG(r); }} /> Look by itself (about every 6 hours)</span></label>
+          </div>
+          <div className="mn-row">
+            <button type="button" className="rd-btn rd-btn--primary" disabled={Boolean(busy) || !g.hasPassword} onClick={async () => { const r = await run("import", importGmailStatements, (x) => x.result.checked ? `Checked ${x.result.checked} statement${x.result.checked > 1 ? "s" : ""}.` : x.result.message); if (r) { setG(r.gmail); if (r.result.checked) onDone(); } }}>{busy === "import" ? "Reading the mail…" : "Check the mail now"}</button>
+            <button type="button" className="rd-btn rd-btn--danger-quiet" disabled={Boolean(busy)} onClick={async () => { if (await ask({ message: "Disconnect Gmail and forget the saved password?", confirmLabel: "Disconnect", danger: true })) { await run("off", disconnectGmailStatements, "Disconnected."); load(); } }}>Disconnect</button>
+          </div>
+          {last && <p className="mn-dim">Last look: {new Date(g.lastRunAt || last.at).toLocaleString()}. {last.message || (last.checked ? `Checked ${last.checked} statement${last.checked > 1 ? "s" : ""}.` : "")}</p>}
+        </>
+      )}
+      {error && <p className="mn-bad" role="alert">{error}</p>}
+      {dialog}
     </Section>
   );
 }
@@ -790,6 +840,7 @@ export default function Money() {
                   <CardBoundary><TxList rows={data.rows || []} categories={categories} filter={filter} onClear={() => setFilter("")} onChanged={reload} uncategorized={data.uncategorized || 0} /></CardBoundary>
                 </>
               )}
+              <CardBoundary><GmailCard onDone={() => { setStatementsAt(Date.now()); reload(); }} /></CardBoundary>
               <CardBoundary><StatementCard settings={settings} onDone={() => { setStatementsAt(Date.now()); reload(); }} /></CardBoundary>
               <CardBoundary><StatementSearch refreshKey={statementsAt} /></CardBoundary>
               <CardBoundary><PasteCard onDone={reload} /></CardBoundary>

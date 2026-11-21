@@ -100,3 +100,17 @@ read during the first sync is not kept; the statement check also looks only at t
 ## Check again with saved statements
 
 Every statement you check is saved (encrypted, lines only). "Check again with my saved statements" (web and Android) runs the same matching on those saved lines: no file, no password. Choose a month first to check just that month. Use it after upgrades, or after the SMS side changed, to bring every month back in line with the statement. Lines of the same day are put back in the bank's order by following the running balance.
+
+## Statements from Gmail
+
+The bank (for example Federal Bank, `fedmail@federal.bank.in`) mails the statement as a password-protected PDF. In Money → **Statements from Gmail**:
+
+1. **Connect Gmail (read-only)**: Google sign-in with the `gmail.readonly` scope. Stashr cannot send, delete or change mail. It only searches for mail from the saved sender with a PDF attached, and keeps nothing from the mail except its id (so it is not read twice).
+2. **Save the PDF password** once. It is sealed with the account's data key (like the vault) together with the Google refresh token, is never sent back to the browser and never logged. "Forget password" and "Disconnect" delete them.
+3. **Check the mail now**, or leave "Look by itself" on: about every 6 hours the home sweep looks for new statement mails. Each PDF is opened with the saved password and run through the same statement check as an upload, which settles the expenses (matches, corrects, adds what the SMS missed).
+
+A mail whose PDF cannot be opened (no password saved, or a wrong one) is not marked as handled, so it is read after the password is fixed.
+
+Server setup (not in the code, you do this once): the same Google OAuth client as the movie/Drive link (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, redirect `/photo-cloud/google/callback`), plus: enable the **Gmail API** in that Google Cloud project and add the `gmail.readonly` scope to the consent screen. Limits: `gmail.readonly` is a restricted scope. While the consent screen is in "Testing" status Google expires the refresh token after 7 days (Stashr then asks you to connect again); a personal app can avoid that by being set to "In production" for your own account, which shows an "unverified app" warning once. Scanned (picture) PDFs have no text and cannot be read.
+
+Code: `server/router/expensesGmail.js`, `server/utils/gmailStatements.js`, `server/models/gmailLink.js`; tests `server/tests/gmailStatements.test.js`.
