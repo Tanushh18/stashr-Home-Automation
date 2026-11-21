@@ -25,5 +25,13 @@ export const money = {
   balance: (month, bank) => request(`/expenses/balance?${month ? `month=${encodeURIComponent(month)}` : ""}${bank !== undefined && bank !== "" ? `&bank=${encodeURIComponent(bank)}` : ""}`, { timeout: 30000 }),
   dedupe: () => j("/expenses/dedupe", "POST", undefined, 40000),
   addManual: (body) => j("/expenses/manual", "POST", body, 30000),
+  // Keep every entry for life (Stashr storage only).
+  forever: (on) => j("/expenses/forever", "PUT", { on: Boolean(on) }, 40000),
+  // Statement PDFs from Gmail (read-only), opened with a saved password and checked like an upload.
+  gmail: () => request("/expenses/gmail", { timeout: 30000 }),
+  gmailStart: () => j("/expenses/gmail/start", "POST", undefined, 30000),
+  gmailSave: (body) => j("/expenses/gmail", "PUT", body, 30000),
+  gmailImport: () => j("/expenses/gmail/import", "POST", undefined, 180000),
+  gmailOff: () => j("/expenses/gmail", "DELETE", undefined, 30000),
   deleteSavedStatement: (id) => j(`/expenses/statement/saved/${id}`, "DELETE"),
 };

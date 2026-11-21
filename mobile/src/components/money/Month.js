@@ -4,7 +4,7 @@ import { Badge } from "../ui";
 import { Box, Btn, Dim, Input, Row, Sub, Toggle, Txt, Bad, ask, useAct } from "../home/h";
 import { money } from "../../lib/moneyApi";
 import { useTheme, alpha } from "../../lib/theme";
-import { inr, monthLabel, dayLabel, groupByDay, sharePct, monthList, STATUS_TONE } from "../../lib/moneyFmt";
+import { inr, monthLabel, dayLabel, groupByDay, sharePct, monthList, weekStart, weeksOf, STATUS_TONE } from "../../lib/moneyFmt";
 
 function tone(theme, t) { return { ok: theme.ok, bad: theme.danger, warn: theme.warn, mute: theme.textFaint }[STATUS_TONE[t] || "mute"]; }
 
@@ -89,7 +89,11 @@ export function MonthView({ data, categories, month, setMonth, filter, setFilter
   const months = monthList(data.months, month);
   const i = months.indexOf(month);
   const shown = filter ? data.rows.filter((r) => r.category === filter) : data.rows;
-  const groups = groupByDay(shown);
+  const weeks = weeksOf(shown);
+  const [wk, setWk] = useState(0);
+  useEffect(() => { setWk(0); }, [month, filter, weeks.length ? weeks[0].start : ""]);
+  const at = Math.min(wk, Math.max(0, weeks.length - 1)), week = weeks[at];
+  const groups = groupByDay(week ? shown.filter((r) => weekStart(r.date) === week.start) : []);
   const max = Math.max(1, ...(t.byCategory || []).map((c) => c.amount));
   const Tile = ({ label, value, color }) => (
     <View style={{ flexGrow: 1, flexBasis: "45%", backgroundColor: alpha(theme.accent, 0.06), borderRadius: 12, padding: 10 }}>
@@ -130,6 +134,14 @@ export function MonthView({ data, categories, month, setMonth, filter, setFilter
       </Box>
 
       <Box title="Payments" subtitle="Doubtful entries are listed under “Needs checking” and not counted here.">
+        {data.reversedPairs > 0 ? <Dim>{data.reversedPairs} debit and credit {data.reversedPairs === 1 ? "pair" : "pairs"} of the same amount at the same minute cancel each other and are not shown or counted.</Dim> : null}
+        {weeks.length ? (
+          <Row gap={6} wrap={false}>
+            <Btn label="‹ Newer" disabled={at <= 0} onPress={() => setWk(at - 1)} />
+            <View style={{ flex: 1, alignItems: "center" }}><Dim>{dayLabel(week.start)} to {dayLabel(week.end)} · {week.count}</Dim></View>
+            <Btn label="Older ›" disabled={at >= weeks.length - 1} onPress={() => setWk(at + 1)} />
+          </Row>
+        ) : null}
         {groups.length ? groups.map((g) => (
           <View key={g.date}>
             <Row gap={6} wrap={false} style={{ marginTop: 6 }}>

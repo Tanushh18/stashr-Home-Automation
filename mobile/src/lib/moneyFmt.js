@@ -32,6 +32,22 @@ export function groupByDay(rows) {
   return [...by.values()].sort((a, b) => (a.date < b.date ? 1 : -1)).map((g) => ({ ...g, total: Math.round(g.total * 100) / 100, rows: g.rows.sort((a, b) => String(b.time).localeCompare(String(a.time))) }));
 }
 
+/** The Monday (YYYY-MM-DD) of the week a day falls in. */
+export function weekStart(date) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+/** The weeks (Monday to Sunday) that have payments, newest first: [{ start, end, count }]. */
+export function weeksOf(rows) {
+  const map = new Map();
+  for (const r of rows || []) { const w = weekStart(r.date); map.set(w, (map.get(w) || 0) + 1); }
+  return [...map.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([start, count]) => {
+    const e = new Date(`${start}T00:00:00Z`); e.setUTCDate(e.getUTCDate() + 6);
+    return { start, end: e.toISOString().slice(0, 10), count };
+  });
+}
+
 export const sharePct = (amount, total) => (total > 0 ? Math.round((amount / total) * 100) : 0);
 
 /** "2026-10-21" N months back from today (first day of that month for 0), in IST. */

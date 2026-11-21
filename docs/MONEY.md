@@ -125,3 +125,7 @@ Code: `server/router/expensesGmail.js`, `server/utils/gmailStatements.js`, `serv
 ## Keep every entry for life
 
 Stashr storage normally deletes an entry 120 days after its date. "Keep every entry for life" (Money -> Storage, or the checkbox on the statement card) sets every entry's expiry to the year 2200 and lets statements, SMS, manual entries and Gmail imports add entries of any age. Turning it off again puts each entry back on the 4-month rule by its own date, so older ones are then deleted by the database. Google Sheet mode already keeps everything (old rows move to the Archive tab).
+
+## On the Android app
+
+The Money screen now has the same four things as the website: payments paged one week at a time (Newer / Older), the "Statements from Gmail" card (connect opens Google in the browser; coming back to the app refreshes it), "WhatsApp group reminders" for bills, and the "Keep every entry for life" switch. The hidden same-minute debit/credit pairs note is shown too. The APK/OTA release workflow picks these up on the next release; nothing was run on a device.

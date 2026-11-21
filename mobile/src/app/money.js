@@ -8,6 +8,8 @@ import { MonthView, Flagged, QuickSort } from "../components/money/Month";
 import { BalanceCard, AddPayment } from "../components/money/Balance";
 import BillsDue from "../components/money/BillsDue";
 import Statement from "../components/money/Statement";
+import GmailStatements from "../components/money/Gmail";
+import { KeepForever, BillReminders } from "../components/money/Keep";
 import { money } from "../lib/moneyApi";
 import { hasPermission } from "../lib/sms";
 import { lastResult, syncNow, onMoneySynced } from "../lib/moneySync";
@@ -77,8 +79,11 @@ export default function Money() {
               {data ? <Boundary name="Needs checking"><Flagged rows={data.flagged} onChange={() => loadList(month || undefined)} /></Boundary> : null}
               {data ? <Boundary name="Sort quickly"><QuickSort month={month || data.month} categories={settings.categories || []} refreshKey={data} onChange={() => loadList(month || undefined)} /></Boundary> : null}
               {data ? <Boundary name="This month"><MonthView data={data} categories={settings.categories || []} month={month || data.month} setMonth={setMonth} filter={filter} setFilter={setFilter} onChange={() => loadList(month || undefined)} /></Boundary> : <Loading />}
+              <Boundary name="Gmail"><GmailStatements onChecked={() => loadAll(month)} /></Boundary>
               <Boundary name="Statement"><Statement settings={settings} onChecked={() => { loadAll(month); }} /></Boundary>
-              <Dim>Reading messages from {dayLabel(settings.startDate)}. Entries stay for {settings.retentionMonths || 4} months in this list; older ones move to the Archive tab of your sheet. Nothing is stored in Stashr's database.</Dim>
+              <Boundary name="Bill reminders"><BillReminders /></Boundary>
+              <Boundary name="Keep"><KeepForever settings={settings} onChanged={() => loadAll(month)} /></Boundary>
+              <Dim>Reading messages from {dayLabel(settings.startDate)}. {settings.keepForever ? "Every entry is kept for life." : `Entries stay for ${settings.retentionMonths || 4} months; older ones are deleted (or moved to the Archive tab of your sheet).`}</Dim>
             </>
           ) : null}
           {ready ? null : null}
