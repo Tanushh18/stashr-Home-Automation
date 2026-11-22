@@ -14,6 +14,7 @@ class InstallResultReceiver : BroadcastReceiver() {
                 Updater.waiting = true
                 val confirm: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                     else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                Updater.confirmUntil = System.currentTimeMillis() + 120_000   // the accessibility service presses Update for us
                 if (confirm != null) try { ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { Updater.lastError = e.message ?: "Could not ask to install" }
             }
             PackageInstaller.STATUS_SUCCESS -> { Updater.waiting = false; Updater.lastError = "" }

@@ -301,7 +301,7 @@ class TvService : Service() {
         delay(30_000)
         while (true) {
             if (prefs.linked && online() && !localMode && !serverDown) Updater.check(this, manual = false)
-            delay(6 * 3600_000L)
+            delay(if (Updater.waiting) 10 * 60_000L else 6 * 3600_000L)   // a waiting update (a movie was playing) is retried soon
         }
     }
 

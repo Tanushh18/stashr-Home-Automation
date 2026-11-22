@@ -23,6 +23,8 @@ object Updater {
     @Volatile var waiting = false
     @Volatile var lastError = ""
     @Volatile var lastMessage = ""
+    /** Until this time (ms) Android's installer screen is the one for OUR update, so the accessibility service may press its Update button for us. */
+    @Volatile var confirmUntil = 0L
 
     suspend fun check(ctx: Context, manual: Boolean): String = withContext(Dispatchers.IO) {
         val app = ctx.applicationContext
@@ -35,6 +37,8 @@ object Updater {
                 if (manual) app.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + app.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return@withContext done("Update $version ready: allow installs from Stashr TV")
             }
+            // Never cover a film with the installer: wait until nothing is playing (the loop tries again soon).
+            if (com.tanush.stashr.tv.service.NowPlaying.playing) { waiting = true; return@withContext done("Update $version ready: installs when the movie ends") }
             val apk = File(app.cacheDir, "stashr-tv-update.apk")
             Api(app).download(info.getString("downloadUrl"), apk)
             val size = info.optLong("sizeBytes")

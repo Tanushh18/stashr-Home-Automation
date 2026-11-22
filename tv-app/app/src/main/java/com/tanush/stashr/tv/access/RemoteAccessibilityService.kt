@@ -28,7 +28,19 @@ class RemoteAccessibilityService : AccessibilityService() {
         return true
     }
 
+    /** While our own update waits for its "Update" tap, press it in Android's installer so the update installs without anyone touching the remote. */
+    private fun confirmOwnUpdate(pkg: String) {
+        if (System.currentTimeMillis() > com.tanush.stashr.tv.update.Updater.confirmUntil || !pkg.contains("packageinstaller")) return
+        val root = rootInActiveWindow ?: return
+        for (word in listOf("Update", "Install", "UPDATE", "INSTALL")) {
+            val hit = root.findAccessibilityNodeInfosByText(word).firstOrNull { it.isClickable || it.parent?.isClickable == true } ?: continue
+            (if (hit.isClickable) hit else hit.parent).performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+            return
+        }
+    }
+
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+        e?.packageName?.toString()?.let { confirmOwnUpdate(it) }
         if (e?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = e.packageName?.toString() ?: return
         if (pkg == "android" || pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")) return
