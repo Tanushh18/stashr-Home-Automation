@@ -26,6 +26,7 @@ import com.tanush.stashr.tv.core.Prefs
 import com.tanush.stashr.tv.core.Ui
 import com.tanush.stashr.tv.service.TvService
 import com.tanush.stashr.tv.sync.Movie
+import com.tanush.stashr.tv.sync.MovieChecker
 import com.tanush.stashr.tv.sync.MovieStore
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -95,6 +96,8 @@ class HomeActivity : Activity() {
         alive = true
         val prefs = Prefs(this)
         if (!prefs.linked) { if (!com.tanush.stashr.tv.BuildConfig.DEBUG) startActivity(Intent(this, SetupActivity::class.java)) } else TvService.start(this)
+        MovieChecker.onChange = { main.post { if (!isFinishing && movieKey() != lastMovieKey) loadMovies() } }
+        MovieChecker.kick(this)
         loadApps(); loadMovies(); tick(); refreshHome(); refreshFamily(); showNews(); maybeMorning()
     }
 
@@ -310,7 +313,7 @@ class HomeActivity : Activity() {
     private val newsTimer = Runnable { showNews() }
 
     private fun renderNight() {
-        val list = MovieStore.list(this)
+        val list = MovieStore.list(this).filter { MovieChecker.busy(this, it) == null }
         val on = tvHome?.movieNight == true && list.isNotEmpty()
         nightTitle.visibility = if (on) View.VISIBLE else View.GONE
         nightScroll.visibility = nightTitle.visibility
@@ -482,20 +485,25 @@ class HomeActivity : Activity() {
     }
 
     private var lastMovieKey = ""
-    private fun movieKey() = MovieStore.list(this).joinToString("|") { it.name + it.size }
+    private fun movieKey() = MovieStore.list(this).joinToString("|") { it.name + it.size + (MovieChecker.busy(this, it)?.let { b -> b.stage + b.pct } ?: "") }
 
     private fun loadMovies() {
+        MovieChecker.kick(this)
         thread {
             val list = MovieStore.list(this)
             main.post {
                 if (isFinishing) return@post
-                lastMovieKey = list.joinToString("|") { it.name + it.size }
+                lastMovieKey = movieKey()
                 moviesBox.removeAllViews()
                 for ((drive, movies) in MovieStore.byDrive(this)) {
                     moviesBox.addView(ui.h2(if (drive == null) "Movies" else "Movies · ${drive.label} · ${Logic.size(drive.free)} free of ${Logic.size(drive.total)}").apply { setTextColor(Color.WHITE) })
                     if (movies.isEmpty()) moviesBox.addView(ui.text("No movies on this drive yet", 17f, 0xDDFFFFFF.toInt()).apply { setPadding(ui.dp(8), ui.dp(4), 0, ui.dp(12)) })
                     val row = ui.row(20).apply { clipChildren = false; setPadding(ui.dp(8), ui.dp(12), ui.dp(56), ui.dp(12)) }
-                    for (m in movies) row.addView(tile(260, 146, Logic.title(m.name), Logic.size(m.size), null, { play(m) }, { confirmDelete(m) }))
+                    for (m in movies) {
+                        val b = MovieChecker.busy(this, m)
+                        if (b != null) row.addView(tile(260, 146, Logic.title(m.name), "\uD83D\uDD12 " + b.stage + (if (b.pct > 0) " " + b.pct + "%" else ""), null, { android.widget.Toast.makeText(this, "Getting this movie ready: " + b.stage + " " + b.pct + "%", android.widget.Toast.LENGTH_SHORT).show() }))
+                        else row.addView(tile(260, 146, Logic.title(m.name), Logic.size(m.size) + (if (MovieChecker.verdict(this, m) == MovieChecker.NOJUMP) " · no jumping" else ""), null, { play(m) }, { confirmDelete(m) }))
+                    }
                     moviesBox.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; clipChildren = false; clipToPadding = false; addView(row) })
                 }
                 renderNight()

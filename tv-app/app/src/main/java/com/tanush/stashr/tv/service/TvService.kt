@@ -85,6 +85,7 @@ class TvService : Service() {
         running = this
         prefs = Prefs(this)
         movies = MovieSync(this)
+        com.tanush.stashr.tv.sync.MovieChecker.kick(this)
         syncer = movies
         screenOn = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
         ContextCompat.registerReceiver(this, screenReceiver, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) }, ContextCompat.RECEIVER_NOT_EXPORTED)

@@ -76,6 +76,7 @@ object MovieStore {
     /** Deletes a movie from the storage. Only files directly inside a movie folder. */
     fun remove(ctx: Context, name: String): Boolean {
         val n = Logic.safeName(name) ?: return false
+        if (MovieChecker.isLocked(n)) return false   // being prepared: locked
         var any = false
         for (d in dirs(ctx)) { val f = File(d, n); if (f.isFile && f.delete()) any = true }
         if (any) saveIndex(ctx, index(ctx).also { it.remove(n) })
@@ -178,6 +179,7 @@ class MovieSync(private val ctx: Context) {
                     ours.add(name); MovieStore.saveIndex(ctx, ours)
                     prefs.lastUploadAt = System.currentTimeMillis(); prefs.lastUploadName = name
                     onChange()
+                    MovieChecker.kick(ctx)
                 } catch (e: Exception) {
                     transfers.fail(name, size, e.message ?: "Download failed", System.currentTimeMillis()); saveTransfers()
                     state = SyncState(active = true, name = name, error = e.message ?: "Download failed"); com.tanush.stashr.tv.core.Health.record("sync", "Download of $name failed: " + (e.message ?: "")); onChange()
@@ -237,7 +239,7 @@ class MovieSync(private val ctx: Context) {
 }
 
 internal fun movieJson(list: List<Movie>): JSONArray = JSONArray().also { a ->
-    for (m in list) a.put(JSONObject().put("name", m.name).put("size", m.size).put("where", if (m.synced) "Synced" else "USB drive"))
+    for (m in list) a.put(JSONObject().put("name", m.name).put("size", m.size).put("where", if (m.synced) "Synced" else "USB drive").put("state", MovieChecker.stateOf(m)))
 }
 
 /** The downloads for the website's status report. */
