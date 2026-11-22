@@ -44,7 +44,7 @@ const timed = async (url, headers = {}, ms = 9000) => {
         const r = await fetch(url, { headers: { Accept: "application/json", ...headers }, signal: AbortSignal.timeout(ms) });
         let body = null;
         try { body = await r.json(); } catch (e) { /* not JSON */ }
-        return { ok: r.ok, status: r.status, ms: Date.now() - started, body };
+        return { ok: r.ok, status: r.status, ms: Date.now() - started, body, routing: r.headers.get("x-render-routing") || "" };
     } catch (e) { return { ok: false, status: 0, ms: Date.now() - started, body: null, error: e && e.name === "TimeoutError" ? "timed out (asleep?)" : "unreachable" }; }
 };
 
@@ -55,6 +55,7 @@ async function probeServer(url) {
         url,
         provider: /onrender\.com/.test(url) ? "Render" : /sslip\.io|oraclecloud|130\.210/.test(url) ? "Oracle Cloud" : "Other",
         up: Boolean(health.ok && h.status === "ok"),
+        suspended: /suspend/i.test(health.routing || ""),
         status: health.status, ms: health.ms, error: health.error || "",
         database: h.database ? Boolean(h.database.connected) : null,
         uptimeSeconds: Number.isFinite(h.uptime) ? Math.round(h.uptime) : null,
@@ -66,12 +67,19 @@ async function probeServer(url) {
 
 const semverCmp = (a, b) => { const x = String(a || "").split(".").map(Number), y = String(b || "").split(".").map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
 
+const latestKept = new Map();
+/** Newest release of an app. When GitHub cannot be read right now (its limit for servers without a token), the last good answer is shown, marked stale. */
 async function latestOf(key) {
     try {
         const updates = require("./mobileUpdates");
         const r = key === "android" ? await updates._latest.main() : await updates._latest.side(key);
-        return { version: r.version, versionCode: r.versionCode, publishedAt: r.publishedAt || null };
-    } catch (e) { return null; }
+        const value = { version: r.version, versionCode: r.versionCode, publishedAt: r.publishedAt || null };
+        latestKept.set(key, value);
+        return value;
+    } catch (e) {
+        const kept = latestKept.get(key);
+        return kept ? { ...kept, stale: true } : { error: "Could not read the release from GitHub just now (its request limit). It will fill in on the next refresh." };
+    }
 }
 
 router.get("/peer-stats", (req, res) => {

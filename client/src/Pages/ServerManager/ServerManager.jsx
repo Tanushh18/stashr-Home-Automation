@@ -50,7 +50,7 @@ function BuildCard({ app, build, now }) {
               <div className="sm__bar" role="progressbar" aria-valuenow={pct || 0} aria-valuemin={0} aria-valuemax={100}>
                 <span style={{ width: (pct === null ? 8 : Math.max(6, pct)) + "%" }} />
               </div>
-              <p className="sm__small">{build.step && build.step.current ? build.step.current : "Starting"}{pct !== null ? " · step " + build.step.done + " of " + build.step.total : ""} · running {dur(build.startedAt, now)}</p>
+              <p className="sm__small">{build.status === "in_progress" ? (build.step && build.step.current ? build.step.current : "Starting") + (pct !== null ? " · step " + build.step.done + " of " + build.step.total : "") + " · running " + dur(build.startedAt, now) : "Queued for " + dur(build.startedAt, now) + ": GitHub has not started it yet (it waits if another run of the same app is still going)"}</p>
             </>
           ) : (
             <p className="sm__small">Run #{build.runNumber} · took {dur(build.startedAt, build.updatedAt)} · {ago(build.updatedAt, now)}</p>
@@ -83,7 +83,7 @@ function Servers({ servers, now }) {
               <tr key={s.url}>
                 <td><span className="sm__url">{host(s.url)}</span></td>
                 <td>{s.provider}</td>
-                <td><span className={"sm__badge sm__badge--" + (s.up ? "ok" : "bad")}>{s.up ? "Up" : s.error || "Down"}</span></td>
+                <td><span className={"sm__badge sm__badge--" + (s.up ? "ok" : s.suspended ? "warn" : "bad")} title={s.suspended ? "Switched off on Render (suspended by you). It does not answer until it is resumed." : ""}>{s.up ? "Up" : s.suspended ? "Suspended on Render" : s.error || "Down"}</span></td>
                 <td>{s.up ? s.ms + " ms" : "–"}</td>
                 <td>{s.database === null ? "–" : s.database ? "Connected" : "Not connected"}</td>
                 <td>{uptime(s.uptimeSeconds)}</td>
@@ -104,7 +104,7 @@ function Matrix({ apps, servers }) {
       <header className="sm__head"><h2>Which app uses which server</h2><span className="sm__hint">✓ = the server address is built into the app. The number is requests in the last hour.</span></header>
       <div className="sm__scroll">
         <table className="sm__table sm__matrix">
-          <thead><tr><th>App</th>{servers.map((s) => <th key={s.url} title={host(s.url)}><span className={"sm__dot sm__dot--" + (s.up ? "up" : "down")} />{shortHost(s.url)}</th>)}</tr></thead>
+          <thead><tr><th>App</th>{servers.map((s) => <th key={s.url} title={host(s.url)}><span className={"sm__dot sm__dot--" + (s.up ? "up" : s.suspended ? "idle" : "down")} />{shortHost(s.url)}</th>)}</tr></thead>
           <tbody>
             {apps.map((a) => (
               <tr key={a.key}>
@@ -131,7 +131,7 @@ function AppDetail({ app, build, now }) {
     <article className="card sm__app">
       <header className="sm__app-head">
         <h3>{app.label}</h3>
-        {latest ? <span className="sm__badge sm__badge--ok" title={latest.publishedAt ? "Published " + ago(latest.publishedAt, now) : ""}>Latest v{latest.version} · build {latest.versionCode}</span> : <span className="sm__badge sm__badge--idle">{app.key === "web" || app.key === "extension" ? "No APK" : "No release found"}</span>}
+        {latest && latest.version ? <span className="sm__badge sm__badge--ok" title={(latest.publishedAt ? "Published " + ago(latest.publishedAt, now) : "") + (latest.stale ? " (last known; GitHub could not be read just now)" : "")}>Latest v{latest.version} · build {latest.versionCode}{latest.stale ? " *" : ""}</span> : <span className="sm__badge sm__badge--idle" title={latest && latest.error ? latest.error : ""}>{app.key === "web" || app.key === "extension" ? "No APK" : latest && latest.error ? "GitHub busy, retrying" : "No release found"}</span>}
       </header>
       <dl className="sm__dl">
         <dt>Server addresses inside the app</dt>
