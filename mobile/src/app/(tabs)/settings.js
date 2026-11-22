@@ -89,6 +89,7 @@ export default function Settings() {
   const [updateStatus, setUpdateStatus] = useState("Not checked this session");
   const [updateProgress, setUpdateProgress] = useState(null);     // { pct, got, total } while the APK downloads
   const [updateBusy, setUpdateBusy] = useState(false);
+  const [foundUpdate, setFoundUpdate] = useState(null);           // { downloadUrl, versionCode } of the newest build the server offered
   const [readyApk, setReadyApk] = useState(null);                  // { uri, versionCode } once an APK is downloaded and checked
   const releaseInfo = getReleaseInfo();
 
@@ -175,6 +176,7 @@ export default function Settings() {
         toast(`Stashr ${manifest.version} is up to date`, "info");
         return;
       }
+      setFoundUpdate({ downloadUrl: manifest.downloadUrl, versionCode: manifest.versionCode });
       const sizeMb = manifest.sizeBytes ? `${mb(manifest.sizeBytes)} MB` : "size unknown";
       setUpdateStatus(`Update found at ${checkedAt}: version ${manifest.version}, build ${manifest.versionCode} (${sizeMb}). Waiting for your choice…`);
       Alert.alert(
@@ -421,6 +423,7 @@ export default function Settings() {
                 <Text style={{ color: theme.textMuted, fontFamily: theme.font.bodySemi, fontSize: 12 }}>{`${updateProgress.pct}%${updateProgress.total ? ` · ${mb(updateProgress.got)} of ${mb(updateProgress.total)} MB` : ""}`}</Text>
               </View>
             ) : null}
+            {foundUpdate?.downloadUrl ? <Row icon="download" title="Download in browser instead" subtitle={`Build ${foundUpdate.versionCode}: opens the link in Android's own downloader/browser. Then open the file from the notification or the Downloads app`} onPress={() => Linking.openURL(foundUpdate.downloadUrl).catch(() => toast("No browser could open the link", "error"))} /> : null}
             {readyApk ? <Row icon="download" title="Install downloaded update" subtitle={`Build ${readyApk.versionCode} is already on this phone: opens Android's installer, no new download`} onPress={() => openInstaller(readyApk.uri, readyApk.versionCode)} /> : null}
             <Row icon="phone" title="Open the website" subtitle="Same vault, bigger screen" onPress={() => Linking.openURL(WEBSITE)} />
           </Section>

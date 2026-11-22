@@ -17,6 +17,7 @@ const SERVERS = (fromEnv.length
       "https://password-manager-server-10od.onrender.com",
       "https://stashr-home-automation.onrender.com",
       "https://stashr-home-automation-gk9p.onrender.com",
+      "https://api.130-210-11-74.sslip.io",
     ]
 ).map((u) => u.replace(/\/+$/, ""));
 

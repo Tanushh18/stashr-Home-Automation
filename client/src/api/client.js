@@ -11,7 +11,8 @@ const DEFAULT_SERVERS = [
     "https://password-manager-server-g305.onrender.com",
     "https://password-manager-server-10od.onrender.com",
     "https://stashr-home-automation.onrender.com",
-    "https://stashr-home-automation-gk9p.onrender.com"
+    "https://stashr-home-automation-gk9p.onrender.com",
+    "https://api.130-210-11-74.sslip.io"
 ];
 const WEB_STANDBY = "https://stashr-home-automation-eore.onrender.com";
 
