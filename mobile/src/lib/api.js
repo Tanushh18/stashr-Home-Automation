@@ -8,6 +8,8 @@ import * as SecureStore from "expo-secure-store";
  */
 // Override at build time with EXPO_PUBLIC_API_URLS="https://a.com,https://b.com"
 const fromEnv = (process.env.EXPO_PUBLIC_API_URLS || "").split(",").map((u) => u.trim()).filter(Boolean);
+// Sent with every call so the Server Manager page can show which app version each server is serving.
+const APP_VERSION = String(Constants.expoConfig?.version || "").slice(0, 24);
 let active = 0;
 const SERVERS = (fromEnv.length
   ? fromEnv
@@ -51,7 +53,7 @@ export const activeServer = () => SERVERS[active];
 /** Every server the app knows, the one in use first (the home-screen widgets try them in this order). */
 export const serverList = () => [SERVERS[active], ...SERVERS.filter((_, i) => i !== active)].filter(Boolean);
 /** Headers for loading an image or video straight from the API (the Smart home camera pictures). */
-export const authHeaders = () => (token ? { Authorization: `Bearer ${token}`, "X-Client": "mobile" } : { "X-Client": "mobile" });
+export const authHeaders = () => (token ? { Authorization: `Bearer ${token}`, "X-Client": "mobile", "X-App-Version": APP_VERSION } : { "X-Client": "mobile", "X-App-Version": APP_VERSION });
 export const setActiveServer = (url) => {
   const i = SERVERS.indexOf(url);
   if (i >= 0) active = i;
@@ -80,7 +82,7 @@ export async function refreshServers() {
 /** Opens the live change stream. expo/fetch (unlike React Native's fetch) can read a response body as it arrives. */
 export async function openVaultEvents(signal) {
   const { fetch: streamFetch } = require("expo/fetch");
-  const headers = { Accept: "text/event-stream", "X-Client": "mobile" };
+  const headers = { Accept: "text/event-stream", "X-Client": "mobile", "X-App-Version": APP_VERSION };
   if (token) headers.Authorization = `Bearer ${token}`;
   return streamFetch(`${SERVERS[active]}/vault/events`, { headers, signal });
 }
@@ -109,7 +111,7 @@ async function once(base, path, { method = "GET", body, auth = true, timeout = T
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
-    const headers = { Accept: "application/json", "X-Client": "mobile" };
+    const headers = { Accept: "application/json", "X-Client": "mobile", "X-App-Version": APP_VERSION };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (auth && token) headers.Authorization = `Bearer ${token}`;
 
@@ -168,7 +170,7 @@ async function onceBytes(base, path, bytes, timeout, extra = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
-    const headers = { Accept: "application/json", "X-Client": "mobile", "Content-Type": "application/octet-stream", ...extra };
+    const headers = { Accept: "application/json", "X-Client": "mobile", "X-App-Version": APP_VERSION, "Content-Type": "application/octet-stream", ...extra };
     if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(`${base}${path}`, { method: "POST", headers, body: bytes, credentials: "include", signal: controller.signal });
     const text = await res.text();
@@ -324,7 +326,7 @@ export const api = {
 /** URL + headers for an authenticated image/video request (thumbnails and originals come through the API). */
 export const mediaSource = (id, size = "thumb", extra = "") => ({
   uri: `${activeServer()}/photo-cloud/media/content?id=${encodeURIComponent(id)}&size=${size}${extra}`,
-  headers: token ? { Authorization: `Bearer ${token}`, "X-Client": "mobile" } : {},
+  headers: token ? { Authorization: `Bearer ${token}`, "X-Client": "mobile", "X-App-Version": APP_VERSION } : {},
 });
 
 /** For background work that runs before the app has unlocked: read the saved session token. */
@@ -340,5 +342,5 @@ export async function loadSavedToken() {
 /** Preview of a photo in a folder someone shared with you. */
 export const sharedSource = (shareId, id, size = "large") => ({
   uri: `${activeServer()}/photo-cloud/shared/${encodeURIComponent(shareId)}/content?id=${encodeURIComponent(id)}&size=${size}`,
-  headers: token ? { Authorization: `Bearer ${token}`, "X-Client": "mobile" } : {},
+  headers: token ? { Authorization: `Bearer ${token}`, "X-Client": "mobile", "X-App-Version": APP_VERSION } : {},
 });

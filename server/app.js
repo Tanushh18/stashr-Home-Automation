@@ -68,6 +68,7 @@ app.use(cors({
 }));
 app.use(compression()); // gzip JSON: the vault and Render lists are large and the free instance has a thin pipe
 app.use(cookieParser());
+app.use(require("./utils/requestStats").middleware); // counts requests per app kind for the Server Manager page
 
 const STARTED_AT = new Date();
 
@@ -175,6 +176,7 @@ app.get("/", (req, res) =>
 app.use("/api/mobile-updates", require("./router/mobileUpdates"));
 app.use("/api/app-rollout", require("./router/appRollout"));
 app.use("/api/ota", require("./router/ota"));
+app.use("/api/server-manager", require("./router/serverManager"));
 
 // LINKING THE ROUTER FILES 
 app.use(require("./router/homeShare"));   // the public live-location link (no login; a secret address)

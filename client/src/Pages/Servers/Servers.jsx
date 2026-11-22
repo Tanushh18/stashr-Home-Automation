@@ -389,6 +389,7 @@ export default function Servers() {
           <p className="vault__count">
             Change a backend URL here and every app picks it up the next time it starts — no code change, no redeploy.
           </p>
+          <Link to="/server-manager" className="btn btn--primary btn--sm">Open Stashr Server Manager</Link>{" "}
           <button type="button" className="btn btn--ghost btn--sm" onClick={refreshStatus} disabled={refreshing}>
             {refreshing ? "Refreshing…" : "Refresh status"}
           </button>

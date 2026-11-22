@@ -221,6 +221,9 @@ refreshServers().finally(() => { pruneDeadServers().catch(() => {}); });
 
 /* ── Server registry (admin only) ── */
 export const getRegistry = () => instance.get("/registry");
+// Stashr Server Manager page: the overview probes every server (slow when one sleeps), the builds read GitHub Actions.
+export const getServerManager = () => instance.get("/api/server-manager/overview", { timeout: 30000 }).then((r) => r.data);
+export const getServerBuilds = () => instance.get("/api/server-manager/builds", { timeout: 20000 }).then((r) => r.data);
 export const saveRegistry = (app, urls, { force = false } = {}) => instance.put(`/registry/${app}`, { urls, force });
 /* ── ShineOne website photos, per sector / area (admin) ── */
 export const getShineProjects = () => instance.get("/shine/projects").then((r) => r.data);

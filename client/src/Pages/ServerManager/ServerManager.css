@@ -1,0 +1,50 @@
+.sm__wrap { display: grid; gap: 1.2rem; }
+.sm__card { padding: clamp(1rem, 3vw, 1.5rem); }
+.sm__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .3rem 1rem; margin-bottom: .8rem; }
+.sm__head h2 { font-size: 1.2rem; }
+.sm__hint, .sm__muted { color: var(--text-muted); }
+.sm__hint { font-size: .8rem; }
+.sm__small { font-size: .8rem; margin: .25rem 0 0; overflow-wrap: anywhere; }
+.sm__error { color: var(--danger); text-align: center; }
+.sm__live { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .85rem; margin: .4rem 0 0; }
+.sm__dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--text-muted); opacity: .5; margin-right: .35rem; }
+.sm__dot--up { background: var(--ok); opacity: 1; animation: sm-pulse 2s ease-in-out infinite; }
+.sm__dot--down { background: var(--danger); opacity: 1; }
+@keyframes sm-pulse { 50% { opacity: .4; } }
+.sm__builds { list-style: none; margin: 0; padding: 0; display: grid; gap: .7rem; grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr)); }
+.sm__build { border: 1px solid var(--line-strong); border-radius: 12px; padding: .75rem .85rem; display: grid; gap: .1rem; align-content: start; }
+.sm__build--run { border-color: var(--accent); }
+.sm__build--bad { border-color: var(--danger); }
+.sm__build-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.sm__badge { font-size: .72rem; padding: .15rem .55rem; border-radius: 999px; background: var(--tint); color: var(--text-muted); white-space: nowrap; display: inline-flex; align-items: center; gap: .35rem; }
+.sm__badge--ok { color: var(--ok); background: rgba(var(--ok-rgb), .14); }
+.sm__badge--run { color: var(--accent); background: rgba(var(--accent-rgb, 120, 120, 255), .14); }
+.sm__badge--bad { color: var(--danger); background: rgba(var(--danger-rgb, 220, 60, 60), .14); }
+.sm__badge--warn { color: var(--accent-3, #d4a72c); }
+.sm__spin { width: 9px; height: 9px; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; animation: sm-spin .8s linear infinite; }
+@keyframes sm-spin { to { transform: rotate(360deg); } }
+.sm__bar { height: 7px; border-radius: 4px; background: var(--tint); overflow: hidden; margin-top: .45rem; }
+.sm__bar span { display: block; height: 100%; background: var(--accent); transition: width .6s ease; }
+.sm__link { font-size: .78rem; margin-top: .3rem; }
+.sm__scroll { overflow-x: auto; }
+.sm__table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+.sm__table th, .sm__table td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+.sm__table th { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
+.sm__url { overflow-wrap: anywhere; white-space: normal; }
+.sm__chips { display: inline-flex; flex-wrap: wrap; gap: .3rem; }
+.sm__chip { font-size: .72rem; padding: .12rem .5rem; border-radius: 999px; background: var(--tint); margin: .1rem .25rem .1rem 0; display: inline-block; }
+.sm__chip--ok { color: var(--ok); background: rgba(var(--ok-rgb), .14); }
+.sm__chip--old { color: var(--accent-3, #d4a72c); }
+.sm__matrix td, .sm__matrix th { text-align: center; }
+.sm__matrix td:first-child, .sm__matrix th:first-child { text-align: left; }
+.sm__yes { color: var(--ok); font-weight: 700; }
+.sm__no { color: var(--text-muted); opacity: .6; }
+.sm__apps { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); }
+.sm__app { padding: 1rem 1.1rem; display: grid; gap: .6rem; align-content: start; }
+.sm__app-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
+.sm__app-head h3 { font-size: 1.05rem; margin: 0; }
+.sm__dl { display: grid; gap: .15rem; margin: 0; }
+.sm__dl dt { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin-top: .45rem; }
+.sm__dl dd { margin: 0; font-size: .85rem; }
+.sm__urls { margin: 0; padding-left: 1.1rem; display: grid; gap: .1rem; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .sm__builds, .sm__apps { grid-template-columns: 1fr; } }
