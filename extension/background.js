@@ -37,8 +37,12 @@ chrome.tabs.onRemoved.addListener((tabId) => dropPending(tabId));
    inpage.js asks for logins matching the page. Names and usernames go back freely; a password only goes back for one
    chosen item, after Touch ID when it is turned on, and only for items that belong to the page's own site. */
 const API_SERVERS = [
+  'https://api.130-210-11-74.sslip.io',
   'https://password-manager-server-g305.onrender.com',
-  'https://password-manager-server-xxdr.onrender.com'
+  'https://password-manager-server-xxdr.onrender.com',
+  'https://password-manager-server-10od.onrender.com',
+  'https://stashr-home-automation.onrender.com',
+  'https://stashr-home-automation-gk9p.onrender.com'
 ];
 const UNLOCK_TTL_MS = 5 * 60 * 1000;
 const VAULT_TTL_MS = 60 * 1000;

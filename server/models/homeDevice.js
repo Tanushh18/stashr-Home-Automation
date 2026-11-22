@@ -9,6 +9,7 @@ const commandSchema = new mongoose.Schema({
     status: { type: String, enum: ["pending", "sent", "done", "failed"], default: "pending" },
     result: { type: String, default: "" },
     createdAt: { type: Date, default: Date.now },
+    sentAt: { type: Date },
     doneAt: { type: Date }
 }, { _id: false });
 

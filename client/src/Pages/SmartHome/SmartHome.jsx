@@ -123,7 +123,7 @@ function TvCard({ device, send, onChanged }) {
                 <div className="sh-row">
                   {state === "on" && <button className="rd-btn rd-btn--quiet" onClick={() => cmd("play_movie", { name: m.name }, `Playing ${m.name}…`)}>Play on TV</button>}
                   <button className="rd-btn rd-btn--danger-quiet" onClick={async () => {
-                    if (await confirm.ask({ title: "Remove from the USB drive?", message: `“${m.name}” will be deleted from the TV’s USB drive. This cannot be undone.`, confirmLabel: "Remove", danger: true })) cmd("remove_movie", { name: m.name }, "Removal sent.");
+                    if (await confirm.ask({ title: "Remove from the USB drive?", message: `“${m.name}” will be deleted from the TV’s USB drive as soon as the TV is online. This cannot be undone.`, confirmLabel: "Remove", danger: true })) cmd("remove_movie", { name: m.name }, "Queued: it will be deleted from the TV as soon as the TV is online.");
                   }}>Remove</button>
                 </div>
               </li>

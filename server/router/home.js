@@ -173,12 +173,15 @@ router.post("/home/devices/:id/commands", authenticate, writeLimiter, async (req
         if (!device) return res.status(404).json({ error: "Device not found." });
         const command = home.cleanCommand(device.kind, String((req.body && req.body.type) || ""), req.body && req.body.args);
         if (!command) return res.status(400).json({ error: "That command is not allowed for this device." });
-        const waiting = (device.commands || []).filter((c) => c.status === "pending" || c.status === "sent").length;
+        // Asking twice to remove the same movie does not queue it twice.
+        const twin = home.DURABLE.has(command.type) && (device.commands || []).find((c) => c.type === command.type && (c.args || {}).name === command.args.name && (c.status === "pending" || c.status === "sent"));
+        if (twin) return res.status(202).json({ id: twin.id, queued: true, online: home.isOnline(device) });
+        const waiting = (device.commands || []).filter((c) => (c.status === "pending" || c.status === "sent") && !home.DURABLE.has(c.type)).length;
         if (waiting >= home.MAX_COMMANDS) return res.status(429).json({ error: "Too many commands are waiting. Wait for the device to catch up." });
         const entry = { id: new mongoose.Types.ObjectId().toString(), ...command, status: "pending", result: "", createdAt: new Date() };
         await HomeDevice.updateOne({ _id: device._id }, { $push: { commands: { $each: [entry], $slice: -50 } } });
         await record({ owner: req.rootUser._id, device: device._id, deviceName: device.name, kind: "command", text: `Sent to ${device.name}: ${command.type}${command.args.name ? " " + command.args.name : ""}` });
-        return res.status(202).json({ id: entry.id });
+        return res.status(202).json({ id: entry.id, queued: home.DURABLE.has(command.type), online: home.isOnline(device) });
     } catch (e) { return fail(res, e, "Could not send the command."); }
 });
 
@@ -422,8 +425,17 @@ async function ingest(d, body, seenAt = new Date()) {
         // The Wi-Fi motion test takes two minutes: its result goes to the timeline and to Telegram when it arrives.
         const ran = (d.commands || []).find((c) => c.id === a.id && c.type === "wifi_motion_test" && (c.status === "pending" || c.status === "sent"));
         if (ran) await record({ owner: d.owner, device: d._id, deviceName: d.name, kind: "wifi_test", text: `📡 ${String(a.message || "").slice(0, 200)}`, notify: false });
+        // A removal that cannot happen yet ("Retry: ...", e.g. the movie is still being prepared) goes back in the queue; a movie that
+        // is already gone counts as removed.
+        const durable = (d.commands || []).find((c) => c.id === a.id && home.DURABLE.has(c.type));
+        const msg = String(a.message || "").slice(0, 200);
+        let status = a.ok ? "done" : "failed", result = msg;
+        if (durable && !a.ok && /^retry/i.test(msg)) status = "pending";
+        else if (durable && !a.ok && /not on this tv/i.test(msg)) { status = "done"; result = "Already gone from the TV"; }
         await HomeDevice.updateOne({ _id: d._id }, {
-            $set: { "commands.$[c].status": a.ok ? "done" : "failed", "commands.$[c].result": String(a.message || "").slice(0, 200), "commands.$[c].doneAt": new Date() }
+            $set: status === "pending"
+                ? { "commands.$[c].status": "pending", "commands.$[c].result": msg }
+                : { "commands.$[c].status": status, "commands.$[c].result": result, "commands.$[c].doneAt": new Date() }
         }, { arrayFilters: [{ "c.id": a.id, "c.status": { $in: ["pending", "sent"] } }] });
         // A WhatsApp group message (a place's "reached office"): what the tablet answered goes to the timeline, so a message that
         // did not go out is never silent.
@@ -441,7 +453,7 @@ async function ingest(d, body, seenAt = new Date()) {
     // New commands go out once: pending becomes sent.
     const fresh = await HomeDevice.findById(d._id).select("commands").lean();
     const out = (fresh.commands || []).filter((c) => c.status === "pending").map((c) => ({ id: c.id, type: c.type, args: c.args }));
-    if (out.length) await HomeDevice.updateOne({ _id: d._id }, { $set: { "commands.$[c].status": "sent" } }, { arrayFilters: [{ "c.status": "pending" }] });
+    if (out.length) await HomeDevice.updateOne({ _id: d._id }, { $set: { "commands.$[c].status": "sent", "commands.$[c].sentAt": new Date() } }, { arrayFilters: [{ "c.status": "pending" }] });
     // The WhatsApp messages among them now count as "received by the tablet" on the sender's timeline.
     if (d.kind === "hub") await waSender.onDelivered(out.filter((c) => c.type === "send_wa").map((c) => c.id)).catch(() => {});
     return { commands: out };

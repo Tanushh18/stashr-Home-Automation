@@ -1,5 +1,5 @@
 const HomeDevice = require("../models/homeDevice");
-const { ONLINE_MS, isOnline } = require("./home");
+const { ONLINE_MS, isOnline, DURABLE, DURABLE_MAX_MS } = require("./home");
 const { record } = require("./homeEvents");
 const automation = require("./homeAutomation");
 const phonePush = require("./phonePush");
@@ -17,10 +17,24 @@ async function sweepOnce(now = Date.now()) {
         }
     }
     const cut = new Date(now - COMMAND_WAIT_MS);
+    const durable = [...DURABLE];
+    // Ordinary commands nobody answered are given up on. Durable ones (removing a movie) wait for the device however long it is off.
     await HomeDevice.updateMany(
-        { commands: { $elemMatch: { status: { $in: ["pending", "sent"] }, createdAt: { $lt: cut } } } },
+        { commands: { $elemMatch: { status: { $in: ["pending", "sent"] }, createdAt: { $lt: cut }, type: { $nin: durable } } } },
         { $set: { "commands.$[c].status": "failed", "commands.$[c].result": "No answer from the device", "commands.$[c].doneAt": new Date(now) } },
-        { arrayFilters: [{ "c.status": { $in: ["pending", "sent"] }, "c.createdAt": { $lt: cut } }] }
+        { arrayFilters: [{ "c.status": { $in: ["pending", "sent"] }, "c.createdAt": { $lt: cut }, "c.type": { $nin: durable } }] }
+    );
+    // A durable command the device took but never answered (it was switched off mid-way) goes back in the queue.
+    await HomeDevice.updateMany(
+        { commands: { $elemMatch: { status: "sent", type: { $in: durable }, sentAt: { $lt: cut } } } },
+        { $set: { "commands.$[c].status": "pending" } },
+        { arrayFilters: [{ "c.status": "sent", "c.type": { $in: durable }, "c.sentAt": { $lt: cut } }] }
+    );
+    const giveUp = new Date(now - DURABLE_MAX_MS);
+    await HomeDevice.updateMany(
+        { commands: { $elemMatch: { status: "pending", type: { $in: durable }, createdAt: { $lt: giveUp } } } },
+        { $set: { "commands.$[c].status": "failed", "commands.$[c].result": "The TV never came online for 90 days", "commands.$[c].doneAt": new Date(now) } },
+        { arrayFilters: [{ "c.status": "pending", "c.type": { $in: durable }, "c.createdAt": { $lt: giveUp } }] }
     );
 }
 

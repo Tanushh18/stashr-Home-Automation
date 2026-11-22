@@ -275,7 +275,11 @@ class TvService : Service() {
                 "Opened the link"
             }
             "sync_now" -> { syncPoke.trySend(Unit); "Syncing" }
-            "remove_movie" -> if (MovieStore.remove(this, a.optString("name"))) "Removed" else throw IllegalStateException("That movie is not on this TV")
+            "remove_movie" -> {
+                val n = a.optString("name")
+                if (com.tanush.stashr.tv.sync.MovieChecker.isLocked(Logic.safeName(n) ?: n)) throw IllegalStateException("Retry: the movie is still being prepared")
+                if (MovieStore.remove(this, n)) "Removed" else throw IllegalStateException("That movie is not on this TV")
+            }
             "play_movie" -> {
                 val m = MovieStore.find(this, a.optString("name")) ?: throw IllegalStateException("That movie is not on this TV")
                 startOnTv(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_NAME, m.name)); "Playing ${m.name}"

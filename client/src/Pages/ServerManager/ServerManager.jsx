@@ -64,6 +64,19 @@ function BuildCard({ app, build, now }) {
   );
 }
 
+/** A wide table that scrolls left and right: by touch, wheel or trackpad, and with the two arrow buttons. */
+function Scroll({ children }) {
+  const box = useRef(null);
+  const go = (dir) => { if (box.current) box.current.scrollBy({ left: dir * Math.max(240, box.current.clientWidth * 0.7), behavior: "smooth" }); };
+  return (
+    <div className="sm__scrollwrap">
+      <button type="button" className="sm__arrow sm__arrow--l" onClick={() => go(-1)} aria-label="Scroll left">‹</button>
+      <div className="sm__scroll" ref={box} tabIndex={0}>{children}</div>
+      <button type="button" className="sm__arrow sm__arrow--r" onClick={() => go(1)} aria-label="Scroll right">›</button>
+    </div>
+  );
+}
+
 function RequestCells({ s }) {
   if (!s.stats) return <span className="sm__muted" title={s.statsNote}>{s.statsNote ? "needs update" : "–"}</span>;
   const a = s.stats.apps;
@@ -75,7 +88,7 @@ function Servers({ servers, now }) {
   return (
     <section className="card sm__card">
       <header className="sm__head"><h2>Servers</h2><span className="sm__hint">Live health, and requests in the last hour (hover for 24h and total)</span></header>
-      <div className="sm__scroll">
+      <Scroll>
         <table className="sm__table">
           <thead><tr><th>Server</th><th>Where</th><th>State</th><th>Reply</th><th>Database</th><th>Running</th><th>Requests last hour</th></tr></thead>
           <tbody>
@@ -92,7 +105,7 @@ function Servers({ servers, now }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </Scroll>
       <p className="sm__small sm__muted">Counts are kept in memory by each server, so a restart resets them. Hub, TV, Cast and Location look the same to the server and share one count. Updated {ago(now, now) || "now"}.</p>
     </section>
   );
@@ -102,9 +115,9 @@ function Matrix({ apps, servers }) {
   return (
     <section className="card sm__card">
       <header className="sm__head"><h2>Which app uses which server</h2><span className="sm__hint">✓ = the server address is built into the app. The number is requests in the last hour.</span></header>
-      <div className="sm__scroll">
+      <Scroll>
         <table className="sm__table sm__matrix">
-          <thead><tr><th>App</th>{servers.map((s) => <th key={s.url} title={host(s.url)}><span className={"sm__dot sm__dot--" + (s.up ? "up" : s.suspended ? "idle" : "down")} />{shortHost(s.url)}</th>)}</tr></thead>
+          <thead><tr><th>App</th>{servers.map((s) => <th key={s.url} title={host(s.url)}><span className={"sm__dot sm__dot--" + (s.up ? "up" : s.suspended ? "idle" : "down")} />{shortHost(s.url)}</th>)}<th>Devices and their version</th></tr></thead>
           <tbody>
             {apps.map((a) => (
               <tr key={a.key}>
@@ -114,12 +127,38 @@ function Matrix({ apps, servers }) {
                     {p.configured ? "✓" : "–"}{p.lastHour ? <small> {num(p.lastHour)}</small> : null}
                   </td>
                 ))}
+                <td className="sm__devcell">{(a.devices || []).length ? a.devices.map((d, i) => <span key={i} className={"sm__chip" + (d.current ? " sm__chip--ok" : " sm__chip--old")} title={d.online ? "Online" : "Offline"}>{d.name} · v{d.version}{d.current ? " ✓" : ""}</span>) : <span className="sm__muted">–</span>}</td>
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+      </Scroll>
       <p className="sm__small sm__muted">Apps that have no built-in list (Location, Launcher) get their server from Hub or the Stashr registry, so they show no ticks.</p>
+    </section>
+  );
+}
+
+function Devices({ apps, now }) {
+  const rows = apps.flatMap((a) => (a.devices || []).map((d) => ({ ...d, app: a.label, latest: a.latest && a.latest.version ? a.latest.version : "" })));
+  return (
+    <section className="card sm__card">
+      <header className="sm__head"><h2>Every device and its version</h2><span className="sm__hint">{rows.length} device{rows.length === 1 ? "" : "s"} reporting</span></header>
+      <Scroll>
+        <table className="sm__table">
+          <thead><tr><th>Device</th><th>App</th><th>Version on it</th><th>Latest</th><th>Status</th><th>Online</th><th>Last seen</th></tr></thead>
+          <tbody>
+            {rows.length ? rows.map((d, i) => (
+              <tr key={i}>
+                <td><strong>{d.name}</strong></td><td>{d.app}</td><td>v{d.version}</td><td>{d.latest ? "v" + d.latest : "–"}</td>
+                <td><span className={"sm__badge sm__badge--" + (d.current ? "ok" : d.latest ? "warn" : "idle")}>{d.current ? "Up to date" : d.latest ? "Needs update" : "Unknown"}</span></td>
+                <td><span className={"sm__dot sm__dot--" + (d.online ? "up" : "idle")} />{d.online ? "Online" : "Offline"}</td>
+                <td>{d.lastSeen ? ago(d.lastSeen, now) : "–"}</td>
+              </tr>
+            )) : <tr><td colSpan={7} className="sm__muted">No device has reported yet.</td></tr>}
+          </tbody>
+        </table>
+      </Scroll>
+      <p className="sm__small sm__muted">Only apps that report as a device (Hub, TV and Location) are listed here.</p>
     </section>
   );
 }
@@ -228,6 +267,7 @@ export default function ServerManager() {
         {!overview && !error ? <p className="sm__small sm__muted">Checking every server…</p> : null}
         {overview ? <Servers servers={overview.servers} now={now} /> : null}
         {overview ? <Matrix apps={overview.apps} servers={overview.servers} /> : null}
+        {overview ? <Devices apps={overview.apps} now={now} /> : null}
         {overview ? <div className="sm__apps">{overview.apps.map((a) => <AppDetail key={a.key} app={a} build={buildOf(a.key)} now={now} />)}</div> : null}
       </div>
     </div>

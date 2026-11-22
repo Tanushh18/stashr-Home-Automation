@@ -106,6 +106,8 @@ router.get("/overview", authenticate, adminOnly, async (req, res) => {
             const mine = devices.filter((d) => (a.key === "hub" && d.kind === "hub") || (a.key === "tv" && d.kind === "tv" && !d.parent) || (a.key === "where" && d.kind === "phone" && ((d.status || {}).agent === "stashr-where")));
             const byVersion = {};
             for (const d of mine) { const s = d.status || {}, h = s.health || {}; const v = String(s.version || h.appVersion || "unknown"); byVersion[v] = (byVersion[v] || 0) + 1; }
+            const deviceList = mine.map((d) => { const s = d.status || {}, h = s.health || {}; const v = String(s.version || h.appVersion || "unknown"); return { name: d.name, version: v, online: d.online === true, lastSeen: d.lastSeen || null, current: Boolean(latest && latest.version && v === latest.version) }; })
+                .sort((x, y) => semverCmp(y.version, x.version) || String(x.name).localeCompare(String(y.name)));
             const perServer = servers.map((s) => {
                 const row = s.stats && s.stats.apps ? s.stats.apps[a.kind] : null;
                 return { url: s.url, configured: a.urls.map((u) => u.replace(/\/+$/, "")).includes(s.url), lastHour: row ? row.lastHour : null, last24h: row ? row.last24h : null, lastAt: row ? row.lastAt : null };
@@ -116,7 +118,7 @@ router.get("/overview", authenticate, adminOnly, async (req, res) => {
             apps.push({
                 key: a.key, label: a.label, kind: a.kind, note: a.note || "",
                 builtInUrls: a.urls, latest,
-                devicesByVersion: byVersion, deviceCount: mine.length,
+                devicesByVersion: byVersion, deviceCount: mine.length, devices: deviceList,
                 versionsSeenOnServers: stashrSeen,
                 registryVisitors7d: visitors[a.key] ? visitors[a.key].size : 0,
                 perServer,

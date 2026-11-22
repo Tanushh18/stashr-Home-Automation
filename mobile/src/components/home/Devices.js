@@ -104,7 +104,7 @@ function TvCard({ device, reload }) {
           <View style={{ flexShrink: 1 }}><Txt bold>{m.name}</Txt><Dim>{fmtBytes(m.size)}</Dim></View>
           <Row>
             {state === "on" ? <Btn label="Play on TV" onPress={() => cmd("play_movie", { name: m.name }, `Playing ${m.name}…`)} /> : null}
-            <Btn label="Remove" kind="danger" onPress={async () => { if (await ask("Remove from the USB drive?", `“${m.name}” will be deleted from the TV’s USB drive. This cannot be undone.`, "Remove", true)) cmd("remove_movie", { name: m.name }, "Removal sent."); }} />
+            <Btn label="Remove" kind="danger" onPress={async () => { if (await ask("Remove from the USB drive?", `“${m.name}” will be deleted from the TV’s USB drive as soon as the TV is online. This cannot be undone.`, "Remove", true)) cmd("remove_movie", { name: m.name }, "Queued: it will be deleted from the TV as soon as the TV is online."); }} />
           </Row>
         </Row>
       )) : <Dim>No movies on the USB drive.</Dim>}

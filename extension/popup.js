@@ -1,7 +1,11 @@
-// g305 first; xxdr is the fallback (a server that is down or asleep answers 502+ and the next one is tried).
+// The Oracle Cloud server goes first (always on); the five Render servers follow as fail-over (a server that is down or asleep answers 502+ and the next one is tried).
 const API_SERVERS = [
+  'https://api.130-210-11-74.sslip.io',
   'https://password-manager-server-g305.onrender.com',
-  'https://password-manager-server-xxdr.onrender.com'
+  'https://password-manager-server-xxdr.onrender.com',
+  'https://password-manager-server-10od.onrender.com',
+  'https://stashr-home-automation.onrender.com',
+  'https://stashr-home-automation-gk9p.onrender.com'
 ];
 
 // DOM Elements

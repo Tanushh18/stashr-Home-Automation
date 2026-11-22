@@ -206,6 +206,36 @@ describe("home: commands", () => {
         expect((await request(app).get("/home/devices").set(auth)).body.devices[0].commands[0].status).toBe("failed");
     });
 
+    test("a removal waits for the TV however long it is off, and is done once the TV answers", async () => {
+        const auth = await signUp();
+        const { token, device } = (await addDevice(auth)).body;
+        const sent = await request(app).post(`/home/devices/${device.id}/commands`).set(auth).send({ type: "remove_movie", args: { name: "Gone.mp4" } });
+        expect(sent.body.queued).toBe(true);
+        const twice = await request(app).post(`/home/devices/${device.id}/commands`).set(auth).send({ type: "remove_movie", args: { name: "Gone.mp4" } });
+        expect(twice.body.id).toBe(sent.body.id);                                    // not queued twice
+        await sweepOnce(Date.now() + 3 * 24 * 3600 * 1000);                          // three days with the TV off
+        let c = (await request(app).get("/home/devices").set(auth)).body.devices[0].commands[0];
+        expect(c.status).toBe("pending");
+        const first = await report(token, { status: {} });                           // the TV comes online
+        expect(first.body.commands.map((x) => x.id)).toEqual([sent.body.id]);
+        await report(token, { status: {}, acks: [{ id: sent.body.id, ok: false, message: "Retry: the movie is still being prepared" }] });
+        c = (await request(app).get("/home/devices").set(auth)).body.devices[0].commands[0];
+        expect(c.status).toBe("pending");                                            // back in the queue
+        await report(token, { status: {} });
+        await report(token, { status: {}, acks: [{ id: sent.body.id, ok: true, message: "Removed" }] });
+        c = (await request(app).get("/home/devices").set(auth)).body.devices[0].commands[0];
+        expect(c.status).toBe("done");
+    });
+
+    test("a removal of a movie that is already gone counts as done", async () => {
+        const auth = await signUp();
+        const { token, device } = (await addDevice(auth)).body;
+        const sent = await request(app).post(`/home/devices/${device.id}/commands`).set(auth).send({ type: "remove_movie", args: { name: "Gone.mp4" } });
+        await report(token, { status: {} });
+        await report(token, { status: {}, acks: [{ id: sent.body.id, ok: false, message: "That movie is not on this TV" }] });
+        expect((await request(app).get("/home/devices").set(auth)).body.devices[0].commands[0].status).toBe("done");
+    });
+
     test("bad commands are refused, and so is a flood", async () => {
         const auth = await signUp();
         const { device } = (await addDevice(auth)).body;

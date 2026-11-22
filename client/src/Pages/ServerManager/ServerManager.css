@@ -26,7 +26,15 @@
 .sm__bar { height: 7px; border-radius: 4px; background: var(--tint); overflow: hidden; margin-top: .45rem; }
 .sm__bar span { display: block; height: 100%; background: var(--accent); transition: width .6s ease; }
 .sm__link { font-size: .78rem; margin-top: .3rem; }
-.sm__scroll { overflow-x: auto; }
+.sm__wrap > * { min-width: 0; }
+.sm__scrollwrap { position: relative; }
+.sm__scroll { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; padding-bottom: .4rem; scrollbar-width: thin; }
+.sm__scroll .sm__table { width: max-content; min-width: 100%; }
+.sm__arrow { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 2rem; height: 2rem; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); font-size: 1.2rem; line-height: 1; cursor: pointer; opacity: .85; }
+.sm__arrow:hover { opacity: 1; }
+.sm__arrow--l { left: -.4rem; } .sm__arrow--r { right: -.4rem; }
+.sm__matrix td:first-child, .sm__matrix th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.sm__devcell { text-align: left !important; white-space: normal !important; min-width: 14rem; }
 .sm__table { width: 100%; border-collapse: collapse; font-size: .84rem; }
 .sm__table th, .sm__table td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
 .sm__table th { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }

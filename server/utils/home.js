@@ -10,6 +10,9 @@ const LAN_GONE_MS = 15 * 60 * 1000;
 const LAN_FORGET_MS = 30 * 24 * 3600 * 1000;
 const MAX_STATUS_BYTES = 150 * 1024;
 const MAX_COMMANDS = 20;
+// Commands that must not be lost when the device is off: they wait on the server (up to DURABLE_MAX_MS) until the device comes online and does them.
+const DURABLE = new Set(["remove_movie"]);
+const DURABLE_MAX_MS = 90 * 24 * 3600 * 1000;
 
 const COMMANDS = {
     tv: {
@@ -372,6 +375,6 @@ function inWindow(minutes, from, to) {
 }
 
 module.exports = {
-    ONLINE_MS, LAN_GONE_MS, MAX_COMMANDS, COMMANDS, KINDS, TAGS, RISKY_PORTS, hashToken, newToken, cleanCommand, cleanStatus,
+    ONLINE_MS, LAN_GONE_MS, MAX_COMMANDS, DURABLE, DURABLE_MAX_MS, COMMANDS, KINDS, TAGS, RISKY_PORTS, hashToken, newToken, cleanCommand, cleanStatus,
     cleanHealth, batteryOf, isOnline, onlineWindowMs, ONLINE_ON_BATTERY_MS, lanKey, mergeLan, diffMovies, risksOf, presence, distM, FIX_FRESH_MS, PHONE_WIFI_MS, inWindow, okMac, normMac, slug
 };
