@@ -10,7 +10,7 @@ const schema = new mongoose.Schema({
   nextAttemptAt: { type: Date, default: Date.now, index: true },
   lastError: { type: String, default: "", maxlength: 120 },
   sentAt: { type: Date, default: null },
-  createdAt: { type: Date, default: Date.now, expires: 30 * 24 * 3600 }
+  createdAt: { type: Date, default: Date.now, expires: 365 * 24 * 3600 }
 }, { versionKey: false, collection: "telegram_notifications" });
 schema.index({ owner: 1, dedupeKey: 1 }, { unique: true, partialFilterExpression: { dedupeKey: { $type: "string" } } });
 schema.index({ owner: 1, status: 1, nextAttemptAt: 1, createdAt: 1 });

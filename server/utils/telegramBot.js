@@ -724,6 +724,16 @@ async function notificationHistory(user) {
   return rows.map(row => ({ category: row.category, title: row.title, status: row.status, attempts: row.attempts, sentAt: row.sentAt, createdAt: row.createdAt }));
 }
 
+/** Sent-notification history as newline-separated JSON, oldest first, with the redacted body. For training or review. */
+async function exportNotifications(user, { since, category, limit = 5000 } = {}) {
+  const q = { owner: user._id };
+  const from = since ? new Date(since) : null;
+  if (from && !Number.isNaN(from.getTime())) q.createdAt = { $gte: from };
+  if (category) q.category = String(category).toLowerCase();
+  const rows = await TelegramNotification.find(q).sort({ createdAt: 1 }).limit(Math.max(1, Math.min(Number(limit) || 5000, 20000))).select("category title body status attempts sentAt createdAt").lean();
+  return rows.map(r => JSON.stringify({ at: new Date(r.createdAt).getTime(), sentAt: r.sentAt ? new Date(r.sentAt).getTime() : null, category: r.category, title: r.title, text: String(r.body || "").replace(/<[^>]+>/g, ""), status: r.status, attempts: r.attempts })).join("\n");
+}
+
 /** A photo or a short video to your chat (the tablet camera saw movement). Never throws. */
 async function notifyUserMedia(user, { kind, buffer, filename, caption, contentType }) {
   try {
@@ -739,4 +749,4 @@ async function notifyUserMedia(user, { kind, buffer, filename, caption, contentT
   } catch { return false; }
 }
 
-module.exports = { diagnose, repair, homeSay, notifyUser, notifyEvent, notifySystemEvent, notificationHistory, notifyUserMedia, modeOf, MODES, connect, disconnect, updateSettings, readState, publicState, handleUpdate, runAllDigests, sendTest, DIGEST_CHOICES, isValidHookId: (id) => mongoose.isValidObjectId(id) || /^[a-f0-9]{32}$/.test(String(id)), withProgress, send };
+module.exports = { diagnose, repair, homeSay, notifyUser, notifyEvent, notifySystemEvent, notificationHistory, exportNotifications, notifyUserMedia, modeOf, MODES, connect, disconnect, updateSettings, readState, publicState, handleUpdate, runAllDigests, sendTest, DIGEST_CHOICES, isValidHookId: (id) => mongoose.isValidObjectId(id) || /^[a-f0-9]{32}$/.test(String(id)), withProgress, send };

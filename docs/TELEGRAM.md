@@ -14,7 +14,7 @@ Home control commands and recognized natural-language home actions are staged fo
 ## Notifications
 Categories: system, servers, projects, github, apps, vault, security, home, photos, money, hosting and account. All categories are enabled by default. Existing `updates` mode still controls automatic messages: ask disables them, alerts sends alerts, timer additionally sends scheduled digests.
 
-`TelegramNotification` stores a redacted 30-day delivery history with deduplication and bounded retry. Failed deliveries remain pending and are retried by the scheduler. Backend modules can call `telegramBot.notifyEvent(user, { category, title, text, dedupeKey, html })`. Authenticated event ingestion is available at `POST /telegram/events`; delivery history is available at `GET /telegram/notifications`.
+`TelegramNotification` stores a redacted 365-day delivery history with deduplication and bounded retry. Failed deliveries remain pending and are retried by the scheduler. Backend modules can call `telegramBot.notifyEvent(user, { category, title, text, dedupeKey, html })`. Authenticated event ingestion is available at `POST /telegram/events`; delivery history is available at `GET /telegram/notifications`, and `GET /telegram/notifications/export` returns it with bodies as JSON lines (`since`, `category`, `limit`).
 
 ## Known source limitations
 - Expense amounts and merchant details are encrypted in the database; Telegram reports counts only. Google-Sheet-only storage is not queried.

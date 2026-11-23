@@ -30,6 +30,10 @@ router.get("/telegram/notifications", authenticate, async (req, res) => {
   try { res.set("Cache-Control", "no-store"); return res.json({ notifications: await bot.notificationHistory(req.rootUser) }); }
   catch (e) { return fail(res, e, "Could not read notification history."); }
 });
+router.get("/telegram/notifications/export", authenticate, async (req, res) => {
+  try { res.set("Cache-Control", "no-store"); res.type("application/x-ndjson"); return res.send(await bot.exportNotifications(req.rootUser, { since: req.query.since, category: req.query.category, limit: req.query.limit })); }
+  catch (e) { return fail(res, e, "Could not export notification history."); }
+});
 router.post("/telegram/events", authenticate, eventLimiter, async (req, res) => {
   const category = String(req.body?.category || "system").toLowerCase();
   const title = String(req.body?.title || "").slice(0, 120);
