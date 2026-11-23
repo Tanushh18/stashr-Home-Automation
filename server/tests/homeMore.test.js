@@ -575,6 +575,25 @@ describe("Stashr Location: the location-only app", () => {
         expect((await request(app).post("/home/agent/link").send({ code, name: "Other Person" })).status).toBe(400);
     });
 
+    test("a late or blurry fix that looks closer never says 'arriving' while the phone drives away (23 Nov)", async () => {
+        const auth = await signUp();
+        const tab = await pair(auth, "hub");
+        await report(tab.token, { status: { agent: "stashr-hub" } });
+        const code = (await request(app).get("/home/location-code").set(auth)).body.code;
+        const a = (await request(app).post("/home/agent/link").send({ code, name: "Parveen" })).body;
+        await request(app).put("/home/settings").set(auth).send({ homeSpot: { lat: 28.6139, lon: 77.209, radius: 200 } });
+        const fix = (lat, at, acc = 10) => request(app).post("/home/agent/location").set(bearer(a.token)).send({ lat, lon: 77.209, acc, at, speed: 8, activity: "drive" });
+        const t0 = Date.now() - 10 * 60_000;
+        await fix(28.6339, t0);                                   // ~2.2 km out
+        await fix(28.6439, t0 + 3 * 60_000);                      // driving away, ~3.3 km
+        await fix(28.6519, t0 + 6 * 60_000);                      // ~4.2 km
+        await fix(28.6345, t0 + 2 * 60_000);                      // uploaded late: an older fix, much closer to home
+        await fix(28.6510, t0 + 7 * 60_000, 100);                 // ±100 m and 90 m "closer": noise
+        const said = (await HomeDevice.findOne({ kind: "hub" }).lean()).commands.filter((c) => c.type === "announce").map((c) => c.args.text);
+        expect(said.some((x) => /arriving/.test(x))).toBe(false);
+        expect((await request(app).get("/home/where").set(auth)).body.people[0].state === "coming").toBe(false);
+    });
+
     test("arriving in N mins and 'open the door' go to the tablet, the TV and the other phones", async () => {
         const auth = await signUp();
         const tab = await pair(auth, "hub");

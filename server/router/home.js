@@ -419,7 +419,8 @@ async function ingest(d, body, seenAt = new Date()) {
 
     if (d.kind === "phone" && status.location) void automation.settingsOf(d.owner).then(async (st) => { const all = await HomeDevice.find({ owner: d.owner }).lean(); if ((st.places || []).length) await automation.geoTick(d.owner, Date.now(), st, all); if (status.agent !== "stashr-where") await automation.etaTick(d.owner, Date.now(), st, all); }).catch(() => {});
 
-    // Results of earlier commands.
+    // Results of earlier commands. A command the device asked to retry waits for its next report, so it is not bounced straight back.
+    const retried = new Set();
     for (const a of (Array.isArray(body.acks) ? body.acks.slice(0, 20) : [])) {
         if (!a || typeof a.id !== "string") continue;
         // The Wi-Fi motion test takes two minutes: its result goes to the timeline and to Telegram when it arrives.
@@ -430,7 +431,7 @@ async function ingest(d, body, seenAt = new Date()) {
         const durable = (d.commands || []).find((c) => c.id === a.id && home.DURABLE.has(c.type));
         const msg = String(a.message || "").slice(0, 200);
         let status = a.ok ? "done" : "failed", result = msg;
-        if (durable && !a.ok && /^retry/i.test(msg)) status = "pending";
+        if (durable && !a.ok && /^retry/i.test(msg)) { status = "pending"; retried.add(a.id); }
         else if (durable && !a.ok && /not on this tv/i.test(msg)) { status = "done"; result = "Already gone from the TV"; }
         await HomeDevice.updateOne({ _id: d._id }, {
             $set: status === "pending"
@@ -452,8 +453,8 @@ async function ingest(d, body, seenAt = new Date()) {
 
     // New commands go out once: pending becomes sent.
     const fresh = await HomeDevice.findById(d._id).select("commands").lean();
-    const out = (fresh.commands || []).filter((c) => c.status === "pending").map((c) => ({ id: c.id, type: c.type, args: c.args }));
-    if (out.length) await HomeDevice.updateOne({ _id: d._id }, { $set: { "commands.$[c].status": "sent", "commands.$[c].sentAt": new Date() } }, { arrayFilters: [{ "c.status": "pending" }] });
+    const out = (fresh.commands || []).filter((c) => c.status === "pending" && !retried.has(c.id)).map((c) => ({ id: c.id, type: c.type, args: c.args }));
+    if (out.length) await HomeDevice.updateOne({ _id: d._id }, { $set: { "commands.$[c].status": "sent", "commands.$[c].sentAt": new Date() } }, { arrayFilters: [{ "c.status": "pending", "c.id": { $in: out.map((c) => c.id) } }] });
     // The WhatsApp messages among them now count as "received by the tablet" on the sender's timeline.
     if (d.kind === "hub") await waSender.onDelivered(out.filter((c) => c.type === "send_wa").map((c) => c.id)).catch(() => {});
     return { commands: out };
