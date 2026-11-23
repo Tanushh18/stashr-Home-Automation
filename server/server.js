@@ -8,6 +8,9 @@ const { connect } = require("./db/connection");
 const { startKeepAlive } = require("./utils/keepAlive");
 const { startScheduler } = require("./utils/scheduler");
 const { startHomeSweep } = require("./utils/homeSweep");
+const { startKeepBusy } = require("./utils/keepBusy");
+const liveSpecs = require("./utils/liveSpecs");
+const leader = require("./utils/leader");
 
 const PORT = process.env.PORT || 8000;
 
@@ -24,6 +27,15 @@ const server = app.listen(PORT, () =>
     // Monitoring, project/link sync and usage every few minutes, inside the server
     startScheduler();
     startHomeSweep();
+
+    // On the Oracle VM only: stay above Oracle's idle-reclamation thresholds (utils/keepBusy.js)
+    startKeepBusy();
+
+    // CPU, memory, disk, network and event-loop readings every 5 s for the Server Manager's live panel
+    liveSpecs.start();
+
+    // Which server is the leader: read from the shared database, checked every few seconds (utils/leader.js)
+    leader.start();
 });
 
 // KEEPING THE PROCESS ALIVE ON UNEXPECTED FAILURES

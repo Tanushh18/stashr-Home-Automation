@@ -201,10 +201,19 @@ router.post("/home/agent/location", agentLimiter, (req, res, next) => homeRouter
         const lat = num(b.lat), lon = num(b.lon);
         if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180)) return res.status(400).json({ error: "The location is not valid." });
         let at = num(b.at);
-        if (!Number.isFinite(at) || at > now + 60_000 || at < now - 24 * 3600_000) at = now;
+        const ownTime = Number.isFinite(at) && at <= now + 60_000 && at >= now - 24 * 3600_000;   // the phone's own clock, not replaced by "now"
+        if (!ownTime) at = now;
         const loc = { lat, lon, acc: Math.min(Math.max(num(b.acc) || 0, 0), 100000), at };
         if (Number.isFinite(num(b.speed)) && num(b.speed) >= 0) loc.speed = Math.min(num(b.speed), 100);
         if (["still", "walk", "bike", "drive"].includes(b.activity)) loc.act = b.activity;       // what the phone itself says it is doing
+        // A fix older than the one already stored (the phone uploaded it late, e.g. after a dead zone) is history, not "where it is now":
+        // it is kept for training but never replaces the newer location, so it cannot look like a jump towards home.
+        if (ownTime && prev && Number.isFinite(Number(prev.at)) && at < Number(prev.at) - 30_000) {
+            const settings = await automation.settingsOf(d.owner);
+            const where = automation.whereIs(settings, d.toObject(), now);
+            void trainLog.note(d.owner, d._id, "late", { lat, lon, acc: loc.acc, fixAt: at, behindSec: Math.round((Number(prev.at) - at) / 1000) }, now);
+            return answer(res, { commands: [] }, settings, where, now, d, prev, { pct: (d.status || {}).battery, charging: (d.status || {}).charging === true }, togetherInfo(d, await devicesOf(d.owner, now), settings.etaState, settings, now));
+        }
         // An impossible jump with a poor fix (over 250 km/h, accuracy worse than 50 m) is a GPS glitch: it is not stored and changes nothing.
         if (prev && Number.isFinite(prev.lat) && Number.isFinite(Number(prev.at)) && automation.etaModel.glitch(automation.distanceM({ lat: Number(prev.lat), lon: Number(prev.lon) }, { lat, lon }), (at - Number(prev.at)) / 1000, loc.acc)) {
             const settings = await automation.settingsOf(d.owner);

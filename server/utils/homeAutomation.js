@@ -420,14 +420,16 @@ async function etaTick(owner, now, settings, devices) {
             // "Coming home" needs a real trip, not GPS wobble at the office: the phone's own speed above walking pace and one closer fix, or two closer fixes
             // that add up to 400 m. A phone that is standing still is never coming.
             let coming = Boolean(old.coming), approach = old.approach || 0, approachM = old.approachM || 0;
+            // Only a fix good to 50 m can count as getting closer: a ±100 m fix "80 m closer" is noise, not a trip home.
+            const goodFix = !(Number(loc.acc) > 50);
             if (atHome) { coming = false; approach = 0; approachM = 0; }
-            else if (old.d !== undefined && d < old.d - 30) { approach += 1; approachM += old.d - d; }
+            else if (goodFix && old.d !== undefined && d < old.d - 30) { approach += 1; approachM += old.d - d; }
             else if (old.d !== undefined && d > old.d + 100) { coming = false; approach = 0; approachM = 0; }
             // What the phone itself says it is doing (still / walk / bike / drive) beats guessing from the speed.
             const act = ["still", "walk", "bike", "drive"].includes(loc.act) ? loc.act : "";
             const driving = Number(loc.speed) >= 2.5 || act === "drive";
             const walker = act === "walk" || act === "bike";
-            if (!atHome && !coming && ((driving && approach >= 1) || (walker && approach >= 1 && approachM >= 150) || (approach >= 2 && approachM >= 400))) coming = true;
+            if (!atHome && !coming && ((driving && approach >= 1 && approachM >= 300) || (walker && approach >= 1 && approachM >= 150) || (approach >= 2 && approachM >= 400))) coming = true;
             if (coming && (next.still || 0) >= 2 && !(Number(loc.speed) >= 2.5) && !walker) { coming = false; approach = 0; approachM = 0; }
             next.act = act;
             next.approach = approach; next.approachM = approachM;
@@ -476,7 +478,8 @@ async function etaTick(owner, now, settings, devices) {
                 }
             }
         }
-        if (next.coming && !tog && now - Number(loc.at) < 10 * 60 * 1000 && !atHome) {
+        // Announce only on a fresh fix (3 minutes): an old position must never say "arriving" for a trip that has moved on.
+        if (next.coming && !tog && now - Number(loc.at) < 3 * 60 * 1000 && !atHome) {
             const hit = milestones.filter((m) => next.minutes <= m && !(next.fired || []).includes(m));
             if (hit.length && await claim(`eta:${owner}:${key}:${Math.min(...hit)}:${Math.floor(now / (20 * 60000))}`)) {
                 next.fired = [...new Set([...(next.fired || []), ...hit])];

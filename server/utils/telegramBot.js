@@ -118,6 +118,9 @@ async function syncAlertChannel(user, token, chatId) {
 }
 
 const publicBase = () => {
+  // With a leader server chosen on the Server Manager page, Telegram always calls the leader, whichever server this is.
+  const lead = require("./leader").leaderBase();
+  if (lead) return lead;
   const raw = String(process.env.SELF_URL || process.env.RENDER_EXTERNAL_URL || "").trim().replace(/\/+$/, "");
   return raw ? (/^https?:\/\//.test(raw) ? raw : "https://" + raw) : "";
 };
@@ -597,10 +600,11 @@ async function sendDigest(user, state, { force = false } = {}) {
 
 /* Bots connected before buttons existed only listened for messages: re-register them once per process. */
 let hooksRefreshed = false;
-async function refreshWebhooks() {
+async function refreshWebhooks(force = false) {
   const base = publicBase();
-  if (hooksRefreshed || !base) return;
+  if ((hooksRefreshed && !force) || !base) return 0;
   hooksRefreshed = true;
+  let moved = 0;
   const users = await User.find({ telegramHookId: { $type: "string" } }, without("passwords", "projects", "renderMetricHistory", "renderIncidents", "renderAudit", "usageHistory")).limit(500);
   for (const user of users) {
     try {
@@ -608,10 +612,15 @@ async function refreshWebhooks() {
       if (state?.botToken && state.hookId && state.hookSecret) {
         await tg(state.botToken, "setWebhook", { url: base + "/telegram/webhook/" + state.hookId, secret_token: state.hookSecret, allowed_updates: ["message", "callback_query"] });
         await setCommands(state.botToken);
+        moved++;
       }
     } catch { /* retried on the next restart */ }
   }
+  return moved;
 }
+
+/** The leader server changed: every connected bot's webhook now points at it. Returns how many bots were moved. Never throws. */
+async function repointWebhooks() { try { return await refreshWebhooks(true); } catch { return 0; } }
 
 async function runAllDigests() {
   await refreshWebhooks().catch(() => {});
@@ -749,4 +758,4 @@ async function notifyUserMedia(user, { kind, buffer, filename, caption, contentT
   } catch { return false; }
 }
 
-module.exports = { diagnose, repair, homeSay, notifyUser, notifyEvent, notifySystemEvent, notificationHistory, exportNotifications, notifyUserMedia, modeOf, MODES, connect, disconnect, updateSettings, readState, publicState, handleUpdate, runAllDigests, sendTest, DIGEST_CHOICES, isValidHookId: (id) => mongoose.isValidObjectId(id) || /^[a-f0-9]{32}$/.test(String(id)), withProgress, send };
+module.exports = { diagnose, repair, homeSay, notifyUser, notifyEvent, notifySystemEvent, notificationHistory, exportNotifications, notifyUserMedia, modeOf, MODES, connect, disconnect, updateSettings, readState, publicState, handleUpdate, repointWebhooks, runAllDigests, sendTest, DIGEST_CHOICES, isValidHookId: (id) => mongoose.isValidObjectId(id) || /^[a-f0-9]{32}$/.test(String(id)), withProgress, send };

@@ -3,8 +3,10 @@ import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import { Arrow } from "../../Components/Icons/Icons";
 import * as api from "../../api/client";
+import { useDialogs } from "../../Components/UI/Dialogs";
 import "./ServerManager.css";
 
+const LIVE_POLL_MS = 5000;
 const BUILD_POLL_MS = 8000;
 const OVERVIEW_POLL_MS = 30000;
 
@@ -90,12 +92,13 @@ function Servers({ servers, now }) {
       <header className="sm__head"><h2>Servers</h2><span className="sm__hint">Live health, and requests in the last hour (hover for 24h and total)</span></header>
       <Scroll>
         <table className="sm__table">
-          <thead><tr><th>Server</th><th>Where</th><th>State</th><th>Reply</th><th>Database</th><th>Running</th><th>Requests last hour</th></tr></thead>
+          <thead><tr><th>Server</th><th>Where</th><th>Role</th><th>State</th><th>Reply</th><th>Database</th><th>Running</th><th>Requests last hour</th></tr></thead>
           <tbody>
             {servers.map((s) => (
               <tr key={s.url}>
                 <td><span className="sm__url">{host(s.url)}</span></td>
                 <td>{s.provider}</td>
+                <td>{roleBadge(s.role) || <span className="sm__muted">–</span>}</td>
                 <td><span className={"sm__badge sm__badge--" + (s.up ? "ok" : s.suspended ? "warn" : "bad")} title={s.suspended ? "Switched off on Render (suspended by you). It does not answer until it is resumed." : ""}>{s.up ? "Up" : s.suspended ? "Suspended on Render" : s.error || "Down"}</span></td>
                 <td>{s.up ? s.ms + " ms" : "–"}</td>
                 <td>{s.database === null ? "–" : s.database ? "Connected" : "Not connected"}</td>
@@ -186,15 +189,181 @@ function AppDetail({ app, build, now }) {
   );
 }
 
+/* ── Leader server: one server serves every app, the others stand by ── */
+function roleBadge(role, leaderDown) {
+  if (role === "leader") return <span className="sm__badge sm__badge--ok">Leader</span>;
+  if (role === "standby") return <span className={"sm__badge sm__badge--" + (leaderDown ? "warn" : "idle")} title={leaderDown ? "The leader is not answering, so this server is serving until it is back." : "Answers the apps with 503, so they move on to the leader."}>{leaderDown ? "Standby · serving" : "Standby"}</span>;
+  return null;
+}
+
+function LeaderCard({ servers, leader, now, onChange }) {
+  const { confirm } = useDialogs();
+  const [busy, setBusy] = useState("");
+  const lead = leader && leader.leader;
+  const down = leader && leader.leaderDown;
+
+  const make = async (s) => {
+    const others = servers.filter((x) => x.url !== s.url && x.up).length;
+    const ok = await confirm({
+      title: "Make " + host(s.url) + " the leader?",
+      message: "Every app, the website and the extension will be served by this server. The other " + others + " running server" + (others === 1 ? "" : "s") + " will answer the apps with 503, so the apps move on to the leader by themselves, whatever order their server list is in. Telegram will also call the leader. This page keeps working on every server.",
+      confirmLabel: "Make leader"
+    });
+    if (!ok) return;
+    setBusy(s.url);
+    try { const res = await api.setLeader({ url: s.url }); toast.success(host(s.url) + " is the leader" + (res.botsMoved ? " · Telegram moved" : "")); onChange(); }
+    catch (err) { toast.error(api.errorMessage(err, "Could not change the leader.")); }
+    finally { setBusy(""); }
+  };
+  const turnOff = async () => {
+    if (!(await confirm({ title: "Switch leader mode off?", message: "Every server will serve the apps again, as before.", confirmLabel: "Switch off" }))) return;
+    setBusy("off");
+    try { await api.setLeader({ url: null }); toast.success("Leader mode is off."); onChange(); }
+    catch (err) { toast.error(api.errorMessage(err, "Could not switch it off.")); }
+    finally { setBusy(""); }
+  };
+  const failOpen = async (value) => {
+    setBusy("fo");
+    try { await api.setLeader({ failOpen: value }); onChange(); }
+    catch (err) { toast.error(api.errorMessage(err, "Could not save.")); }
+    finally { setBusy(""); }
+  };
+
+  return (
+    <section className="card sm__card" aria-label="Leader server">
+      <header className="sm__head"><h2>Leader server</h2><span className="sm__hint">{lead ? "Leader since " + (leader.setAt ? ago(leader.setAt, now) : "–") + (leader.setBy ? " · by " + leader.setBy : "") : "No leader chosen: every server serves the apps"}</span></header>
+      {down ? <p className="sm__alerts-line">⚠ The leader is not answering. The standby servers are serving until it is back{leader.failOpen ? "." : " — NOT: fail-open is off, so the apps get errors."}</p> : null}
+      <ul className="sm__leaders">
+        {servers.map((s) => {
+          const isLead = lead && s.url === lead;
+          return (
+            <li key={s.url} className={"sm__leader" + (isLead ? " sm__leader--on" : "")}>
+              <div className="sm__leader-main">
+                <span className={"sm__dot sm__dot--" + (s.up ? "up" : s.suspended ? "idle" : "down")} />
+                <strong className="sm__url">{host(s.url)}</strong>
+                <span className="sm__muted"> {s.provider}{s.up ? " · " + s.ms + " ms" : s.suspended ? " · suspended" : " · not answering"}</span>
+              </div>
+              <div className="sm__leader-side">
+                {lead ? roleBadge(isLead ? "leader" : s.role === "standby" || s.up ? "standby" : null, down) : null}
+                {!isLead ? <button type="button" className="btn btn--primary btn--sm" disabled={!s.up || Boolean(busy)} title={s.up ? "" : "Only a server that is up can lead"} onClick={() => make(s)}>{busy === s.url ? "Switching…" : "Make leader"}</button> : null}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="sm__leader-foot">
+        <label className="sm__check"><input type="checkbox" checked={!leader || leader.failOpen !== false} disabled={!lead || Boolean(busy)} onChange={(e) => failOpen(e.target.checked)} /> If the leader stops answering, let the other servers take over until it is back</label>
+        {lead ? <button type="button" className="btn btn--ghost btn--sm" disabled={Boolean(busy)} onClick={turnOff}>Switch leader mode off</button> : null}
+      </div>
+      {leader && leader.history && leader.history.length ? (
+        <details className="sm__small">
+          <summary>Recent changes</summary>
+          <ul className="sm__log">{leader.history.slice(0, 8).map((h, i) => <li key={i}>{ago(h.at, now)} · {h.by || "–"} · {h.note}{h.to ? " → " + host(h.to) : ""}</li>)}</ul>
+        </details>
+      ) : null}
+      <p className="sm__small sm__muted">The leader answers every app request. Other servers answer 503 and the apps try the next server until they reach the leader. Health checks, this page, the server list (registry), the Telegram webhook and the monitoring tick stay open on every server.</p>
+    </section>
+  );
+}
+
+/* ── Live specs: one card per server, readings every 5 s, the last 10 minutes as small charts ── */
+const bytes = (n) => (n === null || n === undefined ? "–" : n < 1024 ? n + " B/s" : n < 1048576 ? (n / 1024).toFixed(0) + " KB/s" : (n / 1048576).toFixed(1) + " MB/s");
+const pctText = (v) => (v === null || v === undefined ? "–" : Math.round(v) + "%");
+const tone = (v, warn, bad) => (v === null || v === undefined ? "idle" : v >= bad ? "bad" : v >= warn ? "warn" : "ok");
+
+/** A small line chart of one reading. `max` fixes the top (100 for a percent); without it the chart scales to the data. */
+function Spark({ values, max, label }) {
+  const pts = values.filter((v) => v !== null && v !== undefined);
+  if (pts.length < 2) return <svg className="sm__spark" viewBox="0 0 120 32" role="img" aria-label={label + ": waiting for data"} />;
+  const top = max || Math.max(1, ...pts) * 1.15;
+  const step = 120 / Math.max(1, values.length - 1);
+  const line = values.map((v, i) => (v === null || v === undefined ? null : (i * step).toFixed(1) + "," + (30 - Math.min(1, v / top) * 28).toFixed(1))).filter(Boolean).join(" ");
+  return <svg className="sm__spark" viewBox="0 0 120 32" preserveAspectRatio="none" role="img" aria-label={label}><polyline points={line} fill="none" stroke="currentColor" strokeWidth="1.6" vectorEffect="non-scaling-stroke" /></svg>;
+}
+
+function Gauge({ label, value, text, sub, warn, bad, history, max }) {
+  return (
+    <div className={"sm__gauge sm__gauge--" + tone(value, warn, bad)}>
+      <span className="sm__gauge-label">{label}</span>
+      <strong className="sm__gauge-value">{text}</strong>
+      <Spark values={history} max={max} label={label + " over the last 10 minutes"} />
+      {sub ? <small className="sm__muted">{sub}</small> : null}
+    </div>
+  );
+}
+
+function alertsOf(n) {
+  if (!n) return [];
+  const out = [];
+  if (n.cpu >= 90) out.push("CPU is at " + Math.round(n.cpu) + "%");
+  if (n.mem && n.mem.pct >= 90) out.push("Memory is " + Math.round(n.mem.pct) + "% full");
+  if (n.disk && n.disk.pct >= 85) out.push("Disk is " + Math.round(n.disk.pct) + "% full");
+  if (n.loopMs >= 200) out.push("The server is answering late (" + Math.round(n.loopMs) + " ms event-loop delay)");
+  return out;
+}
+
+function LiveCard({ s, now }) {
+  const sys = s.system, n = sys && sys.now, h = (sys && sys.history) || [];
+  const col = (f) => h.map(f);
+  const alerts = alertsOf(n);
+  const kb = n && n.keepBusy;
+  return (
+    <article className={"card sm__live-card" + (alerts.length ? " sm__live-card--alert" : "")}>
+      <header className="sm__app-head">
+        <h3>{shortHost(s.url)}</h3>
+        <span className="sm__chips">{roleBadge(s.role)}<span className={"sm__badge sm__badge--" + (s.up ? "ok" : s.suspended ? "warn" : "bad")}>{s.provider} · {s.up ? "Up" : s.suspended ? "Suspended" : s.error || "Down"}{s.up ? " · " + s.ms + " ms" : ""}</span></span>
+      </header>
+      {!s.up ? <p className="sm__small sm__muted">No readings: this server did not answer.</p> : !n ? <p className="sm__small sm__muted">{sys ? "Collecting the first reading…" : "This server has not been updated with the live specs yet."}</p> : (
+        <>
+          {alerts.length ? <ul className="sm__alerts">{alerts.map((a) => <li key={a}>⚠ {a}</li>)}</ul> : null}
+          <div className="sm__gauges">
+            <Gauge label="CPU" value={n.cpu} text={pctText(n.cpu)} sub={n.cores + " core" + (n.cores === 1 ? "" : "s") + " · this server " + pctText(n.procCpu)} warn={70} bad={90} history={col((r) => r.cpu)} max={100} />
+            <Gauge label="Memory" value={n.mem.pct} text={pctText(n.mem.pct)} sub={n.mem.usedMb + " of " + n.mem.totalMb + " MB · server " + n.proc.rssMb + " MB"} warn={80} bad={90} history={col((r) => r.mem.pct)} max={100} />
+            <Gauge label="Disk" value={n.disk ? n.disk.pct : null} text={n.disk ? pctText(n.disk.pct) : "–"} sub={n.disk ? n.disk.usedGb + " of " + n.disk.totalGb + " GB" : "not readable"} warn={75} bad={85} history={col((r) => (r.disk ? r.disk.pct : null))} max={100} />
+            <Gauge label="Response lag" value={n.loopMs} text={n.loopMs === null ? "–" : Math.round(n.loopMs) + " ms"} sub="event-loop delay (p99), lower is better" warn={80} bad={200} history={col((r) => r.loopMs)} />
+            <Gauge label="Load" value={null} text={n.load[0].toFixed(2)} sub={"5 min " + n.load[1].toFixed(2) + " · 15 min " + n.load[2].toFixed(2)} history={col((r) => r.load[0])} />
+            <Gauge label="Requests / min" value={null} text={num(n.reqPerMin)} sub="answered by this server" history={col((r) => r.reqPerMin)} />
+            <Gauge label="Network in" value={null} text={bytes(n.netIn)} history={col((r) => r.netIn)} />
+            <Gauge label="Network out" value={null} text={bytes(n.netOut)} history={col((r) => r.netOut)} />
+          </div>
+          <p className="sm__small sm__muted">
+            {sys.machine.arch} · {sys.machine.cpuModel || sys.machine.platform} · Node {String(sys.machine.node).replace(/^v/, "")} · v{s.serverVersion} · running {uptime(s.uptimeSeconds)}
+            {kb ? " · keep-busy " + (kb.on ? (kb.burning ? "burning now" : kb.lastBurstAt ? "last burst " + ago(kb.lastBurstAt, now) : "starts soon") + (kb.heldMb ? " · holding " + kb.heldMb + " MB" : "") : "off") : ""}
+          </p>
+        </>
+      )}
+    </article>
+  );
+}
+
+function LiveSpecs({ live, error, now }) {
+  const order = (s) => (s.provider === "Oracle Cloud" ? 0 : s.up ? 1 : 2);
+  const servers = live ? live.servers.slice().sort((a, b) => order(a) - order(b)) : [];
+  const shown = servers.filter((s) => s.up || s.provider === "Oracle Cloud");
+  const hidden = servers.length - shown.length;
+  return (
+    <section className="sm__livesec" aria-label="Live server specs">
+      <header className="sm__head"><h2>Live server specs</h2><span className="sm__hint">{live ? "Updated " + ago(live.generatedAt, now) + " · every 5 s · charts show the last 10 minutes" : ""}</span></header>
+      {error ? <p className="sm__error">{error}</p> : null}
+      {!live && !error ? <p className="sm__small sm__muted">Reading every server…</p> : null}
+      {live ? <div className="sm__live-grid">{shown.map((s) => <LiveCard key={s.url} s={s} now={now} />)}</div> : null}
+      {hidden > 0 ? <p className="sm__small sm__muted">{hidden} other server{hidden === 1 ? " is" : "s are"} asleep or suspended and not shown.</p> : null}
+    </section>
+  );
+}
+
 export default function ServerManager() {
   const [overview, setOverview] = useState(null);
   const [builds, setBuilds] = useState(null);
+  const [leader, setLeaderState] = useState(null);
+  const [liveData, setLiveData] = useState(null);
+  const [liveError, setLiveError] = useState("");
   const [error, setError] = useState("");
   const [buildError, setBuildError] = useState("");
   const [now, setNow] = useState(Date.now());
   const [live, setLive] = useState(true);
   const prevBuilds = useRef({});
-  const busy = useRef({ o: false, b: false });
+  const busy = useRef({ o: false, b: false, l: false });
 
   const loadOverview = useCallback(async () => {
     if (busy.current.o) return;
@@ -202,6 +371,18 @@ export default function ServerManager() {
     try { setOverview(await api.getServerManager()); setError(""); }
     catch (err) { setError(api.errorMessage(err, "Could not load the servers.")); }
     finally { busy.current.o = false; }
+  }, []);
+
+  const loadLeader = useCallback(async () => {
+    try { setLeaderState(await api.getLeader()); } catch (err) { /* the card shows the last state; the overview reports connection problems */ }
+  }, []);
+
+  const loadLive = useCallback(async () => {
+    if (busy.current.l) return;
+    busy.current.l = true;
+    try { setLiveData(await api.getServerLive()); setLiveError(""); }
+    catch (err) { setLiveError(api.errorMessage(err, "Could not read the live specs.")); }
+    finally { busy.current.l = false; }
   }, []);
 
   const loadBuilds = useCallback(async () => {
@@ -225,14 +406,15 @@ export default function ServerManager() {
   }, []);
 
   useEffect(() => {
-    loadOverview(); loadBuilds();
+    loadOverview(); loadBuilds(); loadLive(); loadLeader();
+    const l = setInterval(() => { if (document.visibilityState === "visible") loadLive(); }, LIVE_POLL_MS);
     const tick = setInterval(() => setNow(Date.now()), 1000);
     const b = setInterval(() => { if (document.visibilityState === "visible") loadBuilds(); }, BUILD_POLL_MS);
-    const o = setInterval(() => { if (document.visibilityState === "visible") loadOverview(); }, OVERVIEW_POLL_MS);
-    const onVisible = () => { if (document.visibilityState === "visible") { loadBuilds(); loadOverview(); } setLive(document.visibilityState === "visible"); };
+    const o = setInterval(() => { if (document.visibilityState === "visible") { loadOverview(); loadLeader(); } }, OVERVIEW_POLL_MS);
+    const onVisible = () => { if (document.visibilityState === "visible") { loadBuilds(); loadOverview(); loadLive(); } setLive(document.visibilityState === "visible"); };
     document.addEventListener("visibilitychange", onVisible);
-    return () => { clearInterval(tick); clearInterval(b); clearInterval(o); document.removeEventListener("visibilitychange", onVisible); };
-  }, [loadOverview, loadBuilds]);
+    return () => { clearInterval(tick); clearInterval(l); clearInterval(b); clearInterval(o); document.removeEventListener("visibilitychange", onVisible); };
+  }, [loadOverview, loadBuilds, loadLive, loadLeader]);
 
   const buildOf = (key) => (builds ? builds.builds.find((x) => x.key === key) : null);
   const buildApps = overview ? overview.apps.filter((a) => a.key !== "web" && a.key !== "extension" && a.key !== "stashr").concat([]) : [];
@@ -251,9 +433,13 @@ export default function ServerManager() {
           <h1 className="vault__title">Stashr Server Manager</h1>
           <p className="vault__count">Which app runs on which server, what version it is on, and how each APK build is going. This page updates by itself.</p>
           <p className="sm__live"><span className={"sm__dot sm__dot--" + (live ? "up" : "idle")} /> {live ? "Live" : "Paused while this tab is hidden"}{running ? " · " + running + " build" + (running === 1 ? "" : "s") + " running" : ""}
-            <button type="button" className="btn btn--ghost btn--sm" onClick={() => { loadBuilds(); loadOverview(); }}>Refresh now</button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => { loadBuilds(); loadOverview(); loadLive(); loadLeader(); }}>Refresh now</button>
           </p>
         </header>
+
+        {overview ? <LeaderCard servers={overview.servers.filter((x) => x.up || !x.suspended)} leader={leader} now={now} onChange={() => { loadLeader(); loadOverview(); loadLive(); }} /> : null}
+
+        <LiveSpecs live={liveData} error={liveError} now={now} />
 
         <section className="card sm__card">
           <header className="sm__head"><h2>APK builds</h2><span className="sm__hint">{builds ? "Checked " + ago(builds.generatedAt, now) : ""}</span></header>

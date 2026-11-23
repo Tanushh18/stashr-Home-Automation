@@ -70,6 +70,10 @@ app.use(compression()); // gzip JSON: the vault and Render lists are large and t
 app.use(cookieParser());
 app.use(require("./utils/requestStats").middleware); // counts requests per app kind for the Server Manager page
 
+// Leader server (Server Manager): a standby server answers the apps with 503 so they move on to the leader; see utils/leader.js
+const leader = require("./utils/leader");
+app.use(leader.middleware);
+
 const STARTED_AT = new Date();
 
 app.use(express.json({ limit: "1mb" }));
@@ -154,6 +158,12 @@ app.get("/readyz", (req, res) => {
     sessionKey: sessionKeyFingerprint(),
     timestamp: new Date().toISOString()
   });
+});
+// Which server is the leader (public: the server addresses are public too). Apps and monitors can read it from any server.
+app.get("/leader", (req, res) =>
+{
+  res.set("Cache-Control", "no-store");
+  return res.json({ ...leader.publicState(), role: leader.roleFor(req) });
 });
 app.get("/ping", (req, res) =>
 {
