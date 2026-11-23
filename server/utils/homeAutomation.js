@@ -384,6 +384,19 @@ async function locationWatch(owner, settings, devices, now) {
  * inside the home circle, or when the tablet sees their phone on the Wi-Fi and they are within 2 km: whichever comes
  * first. Announces "arriving in N mins" at notifyMinutes and again at 10, 5, 3, 2 and 1 minute, and "Open the door" on arrival, once each.
  */
+/**
+ * Is the person really getting nearer home? Over the last minutes the distance must have fallen by 250 m or more, at walking pace or faster, using only fixes good to 50 m:
+ * a single fix that lands closer (a blurry one, or one uploaded late) is not a trip home.
+ */
+function converging(hist) {
+    const pts = (hist || []).filter((p) => Number.isFinite(p.d) && Number.isFinite(p.t) && !(Number(p.a) > 50));
+    if (pts.length < 2) return false;
+    const first = pts[0], last = pts[pts.length - 1], sec = (last.t - first.t) / 1000;
+    if (sec < 30) return false;
+    const drop = first.d - last.d;
+    return drop >= 250 && drop / sec >= 0.7;
+}
+
 async function etaTick(owner, now, settings, devices) {
     const spot = settings.homeSpot, eta = settings.eta || {};
     if (!spot || !Number.isFinite(spot.lat) || !Number.isFinite(spot.lon) || eta.enabled === false) return settings.etaState || {};
@@ -418,6 +431,11 @@ async function etaTick(owner, now, settings, devices) {
         if (old.locAt !== Number(loc.at)) next.still = old.d !== undefined && Math.abs(d - old.d) < 80 ? Math.min((old.still || 0) + 1, 20) : 0;
         if (newFix) {
             const dt = old.locAt ? (Number(loc.at) - old.locAt) / 1000 : 0;
+            // How far from home the phone has been since it left, and the recent distances: "coming home" means turning back from the far point and getting steadily nearer.
+            const hist = [...(old.hist || []), { t: Number(loc.at), d: Math.round(d), a: Math.round(Number(loc.acc) || 0) }].filter((p) => Number(loc.at) - p.t <= 12 * 60000).slice(-12);
+            const farthest = atHome ? 0 : Math.max(Number(old.maxD) || 0, d);
+            next.maxD = Math.round(farthest);
+            if (old.atHome === true && !atHome) next.leftAt = Number(loc.at);
             // "Coming home" needs a real trip, not GPS wobble at the office: the phone's own speed above walking pace and one closer fix, or two closer fixes
             // that add up to 400 m. A phone that is standing still is never coming.
             let coming = Boolean(old.coming), approach = old.approach || 0, approachM = old.approachM || 0;
@@ -430,13 +448,13 @@ async function etaTick(owner, now, settings, devices) {
             const act = ["still", "walk", "bike", "drive"].includes(loc.act) ? loc.act : "";
             const driving = Number(loc.speed) >= 2.5 || act === "drive";
             const walker = act === "walk" || act === "bike";
-            if (!atHome && !coming && ((driving && approach >= 1 && approachM >= 300) || (walker && approach >= 1 && approachM >= 150) || (approach >= 2 && approachM >= 400))) coming = true;
+            const turnedBack = farthest - d >= Math.max(300, 0.15 * farthest);       // came back by at least 300 m, or 15% of the way out
+            if (!atHome && !coming && turnedBack && converging(hist) && ((driving && approach >= 1 && approachM >= 300) || (walker && approach >= 1 && approachM >= 150) || (approach >= 2 && approachM >= 400))) coming = true;
             if (coming && (next.still || 0) >= 2 && !(Number(loc.speed) >= 2.5) && !walker) { coming = false; approach = 0; approachM = 0; }
             next.act = act;
             next.approach = approach; next.approachM = approachM;
             // The time home (utils/etaModel.js): by road, with the family's learned congestion factor, what the phone really did in the last
             // minutes blended in, never faster than a car can drive that road. It is asked of the routing service again only after 400 m or 3 minutes.
-            const hist = [...(old.hist || []), { t: Number(loc.at), d: Math.round(d) }].filter((p) => Number(loc.at) - p.t <= 12 * 60000).slice(-12);
             next.hist = hist;
             const bucket = etaModel.bucket(localParts(Number(loc.at), tz).minutes);
             const factor = etaModel.factorFor(old.calib, old.calibH, bucket);
@@ -852,4 +870,4 @@ const DEFAULT_SCENES = [
     { id: "goodnight", name: "Good night", steps: [{ kind: "tv", type: "media", args: { action: "play_pause" } }, { kind: "tv", type: "key", args: { key: "HOME" } }] }
 ];
 
-module.exports = { etaModel, habitWatch, presenceWatch, comingReply, groupTogether, batteryScale, checkInterval, lowBatteryNow, houseSummary, localParts, toMinutes, okTime, claim, settingsOf, queue, lanAlerts, tickOwner, tickAll, runSteps, cleanSteps, briefText, weeklyText, todayLines, movieNightOn, localKeyOf, autoCamera, geoTick, needsWifi, distanceM, etaTick, announce, whereIs, comingList, comingLine, sendTelegram, DEFAULT_SCENES, fmtMin };
+module.exports = { converging, etaModel, habitWatch, presenceWatch, comingReply, groupTogether, batteryScale, checkInterval, lowBatteryNow, houseSummary, localParts, toMinutes, okTime, claim, settingsOf, queue, lanAlerts, tickOwner, tickAll, runSteps, cleanSteps, briefText, weeklyText, todayLines, movieNightOn, localKeyOf, autoCamera, geoTick, needsWifi, distanceM, etaTick, announce, whereIs, comingList, comingLine, sendTelegram, DEFAULT_SCENES, fmtMin };

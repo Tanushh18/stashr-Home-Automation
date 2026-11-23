@@ -552,16 +552,16 @@ describe("Stashr Location: the location-only app", () => {
         expect((await request(app).post("/home/agent/link").send({ code, name: "parveen chawla" })).status).toBe(409);
         const t = link.body.token;
         // no home yet
-        const first = await loc(t, 28.70, Date.now());
+        const first = await loc(t, 28.70, Date.now() - 6 * 60_000);       // the first report, before any home is set
         expect(first.body.state).toBe("unset");
         expect(first.body.nextCheckSec).toBe(540);                          // 15 minutes, x0.6 for an 80% battery
         await request(app).put("/home/settings").set(auth).send({ homeSpot: { lat: 28.6139, lon: 77.209, radius: 200 } });
-        const far = await loc(t, 28.9, Date.now());                        // ~32 km, first sighting with a home set
+        const far = await loc(t, 28.80, Date.now() - 5 * 60_000);          // ~21 km, first sighting with a home set (five minutes ago)
         expect(far.body.state).toBe("away");
-        expect(far.body.nextCheckSec).toBe(374);                           // far and not heading home: half the time a car needs, x0.6 for an 80% battery
-        const near = await loc(t, 28.75, Date.now() + 1000);               // closer: heading home
+        expect(far.body.nextCheckSec).toBe(360);                           // far and not heading home: half the time a car needs, x0.6 for an 80% battery
+        const near = await loc(t, 28.75, Date.now());                      // 5.6 km closer in five minutes (about 19 m/s) and turned back from the far point: heading home
         expect(near.body.state).toBe("coming");
-        expect(near.body.nextCheckSec).toBe(492);                          // ~15 km by road, about 41 minutes away: a fifth of that
+        expect(near.body.nextCheckSec).toBe(90);                           // ~15 km at the observed 19 m/s, about 13 minutes away: a fifth of that, x0.6 for an 80% battery
         const where = (await request(app).get("/home/where").set(auth)).body;
         expect(where.homeSet).toBe(true);
         expect(where.people[0].name).toBe("Parveen Chawla");
@@ -663,14 +663,14 @@ describe("arrival time by road", () => {
         routeMod.use(async () => { calls++; return { seconds: 1500, meters: 18000 }; });
         try {
             const loc = (lat, at, speed = 10) => request(app).post("/home/agent/location").set(bearer(t)).send({ lat, lon: 77.209, acc: 20, at, speed });
-            const t0 = Date.now();
-            await loc(28.70, t0);                                    // first sighting
-            const r = await loc(28.68, t0 + 1000);                   // ~7 km straight, heading home
+            const t0 = Date.now() - 5 * 60_000;
+            await loc(28.70, t0);                                    // first sighting, five minutes ago
+            const r = await loc(28.68, t0 + 5 * 60_000);             // ~7 km straight, now: steadily heading home
             expect(r.body.state).toBe("coming");
             expect(r.body.etaMinutes).toBe(30);                      // from the road (1500 s x 1.2 congestion), not 16 from the straight line
             expect(r.body.distanceKm).toBe(18);
             const callsBefore = calls;
-            await loc(28.679, t0 + 2000);                            // 110 m on, seconds later: reuses the last route
+            await loc(28.679, t0 + 5 * 60_000 + 2000);               // 110 m on, seconds later: reuses the last route
             expect(calls).toBe(callsBefore);
             // the service is down: back to the straight-line estimate
             routeMod.use(async () => null);
