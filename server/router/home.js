@@ -52,12 +52,17 @@ function publicDevice(d, now = Date.now()) {
     };
     if (d.kind === "hub") {
         const labels = d.lanLabels || {};
+        // The list is only as live as the tablet's last scan. A tablet that is off, or has not scanned for 15 minutes, cannot say what is on
+        // the Wi-Fi now, so a row it last saw "up" is not shown as up (and carries no ping): it is "last seen" until a new scan says otherwise.
+        const scanAt = Number(d.status && d.status.scan && d.status.scan.at) || 0;
+        out.lanLive = Boolean(out.online) && scanAt > 0 && now - scanAt < home.LAN_GONE_MS;
         out.lan = Object.entries(d.lanBook || {}).map(([key, v]) => {
             const l = labels[key] || {};
+            const up = Boolean(v.up) && now - Number(v.lastSeen || 0) < home.LAN_GONE_MS;
             return {
-                key, ...v, label: l.label || "", room: l.room || "", tag: l.tag || "", person: l.person || "",
+                key, ...v, up, pingMs: up ? v.pingMs : undefined, label: l.label || "", room: l.room || "", tag: l.tag || "", person: l.person || "",
                 wakeMac: l.mac || (v.mac && v.mac !== "02:00:00:00:00:00" ? v.mac : ""), risks: home.risksOf(v.ports),
-                stale: !v.up && now - v.lastSeen > 24 * 3600 * 1000
+                stale: !up && now - Number(v.lastSeen || 0) > 24 * 3600 * 1000
             };
         }).sort((a, b) => (b.up - a.up) || (b.lastSeen - a.lastSeen));
     }

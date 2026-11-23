@@ -91,7 +91,8 @@ async function houseSummary(owner, now = Date.now()) {
     const hubs = devices.filter((d) => d.kind === "hub"), phones = devices.filter((d) => d.kind === "phone");
     const people = home.presence(hubs, phones, now, (await settingsOf(owner)).homeSpot);
     const up = new Set();
-    for (const h of hubs) for (const [k, d] of Object.entries(h.lanBook || {})) if (d.up) up.add(h._id + k);
+    // Only what the tablet saw lately counts: a tablet that is off leaves its last scan behind, and that is not "on the Wi-Fi now".
+    for (const h of hubs) for (const [k, d] of Object.entries(h.lanBook || {})) if (d.up && now - Number(d.lastSeen || 0) < home.LAN_GONE_MS) up.add(h._id + k);
     return { devices, hubs, phones, people, wifiUp: up.size };
 }
 

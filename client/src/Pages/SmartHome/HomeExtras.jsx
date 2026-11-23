@@ -120,12 +120,17 @@ export function PeopleCard({ people }) {
   return (
     <Section title="Who is home" subtitle="From the Wi-Fi: give a device a person in its Name / room, or pair that person's phone.">
       {people && people.length ? (
-        <ul className="sh-people">{people.map((p) => (
-          <li key={p.person} className={p.home ? "is-home" : ""}>
-            <span className="sh-avatar" aria-hidden="true">{p.person.slice(0, 1).toUpperCase()}</span>
-            <div><b>{p.person}</b><span>{p.home ? "Home" : p.stale ? "Location not updating" : "Out"}{p.by ? ` (${p.by === "wifi+gps" ? "Wi-Fi + location" : p.by === "gps" ? "location" : p.by === "last" ? "last known location, not updating" : p.by === "nowifi" ? "not on the home Wi-Fi" : "Wi-Fi"})` : ""}{!p.home && p.distanceKm !== undefined ? ` · ${p.distanceKm} km away` : ""}{p.fixAgeMin !== undefined ? ` · location ${p.fixAgeMin < 1 ? "just now" : p.fixAgeMin + " min ago"}` : p.lastSeen ? ` · seen ${ago(p.lastSeen)}` : ""} · {p.devices.join(", ")}</span></div>
-          </li>
-        ))}</ul>
+        <ul className="sh-people">{people.map((p) => {
+          // A location older than 12 minutes is where the phone last was, not where it is: it is worded and dimmed as "last known".
+          const lastKnown = Boolean(p.stale) || (!p.home && p.fixAgeMin !== undefined && p.fixAgeMin > 12);
+          const fixAge = p.fixAgeMin !== undefined ? ago(Date.now() - p.fixAgeMin * 60000) : "";
+          return (
+            <li key={p.person} className={(p.home ? "is-home" : "") + (lastKnown ? " is-stale" : "")}>
+              <span className="sh-avatar" aria-hidden="true">{p.person.slice(0, 1).toUpperCase()}</span>
+              <div><b>{p.person}</b><span>{p.home ? (lastKnown ? "Home · last known" : "Home") : lastKnown ? "Out · last known" : "Out"}{lastKnown ? "" : p.by ? ` (${p.by === "wifi+gps" ? "Wi-Fi + location" : p.by === "gps" ? "location" : p.by === "nowifi" ? "not on the home Wi-Fi" : "Wi-Fi"})` : ""}{!p.home && p.distanceKm !== undefined ? (lastKnown ? ` · ${p.distanceKm} km from home` : ` · ${p.distanceKm} km away`) : ""}{fixAge ? ` · ${lastKnown ? "" : "location "}${fixAge}` : p.lastSeen ? ` · seen ${ago(p.lastSeen)}` : ""}{p.stale ? " · location not updating" : ""} · {p.devices.join(", ")}</span></div>
+            </li>
+          );
+        })}</ul>
       ) : <p className="sh-dim">Nobody is set up yet. Open a Wi-Fi device's Name / room and type whose it is.</p>}
     </Section>
   );
@@ -156,10 +161,10 @@ export function PhonesCard({ phones, onChanged }) {
           <li key={p.id}>
             <div className="sh-lan__main">
               <b>{p.name}{p.person && p.person !== p.name ? ` · ${p.person}` : ""}</b>
-              <span>{s.agent === "stashr-where" ? "Stashr Location" : (s.model || "Phone")}{s.android ? ` · Android ${s.android}` : ""} · {p.online ? `reported ${ago(p.lastSeen)}` : `last report ${ago(p.lastSeen)}`}{s.wifi ? ` · on Wi-Fi (${s.ip || "?"})` : s.network ? ` · on ${s.network}` : ""}</span>
+              <span>{s.agent === "stashr-where" ? "Stashr Location" : (s.model || "Phone")}{s.android ? ` · Android ${s.android}` : ""} · {p.online ? `reported ${ago(p.lastSeen)}` : `last report ${ago(p.lastSeen)}`}{s.wifi ? ` · ${p.online ? "on" : "was on"} Wi-Fi (${s.ip || "?"})` : s.network ? ` · ${p.online ? "on" : "was on"} ${s.network}` : ""}</span>
             </div>
             <div className="sh-chips">
-              {bat ? <span className={bat.pct <= 15 && !bat.charging ? "is-bad" : ""}>🔋 {bat.pct}%{bat.charging ? " charging" : ""}{s.batteryTemp ? ` · ${s.batteryTemp}°C` : ""}</span> : null}
+              {bat ? <span className={bat.pct <= 15 && !bat.charging ? "is-bad" : ""}>🔋 {p.online ? "" : "last known "}{bat.pct}%{bat.charging && p.online ? " charging" : ""}{s.batteryTemp ? ` · ${s.batteryTemp}°C` : ""}</span> : null}
               {used != null ? <span className={used >= 90 ? "is-bad" : ""}>💾 {used}% full · {fmtBytes(s.storage.free)} free</span> : null}
               {s.ram && s.ram.total ? <span>RAM {Math.round(100 * (1 - s.ram.free / s.ram.total))}% used</span> : null}
               {s.batteryHealth ? <span>Battery health: {s.batteryHealth}</span> : null}
@@ -805,9 +810,8 @@ export function FeaturesCard({ home, devices, goTo }) {
 
 const whereText = (p) => {
   if (p.stale && (p.state === "home" || p.state === "away" || p.state === "coming")) {
-    const m = Math.round((p.ageSec || 0) / 60);
     const low = p.battery?.pct != null && p.battery.pct <= 20 && !p.battery.charging;
-    return `${low ? "Location stopped (battery low)" : "Location not updating"} · last seen ${p.state === "home" ? "at home" : `${p.distanceKm} km from home`}, ${m < 60 ? `${m} min` : `${Math.round(m / 60)} h`} ago`;
+    return `${low ? "Location stopped (battery low)" : "Location not updating"} · last seen ${p.state === "home" ? "at home" : `${p.distanceKm} km from home`}, ${ago(Date.now() - (p.ageSec || 0) * 1000)}`;
   }
   if (p.state === "paused") return "Syncing is off";
   if (p.state === "home") return "At home";

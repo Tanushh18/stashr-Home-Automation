@@ -227,3 +227,9 @@
 .sh-dl__state.is-downloading { color: var(--accent); }
 .sh-dl__state.is-done { color: var(--ok, #2e9d5b); }
 .sh-dl__state.is-failed { color: var(--danger, #d1495b); }
+
+/* Data that is not live: the tablet is off, or a phone has stopped reporting its location */
+.sh-stale { margin: .3rem 0 .6rem; padding: .5rem .7rem; border-radius: 10px; font-size: .82rem; background: rgba(var(--accent-3-rgb, 212, 167, 44), .14); color: var(--accent-3, #d4a72c); }
+.sh-chips.is-stale > span { opacity: .65; }
+.sh-people li.is-stale { opacity: .72; }
+.sh-people li.is-stale .sh-avatar { filter: grayscale(1); }

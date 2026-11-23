@@ -129,7 +129,7 @@ export function moneyLines(list, today, bal = null) {
 /** The Network widget: last speed test, Wi-Fi devices seen now, and the health of the Stashr devices. */
 export function netLines(dash, lan, health) {
   const sp = dash && dash.speed;
-  const fresh = (Array.isArray(lan) ? lan : []).filter((d) => d && !d.stale).length;
+  const fresh = (Array.isArray(lan) ? lan : []).filter((d) => d && d.up).length;      // answering now, not merely seen in the last day
   const bad = Number(health && health.bad) || 0;
   const warn = Number(health && health.warn) || 0;
   return {

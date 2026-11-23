@@ -58,16 +58,18 @@ function TvCard({ device, send, onChanged }) {
   const movies = s.movies || [];
   const cmd = (type, args, text) => send(device.id, type, args, text);
   const usedPct = usb.total ? Math.round(100 * (1 - usb.free / usb.total)) : 0;
+  const lk = state === "off" ? "Last known · " : "";        // a TV that is off cannot say what is on it now
   return (
-    <Section title={device.name} subtitle={`${STATE_LABEL[state]} · seen ${ago(device.lastSeen)}`}
+    <Section title={device.name} subtitle={state === "off" ? `${STATE_LABEL[state]} · last seen ${ago(device.lastSeen)} · not live` : `${STATE_LABEL[state]} · seen ${ago(device.lastSeen)}`}
       actions={<><Dot state={state} /><DeviceMenu device={device} onChanged={onChanged} /></>}>
       {confirm.dialog}
+      {state === "off" ? <p className="sh-stale" role="status">⚠ This TV is off or not connected, so the readings and the USB drive below are what it last reported{device.lastSeen ? `, ${ago(device.lastSeen)}` : ""}. Turn it on to see them live.</p> : null}
       <div className="sh-now">
         <strong>{state === "on" ? nowPlaying(s) : state === "standby" ? "Screen is off" : "Not connected"}</strong>
-        <div className="sh-chips">
-          {s.wifi?.rssi ? <span>Wi-Fi {signalWord(s.wifi.rssi)} ({s.wifi.rssi} dBm)</span> : null}
-          {s.volume?.max ? <span>Volume {s.volume.level}/{s.volume.max}</span> : null}
-          {s.uptimeSec ? <span>Up {Math.round(s.uptimeSec / 3600)} h</span> : null}
+        <div className={"sh-chips" + (state === "off" ? " is-stale" : "")}>
+          {s.wifi?.rssi ? <span>{lk}Wi-Fi {signalWord(s.wifi.rssi)} ({s.wifi.rssi} dBm)</span> : null}
+          {s.volume?.max ? <span>{lk}Volume {s.volume.level}/{s.volume.max}</span> : null}
+          {s.uptimeSec && state !== "off" ? <span>Up {Math.round(s.uptimeSec / 3600)} h</span> : null}
           {s.version ? <span>App {s.version}</span> : null}
         </div>
       </div>
@@ -211,12 +213,17 @@ function HubCard({ device, send, onChanged }) {
   const up = (device.lan || []).filter((d) => d.up).length;
   const unnamed = fresh.filter((d) => !d.label && !d.tag).length;
   const sendHub = smart ? send : null;
+  // The tablet's readings and Wi-Fi list are only live while it is on and scanning. Otherwise they are what it last reported, and say so.
+  const scanAt = Number(s.scan?.at) || 0;
+  const live = device.lanLive !== undefined ? device.lanLive : state !== "off" && scanAt > 0 && Date.now() - scanAt < 15 * 60 * 1000;
+  const lk = live ? "" : "Last known · ";
   return (
-    <Section title={device.name} subtitle={`${STATE_LABEL[state]} · seen ${ago(device.lastSeen)} · ${up} of ${fresh.length} devices answering${unnamed ? ` · ${unnamed} not named yet` : ""}`}
-      actions={<><Dot state={state} /><DeviceMenu device={device} onChanged={onChanged} /></>}>
-      <div className="sh-chips">
-        {batteryOf(s) ? <span>Battery {batteryOf(s).pct}%{batteryOf(s).charging ? " · charging" : ""}</span> : null}
-        {s.wifi?.rssi ? <span>Wi-Fi {signalWord(s.wifi.rssi)} ({s.wifi.rssi} dBm)</span> : null}
+    <Section title={device.name} subtitle={live ? `${STATE_LABEL[state]} · seen ${ago(device.lastSeen)} · ${up} of ${fresh.length} devices answering${unnamed ? ` · ${unnamed} not named yet` : ""}` : `${STATE_LABEL[state]} · last seen ${ago(device.lastSeen)} · not live`}
+      actions={<><Dot state={live ? state : "off"} /><DeviceMenu device={device} onChanged={onChanged} /></>}>
+      {!live ? <p className="sh-stale" role="status">⚠ {state === "off" ? "This tablet is off or not connected" : "This tablet has not scanned the Wi-Fi lately"}, so nothing here is live. The readings are what it last reported{scanAt ? `, ${ago(scanAt)}` : ""}, and devices it saw then are shown as “last seen”. Turn the tablet on to see the real Wi-Fi.</p> : null}
+      <div className={"sh-chips" + (live ? "" : " is-stale")}>
+        {batteryOf(s) ? <span>{lk}Battery {batteryOf(s).pct}%{batteryOf(s).charging ? " · charging" : ""}</span> : null}
+        {s.wifi?.rssi ? <span>{lk}Wi-Fi {signalWord(s.wifi.rssi)} ({s.wifi.rssi} dBm)</span> : null}
         {s.scan?.at ? <span>Last scan {ago(s.scan.at)}{s.scan.ms ? ` (${Math.round(s.scan.ms / 1000)} s)` : ""}</span> : null}
         {s.scan?.subnet ? <span>{s.scan.subnet}</span> : null}
         {s.version ? <span>Stashr Hub {s.version}{s.updateWaiting ? " · update waiting for a tap on the tablet" : ""}</span> : null}
@@ -235,7 +242,7 @@ function HubCard({ device, send, onChanged }) {
           <h4>{room}</h4>
           <ul className="sh-lan">{rows.map((r) => <LanRow key={r.key} device={device} row={r} rows={device.lan} onChanged={onChanged} send={sendHub} />)}</ul>
         </div>
-      )) : <p className="sh-dim">No devices seen yet. The first scan takes about a minute.</p>}
+      )) : <p className="sh-dim">{live || !old.length ? "No devices seen yet. The first scan takes about a minute." : "No device was seen in the last day. They appear again when the tablet is on and has scanned."}</p>}
       {old.length ? (
         <div className="sh-block">
           <button className="rd-btn rd-btn--quiet" onClick={() => setShowOld(!showOld)} aria-expanded={showOld}>{showOld ? "Hide" : "Show"} {old.length} device{old.length > 1 ? "s" : ""} not seen for a day</button>

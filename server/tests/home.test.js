@@ -295,6 +295,27 @@ describe("home: the tablet hub and the Wi-Fi", () => {
         expect(ev).toContain("lan_new");
     });
 
+    test("a tablet that is off shows its last scan as 'last seen', never as devices answering now", async () => {
+        const auth = await signUp();
+        const { token, device } = (await addDevice(auth, { name: "Tablet", kind: "hub" })).body;
+        await report(token, { status: { scan: { at: Date.now(), ms: 9000 }, lan: [{ ip: "192.168.1.30", up: true, pingMs: 12 }, { ip: "192.168.1.31", up: true }] } });
+        let d = (await request(app).get("/home/devices").set(auth)).body.devices[0];
+        expect(d.lanLive).toBe(true);                                             // scanned a moment ago: live
+        expect(d.lan.filter((x) => x.up).length).toBe(2);
+        expect(d.lan.find((x) => x.ip === "192.168.1.30").pingMs).toBe(12);
+        // the tablet is switched off: ten days go by with no scan
+        const stored = await HomeDevice.findById(device.id);
+        const book = JSON.parse(JSON.stringify(stored.lanBook));
+        for (const row of Object.values(book)) row.lastSeen = Date.now() - 10 * 24 * 3600 * 1000;
+        await HomeDevice.updateOne({ _id: device.id }, { $set: { lanBook: book, lastSeen: new Date(Date.now() - 10 * 24 * 3600 * 1000), online: false, "status.scan.at": Date.now() - 10 * 24 * 3600 * 1000 } });
+        d = (await request(app).get("/home/devices").set(auth)).body.devices[0];
+        expect(d.online).toBe(false);
+        expect(d.lanLive).toBe(false);
+        expect(d.lan.filter((x) => x.up).length).toBe(0);                         // nothing is "up" on the strength of a ten day old scan
+        expect(d.lan.every((x) => x.pingMs === undefined)).toBe(true);           // and no ping is shown for it
+        expect(d.lan.every((x) => x.stale === true)).toBe(true);                  // they fold into "not seen for a day"
+    });
+
     test("labels can only be set on a hub", async () => {
         const auth = await signUp();
         const { device } = (await addDevice(auth)).body; // a TV

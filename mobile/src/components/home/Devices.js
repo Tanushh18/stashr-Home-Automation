@@ -171,8 +171,11 @@ function HubCard({ device, reload }) {
   const unnamed = fresh.filter((d) => !d.label && !d.tag).length;
   const cmd = (type, args, text) => act(async () => { await home.command(device.id, type, args); reload(); }, text);
   const bat = batteryOf(s);
+  // The list is only live while the tablet is on and has scanned lately; otherwise it is what it last saw.
+  const scanAt = Number(s.scan?.at) || 0;
+  const live = device.lanLive !== undefined ? device.lanLive : state !== "off" && scanAt > 0 && Date.now() - scanAt < 15 * 60 * 1000;
   return (
-    <Box title={`🧩 ${device.name}`} subtitle={`${STATE_LABEL[state]} · seen ${ago(device.lastSeen)} · ${up} of ${fresh.length} devices answering${unnamed ? ` · ${unnamed} not named yet` : ""}`} right={<Dot tone={tone(state)} />}>
+    <Box title={`🧩 ${device.name}`} subtitle={live ? `${STATE_LABEL[state]} · seen ${ago(device.lastSeen)} · ${up} of ${fresh.length} devices answering${unnamed ? ` · ${unnamed} not named yet` : ""}` : `${STATE_LABEL[state]} · last seen ${ago(device.lastSeen)} · not live: the readings and devices are what it last reported`} right={<Dot tone={live ? tone(state) : "mute"} />}>
       <Dim>{[bat ? `Battery ${bat.pct}%${bat.charging ? " · charging" : ""}` : "", s.wifi?.rssi ? `Wi-Fi ${signalWord(s.wifi.rssi)} (${s.wifi.rssi} dBm)` : "", s.version || s.model ? `${s.model || "Tablet"} ${s.version || ""}` : ""].filter(Boolean).join(" · ")}</Dim>
       {smart ? <Row><Btn label="Scan the Wi-Fi now" onPress={() => cmd("scan_now", {}, "Scanning…")} /><Btn label="Speed test" onPress={() => cmd("speed_test", {}, "Testing the internet…")} /></Row> : null}
       {s.camera?.armed ? <Good>Security camera is watching.</Good> : null}
@@ -198,7 +201,7 @@ function HubCard({ device, reload }) {
 function PeopleCard({ people }) {
   return (
     <Box title="Who is home" subtitle="From the Wi-Fi: give a device a person in its Name / room, or link that person's phone.">
-      {people.length ? people.map((p) => <Row key={p.person}><Dot tone={p.home ? "ok" : "mute"} /><Txt bold>{p.person}</Txt><Dim>{p.home ? "home" : `out · last seen ${ago(p.lastSeen)}`}{p.devices?.length ? ` · ${p.devices.join(", ")}` : ""}</Dim></Row>) : <Dim>Nobody yet. Name a Wi-Fi device with a person, or link a family phone.</Dim>}
+      {people.length ? people.map((p) => <Row key={p.person}><Dot tone={p.home ? "ok" : "mute"} /><Txt bold>{p.person}</Txt><Dim>{p.home ? "home" : `out · last known ${p.distanceKm !== undefined ? `${p.distanceKm} km from home, ` : ""}${p.fixAgeMin !== undefined ? ago(Date.now() - p.fixAgeMin * 60000) : `seen ${ago(p.lastSeen)}`}`}{p.devices?.length ? ` · ${p.devices.join(", ")}` : ""}</Dim></Row>) : <Dim>Nobody yet. Name a Wi-Fi device with a person, or link a family phone.</Dim>}
     </Box>
   );
 }
