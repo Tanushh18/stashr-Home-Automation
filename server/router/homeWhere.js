@@ -35,6 +35,7 @@ function keepCost(d, raw, now) {
 const phonePush = require("../utils/phonePush");
 const houseMap = require("../utils/homeMap");
 const roomLive = require("../utils/roomLive");
+const placeLearn = require("../utils/placeLearn");
 const placeTrail = require("../utils/placeTrail");
 const placeFixes = require("../utils/placeFixes");
 const homeRouter = require("./home");
@@ -148,7 +149,9 @@ function answer(res, out, settings, where, now, device, loc, batt, tog) {
     const locateOn = Boolean(settings.locateUntil && new Date(settings.locateUntil).getTime() > now);
     const liveOn = tvLiveOn || locateOn;
     const watch = !liveOn && device ? placeTrail.watchFor(settings.places, device._id, loc, automation.localParts(now, settings.timezone || "Asia/Kolkata").minutes, batt) : { near: false };
+    const hint = device ? placeLearn.hintFor(device.owner, batt && Number.isFinite(Number(batt.pct)) ? Number(batt.pct) : null) : { placeOn: false, placeFences: [] };
     return res.json({
+        placeOn: hint.placeOn, placeFences: hint.placeFences,
         roomOn: Boolean(device && device.roomOn), roomAuto: device ? roomLive.autoOf(device).on : true, live: liveOn, ok: true, state: where.state, traffic: Boolean(where.traffic), etaOld: Boolean(where.etaOld), etaSec: where.etaSec ?? null, etaLow: where.etaLow ?? null, etaHigh: where.etaHigh ?? null, distanceKm: where.distanceKm ?? null, etaMinutes: where.state === "home" ? 0 : where.etaMinutes ?? null,
         nextCheckSec: liveOn ? 8 : watch.near ? Math.min(automation.checkInterval(where, batt), watch.sec)
             : together.nextCheck(automation.checkInterval(where, batt), !tog || tog.isLead, Boolean(tog && tog.grouped), where.state === "coming" && Number(where.distanceKm) <= 5), home: { set: where.state !== "unset", ...(settings.homeSpot && Number.isFinite(settings.homeSpot.lat) ? { lat: settings.homeSpot.lat, lon: settings.homeSpot.lon, radius: settings.homeSpot.radius || 200 } : {}) },
@@ -186,6 +189,7 @@ router.post("/home/agent/location", agentLimiter, (req, res, next) => homeRouter
             keepCost(d, b.cost, now);
             void trainLog.note(d.owner, d._id, "same", { battery: set["status.battery"] ?? null, charging: set["status.charging"] ?? null, wifi: set["status.wifi"] ?? null, bssid: set["status.bssid"] || "", act: ["still", "walk", "bike", "drive"].includes(b.activity) ? b.activity : "" }, now);
             if (b.scan && d.roomOn) void roomLive.update(d.toObject(), b.scan, now);
+            void placeLearn.observe(d.owner, d, { loc: { ...prev, at: now }, scan: b.scan, bssid: set["status.bssid"] || (d.status || {}).bssid || "", same: true, geofence: b.geofence === true, now });
             const settings = await automation.settingsOf(d.owner);
             const fresh = await HomeDevice.findById(d._id).select("commands").lean();
             const notices = (fresh.commands || []).filter((c) => c.type === "notice" && c.status === "pending");
@@ -234,6 +238,8 @@ router.post("/home/agent/location", agentLimiter, (req, res, next) => homeRouter
         if (out.error) return res.status(400).json({ error: out.error });
         // The room is worked out AFTER the status is stored: ingest rewrites the whole status, so writing the room before would be lost.
         if (b.scan && d.roomOn) void roomLive.update({ ...d.toObject(), status: { ...(d.status || {}), ...status } }, b.scan, now);
+        // The place model learns from this report and says an arrival or a departure (utils/placeLearn.js); the phone does nothing extra for it.
+        void placeLearn.observe(d.owner, d, { loc, scan: b.scan, bssid: status.bssid, same: false, geofence: b.geofence === true, now });
         const fcm = cleanFcm(b.fcm); if (fcm) await HomeDevice.updateOne({ _id: d._id }, { $set: { fcmToken: fcm, fcmSet: true, fcmSeenAt: new Date(now) } }).catch(() => {});
         keepCost(d, b.cost, now);
         // Work out the trip now (the Wi-Fi sees this phone too) and answer with where it is and when to look again.

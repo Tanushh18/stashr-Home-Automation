@@ -237,6 +237,17 @@ async function handleButton(user, state, query) {
   const answer = (text, alert = false) => tg(token, "answerCallbackQuery", { callback_query_id: query.id, text: String(text).slice(0, 190), show_alert: alert });
   // Only the linked chat may press anything.
   if (!chatId || String(chatId) !== String(state.chatId)) return void (await answer("This bot is private.", true));
+  // "What is this place called?" (utils/placeLearn.js): one tap names a place Stashr learned, "x" = not now.
+  const placePick = /^pl:([a-f0-9]{10}):(\d|x)$/.exec(String(query.data || ""));
+  if (placePick) {
+    const learn = require("./placeLearn");
+    const r = await learn.nameFromTelegram(user._id, placePick[1], placePick[2]).catch(() => null);
+    if (state.pendingPlace) { state.pendingPlace = null; await writeState(user, state); }
+    if (!r) return void (await answer("That place is no longer on the list.", true));
+    await answer(r.skipped ? "OK, not now." : "Saved.");
+    const text = r.skipped ? "📍 OK, I will not ask about this place for a month. You can name it on Stashr Home → Places." : r.place ? "✅ Saved: <b>" + T.esc(r.place.name) + "</b>. I will tell you when someone reaches or leaves it." : "That place is no longer on the list.";
+    return void (await tg(token, "editMessageText", { chat_id: chatId, message_id: messageId, text, parse_mode: "HTML", reply_markup: NO_KEYBOARD }));
+  }
   const actionPick = /^a:([yn]):([a-f0-9]{24})$/.exec(String(query.data || ""));
   if (actionPick) {
     const pending = state.pendingAction;
@@ -406,6 +417,22 @@ async function handleUpdate(hookId, secret, update) {
       if (!last) return void (await send(token, chatId, "No recent Stashr Home alert to mark."));
       await require("./homeTrainLog").note(user._id, last.phone || null, "feedback", { label: cmd === "galat" ? "wrong" : "right", about: last.kind, aboutAt: new Date(last.at).getTime(), evidence: last.data }, Date.now());
       return void (await send(token, chatId, (cmd === "galat" ? "👎 Noted: that alert was wrong." : "👍 Noted: that alert was right.") + " It is saved to teach the location model."));
+    }
+    // "/place Office": names the place Stashr just asked about. "/places": the places it has learned.
+    if (cmd === "place" || cmd === "places") {
+      const learn = require("./placeLearn");
+      if (cmd === "places") {
+        const o = await learn.overview(user._id);
+        const rows = o.places.filter((p) => p.visits).slice(0, 12).map((p) => "• <b>" + T.esc(p.name || "(no name yet)") + "</b> · " + p.visits + " visits" + (p.usually ? " · mostly " + p.usually : ""));
+        return void (await send(token, chatId, rows.length ? "<b>📍 Places Stashr has learned</b>\n" + rows.join("\n") + "\n\nName or fix them on Stashr Home → Places." : "Stashr has not learned any place yet. It needs a week or so of normal days" + (o.enabled ? "." : ", and place learning is switched off on Stashr Home → Places.")));
+      }
+      const name = args.join(" ").trim();
+      const pending = state.pendingPlace;
+      if (!name) return void (await send(token, chatId, "Type the name after the command, for example: /place Office"));
+      if (!pending || Date.now() - Number(pending.at || 0) > 24 * 3600 * 1000) return void (await send(token, chatId, "No place is waiting for a name right now. You can name places on Stashr Home → Places."));
+      const place = await learn.setName(user._id, pending.id, name, "user");
+      state.pendingPlace = null; await writeState(user, state);
+      return void (await send(token, chatId, place ? "✅ Saved: <b>" + T.esc(place.name) + "</b>. I will tell you when someone reaches or leaves it." : "That place is no longer on the list."));
     }
     if (cmd === "notifications") return void (await send(token, chatId, "<b>Telegram notifications</b>\\nEnabled categories: " + catalog.normalizeNotificationCategories(state.notificationCategories).map(T.esc).join(", ") + "\\nChange category preferences in Stashr → Settings → Telegram."));
     if (cmd === "report" || cmd === "week") {
@@ -711,6 +738,22 @@ async function repair(user) {
   return { sent, ...(await diagnose(fresh || user)) };
 }
 
+/** A new regular place: asks what it is called with buttons. A tap (or "/place name") names it. Returns whether the message went out. Never throws. */
+async function askPlaceName(user, { placeId, text }) {
+  try {
+    if (!user) return false;
+    const state = await readState(user);
+    if (!state || !state.chatId || !state.botToken || modeOf(state) === "ask") return false;
+    state.pendingPlace = { id: placeId, at: Date.now() };
+    await writeState(user, state);
+    const names = require("./placeLearn").NAMES;
+    const rows = [];
+    for (let i = 0; i < names.length; i += 3) rows.push(names.slice(i, i + 3).map((n, k) => ({ text: n, callback_data: "pl:" + placeId + ":" + (i + k) })));
+    rows.push([{ text: "Not now", callback_data: "pl:" + placeId + ":x" }]);
+    const r = await send(state.botToken, state.chatId, text + "\nTap a name, or type /place and the name.", { reply_markup: { inline_keyboard: rows } });
+    return Boolean(r && r.ok);
+  } catch { return false; }
+}
 async function notifyUser(user, text, options = {}) { return notifyEvent(user, { category: options.category || "home", text, html: true, dedupeKey: options.dedupeKey }); }
 async function notifySystemEvent(event = {}) {
   try { const users = await User.find({ telegramHookId: { $type: "string" } }, without("passwords","projects","renderMetricHistory","renderIncidents","renderAudit","usageHistory")).limit(500); let sent = 0; for (const user of users) if (await notifyEvent(user, event)) sent += 1; return { sent, users: users.length }; }
@@ -758,4 +801,4 @@ async function notifyUserMedia(user, { kind, buffer, filename, caption, contentT
   } catch { return false; }
 }
 
-module.exports = { diagnose, repair, homeSay, notifyUser, notifyEvent, notifySystemEvent, notificationHistory, exportNotifications, notifyUserMedia, modeOf, MODES, connect, disconnect, updateSettings, readState, publicState, handleUpdate, repointWebhooks, runAllDigests, sendTest, DIGEST_CHOICES, isValidHookId: (id) => mongoose.isValidObjectId(id) || /^[a-f0-9]{32}$/.test(String(id)), withProgress, send };
+module.exports = { diagnose, repair, homeSay, notifyUser, notifyEvent, notifySystemEvent, notificationHistory, exportNotifications, notifyUserMedia, modeOf, MODES, connect, disconnect, updateSettings, readState, publicState, handleUpdate, askPlaceName, repointWebhooks, runAllDigests, sendTest, DIGEST_CHOICES, isValidHookId: (id) => mongoose.isValidObjectId(id) || /^[a-f0-9]{32}$/.test(String(id)), withProgress, send };
