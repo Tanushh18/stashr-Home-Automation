@@ -233,3 +233,29 @@
 .sh-chips.is-stale > span { opacity: .65; }
 .sh-people li.is-stale { opacity: .72; }
 .sh-people li.is-stale .sh-avatar { filter: grayscale(1); }
+
+/* Data tables (Battery and accuracy): numbers right-aligned, a heading row per phone, scrolls sideways on a narrow screen */
+.sh-h3 { margin: 1rem 0 .4rem; font-size: .8rem; letter-spacing: .04em; text-transform: uppercase; color: var(--text-faint, #667085); }
+.sh-scroll { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; margin: .2rem 0 .5rem; border: 1px solid var(--line-strong, rgba(128, 128, 128, .3)); border-radius: 12px; }
+.sh-data { width: 100%; border-collapse: collapse; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.sh-data--narrow { width: auto; min-width: min(100%, 24rem); }
+.sh-scroll--fit { width: fit-content; max-width: 100%; }
+.sh-data th, .sh-data td { padding: .5rem .6rem; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line, rgba(128, 128, 128, .2)); }
+.sh-data thead th { font-size: .7rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-faint, #667085); background: var(--tint, rgba(128, 128, 128, .08)); position: sticky; top: 0; }
+.sh-data .num { text-align: right; }
+.sh-data tbody th[scope="row"] { font-weight: 500; }
+.sh-data tbody tr:not(.sh-data__group):hover { background: var(--tint, rgba(128, 128, 128, .08)); }
+.sh-data tbody:last-child tr:last-child > * { border-bottom: 0; }
+.sh-data__group th { background: rgba(var(--accent-rgb, 120, 120, 255), .1); padding: .45rem .6rem; text-align: left; }
+/* keeps a phone's name and note in view while a wide table is scrolled sideways */
+.sh-data__sticky { position: sticky; left: .6rem; width: max-content; max-width: calc(100vw - 6rem); }
+.sh-data__note { width: auto; max-width: min(34rem, calc(100vw - 6rem)); white-space: normal; }
+.sh-data__who { font-weight: 700; margin-right: .6rem; font-size: .9rem; }
+.sh-data__chip { display: inline-block; margin-right: .4rem; padding: .08rem .5rem; border-radius: 999px; font-size: .7rem; font-weight: 500; background: var(--tint, rgba(128, 128, 128, .12)); color: var(--text-muted, #8a93a6); }
+.sh-data td.is-bad { color: var(--danger); font-weight: 700; }
+.sh-data td[colspan] { white-space: normal; }
+.sh-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .6rem; margin: .2rem 0 .8rem; }
+.sh-stats > div { border: 1px solid var(--line-strong, rgba(128, 128, 128, .3)); border-radius: 12px; padding: .55rem .7rem; }
+.sh-stats dt { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--text-faint, #667085); }
+.sh-stats dd { margin: .15rem 0 0; font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sh-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

@@ -949,41 +949,98 @@ export function AppCostCard() {
   if (!cost || !cost.people || !cost.people.length) return null;
   const pctOf = (mah) => (mah != null ? Math.round((1000 * mah) / (cost.batteryMah || 4000)) / 10 : null);
   const dayName = (d) => new Date(d + "T12:00:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
-  const modeText = (by) => ["drive", "walk", "bike"].filter((m) => by && by[m]).map((m) => `${m} ${by[m].maeMin} min off (${by[m].n})`).join(" · ");
+  const MODE_LABEL = { drive: "Drive", walk: "Walk", bike: "Bike" };
+  const modes = ["drive", "walk", "bike"].filter((m) => acc && acc.byMode && acc.byMode[m]);
+  const arrivals = acc && acc.people ? acc.people.filter((p) => p.arrivals && (p.arrivals.arrOk || p.arrivals.arrFalse || p.arrivals.arrUnsure)) : [];
+  const dash = <span className="sh-dim">—</span>;
   return (
     <Section title="Battery and accuracy" subtitle="What the Stashr Location app costs each phone (an estimate counted on the phone) and how right the times and alerts have been.">
-      {cost.people.map((p) => {
-        const today = p.days[0];
-        return (
-          <div key={p.id} className="sh-feat">
-            <h3>{p.name} <span className="sh-dim">{p.battery?.pct != null ? `· phone ${p.battery.pct}%${p.battery.charging ? " ⚡" : ""}` : ""}{today?.ver ? ` · app ${today.ver}` : ""}</span></h3>
-            {!p.days.length ? <p className="sh-dim">No numbers yet. They appear after this phone updates to the newest Stashr Location and sends a report.</p> : (
-              <table className="sh-table">
-                <thead><tr><th>Day</th><th>App cost</th><th>Close watch</th><th>GPS</th><th>Uploads</th><th>Still-here</th><th>Wake-ups</th><th>Phone use</th></tr></thead>
-                <tbody>{p.days.map((d) => (
+      <h3 className="sh-h3">Battery cost per phone</h3>
+      <div className="sh-scroll">
+        <table className="sh-data">
+          <thead>
+            <tr>
+              <th scope="col">Day</th>
+              <th scope="col" className="num">App cost</th>
+              <th scope="col" className="num">Close watch</th><th scope="col" className="num">GPS fixes</th><th scope="col" className="num">Uploads</th>
+              <th scope="col" className="num">Still-here</th><th scope="col" className="num">Wake-ups</th><th scope="col" className="num">Phone use</th>
+            </tr>
+          </thead>
+          {cost.people.map((p) => {
+            const today = p.days[0];
+            return (
+              <tbody key={p.id}>
+                <tr className="sh-data__group">
+                  <th scope="rowgroup" colSpan={8}>
+                    <div className="sh-data__sticky">
+                      <span className="sh-data__who">{p.name}</span>
+                      {p.battery?.pct != null ? <span className="sh-data__chip">Phone {p.battery.pct}%{p.battery.charging ? " ⚡" : ""}</span> : null}
+                      {today?.ver ? <span className="sh-data__chip">App {today.ver}</span> : null}
+                    </div>
+                  </th>
+                </tr>
+                {!p.days.length ? (
+                  <tr><td colSpan={8} className="sh-dim"><div className="sh-data__sticky sh-data__note">No numbers yet. They appear after this phone updates to the newest Stashr Location and sends a report.</div></td></tr>
+                ) : p.days.map((d) => (
                   <tr key={d.day}>
-                    <td>{dayName(d.day)}</td>
-                    <td><b>{d.estMah != null ? `${Math.round(d.estMah)} mAh` : "—"}</b>{d.estMah != null ? <span className="sh-dim"> · {pctOf(d.estMah)}%</span> : null}</td>
-                    <td>{d.activeSec != null ? `${Math.round(d.activeSec / 60)} min` : "—"}</td>
-                    <td>{d.gpsFixes ?? 0}</td><td>{d.uploads ?? 0}</td><td>{d.sames ?? 0}</td><td>{d.wakeups ?? 0}</td>
-                    <td>{d.drain != null ? `${d.drain.toFixed(1)}%/h` : "—"}</td>
+                    <th scope="row">{dayName(d.day)}</th>
+                    <td className="num">{d.estMah != null ? <><b>{Math.round(d.estMah)} mAh</b> <span className="sh-dim">· {pctOf(d.estMah)}%</span></> : dash}</td>
+                    <td className="num">{d.activeSec != null ? `${Math.round(d.activeSec / 60)} min` : dash}</td>
+                    <td className="num">{d.gpsFixes ?? 0}</td><td className="num">{d.uploads ?? 0}</td><td className="num">{d.sames ?? 0}</td><td className="num">{d.wakeups ?? 0}</td>
+                    <td className="num">{d.drain != null ? `${d.drain.toFixed(1)}%/h` : dash}</td>
                   </tr>
-                ))}</tbody>
-              </table>
-            )}
-          </div>
-        );
-      })}
-      <p className="sh-dim">“App cost” is an estimate (percent of a {cost.batteryMah} mAh battery); “Phone use” is the whole phone’s battery drop per hour while unplugged. Android’s own Settings → Battery → App usage is the check on the real number.</p>
+                ))}
+              </tbody>
+            );
+          })}
+        </table>
+      </div>
+      <p className="sh-dim">“App cost” is an estimate (share of a {cost.batteryMah} mAh battery); “Phone use” is the whole phone’s battery drop per hour while unplugged. Android’s own Settings → Battery → App usage is the check on the real number.</p>
+
+      <h3 className="sh-h3">Arrival times</h3>
       {acc && acc.all && acc.all.n ? (
-        <div className="sh-feat">
-          <h3>Arrival times</h3>
-          <p>Across {acc.all.n} checks of finished trips: off by <b>{acc.all.maeMin} min</b> on average, <b>{acc.all.within20pct}%</b> within 20% (bias {acc.all.biasMin > 0 ? "+" : ""}{acc.all.biasMin} min; plus = too slow).{modeText(acc.byMode) ? ` By way of travel: ${modeText(acc.byMode)}.` : ""}</p>
-          {acc.people.map((p) => (p.arrivals && (p.arrivals.arrOk || p.arrivals.arrFalse || p.arrivals.arrUnsure) ? (
-            <p key={p.name} className="sh-dim">{p.name}: arrived-home alerts confirmed by the home Wi-Fi {p.arrivals.arrOk || 0}, turned out wrong {p.arrivals.arrFalse || 0}, not confirmed {p.arrivals.arrUnsure || 0}.</p>
-          ) : null))}
-        </div>
+        <>
+          <dl className="sh-stats">
+            <div><dt>Finished trips checked</dt><dd>{acc.all.n}</dd></div>
+            <div><dt>Average error</dt><dd>{acc.all.maeMin} min</dd></div>
+            <div><dt>Within 20%</dt><dd>{acc.all.within20pct}%</dd></div>
+            <div><dt>Bias</dt><dd>{acc.all.biasMin > 0 ? "+" : ""}{acc.all.biasMin} min <span className="sh-dim">{acc.all.biasMin > 0 ? "too slow" : acc.all.biasMin < 0 ? "too fast" : ""}</span></dd></div>
+          </dl>
+          {modes.length ? (
+            <div className="sh-scroll sh-scroll--fit">
+              <table className="sh-data sh-data--narrow">
+                <caption className="sh-sr">Arrival-time error by way of travel</caption>
+                <thead><tr><th scope="col">Way of travel</th><th scope="col" className="num">Trips</th><th scope="col" className="num">Average error</th></tr></thead>
+                <tbody>{modes.map((m) => (<tr key={m}><th scope="row">{MODE_LABEL[m]}</th><td className="num">{acc.byMode[m].n}</td><td className="num">{acc.byMode[m].maeMin} min</td></tr>))}</tbody>
+              </table>
+            </div>
+          ) : null}
+        </>
       ) : <p className="sh-dim">Arrival-time accuracy appears after a few finished trips.</p>}
+
+      {arrivals.length ? (
+        <>
+          <h3 className="sh-h3">“Arrived home” alerts, checked against the home Wi-Fi</h3>
+          <div className="sh-scroll sh-scroll--fit">
+            <table className="sh-data sh-data--narrow">
+              <thead><tr><th scope="col">Person</th><th scope="col" className="num">Confirmed</th><th scope="col" className="num">Turned out wrong</th><th scope="col" className="num">Not confirmed</th><th scope="col" className="num">Total</th></tr></thead>
+              <tbody>{arrivals.map((p) => {
+                const a = p.arrivals, ok = a.arrOk || 0, bad = a.arrFalse || 0, un = a.arrUnsure || 0;
+                return (
+                  <tr key={p.name}>
+                    <th scope="row">{p.name}</th>
+                    <td className="num">{ok}</td>
+                    <td className={"num" + (bad ? " is-bad" : "")}>{bad}</td>
+                    <td className="num">{un}</td>
+                    <td className="num">{ok + bad + un}</td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </div>
+        </>
+      ) : null}
+
       <div className="sh-row">
         <button className="rd-btn rd-btn--quiet" onClick={download}>Download training data</button>
         <span className="sh-dim">Every fix and decision, kept for a year, to train a model later. In Telegram, /galat or /sahi marks the last alert.</span>
