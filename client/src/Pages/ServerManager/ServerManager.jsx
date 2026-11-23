@@ -295,7 +295,8 @@ function Gauge({ label, value, text, sub, warn, bad, history, max }) {
 function alertsOf(n) {
   if (!n) return [];
   const out = [];
-  if (n.cpu >= 90) out.push("CPU is at " + Math.round(n.cpu) + "%");
+  // The planned keep-busy burst (one low-priority core, 10 min an hour) is not a problem, so it never raises the CPU alert.
+  if (n.cpu >= 90 && !(n.keepBusy && n.keepBusy.burning)) out.push("CPU is at " + Math.round(n.cpu) + "%");
   if (n.mem && n.mem.pct >= 90) out.push("Memory is " + Math.round(n.mem.pct) + "% full");
   if (n.disk && n.disk.pct >= 85) out.push("Disk is " + Math.round(n.disk.pct) + "% full");
   if (n.loopMs >= 200) out.push("The server is answering late (" + Math.round(n.loopMs) + " ms event-loop delay)");
@@ -317,8 +318,8 @@ function LiveCard({ s, now }) {
         <>
           {alerts.length ? <ul className="sm__alerts">{alerts.map((a) => <li key={a}>⚠ {a}</li>)}</ul> : null}
           <div className="sm__gauges">
-            <Gauge label="CPU" value={n.cpu} text={pctText(n.cpu)} sub={n.cores + " core" + (n.cores === 1 ? "" : "s") + " · this server " + pctText(n.procCpu)} warn={70} bad={90} history={col((r) => r.cpu)} max={100} />
-            <Gauge label="Memory" value={n.mem.pct} text={pctText(n.mem.pct)} sub={n.mem.usedMb + " of " + n.mem.totalMb + " MB · server " + n.proc.rssMb + " MB"} warn={80} bad={90} history={col((r) => r.mem.pct)} max={100} />
+            <Gauge label="CPU" value={kb && kb.burning ? null : n.cpu} text={pctText(n.cpu)} sub={kb && kb.burning ? "keep-busy burst (planned, lowest priority)" : n.cores + " core" + (n.cores === 1 ? "" : "s") + " · this server " + pctText(n.procCpu)} warn={70} bad={90} history={col((r) => r.cpu)} max={100} />
+            <Gauge label="Memory" value={n.mem.pct} text={pctText(n.mem.pct)} sub={n.mem.usedMb + " of " + n.mem.totalMb + " MB · server " + n.proc.rssMb + " MB" + (kb && kb.heldMb ? " (" + kb.heldMb + " MB of it keep-busy)" : "")} warn={80} bad={90} history={col((r) => r.mem.pct)} max={100} />
             <Gauge label="Disk" value={n.disk ? n.disk.pct : null} text={n.disk ? pctText(n.disk.pct) : "–"} sub={n.disk ? n.disk.usedGb + " of " + n.disk.totalGb + " GB" : "not readable"} warn={75} bad={85} history={col((r) => (r.disk ? r.disk.pct : null))} max={100} />
             <Gauge label="Response lag" value={n.loopMs} text={n.loopMs === null ? "–" : Math.round(n.loopMs) + " ms"} sub="event-loop delay (p99), lower is better" warn={80} bad={200} history={col((r) => r.loopMs)} />
             <Gauge label="Load" value={null} text={n.load[0].toFixed(2)} sub={"5 min " + n.load[1].toFixed(2) + " · 15 min " + n.load[2].toFixed(2)} history={col((r) => r.load[0])} />
