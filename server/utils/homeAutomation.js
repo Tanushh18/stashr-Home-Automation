@@ -449,7 +449,10 @@ async function etaTick(owner, now, settings, devices) {
             const driving = Number(loc.speed) >= 2.5 || act === "drive";
             const walker = act === "walk" || act === "bike";
             const turnedBack = farthest - d >= Math.max(300, 0.15 * farthest);       // came back by at least 300 m, or 15% of the way out
-            if (!atHome && !coming && turnedBack && converging(hist) && ((driving && approach >= 1 && approachM >= 300) || (walker && approach >= 1 && approachM >= 150) || (approach >= 2 && approachM >= 400))) coming = true;
+            // Once places are learned, "heading home" also has to be where the trip is going (utils/destModel.js): from the office toward the market is not a trip home.
+            // null = it cannot tell (nothing learned, or the trip began somewhere unknown): the usual rules apply.
+            const toHome = !atHome && !coming ? require("./placeLearn").headingHomeProb(owner, ph._id, { lat: Number(loc.lat), lon: Number(loc.lon) }) : null;
+            if (!atHome && !coming && turnedBack && converging(hist) && (toHome === null || toHome >= 0.35) && ((driving && approach >= 1 && approachM >= 300) || (walker && approach >= 1 && approachM >= 150) || (approach >= 2 && approachM >= 400))) coming = true;
             if (coming && (next.still || 0) >= 2 && !(Number(loc.speed) >= 2.5) && !walker) { coming = false; approach = 0; approachM = 0; }
             next.act = act;
             next.approach = approach; next.approachM = approachM;

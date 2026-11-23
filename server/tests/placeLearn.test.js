@@ -92,6 +92,17 @@ describe("learning from a month", () => {
         assert.ok(doc.trainedAt);
     });
 
+    test("training also learns which place follows which, and scores that", async () => {
+        await PlaceSample.insertMany(rowsOf(early, phone._id));
+        await learn.train(owner, { now: at(41, "03:00") });
+        const doc = await LearnedPlace.findOne({ owner }).lean();
+        const mk = doc.markov[String(phone._id)];
+        assert.ok(mk && mk.o1 && mk.o2 && mk.o0);
+        assert.ok(doc.accuracy.nextPlace.n > 20, JSON.stringify(doc.accuracy.nextPlace));
+        assert.ok(doc.accuracy.nextPlace.top1 >= 0.7, JSON.stringify(doc.accuracy.nextPlace));
+        assert.ok(doc.places.every((p) => Number.isFinite(p.accMedian)));
+    });
+
     test("a place named on the owner's saved Places is named from it", async () => {
         await HomeSettings.updateOne({ owner }, { $set: { places: [{ id: "p1", name: "Office", lat: PLACES.office.lat, lon: PLACES.office.lon, radius: 60 }] } });
         learn.forget(owner);
@@ -163,6 +174,10 @@ describe("arriving, leaving, naming", () => {
         assert.match(asked[0].text, /place you keep going to/);
         const after = await LearnedPlace.findOne({ owner }).lean();
         for (const a of asked) assert.ok(after.asked[a.placeId] > 0);
+        // the state machine remembers the places before a trip (the destination model needs them)
+        const st = after.phones[String(phone._id)];
+        assert.ok(st.last, JSON.stringify(st));
+        assert.ok(after.places.some((p) => p.id === st.last));
     });
 
     test("a tap on Telegram names the place for good; 'not now' stops the asking", async () => {
@@ -229,6 +244,44 @@ describe("arriving, leaving, naming", () => {
         assert.ok(near.sec < 60, String(near.sec));
         // resting needs the phone to be still: walking about inside the place is not resting
         assert.equal(learn.planFor(owner, phone._id, { lat: office.lat, lon: office.lon, speed: 1.4, act: "walk" }, 70).kind, "moving");
+    });
+
+    test("is this trip going home? from the office toward the market it is not; toward home it is; with nothing to go on it says so", async () => {
+        await PlaceSample.insertMany(rowsOf(train, phone._id));
+        await learn.train(owner, { now: at(41, "03:00") });
+        const places = (await LearnedPlace.findOne({ owner }).lean()).places;
+        const id = (k) => places.find((p) => model.dist(p, PLACES[k]) < 80).id;
+        const fill = async () => { learn.forget(owner); learn.hintFor(owner); await new Promise((r) => setTimeout(r, 150)); };
+        const mid = (a, b, f) => ({ lat: PLACES[a].lat + (PLACES[b].lat - PLACES[a].lat) * f, lon: PLACES[a].lon + (PLACES[b].lon - PLACES[a].lon) * f });
+        const leftOffice = { cur: null, last: id("office"), prev: id("home"), since: null };
+        await LearnedPlace.updateOne({ owner }, { $set: { ["phones." + phone._id]: leftOffice } });
+        await fill();
+        assert.ok(learn.headingHomeProb(owner, phone._id, mid("office", "market", 0.95)) < 0.35);         // arriving at the market
+        assert.ok(learn.headingHomeProb(owner, phone._id, mid("office", "home", 0.5)) >= 0.35);           // on the way home
+        // the 23 Nov case: the trip began at home, so it cannot be a trip home however the last fix lands
+        await LearnedPlace.updateOne({ owner }, { $set: { ["phones." + phone._id]: { cur: null, last: id("home"), prev: id("office") } } });
+        await fill();
+        assert.ok(learn.headingHomeProb(owner, phone._id, { lat: PLACES.home.lat + 0.02, lon: PLACES.home.lon + 0.01 }) < 0.1);
+        // at a place now, or no trip known: it cannot say
+        await LearnedPlace.updateOne({ owner }, { $set: { ["phones." + phone._id]: { cur: id("office"), last: id("home") } } });
+        await fill();
+        assert.equal(learn.headingHomeProb(owner, phone._id, mid("office", "home", 0.5)), null);
+        assert.equal(learn.headingHomeProb(owner, new mongoose.Types.ObjectId(), mid("office", "home", 0.5)), null);
+        assert.equal(learn.headingHomeProb(new mongoose.Types.ObjectId(), phone._id, mid("office", "home", 0.5)), null);
+    });
+
+    test("where GPS is usually poor the phone is told so and is not asked for GPS there", async () => {
+        await PlaceSample.insertMany(rowsOf(train, phone._id));
+        await learn.train(owner, { now: at(41, "03:00") });
+        const office = (await LearnedPlace.findOne({ owner }).lean()).places.find((p) => model.dist(p, PLACES.office) < 80);
+        await LearnedPlace.updateOne({ owner, "places.id": office.id }, { $set: { "places.$.accMedian": 130 } });
+        learn.forget(owner); learn.hintFor(owner); await new Promise((r) => setTimeout(r, 150));
+        const fences = learn.hintFor(owner, 80).placeFences;
+        assert.equal(fences.find((f) => f.id === office.id).lowGps, true);
+        assert.ok(fences.some((f) => f.lowGps === false));
+        // driving up to the office, close to its edge: GPS would normally be chosen, but not at a place where it does not work
+        const loc = { lat: office.lat + 0.0021, lon: office.lon, speed: 8, act: "drive" };
+        assert.equal(learn.planFor(owner, phone._id, loc, 70).method, "net");
     });
 
     test("deleting everything removes every sample and the model", async () => {

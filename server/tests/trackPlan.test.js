@@ -62,7 +62,12 @@ describe("the next look at the location", () => {
         assert.equal(r.sec, t.MAX_RESTING_SEC);
         const normal = t.plan({ edge: 2000, speed: 8, act: "drive", battery: 70 });
         const low = t.plan({ edge: 2000, speed: 8, act: "drive", battery: 15 });
-        assert.ok(low.sec > normal.sec && low.sec <= normal.sec * 1.6);
+        assert.ok(low.sec > normal.sec && low.sec <= normal.sec * 2);
+        // the stretch is steady, not a step: 40 % waits a little longer than 70 %, 10 % the longest
+        const at = (b) => t.plan({ edge: 2000, speed: 8, act: "drive", battery: b }).sec;
+        assert.equal(at(80), at(50));
+        assert.ok(at(40) > at(50) && at(25) > at(40) && at(10) >= at(25));
+        assert.ok(at(10) <= at(80) * 2.01);
     });
 
     test("the distance to the edge of the nearest place", () => {

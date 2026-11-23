@@ -50,8 +50,9 @@ function plan({ edge, speed, act = "", resting = false, battery = null }) {
         const cost = ENERGY[method] / t;                                   // energy per second of sleep: the quantity to minimise
         if (!best || cost < best.cost) best = { method, t, slack, cost };
     }
-    // A low battery stretches the wait (the phone has less to spare) but never past the distance the person can cover.
-    const stretch = Number.isFinite(battery) && battery <= 20 ? 1.5 : 1;
+    // Adaptation (Zhuang, Kim and Singh, MobiSys 2010: the sensing interval is a function of the battery level): from 50 % down the wait grows steadily, to twice as long
+    // at 10 %. It is still never longer than the distance the person can cover allows, because the interval is capped by the same slack.
+    const stretch = Number.isFinite(battery) ? 1 + clamp((50 - battery) / 40, 0, 1) : 1;
     if (!best) return { sec: MIN_SEC, method: "gps", kind: "moving", slack: 0, v };
     return { sec: Math.round(clamp(best.t * stretch, MIN_SEC, MAX_MOVING_SEC)), method: best.method, kind: "moving", slack: Math.round(best.slack), v: Math.round(v * 10) / 10 };
 }

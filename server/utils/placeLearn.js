@@ -12,6 +12,7 @@ const PlaceSample = require("../models/placeSample");
 const LearnedPlace = require("../models/learnedPlace");
 const HomeSettings = require("../models/homeSettings");
 const model = require("./placeModel");
+const dest = require("./destModel");
 const { hashId } = require("./roomModel");
 
 const KEEP_MS = 120 * 24 * 3600 * 1000;
@@ -227,9 +228,23 @@ async function train(owner, { now = Date.now(), force = false } = {}) {
     // A new model replaces the old one only if it is not clearly worse on the same kind of test (the accuracy is judged on the recent days, so it is never flattered).
     const prev = old && old.accuracy && old.accuracy.overall;
     const worse = prev && prev.n >= 10 && cv.overall.n >= 10 && ((cv.overall.recall != null && prev.recall != null && cv.overall.recall < prev.recall - 0.1) || (cv.overall.precision != null && prev.precision != null && cv.overall.precision < prev.precision - 0.1));
-    const accuracy = { trainedAt: now, samples: rows.length, stays: trained.stays.length, overall: cv.overall, places: cv.places, kept: worse ? "The new model was not better, so the previous places were kept." : "" };
+    // Which place follows which, per person (Ashbrook and Starner; Gambs et al.), and how often the most likely next place is right (leaving each visit out in turn).
+    const markov = {}, hits = { n: 0, ok: 0 };
+    for (const [phoneId, list] of byPhone) {
+        const visits = [];
+        for (const stay of model.staysFrom(list)) {
+            let place = null, bd = Infinity;
+            for (const p of trained.places) { const d = model.dist(p, stay); if (d <= p.radiusM + 80 && d < bd) { place = p; bd = d; } }
+            if (!place || (visits.length && visits[visits.length - 1].id === place.id)) continue;
+            visits.push({ id: place.id, hour: model.weekHour(stay.to, cfg.tz) % 24 });
+        }
+        markov[phoneId] = dest.learn(visits);
+        const a = dest.accuracy(visits, trained.places.map((p) => p.id));
+        if (a.n) { hits.n += a.n; hits.ok += Math.round(a.top1 * a.n); }
+    }
+    const accuracy = { trainedAt: now, samples: rows.length, stays: trained.stays.length, overall: cv.overall, places: cv.places, nextPlace: { n: hits.n, top1: hits.n ? Math.round((hits.ok / hits.n) * 1000) / 1000 : null }, kept: worse ? "The new model was not better, so the previous places were kept." : "" };
     const set = { accuracy, trainedAt: new Date(now) };
-    if (!worse) set.places = trained.places;
+    if (!worse) { set.places = trained.places; set.markov = markov; }
     await LearnedPlace.updateOne({ owner }, { $set: set, $setOnInsert: { owner, phones: {}, asked: {} } }, { upsert: true });
     forget(owner);
     return { samples: rows.length, stays: trained.stays.length, places: (worse ? old.places : trained.places).length, overall: cv.overall, kept: Boolean(worse) };
@@ -303,7 +318,7 @@ function hintFor(owner, battery = null) {
     if (!hit || Date.now() - hit.at > 10 * TTL) { void docOf(owner).catch(() => {}); void cfgOf(owner).catch(() => {}); }
     const on = Boolean(cfg && cfg.v.enabled) && !(Number.isFinite(battery) && battery <= 20);
     const places = (hit && hit.v && hit.v.places) || [];
-    return { placeOn: on, placeFences: on ? places.filter((p) => p.visits >= 5).sort((a, b) => b.visits - a.visits).slice(0, 8).map((p) => ({ id: p.id, lat: p.lat, lon: p.lon, r: Math.max(150, p.radiusM) })) : [] };
+    return { placeOn: on, placeFences: on ? places.filter((p) => p.visits >= 5).sort((a, b) => b.visits - a.visits).slice(0, 8).map((p) => ({ id: p.id, lat: p.lat, lon: p.lon, r: Math.max(150, p.radiusM), lowGps: (p.accMedian || 0) > 80 })) : [] };
 }
 
 /**
@@ -317,14 +332,41 @@ function planFor(owner, deviceId, loc, battery = null) {
     if (!hit || !hit.v || !hit.v.places || !hit.v.places.length || !(cfg && cfg.v.enabled)) return null;
     if (!loc || !Number.isFinite(Number(loc.lat)) || !Number.isFinite(Number(loc.lon))) return null;
     const here = { lat: Number(loc.lat), lon: Number(loc.lon) };
-    const places = hit.v.places.map((p) => ({ lat: p.lat, lon: p.lon, radiusM: p.radiusM }));
+    const places = hit.v.places.map((p) => ({ lat: p.lat, lon: p.lon, radiusM: p.radiusM, lowGps: (p.accMedian || 0) > 80 }));
     const h = cfg.v.homeSpot;
     if (h && Number.isFinite(h.lat) && Number.isFinite(h.lon)) places.push({ lat: h.lat, lon: h.lon, radiusM: Number(h.radius) || 200 });
     for (const x of cfg.v.places || []) if (x && Number.isFinite(x.lat) && Number.isFinite(x.lon)) places.push({ lat: x.lat, lon: x.lon, radiusM: Number(x.radius) || 100 });
     const st = hit.v.phones && hit.v.phones[String(deviceId)];
     const speed = Number.isFinite(Number(loc.speed)) ? Number(loc.speed) : 0;
     const still = loc.act === "still" || (!loc.act && speed < 0.6);
-    return trackPlan.plan({ edge: trackPlan.edgeDistance(here, places, model.dist), speed, act: loc.act || "", resting: Boolean(st && st.cur) && still && speed < 0.6, battery });
+    const plan = trackPlan.plan({ edge: trackPlan.edgeDistance(here, places, model.dist), speed, act: loc.act || "", resting: Boolean(st && st.cur) && still && speed < 0.6, battery });
+    // Where GPS is usually poor (indoors, a basement car park) asking for it wastes the battery: the nearest such place is located by the network and Wi-Fi instead.
+    if (plan.method === "gps" && plan.kind === "moving") {
+        let near = null, nd = Infinity;
+        for (const p of places) { const e = model.dist(here, p) - (Number(p.radiusM) || 100); if (e < nd) { nd = e; near = p; } }
+        if (near && near.lowGps) plan.method = "net";
+    }
+    return plan;
 }
 
-module.exports = { planFor, observe, train, tickAll, overview, setName, nameFromTelegram, removePlace, mergePlaces, setSettings, wipe, hintFor, autoName, keep, wifiOf, connOf, NAMES, forget, docOf, cfgOf };
+/**
+ * The chance that the trip this phone is on is going HOME, from where it began, where it is now, and the places before (utils/destModel.js). null when it cannot say
+ * (no model, no home place learned, or the phone is not on a trip from a known place): the caller then keeps the usual rules.
+ */
+function headingHomeProb(owner, deviceId, loc) {
+    const hit = docCache.get(String(owner)), cfg = cfgCache.get(String(owner));
+    if (!hit || !hit.v || !hit.v.places || hit.v.places.length < 2 || !(cfg && cfg.v.enabled) || !loc) return null;
+    const st = hit.v.phones && hit.v.phones[String(deviceId)];
+    if (!st || st.cur || !st.last) return null;
+    const origin = hit.v.places.find((p) => p.id === st.last);
+    const h = cfg.v.homeSpot;
+    const home = hit.v.places.find((p) => (p.name && p.name.toLowerCase() === "home") || (h && Number.isFinite(h.lat) && model.dist(p, h) <= (Number(h.radius) || 200) + 100));
+    if (!origin || !home) return null;
+    const markov = (hit.v.markov && hit.v.markov[String(deviceId)]) || null;
+    const hour = Number(new Date().toLocaleString("en-GB", { timeZone: cfg.v.tz, hour: "2-digit", hour12: false })) % 24;
+    const p = dest.predict({ places: hit.v.places.map((x) => ({ id: x.id, lat: x.lat, lon: x.lon })), model: markov, trip: { origin: { lat: origin.lat, lon: origin.lon }, now: { lat: Number(loc.lat), lon: Number(loc.lon) } }, ctx: { prev: st.prev || null, last: st.last, hour } });
+    const row = p.ranking.find((r) => r.id === home.id);
+    return row ? row.p : null;
+}
+
+module.exports = { headingHomeProb, planFor, observe, train, tickAll, overview, setName, nameFromTelegram, removePlace, mergePlaces, setSettings, wipe, hintFor, autoName, keep, wifiOf, connOf, NAMES, forget, docOf, cfgOf };

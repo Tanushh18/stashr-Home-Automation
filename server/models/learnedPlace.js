@@ -11,6 +11,7 @@ const learnedPlaceSchema = new mongoose.Schema({
     phones: { type: mongoose.Schema.Types.Mixed, default: {} },
     accuracy: { type: mongoose.Schema.Types.Mixed, default: {} },
     asked: { type: mongoose.Schema.Types.Mixed, default: {} },
+    markov: { type: mongoose.Schema.Types.Mixed, default: {} },       // { <phone id>: { o0, o1, o2 } }: which place follows which (utils/destModel.js)
     trainedAt: { type: Date, default: null }
 }, { collection: "learned_places", minimize: false });
 

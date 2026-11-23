@@ -168,6 +168,7 @@ function buildPlace(c, tz) {
     const radiusM = Math.min(400, Math.max(R_MIN, Math.round(percentile(stays.map((s) => dist(center, s)), 0.9) + 30)));
     return {
         id: "", name: "", lat: round(c.lat, 6), lon: round(c.lon, 6), radiusM, visits: stays.length, days: days.size,
+        accMedian: Math.round(median(stays.map((x) => x.acc || 0)) || 0),            // how good GPS usually is here: a place where it is poor is located by Wi-Fi instead (Zhuang et al., "substitution")
         avgMin: Math.round(stays.reduce((a, s) => a + (s.to - s.from), 0) / stays.length / 60000), lastVisitAt: Math.max(...stays.map((s) => s.to)),
         fingerprint, conn, hours
     };
@@ -276,6 +277,8 @@ function step(state, rec, obs, places) {
         const outside = here && Number.isFinite(rec.curDist) && (Number(obs.acc) || 0) <= 60 && rec.curDist > here.radiusM + Math.max(60, Number(obs.acc) || 0) + 150;
         if (outside || (away.n >= 2 && obs.at - away.firstAt >= 60000) || (moving && away.n >= 1 && rec.id !== st.cur)) {
             events.push({ kind: "leave", placeId: st.cur, at: away.firstAt, stayMin: Math.round((away.firstAt - st.since) / 60000), conf: rec.conf });
+            // Remember the two places before this trip: where it is going depends on them (utils/destModel.js).
+            st.prev = st.last || null; st.last = st.cur; st.leftAt = away.firstAt;
             st.cur = null; st.since = null; st.away = null; st.pend = null;
             if (rec.id && !moving) st.pend = { id: rec.id, firstAt: obs.at, lastAt: obs.at, n: 1 };
         } else st.away = away;
@@ -348,4 +351,4 @@ function crossValidate(input, { tz = "Asia/Kolkata", full = null, toleranceMin =
     return { places: rows, overall: { precision: tp + fp ? round(tp / (tp + fp), 3) : null, recall: tp + fn ? round(tp / (tp + fn), 3) : null, medianErrMin: errs.length ? round(median(errs)) : null, n: tp + fn } };
 }
 
-module.exports = { dist, weekHour, dayKey, staysFrom, clusterStays, buildPlace, train, scorePlace, recognise, step, replay, crossValidate, isMoving, FRESH_STATE, MIN_STAY_MS, ACCEPT_CONF, EPS_M };
+module.exports = { median, dist, weekHour, dayKey, staysFrom, clusterStays, buildPlace, train, scorePlace, recognise, step, replay, crossValidate, isMoving, FRESH_STATE, MIN_STAY_MS, ACCEPT_CONF, EPS_M };
