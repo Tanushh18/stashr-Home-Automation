@@ -12,6 +12,7 @@ const router = express.Router();
 const authenticate = require("../middlewares/authenticate");
 const { isAdminEmail } = require("../utils/features");
 const stats = require("../utils/requestStats");
+const liveSpecs = require("../utils/liveSpecs");
 const catalog = require("../utils/appServerCatalog");
 const HomeDevice = require("../models/homeDevice");
 const RegistryVisit = require("../models/registryVisit");
@@ -35,7 +36,8 @@ const selfInfo = () => ({
     uptimeSeconds: Math.round(process.uptime()),
     node: process.version,
     host: process.env.RENDER ? "render" : (process.env.SELF_URL || ""),
-    ...stats.snapshot()
+    ...stats.snapshot(),
+    system: liveSpecs.snapshot()
 });
 
 const timed = async (url, headers = {}, ms = 9000) => {
@@ -60,7 +62,7 @@ async function probeServer(url) {
         database: h.database ? Boolean(h.database.connected) : null,
         uptimeSeconds: Number.isFinite(h.uptime) ? Math.round(h.uptime) : null,
         deploy: h.update || null,
-        stats: peer.ok && peer.body && peer.body.apps ? peer.body : null,
+        stats: peer.ok && peer.body && peer.body.apps ? { ...peer.body, system: peer.body.system ? { ...peer.body.system, history: undefined } : undefined } : null,
         statsNote: peer.ok ? "" : peer.status === 404 ? "This server has not been updated with the Server Manager yet." : "Request counts unavailable."
     };
 }
@@ -127,6 +129,27 @@ router.get("/overview", authenticate, adminOnly, async (req, res) => {
         }
         return res.json({ generatedAt: new Date().toISOString(), servers, apps });
     } catch (e) { return res.status(500).json({ error: "Could not build the server overview." }); }
+});
+
+/* ── Live specs ───────────────────────────────────────────────────────────────────────────────────────────────
+ * Only the machine readings of every server (no health probe, no apps, no GitHub), light enough to ask every 5 seconds. */
+router.get("/live", authenticate, adminOnly, async (req, res) => {
+    try {
+        res.set("Cache-Control", "no-store");
+        let registryUrls = [];
+        try { const row = await Registry.findOne({ app: "stashr" }).lean(); registryUrls = (row && row.urls) || []; } catch (e) { /* none */ }
+        const urls = catalog.knownServers(registryUrls);
+        const servers = await Promise.all(urls.map(async (url) => {
+            const peer = await timed(url + "/api/server-manager/peer-stats", { "x-stashr-peer": peerHeader() }, 6000);
+            const b = peer.ok && peer.body ? peer.body : null;
+            return {
+                url, provider: /onrender\.com/.test(url) ? "Render" : /sslip\.io|oraclecloud|130\.210/.test(url) ? "Oracle Cloud" : "Other",
+                up: Boolean(b), ms: peer.ms, suspended: /suspend/i.test(peer.routing || ""), error: b ? "" : (peer.error || (peer.status ? "answered " + peer.status : "no answer")),
+                serverVersion: b ? b.serverVersion : null, uptimeSeconds: b ? b.uptimeSeconds : null, system: b && b.system ? b.system : null
+            };
+        }));
+        return res.json({ generatedAt: new Date().toISOString(), servers });
+    } catch (e) { return res.status(500).json({ error: "Could not read the live specs." }); }
 });
 
 /* ── APK builds (GitHub Actions) ─────────────────────────────────────────────────────────────────────────────

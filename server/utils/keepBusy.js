@@ -53,6 +53,11 @@ function holdMemory({ percent, minFreeMb }) {
 }
 
 let started = false;
+const info = { on: false, minutes: 0, burning: false, lastBurstAt: null, nextBurstAt: null, memPercent: 0 };
+
+/** For the Server Manager: is it on, is a burst running now, when was the last / is the next, how much RAM is held. */
+function status() { return { ...info, heldMb: held ? Math.round(held.length / 1048576) : 0 }; }
+
 function startKeepBusy(env = process.env) {
     if (started || !shouldRun(env)) return false;
     started = true;
@@ -61,7 +66,12 @@ function startKeepBusy(env = process.env) {
     const minFreeMb = Math.max(num(env.KEEP_BUSY_MIN_FREE_MB, 1024), 256);
     const arm = ["arm64", "arm"].includes(process.arch);
     console.log(`[keep-busy] on: ${minutes} min of one low-priority core per hour${arm && percent ? `, holding ${percent}% of RAM` : ""}.`);
-    const tick = () => { void burnOnce(minutes * 60000); };
+    info.on = true; info.minutes = minutes; info.memPercent = arm ? percent : 0;
+    const tick = () => {
+        info.burning = true; info.lastBurstAt = Date.now(); info.nextBurstAt = Date.now() + 3600000;
+        void burnOnce(minutes * 60000).then(() => { info.burning = false; });
+    };
+    info.nextBurstAt = Date.now() + 5 * 60000;
     setTimeout(tick, 5 * 60000).unref();                 // first burst a few minutes after start, not during boot
     setInterval(tick, 3600000).unref();
     if (arm && percent > 0) {
@@ -71,4 +81,4 @@ function startKeepBusy(env = process.env) {
     return true;
 }
 
-module.exports = { startKeepBusy, shouldRun, burnOnce, holdMemory };
+module.exports = { startKeepBusy, shouldRun, burnOnce, holdMemory, status };

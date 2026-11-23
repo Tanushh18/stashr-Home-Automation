@@ -9,6 +9,7 @@ const { startKeepAlive } = require("./utils/keepAlive");
 const { startScheduler } = require("./utils/scheduler");
 const { startHomeSweep } = require("./utils/homeSweep");
 const { startKeepBusy } = require("./utils/keepBusy");
+const liveSpecs = require("./utils/liveSpecs");
 
 const PORT = process.env.PORT || 8000;
 
@@ -28,6 +29,9 @@ const server = app.listen(PORT, () =>
 
     // On the Oracle VM only: stay above Oracle's idle-reclamation thresholds (utils/keepBusy.js)
     startKeepBusy();
+
+    // CPU, memory, disk, network and event-loop readings every 5 s for the Server Manager's live panel
+    liveSpecs.start();
 });
 
 // KEEPING THE PROCESS ALIVE ON UNEXPECTED FAILURES
