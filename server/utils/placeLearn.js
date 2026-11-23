@@ -78,6 +78,25 @@ async function keep(owner, phone, s, now) {
     return true;
 }
 
+/**
+ * Fixes the phone kept and sent together (its trail) or uploaded late: real positions that belong in the training data, with no Wi-Fi and no change to where the
+ * phone is now. Points already kept (the same time, within 2 seconds) are skipped. Never throws. Returns how many were stored.
+ */
+async function keepPoints(owner, device, points, { now = Date.now() } = {}) {
+    try {
+        const cfg = await cfgOf(owner, now);
+        if (!cfg.enabled) return 0;
+        const pts = (points || []).filter((p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon)) && Number.isFinite(Number(p.at)) && Number(p.at) <= now + 60000 && Number(p.at) > now - KEEP_MS);
+        if (!pts.length) return 0;
+        const lo = Math.min(...pts.map((p) => Number(p.at))) - 2000, hi = Math.max(...pts.map((p) => Number(p.at))) + 2000;
+        const have = (await PlaceSample.find({ owner, phone: device._id, at: { $gte: new Date(lo), $lte: new Date(hi) } }).select("at").lean()).map((r) => new Date(r.at).getTime());
+        const fresh = pts.filter((p) => !have.some((t) => Math.abs(t - Number(p.at)) <= 2000));
+        if (!fresh.length) return 0;
+        await PlaceSample.insertMany(fresh.map((p) => ({ owner, phone: device._id, at: new Date(Number(p.at)), lat: Number(p.lat), lon: Number(p.lon), acc: Math.max(0, Number(p.acc) || 0), speed: Number.isFinite(Number(p.speed)) ? Number(p.speed) : null, act: ["still", "walk", "bike", "drive"].includes(p.act) ? p.act : "", same: false, conn: "", wifi: [], expireAt: new Date(now + KEEP_MS) })), { ordered: false });
+        return fresh.length;
+    } catch (e) { return 0; }
+}
+
 /* ───────── on every report ───────── */
 
 /**
@@ -210,10 +229,11 @@ function autoName(place, cfg) {
 /* ───────── training ───────── */
 
 /** Trains the owner's model from the last 120 days of samples. Returns a short report, or null when there is nothing to learn from. */
-async function train(owner, { now = Date.now(), force = false } = {}) {
+async function train(owner, { now = Date.now(), force = false, notify = false } = {}) {
     const cfg = await cfgOf(owner, now);
     if (!cfg.enabled && !force) return null;
-    const rows = await PlaceSample.find({ owner, at: { $gte: new Date(now - KEEP_MS) } }).sort({ at: 1 }).limit(MAX_TRAIN_SAMPLES).lean();
+    // The newest samples if there are more than the limit (the oldest were dropped before: a month of the newest matters more than the first month).
+    const rows = (await PlaceSample.find({ owner, at: { $gte: new Date(now - KEEP_MS) } }).sort({ at: -1 }).limit(MAX_TRAIN_SAMPLES).lean()).reverse();
     if (rows.length < 30) return null;
     const byPhone = new Map();
     for (const r of rows) {
@@ -222,9 +242,15 @@ async function train(owner, { now = Date.now(), force = false } = {}) {
     }
     const series = [...byPhone.values()];
     const old = await LearnedPlace.findOne({ owner }).lean();
+    const say = notify ? (t) => require("./homeAutomation").sendTelegram(owner, t).catch(() => false) : async () => false;
+    await say(`🧠 <b>Place model training started</b>\n${rows.length.toLocaleString("en-IN")} location points from ${series.length} phone${series.length === 1 ? "" : "s"}. Running on <code>${require("./leader").hostOf ? require("os").hostname() : "this server"}</code> in the background — I'll update you at the halfway mark and when it is done.`);
+    await new Promise((res) => setImmediate(res));
     const trained = model.train(series, { tz: cfg.tz, prior: old ? old.places : [] });
     for (const p of trained.places) if (!p.name) { const n = autoName(p, cfg); if (n) { p.name = n; p.source = "auto"; } }
-    const cv = model.crossValidate(series, { tz: cfg.tz, full: trained, holdOut: 14 });
+    let halfSaid = false;
+    const cv = await model.crossValidateAsync(series, { tz: cfg.tz, full: trained, holdOut: 14 }, async ({ done, total }) => {
+        if (!halfSaid && total >= 4 && done >= total / 2) { halfSaid = true; await say(`⏳ Training <b>50%</b> — found ${trained.places.length} place${trained.places.length === 1 ? "" : "s"} so far, now testing it on the last ${total} days.`); }
+    });
     // A new model replaces the old one only if it is not clearly worse on the same kind of test (the accuracy is judged on the recent days, so it is never flattered).
     const prev = old && old.accuracy && old.accuracy.overall;
     const worse = prev && prev.n >= 10 && cv.overall.n >= 10 && ((cv.overall.recall != null && prev.recall != null && cv.overall.recall < prev.recall - 0.1) || (cv.overall.precision != null && prev.precision != null && cv.overall.precision < prev.precision - 0.1));
@@ -247,6 +273,8 @@ async function train(owner, { now = Date.now(), force = false } = {}) {
     if (!worse) { set.places = trained.places; set.markov = markov; }
     await LearnedPlace.updateOne({ owner }, { $set: set, $setOnInsert: { owner, phones: {}, asked: {} } }, { upsert: true });
     forget(owner);
+    const pct = (v) => (v == null ? "—" : Math.round(v * 100) + "%");
+    await say(`✅ <b>Place model ready</b>\n${(worse ? old.places : trained.places).length} places · arrivals found ${pct(cv.overall.recall)} · correct ${pct(cv.overall.precision)}${worse ? "\nThe new one was not better, so the previous places were kept." : ""}`);
     return { samples: rows.length, stays: trained.stays.length, places: (worse ? old.places : trained.places).length, overall: cv.overall, kept: Boolean(worse) };
 }
 
@@ -272,13 +300,31 @@ async function tickAll(now = Date.now()) {
             }
         }
         if (!go) continue;
+        // Every server runs this sweep: only the one that wins this claim trains for this account today.
+        if (!(await require("./homeAutomation").claim(`places:train:${s.owner}:${day}:${hour === 3 ? "night" : "first" + Math.floor(now / (6 * 3600000))}`).catch(() => false))) continue;
         try {
             await HomeSettings.updateOne({ owner: s.owner }, { $set: { "placeLearning.lastTrainDay": day } });
-            const r = await train(s.owner, { now });
+            const r = await train(s.owner, { now, notify: true });
             if (r) console.log(`[places] trained ${s.owner}: ${r.places} places from ${r.samples} samples`);
         } catch (e) { console.log("[places] training failed:", e.message); }
         return;                                       // one account a minute at most
     }
+}
+
+/** Once when a server starts: tells each account on Telegram that a server is up and doing the background work (not on a standby). */
+async function announceLive(now = Date.now()) {
+    try {
+        const leader = require("./leader"), url = leader._state && leader._state.url;
+        if (url && !leader.ownHosts(process.env).includes(url)) return 0;
+        const automation = require("./homeAutomation"), host = require("os").hostname();
+        const owners = await HomeSettings.find({ "placeLearning.enabled": { $ne: false } }).select("owner").lean();
+        let n = 0;
+        for (const s of owners) {
+            if (!(await automation.claim(`serverlive:${s.owner}:${Math.floor(now / (30 * 60000))}`).catch(() => false))) continue;
+            if (await automation.sendTelegram(s.owner, `🟢 <b>Server is live</b>\n<code>${host}</code> is up and handling the background work (place learning, home checks).`).catch(() => false)) n++;
+        }
+        return n;
+    } catch (e) { console.log("[places] live notice failed:", e.message); return 0; }
 }
 
 /* ───────── for the page, the app and Telegram ───────── */
@@ -369,4 +415,4 @@ function headingHomeProb(owner, deviceId, loc) {
     return row ? row.p : null;
 }
 
-module.exports = { headingHomeProb, planFor, observe, train, tickAll, overview, setName, nameFromTelegram, removePlace, mergePlaces, setSettings, wipe, hintFor, autoName, keep, wifiOf, connOf, NAMES, forget, docOf, cfgOf };
+module.exports = { announceLive, keepPoints, headingHomeProb, planFor, observe, train, tickAll, overview, setName, nameFromTelegram, removePlace, mergePlaces, setSettings, wipe, hintFor, autoName, keep, wifiOf, connOf, NAMES, forget, docOf, cfgOf };

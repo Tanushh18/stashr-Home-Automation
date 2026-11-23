@@ -48,6 +48,7 @@ function startHomeSweep() {
         require("../router/expensesGmail").autoTick().catch((e) => console.log("[gmail] auto check failed:", e.message));
         phonePush.nudgeStale().catch((e) => console.log("[home] phone push failed:", e.message));
         require("./placeLearn").tickAll().catch((e) => console.log("[places] tick failed:", e.message));
+        require("./homeFeed").tickAll().catch((e) => console.log("[home] quiet note failed:", e.message));
     }, 60 * 1000);
     if (typeof timer.unref === "function") timer.unref();
 }

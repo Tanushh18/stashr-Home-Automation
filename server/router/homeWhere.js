@@ -221,6 +221,7 @@ router.post("/home/agent/location", agentLimiter, (req, res, next) => homeRouter
             const settings = await automation.settingsOf(d.owner);
             const where = automation.whereIs(settings, d.toObject(), now);
             void trainLog.note(d.owner, d._id, "late", { lat, lon, acc: loc.acc, fixAt: at, behindSec: Math.round((Number(prev.at) - at) / 1000) }, now);
+            void placeLearn.keepPoints(d.owner, d._id, [{ lat, lon, at, acc: loc.acc, speed: loc.speed, act: loc.act }], { now });   // a late upload is still a real position
             return answer(res, { commands: [] }, settings, where, now, d, prev, { pct: (d.status || {}).battery, charging: (d.status || {}).charging === true }, togetherInfo(d, await devicesOf(d.owner, now), settings.etaState, settings, now));
         }
         // An impossible jump with a poor fix (over 250 km/h, accuracy worse than 50 m) is a GPS glitch: it is not stored and changes nothing.
@@ -260,6 +261,7 @@ router.post("/home/agent/location", agentLimiter, (req, res, next) => homeRouter
             const pts = b.trail.slice(0, 30).map((p) => ({ lat: num(p && p.lat), lon: num(p && p.lon), at: num(p && p.at), acc: num(p && p.acc) || 0 }))
                 .filter((p) => p.lat >= -90 && p.lat <= 90 && p.lon >= -180 && p.lon <= 180 && p.at > now - 24 * 3600_000 && p.at < at).sort((x, y) => x.at - y.at);
             for (const p of pts) await placeFixes.keep(d.owner, d._id, p, { now: p.at }).catch(() => {});
+            void placeLearn.keepPoints(d.owner, d._id, pts, { now });         // and the training data: these are real positions too
         }
         void placeFixes.keep(d.owner, d._id, loc, { now }).catch(() => {});
         // Phones travelling together share one position: this fix also becomes the position of a mate whose own fix is older (never a phone with syncing off).

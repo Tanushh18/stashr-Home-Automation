@@ -5,7 +5,7 @@ const schema = new mongoose.Schema({
   title: { type: String, default: "", maxlength: 120 },
   body: { type: String, required: true, maxlength: 4000 },
   dedupeKey: { type: String, default: undefined, maxlength: 160 },
-  status: { type: String, enum: ["pending","sent","failed"], default: "pending", index: true },
+  status: { type: String, enum: ["pending","sent","failed","held"], default: "pending", index: true },       // held: a quiet Home thing waiting for the next note (utils/homeFeed.js)
   attempts: { type: Number, default: 0 },
   nextAttemptAt: { type: Date, default: Date.now, index: true },
   lastError: { type: String, default: "", maxlength: 120 },

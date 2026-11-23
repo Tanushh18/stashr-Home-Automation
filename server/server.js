@@ -36,6 +36,9 @@ const server = app.listen(PORT, () =>
 
     // Which server is the leader: read from the shared database, checked every few seconds (utils/leader.js)
     leader.start();
+
+    // Tell Telegram this server is live (a minute later, once the database and the leader choice are loaded)
+    setTimeout(() => require("./utils/placeLearn").announceLive(), 60000).unref();
 });
 
 // KEEPING THE PROCESS ALIVE ON UNEXPECTED FAILURES
