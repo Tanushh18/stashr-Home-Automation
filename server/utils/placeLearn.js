@@ -306,4 +306,25 @@ function hintFor(owner, battery = null) {
     return { placeOn: on, placeFences: on ? places.filter((p) => p.visits >= 5).sort((a, b) => b.visits - a.visits).slice(0, 8).map((p) => ({ id: p.id, lat: p.lat, lon: p.lon, r: Math.max(150, p.radiusM) })) : [] };
 }
 
-module.exports = { observe, train, tickAll, overview, setName, nameFromTelegram, removePlace, mergePlaces, setSettings, wipe, hintFor, autoName, keep, wifiOf, connOf, NAMES, forget, docOf, cfgOf };
+/**
+ * When and how the phone should look next, from the learned places (utils/trackPlan.js): the distance to the edge of the nearest place that matters decides how long
+ * it can sleep, and a phone resting at a place it knows can sleep long (its motion sensor and the geofence wake it). From the cache, never waits.
+ * -> { sec, method, kind } or null when nothing is learned yet (the phone then follows the usual rules).
+ */
+function planFor(owner, deviceId, loc, battery = null) {
+    const trackPlan = require("./trackPlan");
+    const hit = docCache.get(String(owner)), cfg = cfgCache.get(String(owner));
+    if (!hit || !hit.v || !hit.v.places || !hit.v.places.length || !(cfg && cfg.v.enabled)) return null;
+    if (!loc || !Number.isFinite(Number(loc.lat)) || !Number.isFinite(Number(loc.lon))) return null;
+    const here = { lat: Number(loc.lat), lon: Number(loc.lon) };
+    const places = hit.v.places.map((p) => ({ lat: p.lat, lon: p.lon, radiusM: p.radiusM }));
+    const h = cfg.v.homeSpot;
+    if (h && Number.isFinite(h.lat) && Number.isFinite(h.lon)) places.push({ lat: h.lat, lon: h.lon, radiusM: Number(h.radius) || 200 });
+    for (const x of cfg.v.places || []) if (x && Number.isFinite(x.lat) && Number.isFinite(x.lon)) places.push({ lat: x.lat, lon: x.lon, radiusM: Number(x.radius) || 100 });
+    const st = hit.v.phones && hit.v.phones[String(deviceId)];
+    const speed = Number.isFinite(Number(loc.speed)) ? Number(loc.speed) : 0;
+    const still = loc.act === "still" || (!loc.act && speed < 0.6);
+    return trackPlan.plan({ edge: trackPlan.edgeDistance(here, places, model.dist), speed, act: loc.act || "", resting: Boolean(st && st.cur) && still && speed < 0.6, battery });
+}
+
+module.exports = { planFor, observe, train, tickAll, overview, setName, nameFromTelegram, removePlace, mergePlaces, setSettings, wipe, hintFor, autoName, keep, wifiOf, connOf, NAMES, forget, docOf, cfgOf };

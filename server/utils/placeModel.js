@@ -43,6 +43,7 @@ const MIN_STAYS = 3, MIN_DAYS = 2;
 const UNKNOWN_MASS = 0.12;
 const ACCEPT_CONF = 0.6, ACCEPT_SCORE = 0.45;
 const FAST = 2.5;                             // m/s: faster than walking pace
+const R_REP = 0.9;                            // PlaceSense's representative-network threshold (its best value in the paper): networks heard in 90 % of the scans of a stay
 
 const fmt = new Map();
 function parts(ms, tz) {
@@ -216,10 +217,14 @@ function scorePlace(place, obs, wh = -1) {
     const anchors = place.fingerprint.filter((w) => w.f >= 0.4);
     let w = -1;
     if ((heard.size >= 2 || obs.conn) && anchors.length) {
+        // PlaceSense (Kim, Hightower, Govindan, Estrin, UbiComp 2009): how OFTEN a network is heard at a place (its response rate) predicts the place better than how loud it
+        // is, and the networks heard almost every time ("representative", rate >= 0.9) are the ones that matter. So being heard carries most of the weight, the signal
+        // strength only refines it, and a representative network counts double.
         let expected = 0, got = 0;
         for (const a of anchors) {
-            expected += a.f;
-            if (heard.has(a.b)) got += a.f * Math.exp(-0.5 * ((heard.get(a.b) - a.r) / (Math.max(a.sd, 5) * 1.8)) ** 2);
+            const weight = a.f * (a.f >= R_REP ? 2 : 1);
+            expected += weight;
+            if (heard.has(a.b)) got += weight * (0.6 + 0.4 * Math.exp(-0.5 * ((heard.get(a.b) - a.r) / (Math.max(a.sd, 5) * 1.8)) ** 2));
         }
         w = expected ? got / expected : 0;
         if (obs.conn && (place.conn || []).some((c) => c.b === obs.conn && c.f >= 0.5)) w = Math.min(1, w + 0.25);

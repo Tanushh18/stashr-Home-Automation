@@ -150,14 +150,19 @@ function answer(res, out, settings, where, now, device, loc, batt, tog) {
     const liveOn = tvLiveOn || locateOn;
     const watch = !liveOn && device ? placeTrail.watchFor(settings.places, device._id, loc, automation.localParts(now, settings.timezone || "Asia/Kolkata").minutes, batt) : { near: false };
     const hint = device ? placeLearn.hintFor(device.owner, batt && Number.isFinite(Number(batt.pct)) ? Number(batt.pct) : null) : { placeOn: false, placeFences: [] };
+    // The learned places also set how long the phone may sleep and whether a cheap network fix is accurate enough (utils/trackPlan.js). A phone that is heading home or
+    // in a live view keeps the usual short checks; a moving phone is never asked less often than before, only a phone resting at a place it knows is asked less.
+    const plan = !liveOn && device ? placeLearn.planFor(device.owner, device._id, loc, batt && Number.isFinite(Number(batt.pct)) ? Number(batt.pct) : null) : null;
+    const baseNext = liveOn ? 8 : watch.near ? Math.min(automation.checkInterval(where, batt), watch.sec)
+        : together.nextCheck(automation.checkInterval(where, batt), !tog || tog.isLead, Boolean(tog && tog.grouped), where.state === "coming" && Number(where.distanceKm) <= 5);
+    const nextSec = plan && !watch.near && where.state !== "coming" ? (plan.kind === "resting" ? Math.max(baseNext, plan.sec) : Math.min(baseNext, plan.sec)) : baseNext;
     return res.json({
         placeOn: hint.placeOn, placeFences: hint.placeFences,
         roomOn: Boolean(device && device.roomOn), roomAuto: device ? roomLive.autoOf(device).on : true, live: liveOn, ok: true, state: where.state, traffic: Boolean(where.traffic), etaOld: Boolean(where.etaOld), etaSec: where.etaSec ?? null, etaLow: where.etaLow ?? null, etaHigh: where.etaHigh ?? null, distanceKm: where.distanceKm ?? null, etaMinutes: where.state === "home" ? 0 : where.etaMinutes ?? null,
-        nextCheckSec: liveOn ? 8 : watch.near ? Math.min(automation.checkInterval(where, batt), watch.sec)
-            : together.nextCheck(automation.checkInterval(where, batt), !tog || tog.isLead, Boolean(tog && tog.grouped), where.state === "coming" && Number(where.distanceKm) <= 5), home: { set: where.state !== "unset", ...(settings.homeSpot && Number.isFinite(settings.homeSpot.lat) ? { lat: settings.homeSpot.lat, lon: settings.homeSpot.lon, radius: settings.homeSpot.radius || 200 } : {}) },
+        nextCheckSec: nextSec, home: { set: where.state !== "unset", ...(settings.homeSpot && Number.isFinite(settings.homeSpot.lat) ? { lat: settings.homeSpot.lat, lon: settings.homeSpot.lon, radius: settings.homeSpot.radius || 200 } : {}) },
         together: Boolean(tog && tog.grouped),
         // near one of its places during an arrive/leave window: look closely (every 3 minutes, a real fix every time)
-        precise: watch.near,
+        precise: watch.near || Boolean(plan && plan.kind === "moving" && plan.method === "gps"),
         notices: (out.commands || []).filter((c) => c.type === "notice").map((c) => ({ id: c.id, text: (c.args || {}).text || "" })).filter((n) => n.text)
     });
 }

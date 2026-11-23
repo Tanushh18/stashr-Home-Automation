@@ -206,6 +206,31 @@ describe("arriving, leaving, naming", () => {
         assert.deepEqual(low.placeFences, []);
     });
 
+    test("the learned places decide how long the phone may sleep and whether a network fix is enough", async () => {
+        assert.equal(learn.planFor(new mongoose.Types.ObjectId(), phone._id, { lat: 28.6, lon: 77.2, speed: 0, act: "still" }), null);    // nothing learned: the usual rules
+        await PlaceSample.insertMany(rowsOf(train, phone._id));
+        await learn.train(owner, { now: at(41, "03:00") });
+        const office = (await LearnedPlace.findOne({ owner }).lean()).places.find((p) => model.dist(p, PLACES.office) < 80);
+        await LearnedPlace.updateOne({ owner }, { $set: { ["phones." + phone._id]: { cur: office.id, since: Date.now() } } });
+        learn.forget(owner);
+        learn.hintFor(owner);                                              // fills the cache in the background
+        await new Promise((r) => setTimeout(r, 150));
+        const resting = learn.planFor(owner, phone._id, { lat: office.lat, lon: office.lon, speed: 0, act: "still" }, 70);
+        assert.equal(resting.kind, "resting");
+        assert.equal(resting.sec, 30 * 60);
+        // the same phone driving 4 km from anything it knows: a long sleep and a cheap fix
+        const far = learn.planFor(owner, phone._id, { lat: 28.75, lon: 77.40, speed: 11, act: "drive" }, 70);
+        assert.equal(far.kind, "moving");
+        assert.equal(far.method, "net");
+        assert.ok(far.sec > 120 && far.sec <= 600, String(far.sec));
+        // driving up to the office: close to its edge, so a precise fix and short sleeps
+        const near = learn.planFor(owner, phone._id, { lat: office.lat + 0.0021, lon: office.lon, speed: 8, act: "drive" }, 70);   // about 230 m away
+        assert.equal(near.method, "gps");
+        assert.ok(near.sec < 60, String(near.sec));
+        // resting needs the phone to be still: walking about inside the place is not resting
+        assert.equal(learn.planFor(owner, phone._id, { lat: office.lat, lon: office.lon, speed: 1.4, act: "walk" }, 70).kind, "moving");
+    });
+
     test("deleting everything removes every sample and the model", async () => {
         await PlaceSample.insertMany(rowsOf(train, phone._id));
         await learn.train(owner, { now: at(41, "03:00") });

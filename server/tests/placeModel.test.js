@@ -37,6 +37,17 @@ describe("learning the places from a month of samples", () => {
         assert.equal(m.recognise(model.places, { lat: 28.70, lon: 77.30, acc: 20, wifi: [{ b: "x1", r: -60 }, { b: "x2", r: -70 }] }, 40).id, null);   // nowhere known
     });
 
+    test("how often a network is heard matters more than how loud: the phone in a pocket (15 dB quieter) is still at the office", () => {
+        const office = nearest(model.places, "office").p;
+        const quiet = { lat: PLACES.office.lat, lon: PLACES.office.lon, acc: 40, wifi: [{ b: "o1", r: -61 }, { b: "o2", r: -65 }, { b: "o3", r: -70 }, { b: "o4", r: -74 }], conn: "o1" };
+        const r = m.recognise(model.places, quiet, 40);
+        assert.equal(r.id, office.id);
+        assert.ok(r.conf >= 0.8, String(r.conf));
+        // and the networks of ANOTHER place heard loudly do not make it that place
+        const other = m.recognise(model.places, { lat: PLACES.office.lat, lon: PLACES.office.lon, acc: 40, wifi: [{ b: "h1", r: -45 }, { b: "h2", r: -50 }, { b: "h3", r: -55 }] }, 40);
+        assert.notEqual(other.id, nearest(model.places, "home").p.id);
+    });
+
     test("arrivals in the days it has not seen: right place, right time, nothing for a drive-past", () => {
         // the state carries on from the days before, as it does in real life (a phone is not "new" at midnight)
         const from = at(20 + 21, "00:00");
