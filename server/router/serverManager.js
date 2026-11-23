@@ -3,6 +3,8 @@
  *
  *   GET /api/server-manager/overview    every known server (live health + what it is serving) and every app (version,
  *                                       built-in server list, devices by version, registry visitors)
+ *   GET /api/server-manager/leader      which server is the leader, the fail-open setting and the last changes
+ *   PUT /api/server-manager/leader       choose the leader ({ url }, "" or null = no leader) and/or { failOpen }; only a healthy server can be chosen
  *   GET /api/server-manager/peer-stats  this one server's counters; read by the other servers with a signature made from
  *                                       the shared SECRET_KEY (so the page sees all servers through whichever it reached)
  */
@@ -13,6 +15,8 @@ const authenticate = require("../middlewares/authenticate");
 const { isAdminEmail } = require("../utils/features");
 const stats = require("../utils/requestStats");
 const liveSpecs = require("../utils/liveSpecs");
+const leader = require("../utils/leader");
+const telegramBot = require("../utils/telegramBot");
 const catalog = require("../utils/appServerCatalog");
 const HomeDevice = require("../models/homeDevice");
 const RegistryVisit = require("../models/registryVisit");
@@ -62,6 +66,7 @@ async function probeServer(url) {
         database: h.database ? Boolean(h.database.connected) : null,
         uptimeSeconds: Number.isFinite(h.uptime) ? Math.round(h.uptime) : null,
         deploy: h.update || null,
+        role: peer.ok && peer.body ? peer.body.role || "none" : null,
         stats: peer.ok && peer.body && peer.body.apps ? { ...peer.body, system: peer.body.system ? { ...peer.body.system, history: undefined } : undefined } : null,
         statsNote: peer.ok ? "" : peer.status === 404 ? "This server has not been updated with the Server Manager yet." : "Request counts unavailable."
     };
@@ -87,7 +92,7 @@ async function latestOf(key) {
 router.get("/peer-stats", (req, res) => {
     if (!peerOk(req.headers["x-stashr-peer"])) return res.status(403).json({ error: "Not allowed." });
     res.set("Cache-Control", "no-store");
-    return res.json(selfInfo());
+    return res.json({ ...selfInfo(), role: leader.roleFor(req), leader: leader.publicState() });
 });
 
 router.get("/overview", authenticate, adminOnly, async (req, res) => {
@@ -131,6 +136,49 @@ router.get("/overview", authenticate, adminOnly, async (req, res) => {
     } catch (e) { return res.status(500).json({ error: "Could not build the server overview." }); }
 });
 
+/* ── Leader server ────────────────────────────────────────────────────────────────────────────────────────────
+ * One server is the leader; the others answer the apps with 503 and the apps move on to the leader (utils/leader.js). */
+const knownUrls = async () => {
+    let registryUrls = [];
+    try { const row = await Registry.findOne({ app: "stashr" }).lean(); registryUrls = (row && row.urls) || []; } catch (e) { /* none */ }
+    return catalog.knownServers(registryUrls);
+};
+
+router.get("/leader", authenticate, adminOnly, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    await leader.refresh();
+    return res.json({ ...leader.publicState(), history: leader.history(), role: leader.roleFor(req) });
+});
+
+router.put("/leader", authenticate, adminOnly, async (req, res) => {
+    try {
+        const body = req.body || {};
+        const by = (req.rootUser && req.rootUser.email) || "";
+        const wantsUrl = Object.prototype.hasOwnProperty.call(body, "url");
+        let url;
+        if (wantsUrl) {
+            url = body.url === null || body.url === "" ? "" : leader.originOf(body.url);
+            if (body.url !== null && body.url !== "" && !url) return res.status(400).json({ error: "That is not a server address." });
+            if (url) {
+                if (!(await knownUrls()).includes(url)) return res.status(400).json({ error: "That server is not in the list of Stashr servers." });
+                // Never hand the apps to a server that cannot serve them: it must answer and have its database.
+                const health = await timed(url + "/health", {}, 12000);
+                const h = health.body || {};
+                if (!(health.ok && h.status === "ok" && (!h.database || h.database.connected))) {
+                    return res.status(409).json({ error: "That server is not healthy right now (" + (health.error || "HTTP " + health.status) + "), so it cannot become the leader." });
+                }
+            }
+        }
+        if (typeof body.failOpen !== "boolean" && !wantsUrl) return res.status(400).json({ error: "Send { url } and/or { failOpen }." });
+        const before = leader.publicState().leader || "";
+        const state = await leader.setLeader({ url: wantsUrl ? url : leader.publicState().leader || "", failOpen: typeof body.failOpen === "boolean" ? body.failOpen : undefined, by });
+        // Telegram must call the new leader, not whichever server started last.
+        let bots = 0;
+        if (wantsUrl && (state.leader || "") !== before && state.leader) bots = await telegramBot.repointWebhooks();
+        return res.json({ ...state, history: leader.history(), botsMoved: bots });
+    } catch (e) { return res.status(500).json({ error: "Could not save the leader." }); }
+});
+
 /* ── Live specs ───────────────────────────────────────────────────────────────────────────────────────────────
  * Only the machine readings of every server (no health probe, no apps, no GitHub), light enough to ask every 5 seconds. */
 router.get("/live", authenticate, adminOnly, async (req, res) => {
@@ -145,7 +193,7 @@ router.get("/live", authenticate, adminOnly, async (req, res) => {
             return {
                 url, provider: /onrender\.com/.test(url) ? "Render" : /sslip\.io|oraclecloud|130\.210/.test(url) ? "Oracle Cloud" : "Other",
                 up: Boolean(b), ms: peer.ms, suspended: /suspend/i.test(peer.routing || ""), error: b ? "" : (peer.error || (peer.status ? "answered " + peer.status : "no answer")),
-                serverVersion: b ? b.serverVersion : null, uptimeSeconds: b ? b.uptimeSeconds : null, system: b && b.system ? b.system : null
+                role: b ? b.role || "none" : null, serverVersion: b ? b.serverVersion : null, uptimeSeconds: b ? b.uptimeSeconds : null, system: b && b.system ? b.system : null
             };
         }));
         return res.json({ generatedAt: new Date().toISOString(), servers });

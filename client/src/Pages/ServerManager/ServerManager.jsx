@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import { Arrow } from "../../Components/Icons/Icons";
 import * as api from "../../api/client";
+import { useDialogs } from "../../Components/UI/Dialogs";
 import "./ServerManager.css";
 
 const LIVE_POLL_MS = 5000;
@@ -91,12 +92,13 @@ function Servers({ servers, now }) {
       <header className="sm__head"><h2>Servers</h2><span className="sm__hint">Live health, and requests in the last hour (hover for 24h and total)</span></header>
       <Scroll>
         <table className="sm__table">
-          <thead><tr><th>Server</th><th>Where</th><th>State</th><th>Reply</th><th>Database</th><th>Running</th><th>Requests last hour</th></tr></thead>
+          <thead><tr><th>Server</th><th>Where</th><th>Role</th><th>State</th><th>Reply</th><th>Database</th><th>Running</th><th>Requests last hour</th></tr></thead>
           <tbody>
             {servers.map((s) => (
               <tr key={s.url}>
                 <td><span className="sm__url">{host(s.url)}</span></td>
                 <td>{s.provider}</td>
+                <td>{roleBadge(s.role) || <span className="sm__muted">–</span>}</td>
                 <td><span className={"sm__badge sm__badge--" + (s.up ? "ok" : s.suspended ? "warn" : "bad")} title={s.suspended ? "Switched off on Render (suspended by you). It does not answer until it is resumed." : ""}>{s.up ? "Up" : s.suspended ? "Suspended on Render" : s.error || "Down"}</span></td>
                 <td>{s.up ? s.ms + " ms" : "–"}</td>
                 <td>{s.database === null ? "–" : s.database ? "Connected" : "Not connected"}</td>
@@ -187,6 +189,83 @@ function AppDetail({ app, build, now }) {
   );
 }
 
+/* ── Leader server: one server serves every app, the others stand by ── */
+function roleBadge(role, leaderDown) {
+  if (role === "leader") return <span className="sm__badge sm__badge--ok">Leader</span>;
+  if (role === "standby") return <span className={"sm__badge sm__badge--" + (leaderDown ? "warn" : "idle")} title={leaderDown ? "The leader is not answering, so this server is serving until it is back." : "Answers the apps with 503, so they move on to the leader."}>{leaderDown ? "Standby · serving" : "Standby"}</span>;
+  return null;
+}
+
+function LeaderCard({ servers, leader, now, onChange }) {
+  const { confirm } = useDialogs();
+  const [busy, setBusy] = useState("");
+  const lead = leader && leader.leader;
+  const down = leader && leader.leaderDown;
+
+  const make = async (s) => {
+    const others = servers.filter((x) => x.url !== s.url && x.up).length;
+    const ok = await confirm({
+      title: "Make " + host(s.url) + " the leader?",
+      message: "Every app, the website and the extension will be served by this server. The other " + others + " running server" + (others === 1 ? "" : "s") + " will answer the apps with 503, so the apps move on to the leader by themselves, whatever order their server list is in. Telegram will also call the leader. This page keeps working on every server.",
+      confirmLabel: "Make leader"
+    });
+    if (!ok) return;
+    setBusy(s.url);
+    try { const res = await api.setLeader({ url: s.url }); toast.success(host(s.url) + " is the leader" + (res.botsMoved ? " · Telegram moved" : "")); onChange(); }
+    catch (err) { toast.error(api.errorMessage(err, "Could not change the leader.")); }
+    finally { setBusy(""); }
+  };
+  const turnOff = async () => {
+    if (!(await confirm({ title: "Switch leader mode off?", message: "Every server will serve the apps again, as before.", confirmLabel: "Switch off" }))) return;
+    setBusy("off");
+    try { await api.setLeader({ url: null }); toast.success("Leader mode is off."); onChange(); }
+    catch (err) { toast.error(api.errorMessage(err, "Could not switch it off.")); }
+    finally { setBusy(""); }
+  };
+  const failOpen = async (value) => {
+    setBusy("fo");
+    try { await api.setLeader({ failOpen: value }); onChange(); }
+    catch (err) { toast.error(api.errorMessage(err, "Could not save.")); }
+    finally { setBusy(""); }
+  };
+
+  return (
+    <section className="card sm__card" aria-label="Leader server">
+      <header className="sm__head"><h2>Leader server</h2><span className="sm__hint">{lead ? "Leader since " + (leader.setAt ? ago(leader.setAt, now) : "–") + (leader.setBy ? " · by " + leader.setBy : "") : "No leader chosen: every server serves the apps"}</span></header>
+      {down ? <p className="sm__alerts-line">⚠ The leader is not answering. The standby servers are serving until it is back{leader.failOpen ? "." : " — NOT: fail-open is off, so the apps get errors."}</p> : null}
+      <ul className="sm__leaders">
+        {servers.map((s) => {
+          const isLead = lead && s.url === lead;
+          return (
+            <li key={s.url} className={"sm__leader" + (isLead ? " sm__leader--on" : "")}>
+              <div className="sm__leader-main">
+                <span className={"sm__dot sm__dot--" + (s.up ? "up" : s.suspended ? "idle" : "down")} />
+                <strong className="sm__url">{host(s.url)}</strong>
+                <span className="sm__muted"> {s.provider}{s.up ? " · " + s.ms + " ms" : s.suspended ? " · suspended" : " · not answering"}</span>
+              </div>
+              <div className="sm__leader-side">
+                {lead ? roleBadge(isLead ? "leader" : s.role === "standby" || s.up ? "standby" : null, down) : null}
+                {!isLead ? <button type="button" className="btn btn--primary btn--sm" disabled={!s.up || Boolean(busy)} title={s.up ? "" : "Only a server that is up can lead"} onClick={() => make(s)}>{busy === s.url ? "Switching…" : "Make leader"}</button> : null}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="sm__leader-foot">
+        <label className="sm__check"><input type="checkbox" checked={!leader || leader.failOpen !== false} disabled={!lead || Boolean(busy)} onChange={(e) => failOpen(e.target.checked)} /> If the leader stops answering, let the other servers take over until it is back</label>
+        {lead ? <button type="button" className="btn btn--ghost btn--sm" disabled={Boolean(busy)} onClick={turnOff}>Switch leader mode off</button> : null}
+      </div>
+      {leader && leader.history && leader.history.length ? (
+        <details className="sm__small">
+          <summary>Recent changes</summary>
+          <ul className="sm__log">{leader.history.slice(0, 8).map((h, i) => <li key={i}>{ago(h.at, now)} · {h.by || "–"} · {h.note}{h.to ? " → " + host(h.to) : ""}</li>)}</ul>
+        </details>
+      ) : null}
+      <p className="sm__small sm__muted">The leader answers every app request. Other servers answer 503 and the apps try the next server until they reach the leader. Health checks, this page, the server list (registry), the Telegram webhook and the monitoring tick stay open on every server.</p>
+    </section>
+  );
+}
+
 /* ── Live specs: one card per server, readings every 5 s, the last 10 minutes as small charts ── */
 const bytes = (n) => (n === null || n === undefined ? "–" : n < 1024 ? n + " B/s" : n < 1048576 ? (n / 1024).toFixed(0) + " KB/s" : (n / 1048576).toFixed(1) + " MB/s");
 const pctText = (v) => (v === null || v === undefined ? "–" : Math.round(v) + "%");
@@ -232,7 +311,7 @@ function LiveCard({ s, now }) {
     <article className={"card sm__live-card" + (alerts.length ? " sm__live-card--alert" : "")}>
       <header className="sm__app-head">
         <h3>{shortHost(s.url)}</h3>
-        <span className={"sm__badge sm__badge--" + (s.up ? "ok" : s.suspended ? "warn" : "bad")}>{s.provider} · {s.up ? "Up" : s.suspended ? "Suspended" : s.error || "Down"}{s.up ? " · " + s.ms + " ms" : ""}</span>
+        <span className="sm__chips">{roleBadge(s.role)}<span className={"sm__badge sm__badge--" + (s.up ? "ok" : s.suspended ? "warn" : "bad")}>{s.provider} · {s.up ? "Up" : s.suspended ? "Suspended" : s.error || "Down"}{s.up ? " · " + s.ms + " ms" : ""}</span></span>
       </header>
       {!s.up ? <p className="sm__small sm__muted">No readings: this server did not answer.</p> : !n ? <p className="sm__small sm__muted">{sys ? "Collecting the first reading…" : "This server has not been updated with the live specs yet."}</p> : (
         <>
@@ -276,6 +355,7 @@ function LiveSpecs({ live, error, now }) {
 export default function ServerManager() {
   const [overview, setOverview] = useState(null);
   const [builds, setBuilds] = useState(null);
+  const [leader, setLeaderState] = useState(null);
   const [liveData, setLiveData] = useState(null);
   const [liveError, setLiveError] = useState("");
   const [error, setError] = useState("");
@@ -291,6 +371,10 @@ export default function ServerManager() {
     try { setOverview(await api.getServerManager()); setError(""); }
     catch (err) { setError(api.errorMessage(err, "Could not load the servers.")); }
     finally { busy.current.o = false; }
+  }, []);
+
+  const loadLeader = useCallback(async () => {
+    try { setLeaderState(await api.getLeader()); } catch (err) { /* the card shows the last state; the overview reports connection problems */ }
   }, []);
 
   const loadLive = useCallback(async () => {
@@ -322,15 +406,15 @@ export default function ServerManager() {
   }, []);
 
   useEffect(() => {
-    loadOverview(); loadBuilds(); loadLive();
+    loadOverview(); loadBuilds(); loadLive(); loadLeader();
     const l = setInterval(() => { if (document.visibilityState === "visible") loadLive(); }, LIVE_POLL_MS);
     const tick = setInterval(() => setNow(Date.now()), 1000);
     const b = setInterval(() => { if (document.visibilityState === "visible") loadBuilds(); }, BUILD_POLL_MS);
-    const o = setInterval(() => { if (document.visibilityState === "visible") loadOverview(); }, OVERVIEW_POLL_MS);
+    const o = setInterval(() => { if (document.visibilityState === "visible") { loadOverview(); loadLeader(); } }, OVERVIEW_POLL_MS);
     const onVisible = () => { if (document.visibilityState === "visible") { loadBuilds(); loadOverview(); loadLive(); } setLive(document.visibilityState === "visible"); };
     document.addEventListener("visibilitychange", onVisible);
     return () => { clearInterval(tick); clearInterval(l); clearInterval(b); clearInterval(o); document.removeEventListener("visibilitychange", onVisible); };
-  }, [loadOverview, loadBuilds, loadLive]);
+  }, [loadOverview, loadBuilds, loadLive, loadLeader]);
 
   const buildOf = (key) => (builds ? builds.builds.find((x) => x.key === key) : null);
   const buildApps = overview ? overview.apps.filter((a) => a.key !== "web" && a.key !== "extension" && a.key !== "stashr").concat([]) : [];
@@ -349,9 +433,11 @@ export default function ServerManager() {
           <h1 className="vault__title">Stashr Server Manager</h1>
           <p className="vault__count">Which app runs on which server, what version it is on, and how each APK build is going. This page updates by itself.</p>
           <p className="sm__live"><span className={"sm__dot sm__dot--" + (live ? "up" : "idle")} /> {live ? "Live" : "Paused while this tab is hidden"}{running ? " · " + running + " build" + (running === 1 ? "" : "s") + " running" : ""}
-            <button type="button" className="btn btn--ghost btn--sm" onClick={() => { loadBuilds(); loadOverview(); loadLive(); }}>Refresh now</button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => { loadBuilds(); loadOverview(); loadLive(); loadLeader(); }}>Refresh now</button>
           </p>
         </header>
+
+        {overview ? <LeaderCard servers={overview.servers.filter((x) => x.up || !x.suspended)} leader={leader} now={now} onChange={() => { loadLeader(); loadOverview(); loadLive(); }} /> : null}
 
         <LiveSpecs live={liveData} error={liveError} now={now} />
 
