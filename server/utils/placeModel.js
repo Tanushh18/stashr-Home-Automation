@@ -323,7 +323,7 @@ function replay(places, samples, { tz = "Asia/Kolkata", state = null } = {}) {
  * Leave one day out: train on the other days, replay that day, and compare the arrivals with the stays that really happened (found in all the data).
  * -> { places: [{ id, n, precision, recall, medianErrMin }], overall: { precision, recall, medianErrMin, n } }
  */
-function crossValidate(input, { tz = "Asia/Kolkata", full = null, toleranceMin = 15, holdOut = 0 } = {}) {
+function* crossSteps(input, { tz = "Asia/Kolkata", full = null, toleranceMin = 15, holdOut = 0 } = {}) {
     const series = asSeries(input);
     const all = full || train(series, { tz });
     if (!all.places.length) return { places: [], overall: { precision: null, recall: null, medianErrMin: null, n: 0 } };
@@ -331,7 +331,9 @@ function crossValidate(input, { tz = "Asia/Kolkata", full = null, toleranceMin =
     if (holdOut > 0) days = days.slice(-holdOut);                 // only the most recent days are held out (the training stays on everything else)
     const tally = new Map(all.places.map((p) => [p.id, { id: p.id, tp: 0, fp: 0, fn: 0, err: [] }]));
     const placeFor = (stay) => { let b = null, bd = Infinity; for (const p of all.places) { const d = dist(p, stay); if (d <= p.radiusM + 80 && d < bd) { b = p; bd = d; } } return b; };
+    let doneDays = 0;
     for (const day of days) {
+        yield { done: doneDays++, total: days.length };
         const rest = series.map((l) => l.filter((s) => dayKey(s.at, tz) !== day)), today = series.map((l) => l.filter((s) => dayKey(s.at, tz) === day));
         const model = train(rest, { tz, prior: all.places });
         const truth = today.flatMap((l) => staysFrom(l)).map((s) => ({ s, p: placeFor(s) })).filter((x) => x.p && model.places.some((q) => q.id === x.p.id));
@@ -351,4 +353,14 @@ function crossValidate(input, { tz = "Asia/Kolkata", full = null, toleranceMin =
     return { places: rows, overall: { precision: tp + fp ? round(tp / (tp + fp), 3) : null, recall: tp + fn ? round(tp / (tp + fn), 3) : null, medianErrMin: errs.length ? round(median(errs)) : null, n: tp + fn } };
 }
 
-module.exports = { median, dist, weekHour, dayKey, staysFrom, clusterStays, buildPlace, train, scorePlace, recognise, step, replay, crossValidate, isMoving, FRESH_STATE, MIN_STAY_MS, ACCEPT_CONF, EPS_M };
+/** Leave-one-day-out score, all at once (tests, small data). */
+function crossValidate(input, opts) { const g = crossSteps(input, opts); let r = g.next(); while (!r.done) r = g.next(); return r.value; }
+
+/** The same, but gives the event loop back between days (a month of data takes seconds of CPU) and reports progress. */
+async function crossValidateAsync(input, opts, onProgress) {
+    const g = crossSteps(input, opts); let r = g.next();
+    while (!r.done) { if (onProgress) await onProgress(r.value); await new Promise((res) => setImmediate(res)); r = g.next(); }
+    return r.value;
+}
+
+module.exports = { crossValidateAsync, median, dist, weekHour, dayKey, staysFrom, clusterStays, buildPlace, train, scorePlace, recognise, step, replay, crossValidate, isMoving, FRESH_STATE, MIN_STAY_MS, ACCEPT_CONF, EPS_M };

@@ -112,6 +112,7 @@ router.put("/home/settings", authenticate, writeLimiter, async (req, res) => {
             set.alerts = {
                 newDevice: bool(a.newDevice, c.newDevice !== false), night: bool(a.night, c.night !== false), emptyHomeTv: bool(a.emptyHomeTv, c.emptyHomeTv !== false),
                 camera: bool(a.camera, c.camera !== false), presence: bool(a.presence, c.presence === true), everything: bool(a.everything, c.everything !== false),
+                detail: ["quiet", "balanced", "everything"].includes(a.detail) ? a.detail : (c.detail || (c.everything === false ? "quiet" : "balanced")),
                 nightFrom: a.nightFrom || c.nightFrom || "00:00", nightTo: a.nightTo || c.nightTo || "05:00"
             };
         }

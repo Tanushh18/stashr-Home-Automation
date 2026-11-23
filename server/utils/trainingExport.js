@@ -8,6 +8,7 @@
  *            ETA trips, the feedback and the labels people gave, 365 days               (models/homeTrainLog.js)
  *   events   the Home timeline (arrivals, leaves, devices joining), 60 days             (models/homeEvent.js)
  *   places   the learned places and how well they score                                (models/learnedPlace.js)
+ *   devices  which id is which phone / tablet / TV (so every row can be tied to a person)  (models/homeDevice.js)
  *
  * Two ways out:
  *   - the owner gets all of their own account, as it is (their own data);
@@ -23,8 +24,9 @@ const HomeTrainLog = require("../models/homeTrainLog");
 const HomeEvent = require("../models/homeEvent");
 const LearnedPlace = require("../models/learnedPlace");
 const HomeSettings = require("../models/homeSettings");
+const HomeDevice = require("../models/homeDevice");
 
-const TYPES = ["samples", "lan", "train", "events", "places"];
+const TYPES = ["samples", "lan", "train", "events", "places", "devices"];
 const MAX_ROWS = 250000;                                   // per type and account
 const GENERIC = new Set(["home", "office", "school", "gym", "market", "relative", "friend"]);
 const R = 6371000;
@@ -109,6 +111,13 @@ async function* rowsOf(owner, { since, until, types, anon, ref }) {
             yield anon ? { t: "event", ...who, at: ms(r.at), kind: r.kind } : { t: "event", at: ms(r.at), kind: r.kind, text: r.text, person: r.person || "", device: r.deviceName || "" };
         }
     }
+    if (want("devices")) {
+        for (const d of await HomeDevice.find({ owner }).select("kind name person status.version status.model status.agent createdAt lastSeen syncPaused").lean()) {
+            const st = d.status || {};
+            yield anon ? { t: "device", ...who, id: anonId(String(d._id)), kind: d.kind, agent: st.agent || "", version: st.version || "" }
+                : { t: "device", id: String(d._id), kind: d.kind, name: d.name, person: d.person || "", agent: st.agent || "", version: st.version || "", model: st.model || "", createdAt: ms(d.createdAt), lastSeen: d.lastSeen ? ms(d.lastSeen) : null, syncPaused: Boolean(d.syncPaused) };
+        }
+    }
     if (want("places")) {
         const doc = await LearnedPlace.findOne({ owner }).lean();
         for (const p of (doc && doc.places) || []) {
@@ -127,13 +136,19 @@ async function* rowsOf(owner, { since, until, types, anon, ref }) {
 async function stream(res, owners, { since, until, types, anon = false, label = "" } = {}) {
     const wanted = (types && types.length ? types.filter((t) => TYPES.includes(t)) : TYPES);
     let n = 0;
-    const write = (o) => { res.write(JSON.stringify(o) + "\n"); };
-    write({ t: "meta", schema: 1, exportedAt: Date.now(), label, anonymised: anon, accounts: owners.length, types: wanted, since: Number.isFinite(since) ? since : null, until: Number.isFinite(until) ? until : null,
+    // A month of data is streamed, so wait when the connection cannot keep up (and stop if the other side went away) instead of piling it up in memory.
+    let closed = false;
+    res.once("close", () => { closed = true; });
+    const write = async (o) => {
+        if (closed) return;
+        if (!res.write(JSON.stringify(o) + "\n")) await new Promise((resolve) => { const done = () => { res.off("drain", done); res.off("close", done); resolve(); }; res.once("drain", done); res.once("close", done); });
+    };
+    await write({ t: "meta", schema: 1, exportedAt: Date.now(), label, anonymised: anon, accounts: owners.length, types: wanted, since: Number.isFinite(since) ? since : null, until: Number.isFinite(until) ? until : null,
         units: anon ? { x: "metres east of the account's home", y: "metres north of the account's home", at: "ms since 1970 UTC" } : { at: "ms since 1970 UTC" },
         notes: ["wifi / conn / up entries are ids hashed per household (not comparable across accounts), with the signal in dBm", "weekday and hour are not stored: derive them from `at` in the household's own time zone (default Asia/Kolkata)"] });
     for (const owner of owners) {
         const ref = anon ? await referenceOf(owner) : null;
-        for await (const row of rowsOf(owner, { since, until, types: wanted, anon, ref })) { write(row); n++; }
+        for await (const row of rowsOf(owner, { since, until, types: wanted, anon, ref })) { if (closed) return n; await write(row); n++; }
     }
     return n;
 }

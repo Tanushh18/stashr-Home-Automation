@@ -296,7 +296,7 @@ describe("tracking through the server", () => {
         expect(JSON.stringify(list.body)).not.toContain(good);
     });
 
-    test("every home event goes to Telegram as one short line, unless switched off; Wi-Fi flaps stay on the timeline only", async () => {
+    test("Telegram gets one short line for what matters and the small things together; Wi-Fi flaps stay on the timeline only", async () => {
         const auth = await signUp();
         const tab = await pair(auth, "hub");
         const owner = (await HomeDevice.findOne({ kind: "hub" })).owner;
@@ -308,12 +308,18 @@ describe("tracking through the server", () => {
             await record({ owner, kind: "movie_added", text: "Movie on the USB drive: Dune" });
             await record({ owner, kind: "lan_joined", text: "Phone joined the Wi-Fi" });
             await record({ owner, kind: "home_arrived", text: "Papa came home" });
-            expect(lines).toHaveLength(1);
-            expect(lines[0]).toMatch(/STASHR HOME/);
-            expect(lines[0]).toMatch(/Movie on the USB drive: Dune/);
-            await request(app).put("/home/settings").set(auth).send({ alerts: { everything: false } });
+            expect(lines).toHaveLength(0);                                   // a movie is a small thing: held for the next note, never a report
+            await record({ owner, kind: "presence_away", text: "⚪ Papa left home (1.2 km away)" });
+            expect(lines).toHaveLength(1);                                   // a person leaving is one short line
+            expect(lines[0]).toMatch(/^👋 Papa left home \(1\.2 km away\) · <i>/);
+            expect(lines[0]).not.toMatch(/STASHR HOME|Last 24 hours|WHO IS HOME/);
+            await request(app).put("/home/settings").set(auth).send({ alerts: { detail: "everything" } });
             await record({ owner, kind: "movie_added", text: "Another movie" });
-            expect(lines).toHaveLength(1);
+            expect(lines).toHaveLength(2);                                   // everything: the small thing at once
+            expect(lines[1]).toMatch(/Another movie/);
+            await request(app).put("/home/settings").set(auth).send({ alerts: { detail: "quiet" } });
+            await record({ owner, kind: "movie_added", text: "A third movie" });
+            expect(lines).toHaveLength(2);                                   // quiet: not even held
         } finally { automation.sendTelegram = real; }
         expect(tab.token).toBeTruthy();
     });
@@ -347,7 +353,7 @@ describe("tracking through the server", () => {
             await loc(a.token, north(20), now + 260_000);          // back
             await watch(now + 270_000); await watch(now + 330_000);
             expect(lines).toHaveLength(2);
-            expect(lines[1]).toMatch(/Papa arrived home/);   // the arrival logic already said it: no second "reached home"
+            expect(lines[1]).toMatch(/Papa has reached home\. Open the door/);   // the arrival logic already said it: no second "reached home"
         } finally { automation.sendTelegram = real; }
     });
 

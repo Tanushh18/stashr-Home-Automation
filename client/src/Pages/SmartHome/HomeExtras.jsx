@@ -205,7 +205,15 @@ export function AlertsCard({ home }) {
       <div className="sh-grid2">
         <div className="sh-controls">
           <h4 className="sh-h">Tell me when</h4>
-          <Toggle checked={a.everything !== false} onChange={(v) => setA("everything", v)}>Anything changes at home (every update goes to Telegram at once)</Toggle>
+          <label className="sh-field">
+            <span className="sh-dim">How much goes to Telegram</span>
+            <select value={a.detail || (a.everything === false ? "quiet" : "balanced")} onChange={(e) => setA("detail", e.target.value)} aria-label="How much goes to Telegram">
+              <option value="quiet">Quiet: only urgent things, and people coming and going</option>
+              <option value="balanced">Balanced: one short line for what matters; the small things together once an hour</option>
+              <option value="everything">Everything: the small things at once as well</option>
+            </select>
+          </label>
+          <p className="sh-dim">Every update is always kept in “What happened”. The full report only comes when you ask for it (/report, /week) or as your morning brief.</p>
           <Toggle checked={a.newDevice} onChange={(v) => setA("newDevice", v)}>A new device joins the Wi-Fi</Toggle>
           <Toggle checked={a.night} onChange={(v) => setA("night", v)}>An unknown device joins at night</Toggle>
           <div className="sh-row sh-indent">
