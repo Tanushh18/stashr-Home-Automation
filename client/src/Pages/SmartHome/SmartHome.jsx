@@ -13,6 +13,7 @@ import { HouseMapCard } from "./HouseMap";
 import { RoomLabCard } from "./RoomLab";
 import { TrailCard } from "./TrailMap";
 import { TelegramCheckCard } from "./TelegramCheck";
+import LearnedPlacesCard from "./LearnedPlacesCard";
 import { HealthCard, healthCounts, AppCostCard, InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, AlertsCard, TvTimeCard, ScenesCard, SchedulesCard, PlacesCard, SpeedCard, CameraCard, SlideshowCard, useHomeSettings } from "./HomeExtras";
 import "../Render/RenderDashboard.css";
 import "./SmartHome.css";
@@ -534,6 +535,7 @@ export default function SmartHome() {
         <HouseMapCard />
         <RoomLabCard />
         <TrailCard />
+        <LearnedPlacesCard phones={phones} />
         <InsightsCard />
       </></CardBoundary>) : null}
       {tab === "media" ? (<CardBoundary key="media"><>

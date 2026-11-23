@@ -499,6 +499,15 @@ export const deleteHomeHistory = () => instance.delete("/home/history").then((r)
 export const saveHomeSpots = (spots) => instance.put("/home/spots", { spots }).then((r) => r.data);
 export const getHomeLive = (passive) => instance.get("/home/live" + (passive ? "?passive=1" : "")).then((r) => r.data);
 export const searchPlace = (q) => instance.get("/home/geocode", { params: { q } }).then((r) => r.data);
+export const getTrainingStats = () => instance.get("/home/training/stats").then((r) => r.data);
+export const downloadTrainingExport = (types) => instance.get("/home/training/export", { params: types ? { types } : {}, responseType: "blob", timeout: 300000 }).then((r) => r.data);
+export const getLearnedPlaces = () => instance.get("/home/learned-places").then((r) => r.data);
+export const setLearnedPlacesSettings = (body) => instance.put("/home/learned-places-settings", body).then((r) => r.data);
+export const trainLearnedPlaces = () => instance.post("/home/learned-places/train", {}, { timeout: 60000 }).then((r) => r.data);
+export const renameLearnedPlace = (id, name) => instance.put("/home/learned-places/" + encodeURIComponent(id), { name }).then((r) => r.data);
+export const deleteLearnedPlace = (id) => instance.delete("/home/learned-places/" + encodeURIComponent(id)).then((r) => r.data);
+export const mergeLearnedPlaces = (from, into) => instance.post("/home/learned-places/merge", { from, into }).then((r) => r.data);
+export const wipeLearnedPlaces = () => instance.delete("/home/learned-places").then((r) => r.data);
 export const getHomeAppCost = () => instance.get("/home/app-cost").then((r) => r.data);
 export const getHomeEtaAccuracy = () => instance.get("/home/eta-accuracy").then((r) => r.data);
 export const downloadHomeTrainingData = (kind = "") => instance.get("/home/training-data", { params: kind ? { kind } : {}, responseType: "blob" }).then((r) => r.data);

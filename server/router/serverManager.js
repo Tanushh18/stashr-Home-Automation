@@ -5,6 +5,8 @@
  *                                       built-in server list, devices by version, registry visitors)
  *   GET /api/server-manager/leader      which server is the leader, the fail-open setting and the last changes
  *   PUT /api/server-manager/leader       choose the leader ({ url }, "" or null = no leader) and/or { failOpen }; only a healthy server can be chosen
+ *   GET /api/server-manager/training-stats   how much training data the accounts that opted in to sharing hold
+ *   GET /api/server-manager/training-export  that data, de-identified, as newline-separated JSON (only accounts that switched sharing on)
  *   GET /api/server-manager/peer-stats  this one server's counters; read by the other servers with a signature made from
  *                                       the shared SECRET_KEY (so the page sees all servers through whichever it reached)
  */
@@ -15,6 +17,7 @@ const authenticate = require("../middlewares/authenticate");
 const { isAdminEmail } = require("../utils/features");
 const stats = require("../utils/requestStats");
 const liveSpecs = require("../utils/liveSpecs");
+const trainingExport = require("../utils/trainingExport");
 const leader = require("../utils/leader");
 const telegramBot = require("../utils/telegramBot");
 const catalog = require("../utils/appServerCatalog");
@@ -177,6 +180,31 @@ router.put("/leader", authenticate, adminOnly, async (req, res) => {
         if (wantsUrl && (state.leader || "") !== before && state.leader) bots = await telegramBot.repointWebhooks();
         return res.json({ ...state, history: leader.history(), botsMoved: bots });
     } catch (e) { return res.status(500).json({ error: "Could not save the leader." }); }
+});
+
+/* ── Pooled training data ─────────────────────────────────────────────────────────────────────────────────────
+ * Movement and home-device history, to train a detailed model after a week or a month. ONLY accounts that switched on "Help improve Stashr" are included (off by
+ * default), and it is de-identified (utils/trainingExport.js). Each account can always export its own data (router/homeTraining.js). */
+router.get("/training-stats", authenticate, adminOnly, async (req, res) => {
+    try {
+        res.set("Cache-Control", "no-store");
+        const owners = await trainingExport.optedIn();
+        const total = { samples: 0, lan: 0, train: 0, events: 0, places: 0 };
+        let from = null;
+        for (const o of owners) { const s = await trainingExport.stats(o); for (const k of Object.keys(total)) total[k] += (s[k] && s[k].rows) || 0; const f = [s.samples.from, s.train.from, s.lan.from].filter(Boolean); if (f.length) from = Math.min(from === null ? Infinity : from, ...f); }
+        return res.json({ accountsSharing: owners.length, rows: total, from });
+    } catch (e) { return res.status(500).json({ error: "Could not read the training data." }); }
+});
+
+router.get("/training-export", authenticate, adminOnly, async (req, res) => {
+    try {
+        const t = (v) => { if (v === undefined || v === "") return undefined; const n = Number(v); const x = Number.isFinite(n) ? n : Date.parse(String(v)); return Number.isFinite(x) ? x : undefined; };
+        const types = req.query.types ? String(req.query.types).split(",").map((x) => x.trim()).filter((x) => trainingExport.TYPES.includes(x)) : undefined;
+        const owners = await trainingExport.optedIn();
+        res.set({ "Cache-Control": "no-store", "Content-Type": "application/x-ndjson; charset=utf-8", "Content-Disposition": `attachment; filename="stashr-training-${new Date().toISOString().slice(0, 10)}.ndjson"` });
+        await trainingExport.stream(res, owners, { since: t(req.query.since), until: t(req.query.until), types, anon: true, label: "pooled, accounts that opted in, de-identified" });
+        return res.end();
+    } catch (e) { if (!res.headersSent) return res.status(500).json({ error: "Could not export the training data." }); return res.end(); }
 });
 
 /* ── Live specs ───────────────────────────────────────────────────────────────────────────────────────────────

@@ -51,6 +51,8 @@ class Prefs(ctx: Context) {
 
     /** Room location: the checks also carry what this phone hears (Wi-Fi networks, optionally Bluetooth), so Stashr can say which room it is in. */
     var roomOn: Boolean get() = p.getBoolean("roomOn", false); set(v) = p.edit().putBoolean("roomOn", v).apply()
+    /** Place learning: the server asks for the Wi-Fi list Android already measured with each check (read from Android's cache, no new scan). Off until the server says so; it says off on a low battery. */
+    var placeOn: Boolean get() = p.getBoolean("placeOn", false); set(v) = p.edit().putBoolean("placeOn", v).apply()
     var roomBle: Boolean get() = p.getBoolean("roomBle", true); set(v) = p.edit().putBoolean("roomBle", v).apply()
     /** Auto-improve: the room scans also teach the model when Stashr is very sure (on unless switched off here or on the website). */
     var roomAuto: Boolean get() = p.getBoolean("roomAuto", true); set(v) = p.edit().putBoolean("roomAuto", v).apply()

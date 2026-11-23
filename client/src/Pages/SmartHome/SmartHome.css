@@ -259,3 +259,7 @@
 .sh-stats dt { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--text-faint, #667085); }
 .sh-stats dd { margin: .15rem 0 0; font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .sh-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* a wide data table whose first column stays in view while it scrolls sideways (the Places card) */
+.sh-data--sticky th:first-child, .sh-data--sticky td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface, #0f171c); }
+.sh-data--sticky thead th:first-child { background: var(--tint, rgba(128, 128, 128, .12)); }

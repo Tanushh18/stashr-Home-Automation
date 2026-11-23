@@ -414,6 +414,13 @@ async function handleUpdate(hookId, secret, update) {
     if (cmd === "galat" || cmd === "sahi") {
       const TrainLog = require("../models/homeTrainLog");
       const last = await TrainLog.findOne({ owner: user._id, kind: { $in: ["left", "presence_home", "arrived", "eta_notice"] } }).sort({ at: -1 }).lean();
+      // A place Stashr learned ("reached Office", "left Office") is marked the same way when it is the most recent alert: the label is kept with the training data.
+      const HomeEvent = require("../models/homeEvent");
+      const place = await HomeEvent.findOne({ owner: user._id, kind: { $in: ["learned_arrived", "learned_left"] }, at: { $gte: new Date(Date.now() - 3 * 3600 * 1000) } }).sort({ at: -1 }).lean();
+      if (place && (!last || new Date(place.at).getTime() > new Date(last.at).getTime())) {
+        await require("./homeTrainLog").note(user._id, place.device || null, "feedback", { label: cmd === "galat" ? "wrong" : "right", about: place.kind, aboutAt: new Date(place.at).getTime(), evidence: { text: String(place.text).slice(0, 200) } }, Date.now());
+        return void (await send(token, chatId, (cmd === "galat" ? "👎 Noted: that place alert was wrong." : "👍 Noted: that place alert was right.") + " It is saved with the training data."));
+      }
       if (!last) return void (await send(token, chatId, "No recent Stashr Home alert to mark."));
       await require("./homeTrainLog").note(user._id, last.phone || null, "feedback", { label: cmd === "galat" ? "wrong" : "right", about: last.kind, aboutAt: new Date(last.at).getTime(), evidence: last.data }, Date.now());
       return void (await send(token, chatId, (cmd === "galat" ? "👎 Noted: that alert was wrong." : "👍 Noted: that alert was right.") + " It is saved to teach the location model."));

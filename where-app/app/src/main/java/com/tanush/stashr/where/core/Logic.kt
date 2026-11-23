@@ -21,7 +21,8 @@ data class Answer(
     val homeLat: Double? = null,  // where home is (the family's own server says so): the phone asks its OS to watch that circle
     val homeLon: Double? = null,
     val homeRadius: Int? = null,
-    val roomAuto: Boolean? = null // auto-improve for this phone, switched on the website (null: an older server that does not say)
+    val roomAuto: Boolean? = null, // auto-improve for this phone, switched on the website (null: an older server that does not say)
+    val placeOn: Boolean? = null  // place learning: the server wants the Wi-Fi list Android already measured sent with each check (null: an older server that does not say)
 )
 
 /** Pure helpers (no Android), so they can be unit-tested. */
@@ -67,7 +68,8 @@ object Logic {
             homeLon = json.optJSONObject("home")?.takeIf { it.has("lon") }?.optDouble("lon"),
             homeRadius = json.optJSONObject("home")?.takeIf { it.has("radius") }?.optInt("radius"),
             roomOn = if (json.has("roomOn") && !json.isNull("roomOn")) json.optBoolean("roomOn") else null,
-            roomAuto = if (json.has("roomAuto") && !json.isNull("roomAuto")) json.optBoolean("roomAuto") else null
+            roomAuto = if (json.has("roomAuto") && !json.isNull("roomAuto")) json.optBoolean("roomAuto") else null,
+            placeOn = if (json.has("placeOn") && !json.isNull("placeOn")) json.optBoolean("placeOn") else null
         )
     }
 

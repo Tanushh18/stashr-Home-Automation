@@ -375,6 +375,7 @@ async function ingest(d, body, seenAt = new Date()) {
     if (d.kind === "hub") {
         const labels = { ...(d.lanLabels || {}) };
         const merged = home.mergeLan(d.lanBook || {}, status.lan, labels, now.getTime());
+        void require("../utils/lanSnap").keep(d.owner, d._id, merged.book, now.getTime());     // the history of what was on the Wi-Fi, for training later
         // A device that now reports its name moves from its IP key to its name key: so does your label.
         for (const m of merged.moves || []) if (labels[m.from] && !labels[m.to]) { labels[m.to] = labels[m.from]; delete labels[m.from]; }
         if ((merged.moves || []).length) set.lanLabels = labels;

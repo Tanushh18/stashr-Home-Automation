@@ -13,6 +13,9 @@ class LogicTest {
         assertEquals(true, Logic.parseAnswer(JSONObject("""{"state":"home","roomOn":true}""")).roomOn)
         assertEquals(false, Logic.parseAnswer(JSONObject("""{"state":"home","roomOn":false}""")).roomOn)
         assertNull(Logic.parseAnswer(JSONObject("""{"state":"home"}""")).roomOn)          // an older server says nothing: the phone keeps its own choice
+        assertEquals(true, Logic.parseAnswer(JSONObject("""{"state":"away","placeOn":true}""")).placeOn)
+        assertEquals(false, Logic.parseAnswer(JSONObject("""{"state":"away","placeOn":false}""")).placeOn)
+        assertNull(Logic.parseAnswer(JSONObject("""{"state":"away"}""")).placeOn)         // an older server says nothing: the phone keeps its own choice (off)
         assertEquals(false, Logic.parseAnswer(JSONObject("""{"state":"home","roomAuto":false}""")).roomAuto)
         assertNull(Logic.parseAnswer(JSONObject("""{"state":"home"}""")).roomAuto)
     }

@@ -61,7 +61,9 @@ object Reporter {
         val bssid = currentBssid(app)
         // Room location on: what this phone hears goes along with the check (Wi-Fi Android already measured; Bluetooth only if allowed).
         // Auto-improve, on the home Wi-Fi: a fresh Wi-Fi scan now and then, so Stashr can also learn from it when it is very sure.
-        val roomScan = if (prefs.roomOn && !liveMode) RoomScan.light(app, prefs.roomBle, auto = prefs.roomAuto && bssid.isNotEmpty()) else null
+        // Place learning on (the server says so): the same Wi-Fi list goes along, read from what Android already measured (no new scan, almost no battery, no Bluetooth),
+        // so Stashr can learn the places this phone goes to and recognise them indoors where GPS drifts. Room location, when it is on, keeps its own settings.
+        val roomScan = if ((prefs.roomOn || prefs.placeOn) && !liveMode) RoomScan.light(app, prefs.roomBle && prefs.roomOn, auto = prefs.roomOn && prefs.roomAuto && bssid.isNotEmpty()) else null
         if (Logic.lowSpellOver(pct, charging)) prefs.lowSent = false
         trackDrain(prefs, pct, charging, now)
         // 20% or less: one real fix goes out now (the last known place), before the phone stops reporting.
@@ -174,6 +176,7 @@ object Reporter {
             GeofenceWake.sync(app)                 // Android watches home from now on (only registered again when home changes)
         }
         answer.roomOn?.let { prefs.roomOn = it }          // the model was started or stopped on the website or the tablet: follow it
+        answer.placeOn?.let { prefs.placeOn = it }        // place learning switched on or off (or the battery is low) on the server: follow it
         answer.roomAuto?.let { prefs.roomAuto = it }      // auto-improve switched on the website: follow it
         val delay = Logic.batteryDelay(pct, charging, answer.live, Logic.clampDelay(answer.nextCheckSec, answer.live, answer.precise), powerSave(app), answer.state == "coming")
         prefs.lastDelaySec = delay
