@@ -60,6 +60,10 @@ async function setAutoSync(app, enabled, email) {
   return Registry.findOneAndUpdate({ app }, { $set: { autoSync: Boolean(enabled), updatedBy: email } }, { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }).lean();
 }
 
+// Apps whose data Stashr itself serves (ShineOne's photos and status). When every URL of one of these is a suspended
+// Render service, Stashr's own main server is added as the fallback. Other apps run their own servers, so they never get it.
+const STASHR_SERVED_APPS = new Set(["shineoneestate"]);
+
 /** Background pass: applies the safe removals for every app with auto-sync on. */
 async function runAllRegistrySync() {
   const summary = { appsChecked: 0, urlsRemoved: 0, errors: 0 };
@@ -70,6 +74,9 @@ async function runAllRegistrySync() {
     try { services.push(...(await loadRenderServices(admin, await admin.getDataKey(), { refresh: true })).services); } catch { summary.errors += 1; }
   }
   if (!services.length) return summary;
+  // Stashr's own main server: the first URL of the stashr list (the Servers page's MAIN entry).
+  const stashrDoc = await Registry.findOne({ app: "stashr" }).lean();
+  const mainUrl = savedUrls(stashrDoc, "stashr")[0] || "";
   for (const app of Object.keys(DEFAULTS)) {
     try {
       const doc = await Registry.findOne({ app }).lean();
@@ -77,15 +84,27 @@ async function runAllRegistrySync() {
       const urls = savedUrls(doc, app);
       summary.appsChecked += 1;
       const plan = planRegistrySync(urls, services);
-      if (!plan.remove.length) continue;
-      const next = applyRemovals(urls, plan.remove);
-      if (next.length === urls.length) continue;
+      const dead = plan.items.filter((i) => i.service && i.service.suspended === true);
+      const allDead = plan.items.length > 0 && dead.length === plan.items.length;
+      const fallback = allDead && STASHR_SERVED_APPS.has(app) && mainUrl && !urls.includes(mainUrl) && !services.some((s) => s.suspended === true && s.url && new URL(s.url).origin === new URL(mainUrl).origin);
+      let next;
+      let added = null;
+      if (fallback) {
+        // Every URL is dead: Stashr's main server goes first, and the dead ones go with it.
+        added = mainUrl;
+        next = [mainUrl, ...urls.filter((u) => !dead.some((i) => i.url === u))];
+      } else {
+        if (!plan.remove.length) continue;
+        next = applyRemovals(urls, plan.remove);
+        if (next.length === urls.length) continue;
+      }
       const removed = urls.filter((u) => !next.includes(u));
       const at = new Date();
       const log = removed.map((url) => {
         const service = plan.items.find((i) => i.url === url)?.service;
         return { at, action: "removed", url, reason: "Render service " + (service?.name || "") + " is suspended" };
       });
+      if (added) log.push({ at, action: "added", url: added, reason: "Every server for this app is suspended; Stashr's main server is the fallback" });
       await Registry.findOneAndUpdate(
         { app },
         { $set: { urls: next, updatedAt: at, updatedBy: "render-sync" }, $push: { syncLog: { $each: log, $slice: -LOG_LIMIT } } },
