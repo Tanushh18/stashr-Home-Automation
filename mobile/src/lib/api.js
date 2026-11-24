@@ -14,8 +14,8 @@ let active = 0;
 const SERVERS = (fromEnv.length
   ? fromEnv
   : Constants.expoConfig?.extra?.apiServers || [
-      "https://password-manager-server-xxdr.onrender.com",
       "https://password-manager-server-g305.onrender.com",
+      "https://password-manager-server-xxdr.onrender.com",
       "https://password-manager-server-10od.onrender.com",
       "https://stashr-home-automation.onrender.com",
       "https://stashr-home-automation-gk9p.onrender.com",
