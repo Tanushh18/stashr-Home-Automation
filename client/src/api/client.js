@@ -7,10 +7,10 @@ import axios from "axios";
 // Every server runs the same database, so any of these works and the next one takes over if the first is down.
 // EORE is the extra standby for the website only; it sleeps when unused and wakes when the others are down.
 // The Oracle Cloud server goes first: it is the one that is always on. The Render servers follow as fail-over.
-// The main server is the first URL in the Stashr server list (the Servers page). It is password-manager-server-g305 now.
+// The main server is the first URL in the Stashr server list (the Servers page). It is the Oracle server now.
 const DEFAULT_SERVERS = [
-    "https://password-manager-server-g305.onrender.com",
     "https://api.130-210-11-74.sslip.io",
+    "https://password-manager-server-g305.onrender.com",
     "https://password-manager-server-xxdr.onrender.com",
     "https://password-manager-server-10od.onrender.com",
     "https://stashr-home-automation.onrender.com",

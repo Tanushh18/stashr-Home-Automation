@@ -14,6 +14,7 @@ let active = 0;
 const SERVERS = (fromEnv.length
   ? fromEnv
   : Constants.expoConfig?.extra?.apiServers || [
+      "https://api.130-210-11-74.sslip.io",
       "https://password-manager-server-g305.onrender.com",
       "https://password-manager-server-xxdr.onrender.com",
       "https://password-manager-server-10od.onrender.com",
