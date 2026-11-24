@@ -119,4 +119,10 @@ function settle(ownerId, usbMovies) {
     return next;
 }
 
-module.exports = { folderIdFrom, connectionsOf, context, list, grant, settle, FULL_DRIVE };
+/** True when Google still accepts the connection's saved login (the same login the TV uses to download). */
+async function loginWorks(ctx) {
+    if (!process.env.GOOGLE_CLIENT_ID) return true; // cannot ask Google without the client; the list call reports any problem
+    try { return Boolean(await store.refreshGoogleToken(ctx.connection)); } catch (e) { return false; }
+}
+
+module.exports = { folderIdFrom, connectionsOf, context, list, grant, settle, loginWorks, FULL_DRIVE };

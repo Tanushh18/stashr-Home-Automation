@@ -475,13 +475,18 @@ router.get("/home/movies/settings", authenticate, async (req, res) => {
         res.set("Cache-Control", "no-store");
         const [connections, settings] = await Promise.all([movies.connectionsOf(req.rootUser._id), MovieSettings.findOne({ owner: req.rootUser._id }).lean()]);
         const ctx = settings && settings.folderId ? await movies.context(req.rootUser._id) : null;
-        let waiting = null, error = null;
-        if (ctx && !ctx.missing) { try { waiting = (await movies.list(ctx)).map((f) => ({ name: f.name, size: f.size })); } catch (e) { error = e.message; } }
+        let waiting = null, error = null, needsReconnect = false;
+        const RECONNECT = "Google refused the saved Drive connection, so the TV cannot copy movies. Press Reconnect Google Drive below.";
+        if (ctx && !ctx.missing) {
+            // The TV downloads with the saved login itself, so check that login now, not only when a list call fails.
+            if (!(await movies.loginWorks(ctx))) { needsReconnect = true; error = RECONNECT; }
+            else { try { waiting = (await movies.list(ctx)).map((f) => ({ name: f.name, size: f.size })); } catch (e) { error = e.message; if (/HTTP 40[13]/.test(e.message)) { needsReconnect = true; error = RECONNECT; } } }
+        }
         else if (ctx && ctx.missing) error = "The chosen Google account is not connected any more.";
         return res.json({
             connections,
             settings: { connectionId: (settings && settings.connectionId) || "", folderId: (settings && settings.folderId) || "", deleteAfterSync: Boolean(settings && settings.deleteAfterSync) },
-            canDelete: Boolean(ctx && ctx.canDelete), waiting, error, lastDelete: (settings && settings.lastDelete) || null
+            canDelete: Boolean(ctx && ctx.canDelete), waiting, error, needsReconnect, lastDelete: (settings && settings.lastDelete) || null
         });
     } catch (e) { return fail(res, e, "Could not load the movie settings."); }
 });

@@ -381,7 +381,12 @@ function MoviesCard({ tvs }) {
           {chosen && !chosen.canDelete ? <p className="sh-dim">Removing needs full Drive access. This Google account was connected read-only, so movies stay in Drive and the USB drive mirrors the folder. Reconnect it with full Drive access to switch on removal.</p> : null}
         </form>
       )}
-      {data.error ? <p className="sh-bad" role="alert">{data.error}</p> : null}
+      {data.needsReconnect ? (
+        <div className="sh-row" role="alert">
+          <p className="sh-bad" style={{ flex: "1 1 18rem" }}>{data.error}</p>
+          <button className="rd-btn rd-btn--primary" type="button" onClick={connectGoogle} disabled={busy}>Reconnect Google Drive</button>
+        </div>
+      ) : data.error ? <p className="sh-bad" role="alert">{data.error}</p> : null}
       {data.connections.length > 0 ? (
         <div className="sh-row">
           <button className="rd-btn rd-btn--quiet" type="button" onClick={connectGoogle} disabled={busy}>{data.error && /401|reconnect|not connected/i.test(data.error) ? "Reconnect Google Drive" : "Connect another Google account"}</button>
