@@ -177,4 +177,24 @@ describe("home movies: clearing Drive once the TV has the movie", () => {
         await new Promise((r) => setTimeout(r, 150));
         expect(deletes).toEqual([]);
     });
+
+    test("when Google refuses the saved login, the settings say so and ask to reconnect", async () => {
+        const { auth } = await setUp();
+        await choose(auth);
+        const realFetch = global.fetch, oldId = process.env.GOOGLE_CLIENT_ID;
+        process.env.GOOGLE_CLIENT_ID = "test-client";
+        global.fetch = async (url, opts) => String(url).startsWith("https://oauth2.googleapis.com/token")
+            ? new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 })
+            : realFetch(url, opts);
+        try {
+            const r = await request(app).get("/home/movies/settings").set(auth);
+            expect(r.status).toBe(200);
+            expect(r.body.needsReconnect).toBe(true);
+            expect(r.body.error).toMatch(/Reconnect Google Drive/);
+            expect(r.body.waiting).toBeNull();
+        } finally {
+            global.fetch = realFetch;
+            if (oldId === undefined) delete process.env.GOOGLE_CLIENT_ID; else process.env.GOOGLE_CLIENT_ID = oldId;
+        }
+    });
 });
