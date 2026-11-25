@@ -253,7 +253,10 @@ async function train(owner, { now = Date.now(), force = false, notify = false } 
     });
     // A new model replaces the old one only if it is not clearly worse on the same kind of test (the accuracy is judged on the recent days, so it is never flattered).
     const prev = old && old.accuracy && old.accuracy.overall;
-    const worse = prev && prev.n >= 10 && cv.overall.n >= 10 && ((cv.overall.recall != null && prev.recall != null && cv.overall.recall < prev.recall - 0.1) || (cv.overall.precision != null && prev.precision != null && cv.overall.precision < prev.precision - 0.1));
+    // Not enough arrivals in the test days to measure the new model (fewer than 10): it is not proven better, so the saved places stay.
+    const thinTest = cv.overall.n < 10;
+    const hadPlaces = Boolean(old && Array.isArray(old.places) && old.places.length);
+    const worse = hadPlaces && (thinTest || Boolean(prev && prev.n >= 10 && ((cv.overall.recall != null && prev.recall != null && cv.overall.recall < prev.recall - 0.1) || (cv.overall.precision != null && prev.precision != null && cv.overall.precision < prev.precision - 0.1))));
     // Which place follows which, per person (Ashbrook and Starner; Gambs et al.), and how often the most likely next place is right (leaving each visit out in turn).
     const markov = {}, hits = { n: 0, ok: 0 };
     for (const [phoneId, list] of byPhone) {
@@ -268,13 +271,13 @@ async function train(owner, { now = Date.now(), force = false, notify = false } 
         const a = dest.accuracy(visits, trained.places.map((p) => p.id));
         if (a.n) { hits.n += a.n; hits.ok += Math.round(a.top1 * a.n); }
     }
-    const accuracy = { trainedAt: now, samples: rows.length, stays: trained.stays.length, overall: cv.overall, places: cv.places, nextPlace: { n: hits.n, top1: hits.n ? Math.round((hits.ok / hits.n) * 1000) / 1000 : null }, kept: worse ? "The new model was not better, so the previous places were kept." : "" };
+    const accuracy = { trainedAt: now, samples: rows.length, stays: trained.stays.length, overall: cv.overall, places: cv.places, nextPlace: { n: hits.n, top1: hits.n ? Math.round((hits.ok / hits.n) * 1000) / 1000 : null }, kept: worse ? "The new model could not be shown to be better (not enough test days or it scored lower), so the previous places were kept." : "" };
     const set = { accuracy, trainedAt: new Date(now) };
     if (!worse) { set.places = trained.places; set.markov = markov; }
     await LearnedPlace.updateOne({ owner }, { $set: set, $setOnInsert: { owner, phones: {}, asked: {} } }, { upsert: true });
     forget(owner);
     const pct = (v) => (v == null ? "—" : Math.round(v * 100) + "%");
-    await say(`✅ <b>Place model ready</b>\n${(worse ? old.places : trained.places).length} places · arrivals found ${pct(cv.overall.recall)} · correct ${pct(cv.overall.precision)}${worse ? "\nThe new one was not better, so the previous places were kept." : ""}`);
+    await say(`✅ <b>Place model ready</b>\n${(worse ? old.places : trained.places).length} places · arrivals found ${pct(cv.overall.recall)} · correct ${pct(cv.overall.precision)}${worse ? "\nThe new one could not be shown to be better, so the previous places were kept." : ""}`);
     return { samples: rows.length, stays: trained.stays.length, places: (worse ? old.places : trained.places).length, overall: cv.overall, kept: Boolean(worse) };
 }
 
