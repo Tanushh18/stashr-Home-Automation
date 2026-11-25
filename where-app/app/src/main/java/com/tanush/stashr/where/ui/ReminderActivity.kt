@@ -34,8 +34,8 @@ class ReminderActivity : Activity() {
         val who = Spinner(this).apply { this.adapter = adapter }
         col.addView(who, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        val text = EditText(this).apply { hint = "What should it say?"; minLines = 2 }
-        col.addView(text)
+        val msgBox = EditText(this).apply { hint = "What should it say?"; minLines = 2 }
+        col.addView(msgBox)
 
         val whenBox = EditText(this).apply { hint = "When: +10m, +1h, +3h or 30/11/26 18:00" }
         col.addView(whenBox)
@@ -67,7 +67,7 @@ class ReminderActivity : Activity() {
 
         send.setOnClickListener {
             val contact = keys.getOrNull(who.selectedItemPosition)
-            val body = text.text.toString().trim()
+            val body = msgBox.text.toString().trim()
             val whenText = whenBox.text.toString().trim()
             if (contact == null) { status.text = "Wait for the people to load."; return@setOnClickListener }
             if (body.isEmpty()) { status.text = "Type what it should say."; return@setOnClickListener }
