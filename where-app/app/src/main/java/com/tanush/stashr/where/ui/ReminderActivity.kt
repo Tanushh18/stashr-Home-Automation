@@ -1,88 +1,125 @@
 package com.tanush.stashr.where.ui
 
 import android.app.Activity
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import com.tanush.stashr.where.core.Api
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * The widget's form: who, what, and when. The reminder is sent to the Stashr server with this phone's device token, and
- * from there it runs exactly like a reminder made in Telegram (the same people, the same WhatsApp or Telegram route).
+ * The small window the widget opens for one person: pick the day on a calendar, pick the time, type the task, press Send.
+ * The reminder goes to the Stashr server with this phone's device token and runs like one made in Telegram.
+ * Each person has their own accent colour, the same as the dot on their widget button.
  */
 class ReminderActivity : Activity() {
+    companion object {
+        const val EXTRA_CONTACT = "contact"
+        const val EXTRA_NAME = "name"
+        private val ACCENT = mapOf("tanush" to "#2AABEE", "mom" to "#E8798F", "dad" to "#F5C86A", "shineone" to "#3DBEA5", "wethree" to "#8E7CF0")
+    }
+
     private val main = Handler(Looper.getMainLooper())
-    private val keys = mutableListOf<String>()
+    private val picked: Calendar = Calendar.getInstance()
+    private val dayFormat = SimpleDateFormat("EEE d MMM yyyy", Locale.getDefault())
+    private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun pill(color: Int, stroke: Int? = null) = GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(14).toFloat()
+        if (stroke != null) setStroke(dp(1), stroke)
+    }
+    private fun gap(top: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 40, 40, 40) }
-        setContentView(ScrollView(this).apply { addView(col) })
+        val contact = intent.getStringExtra(EXTRA_CONTACT).orEmpty()
+        val name = intent.getStringExtra(EXTRA_NAME).orEmpty()
+        if (contact.isEmpty()) { finish(); return }
+        val accent = Color.parseColor(ACCENT[contact] ?: "#F5C86A")
 
-        col.addView(TextView(this).apply { text = "⏰ New reminder"; textSize = 20f })
-        val adapter = ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, mutableListOf("Loading…"))
-        val who = Spinner(this).apply { this.adapter = adapter }
-        col.addView(who, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // Starts one hour from now, on a round five minutes.
+        picked.add(Calendar.HOUR_OF_DAY, 1)
+        picked.set(Calendar.MINUTE, (picked.get(Calendar.MINUTE) / 5) * 5)
+        picked.set(Calendar.SECOND, 0)
 
-        val msgBox = EditText(this).apply { hint = "What should it say?"; minLines = 2 }
-        col.addView(msgBox)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(18), dp(20), dp(16)) }
+        setContentView(col)
 
-        val whenBox = EditText(this).apply { hint = "When: +10m, +1h, +3h or 30/11/26 18:00" }
-        col.addView(whenBox)
+        // Title: a dot in the person's colour, the name, and what this is.
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(TextView(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(accent) } },
+            LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginEnd = dp(10) })
+        head.addView(TextView(this).apply { text = "Reminder for $name"; textSize = 19f; setTextColor(Color.parseColor("#14232C")); setTypeface(typeface, android.graphics.Typeface.BOLD) })
+        col.addView(head)
 
-        val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (q in listOf("+10m", "+1h", "+3h")) quick.addView(Button(this).apply { text = q; setOnClickListener { whenBox.setText(q) } })
-        col.addView(quick)
-
-        val send = Button(this).apply { text = "Schedule" }
-        col.addView(send)
-        val status = TextView(this).apply { setPadding(0, 24, 0, 0) }
-        col.addView(status)
-
-        // The people come from the server, so the widget always offers the same list as Telegram.
-        thread {
-            try {
-                val arr = Api(this).reminderContacts().getJSONArray("contacts")
-                val names = mutableListOf<String>()
-                keys.clear()
-                for (i in 0 until arr.length()) {
-                    val c = arr.getJSONObject(i)
-                    keys.add(c.getString("key")); names.add(c.getString("name"))
-                }
-                main.post { adapter.clear(); adapter.addAll(names); adapter.notifyDataSetChanged() }
-            } catch (e: Exception) {
-                main.post { status.text = "Could not load the people: " + (e.message ?: "no connection") }
-            }
+        val task = EditText(this).apply {
+            hint = "What should it say?"; minLines = 2; setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = pill(Color.parseColor("#F3F5F7"), Color.parseColor("#D9DFE4"))
         }
+        col.addView(task, gap(14))
+
+        val dayBtn = Button(this)
+        val timeBtn = Button(this)
+        for (b in listOf(dayBtn, timeBtn)) { b.isAllCaps = false; b.textSize = 15f; b.setTextColor(Color.parseColor("#14232C")); b.background = pill(Color.parseColor("#E9EEF2")) }
+        fun refresh() {
+            dayBtn.text = "📅   " + dayFormat.format(picked.time)
+            timeBtn.text = "🕒   " + timeFormat.format(picked.time)
+        }
+        refresh()
+        dayBtn.setOnClickListener {
+            DatePickerDialog(this, { _, y, m, d -> picked.set(y, m, d); refresh() },
+                picked.get(Calendar.YEAR), picked.get(Calendar.MONTH), picked.get(Calendar.DAY_OF_MONTH)).apply {
+                datePicker.minDate = System.currentTimeMillis() - 1000
+            }.show()
+        }
+        timeBtn.setOnClickListener {
+            TimePickerDialog(this, { _, h, mi -> picked.set(Calendar.HOUR_OF_DAY, h); picked.set(Calendar.MINUTE, mi); refresh() },
+                picked.get(Calendar.HOUR_OF_DAY), picked.get(Calendar.MINUTE), true).show()
+        }
+        col.addView(dayBtn, gap(12))
+        col.addView(timeBtn, gap(8))
+
+        val send = Button(this).apply {
+            text = "Send reminder"; isAllCaps = false; textSize = 16f; setTextColor(Color.parseColor("#0A1117"))
+            setTypeface(typeface, android.graphics.Typeface.BOLD); background = pill(accent)
+        }
+        col.addView(send, gap(16))
+        val status = TextView(this).apply { setTextColor(Color.parseColor("#B3261E")); textSize = 13f }
+        col.addView(status, gap(8))
 
         send.setOnClickListener {
-            val contact = keys.getOrNull(who.selectedItemPosition)
-            val body = msgBox.text.toString().trim()
-            val whenText = whenBox.text.toString().trim()
-            if (contact == null) { status.text = "Wait for the people to load."; return@setOnClickListener }
+            val body = task.text.toString().trim()
             if (body.isEmpty()) { status.text = "Type what it should say."; return@setOnClickListener }
-            if (whenText.isEmpty()) { status.text = "Type when, like +1h or 30/11/26 18:00."; return@setOnClickListener }
+            if (picked.timeInMillis <= System.currentTimeMillis()) { status.text = "Pick a time in the future."; return@setOnClickListener }
+            // The server reads this as a date and time in India time, the same as typing it in Telegram.
+            val whenText = SimpleDateFormat("dd/MM/yy HH:mm", Locale.US).format(picked.time)
             send.isEnabled = false
-            status.text = "Scheduling…"
+            status.setTextColor(Color.parseColor("#5B6B75"))
+            status.text = "Sending…"
             thread {
                 try {
-                    val res = Api(this).createReminder(contact, body, whenText)
+                    Api(this).createReminder(contact, body, whenText)
                     main.post {
-                        Toast.makeText(this, "Scheduled for " + res.optString("name", contact), Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "Reminder set for $name", Toast.LENGTH_LONG).show()
                         finish()
                     }
                 } catch (e: Exception) {
-                    main.post { status.text = e.message ?: "Could not schedule it."; send.isEnabled = true }
+                    main.post { status.setTextColor(Color.parseColor("#B3261E")); status.text = e.message ?: "Could not send it."; send.isEnabled = true }
                 }
             }
         }
