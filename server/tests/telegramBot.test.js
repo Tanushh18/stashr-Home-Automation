@@ -134,11 +134,11 @@ describe("telegram: when the bot speaks on its own", () => {
   test("the menu buttons run their commands, and /menu brings the keyboard back", async () => {
     users = [makeUser({ chatId: 777 })];
     await bot.handleUpdate(HOOK, SECRET, msg("❓ Help"));
-    expect(sent[0].reply_markup.keyboard.flat().map((b) => b.text)).toEqual(["📊 Status", "🖥 Servers", "🚨 Incidents", "📁 Projects", "🔑 Passwords", "🔔 Updates", "❓ Help"]);
+    expect(sent[0].reply_markup.keyboard.flat().map((b) => b.text)).toEqual(["⏰ Reminder", "📋 Reminders", "📊 Status", "🖥 Servers", "❓ Help"]);
     await bot.handleUpdate(HOOK, SECRET, msg("🔔 Updates"));
     expect(sent[1].text.includes("When should I message you")).toBe(true);
     await bot.handleUpdate(HOOK, SECRET, msg("/menu"));
-    expect(sent[2].reply_markup.keyboard.length).toBe(4);
+    expect(sent[2].reply_markup.keyboard.length).toBe(3);
   });
 });
 

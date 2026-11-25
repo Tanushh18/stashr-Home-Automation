@@ -85,9 +85,9 @@ function projectText(p) {
 }
 
 /* Buttons of the menu under the chat box -> the command they run. */
-const MENU_BUTTONS = { "📊 Status": "status", "🖥 Servers": "servers", "🚨 Incidents": "incidents", "📁 Projects": "projects", "🔑 Passwords": "pass", "🔔 Updates": "updates", "❓ Help": "help" };
+const MENU_BUTTONS = { "⏰ Reminder": "reminder", "📋 Reminders": "reminders", "📊 Status": "status", "🖥 Servers": "servers", "🚨 Incidents": "incidents", "📁 Projects": "projects", "🔑 Passwords": "pass", "🔔 Updates": "updates", "❓ Help": "help" };
 const MENU_KEYBOARD = {
-  keyboard: [["📊 Status", "🖥 Servers"], ["🚨 Incidents", "📁 Projects"], ["🔑 Passwords", "🔔 Updates"], ["❓ Help"]].map((row) => row.map((text) => ({ text }))),
+  keyboard: [["⏰ Reminder", "📋 Reminders"], ["📊 Status", "🖥 Servers"], ["❓ Help"]].map((row) => row.map((text) => ({ text }))),
   resize_keyboard: true, is_persistent: true, input_field_placeholder: "Tap a button or type /help"
 };
 

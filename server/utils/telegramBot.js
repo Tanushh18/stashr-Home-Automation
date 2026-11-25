@@ -10,6 +10,7 @@ const catalog = require("./telegramCatalog");
 const { runTelegramRead } = require("./telegramRead");
 const TelegramNotification = require("../models/TelegramNotification");
 const { probeService } = require("./healthProbe");
+const reminders = require("./reminders");
 
 /*
  * Personal Telegram bot. You paste your bot token in Stashr; Stashr registers a webhook, you press Start in the
@@ -237,6 +238,14 @@ async function handleButton(user, state, query) {
   const answer = (text, alert = false) => tg(token, "answerCallbackQuery", { callback_query_id: query.id, text: String(text).slice(0, 190), show_alert: alert });
   // Only the linked chat may press anything.
   if (!chatId || String(chatId) !== String(state.chatId)) return void (await answer("This bot is private.", true));
+  // WhatsApp reminders (utils/reminders.js): the buttons under /reminder and /reminders.
+  if (String(query.data || "").startsWith("rm:")) {
+    const who = [query.from?.first_name, query.from?.last_name].filter(Boolean).join(" ") || query.from?.username || "";
+    const r = await reminders.callback(user, String(query.data), who).catch((e) => { console.log("[reminders] button failed:", e.message); return { toast: "That did not work. Try again." }; });
+    await answer(r.toast || "");
+    if (r.view) await tg(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: r.view.text.slice(0, 4000), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: r.view.reply_markup || NO_KEYBOARD });
+    return;
+  }
   // "What is this place called?" (utils/placeLearn.js): one tap names a place Stashr learned, "x" = not now.
   const placePick = /^pl:([a-f0-9]{10}):(\d|x)$/.exec(String(query.data || ""));
   if (placePick) {
@@ -402,6 +411,16 @@ async function handleUpdate(hookId, secret, update) {
     // Plain text while the bot is waiting for something: a PIN, or the name of a login.
     const text = msg.text.trim();
     const pend = pendingOf(state);
+    // /reminder and /reminders (WhatsApp messages): the typed date or message of a reminder being made.
+    if (!cmd && !pend) {
+      const view = await reminders.textInput(user, text).catch(() => null);
+      if (view) return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup }));
+    }
+    if (cmd === "reminder" || cmd === "reminders") {
+      const who = [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ") || msg.from?.username || "";
+      const view = cmd === "reminder" ? await reminders.start(user, who) : await reminders.list(user);
+      return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup }));
+    }
     if (!cmd && /^\d{4,8}$/.test(text)) {
       if (pend?.kind === "pin") return void (await completePassword(user, state, msg, pend));
       wipe(state, msg.message_id, 500); // a PIN typed by itself is never left in the chat
