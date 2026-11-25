@@ -99,6 +99,49 @@ function specOf(metric) {
     return table ? { label: table[0], unit: table[1], cumulative: table[2], bad: table[3] } : null;
 }
 
+/* ───────── predictors ───────── */
+
+/**
+ * Three ways to guess a day from the days before it. `series` = [{ date, v }] oldest first, only days that have the metric.
+ *   class:  the median of the same kind of day (weekday or weekend), or of all days when there are too few
+ *   recent: the median of the last 7 days (follows a trend)
+ *   last:   yesterday's value
+ */
+const PREDICTORS = {
+    class: (series, date) => {
+        const same = series.filter((x) => isWeekend(x.date) === isWeekend(date));
+        const pool = same.length >= MIN_OBS ? same : series;
+        return pool.length >= MIN_OBS ? median(pool.map((x) => x.v)) : null;
+    },
+    recent: (series) => (series.length >= 3 ? median(series.slice(-7).map((x) => x.v)) : null),
+    last: (series) => (series.length ? series[series.length - 1].v : null)
+};
+
+/**
+ * Walks forward through the days: for each one every predictor guesses it from the days before, and the one with the smallest average error wins
+ * (a tie goes to "class"). Returns { pick, mae, residuals } (residuals: the winner's errors, for the usual spread) or null when there are too few days.
+ */
+function choosePredictor(series) {
+    const score = { class: { err: 0, n: 0, res: [] }, recent: { err: 0, n: 0, res: [] }, last: { err: 0, n: 0, res: [] } };
+    for (let i = MIN_PRIOR; i < series.length; i++) {
+        const prior = series.slice(0, i);
+        for (const [name, fn] of Object.entries(PREDICTORS)) {
+            const guess = fn(prior, series[i].date);
+            if (guess === null) continue;
+            score[name].err += Math.abs(series[i].v - guess); score[name].n++; score[name].res.push(series[i].v - guess);
+        }
+    }
+    let best = null;
+    for (const name of ["class", "recent", "last"]) {
+        const x = score[name];
+        if (x.n < 3) continue;
+        if (!best || x.err / x.n < best.mae - 1e-9) best = { pick: name, mae: x.err / x.n, residuals: x.res };
+    }
+    return best;
+}
+
+const seriesOf = (rows, k) => [...(rows || [])].sort((a, b) => a.date.localeCompare(b.date)).filter((r) => Number.isFinite((r.metrics || {})[k])).map((r) => ({ date: r.date, v: r.metrics[k] }));
+
 /* ───────── baselines ───────── */
 
 /** rows: [{ date, metrics }] of COMPLETE days. Returns { metric: { weekday, weekend, all } } each { median, scale, n } (a class with too few days is left out). */
@@ -117,7 +160,19 @@ function baselines(rows) {
         return { median: round(med, 2), scale: round(Math.max(1.4826 * mad, 0.1 * Math.abs(med), 1), 2), n: xs.length };
     };
     const out = {};
-    for (const [k, b] of by) { const s = { weekday: stat(b.weekday), weekend: stat(b.weekend), all: stat(b.all) }; if (s.all) out[k] = s; }
+    for (const [k, b] of by) {
+        const s = { weekday: stat(b.weekday), weekend: stat(b.weekend), all: stat(b.all) };
+        if (!s.all) continue;
+        // The best predictor for this metric, tried on the days so far, and the usual spread of ITS errors (a trend is not "unusual").
+        const series = seriesOf(rows, k), chosen = choosePredictor(series);
+        s.series = series.slice(-30);
+        if (chosen) {
+            s.pick = chosen.pick;
+            const res = chosen.residuals, med = median(res), mad = median(res.map((x) => Math.abs(x - med)));
+            s.errScale = round(Math.max(1.4826 * mad, 0.1 * Math.abs(median(series.map((x) => x.v))), 1), 2);
+        }
+        out[k] = s;
+    }
     return out;
 }
 
@@ -134,13 +189,17 @@ function compare(metrics, base, date, { partial = false } = {}) {
         if (!b || !spec || !Number.isFinite(value)) continue;
         const c = classOf(b, date);
         if (!c) continue;
-        const z = (value - c.median) / c.scale;
+        const guess = b.pick ? PREDICTORS[b.pick](b.series, date) : null;
+        const expected = guess === null || guess === undefined ? c.median : guess;
+        const scale = guess === null || guess === undefined || !b.errScale ? c.scale : b.errScale;
+        const z = (value - expected) / scale;
         const direction = z > 0 ? "high" : "low";
         if (Math.abs(z) < Z_FLAG) continue;
         if (spec.bad !== "both" && spec.bad !== direction) continue;
         if (partial && spec.cumulative && direction === "low") continue;
         const u = spec.unit ? " " + spec.unit : "";
-        out.push({ metric: k, label: spec.label, value: round(value, 1), expected: c.median, z: round(z, 1), direction, unit: spec.unit, text: `${spec.label}: ${round(value, 1)}${u}, usually about ${c.median}${u}` });
+        const shown = Math.abs(expected) >= 10 ? Math.round(expected) : round(expected, 1);
+        out.push({ metric: k, label: spec.label, value: round(value, 1), expected: round(expected, 2), z: round(z, 1), direction, unit: spec.unit, text: `${spec.label}: ${round(value, 1)}${u}, usually about ${shown}${u}` });
     }
     return out.sort((a, b) => Math.abs(b.z) - Math.abs(a.z));
 }
@@ -148,7 +207,7 @@ function compare(metrics, base, date, { partial = false } = {}) {
 /* ───────── accuracy ───────── */
 
 /**
- * Predicts every day from only the days before it (same weekday class when it has enough days, else all) and compares with "same as yesterday".
+ * Predicts every day from only the days before it (the best of three predictors, chosen on those same earlier days) and compares with "same as yesterday".
  * Returns { days, metrics: [{ metric, n, mae, naiveMae, skill }], beatsNaive } where skill = 1 - mae / naiveMae (above 0 means better than yesterday).
  */
 function backtest(rows) {
@@ -156,15 +215,15 @@ function backtest(rows) {
     const keys = new Set(); for (const r of sorted) for (const k of Object.keys(r.metrics || {})) keys.add(k);
     const per = [];
     for (const k of keys) {
+        const series = seriesOf(sorted, k);
         let n = 0, err = 0, naive = 0;
-        for (let i = MIN_PRIOR; i < sorted.length; i++) {
-            const actual = sorted[i].metrics[k], prev = sorted[i - 1].metrics[k];
-            if (!Number.isFinite(actual) || !Number.isFinite(prev)) continue;
-            const earlier = sorted.slice(0, i).filter((r) => Number.isFinite(r.metrics[k]));
-            const same = earlier.filter((r) => isWeekend(r.date) === isWeekend(sorted[i].date));
-            const pool = same.length >= MIN_OBS ? same : earlier;
-            if (pool.length < MIN_OBS) continue;
-            err += Math.abs(actual - median(pool.map((r) => r.metrics[k]))); naive += Math.abs(actual - prev); n++;
+        for (let i = MIN_PRIOR; i < series.length; i++) {
+            const prior = series.slice(0, i);
+            const chosen = choosePredictor(prior);
+            const name = chosen ? chosen.pick : "class";
+            const guess = PREDICTORS[name](prior, series[i].date);
+            if (guess === null) continue;
+            err += Math.abs(series[i].v - guess); naive += Math.abs(series[i].v - prior[prior.length - 1].v); n++;
         }
         if (n >= 3) per.push({ metric: k, n, mae: round(err / n, 2), naiveMae: round(naive / n, 2), skill: naive > 0 ? round(1 - err / naive, 2) : null });
     }
@@ -183,4 +242,4 @@ function todayText({ date, phones = [], unusual = [], days = 0, ready = false })
     return lines.join("\n");
 }
 
-module.exports = { phoneDay, dayRow, specOf, baselines, compare, backtest, todayText, isWeekend, median, MIN_OBS, MIN_PRIOR, Z_FLAG };
+module.exports = { phoneDay, dayRow, specOf, baselines, compare, backtest, todayText, choosePredictor, PREDICTORS, isWeekend, median, MIN_OBS, MIN_PRIOR, Z_FLAG };

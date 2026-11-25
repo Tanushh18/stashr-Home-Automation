@@ -65,7 +65,7 @@ describe("baselines, unusual days and accuracy", () => {
         expect(found).toHaveLength(1);
         expect(found[0].metric).toBe("phone|Mukta|silentMaxMin");
         expect(found[0].direction).toBe("high");
-        expect(found[0].text).toMatch(/^Mukta: longest quiet in the daytime: 175 min, usually about \d+ min$/);
+        expect(found[0].text).toMatch(/^Mukta: longest quiet in the daytime: 175 min, usually about [\d.]+ min$/);
     });
 
     test("an ordinary day flags nothing, and a constant metric does not call a small change unusual", () => {
@@ -93,6 +93,26 @@ describe("baselines, unusual days and accuracy", () => {
         expect(r.metrics[0].skill > 0).toBe(true);
         expect(r.beatsNaive).toBe(1);
         expect(dm.backtest(rows.slice(0, 4)).metrics).toHaveLength(0);                                                  // too few days: nothing is claimed
+    });
+
+    test("the best predictor is chosen per metric: a trend follows the recent days, a plain level uses the usual", () => {
+        const ds = ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-16", "2026-11-17"];
+        const rising = ds.map((date, i) => ({ date, v: 100 + i * 10 }));                    // climbs 10 a day: yesterday and the last week beat the all-time median
+        const level = ds.map((date, i) => ({ date, v: 100 + (i % 3) - 1 }));                // sits around 100
+        const t = dm.choosePredictor(rising);
+        expect(t.pick === "recent" || t.pick === "last").toBe(true);
+        expect(dm.choosePredictor(level).pick).toBe("class");
+        expect(dm.choosePredictor(rising.slice(0, 6))).toBe(null);                          // too few days: no choice is made
+    });
+
+    test("a steady climb is not 'unusual', a jump after it is", () => {
+        const ds = ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-16", "2026-11-17"];
+        const rows2 = ds.map((date, i) => ({ date, metrics: { "tv|minutes": 100 + i * 10 } }));       // 100 ... 210
+        const b = dm.baselines(rows2);
+        expect(dm.compare({ "tv|minutes": 225 }, b, "2026-11-18")).toHaveLength(0);                    // the next step of the climb
+        const jump = dm.compare({ "tv|minutes": 600 }, b, "2026-11-18");
+        expect(jump).toHaveLength(1);
+        expect(jump[0].direction).toBe("high");
     });
 
     test("the Telegram text: phones first, then what is unusual, or that it is still learning", () => {
