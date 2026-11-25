@@ -11,7 +11,7 @@ import com.tanush.stashr.where.R
 import com.tanush.stashr.where.ui.ReminderActivity
 
 /**
- * The home-screen widget: four buttons (Mukta, Parveen, ShineOne Estate, the We Three group). A tap opens a small window with the
+ * The home-screen widget: five buttons (Tanush, Mukta, Parveen, ShineOne Estate, the We Three group). A tap opens a small window with the
  * calendar, the time and the task, and Send. The server runs the reminder like one made in Telegram. Nothing here needs the
  * network, so the widget always draws.
  */
@@ -19,6 +19,7 @@ class ReminderWidget : AppWidgetProvider() {
     companion object {
         /** Button id, the server's contact key, and the name shown in the window. */
         val CHIPS = listOf(
+            Triple(R.id.chip_tanush, "tanush", "Tanush"),
             Triple(R.id.chip_mukta, "mom", "Mukta"),
             Triple(R.id.chip_parveen, "dad", "Parveen"),
             Triple(R.id.chip_shineone, "shineone", "ShineOne Estate"),
