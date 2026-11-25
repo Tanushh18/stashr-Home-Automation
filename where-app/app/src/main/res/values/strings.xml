@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Stashr Location</string>
+    <string name="reminder_widget_label">Stashr Reminder</string>
+    <string name="reminder_widget_description">Schedule a WhatsApp or Telegram reminder from your home screen</string>
 </resources>

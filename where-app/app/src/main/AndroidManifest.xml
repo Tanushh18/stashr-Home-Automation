@@ -48,7 +48,10 @@
         <activity android:name=".ui.RoomLabActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.ReminderActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:label="New reminder" />
         <!-- Exported: the launcher finds home-screen widgets through this receiver, and Android hides a widget that is not exported. -->
-        <receiver android:name=".widget.ReminderWidget" android:exported="true">
+        <receiver
+            android:name=".widget.ReminderWidget"
+            android:label="@string/reminder_widget_label"
+            android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/reminder_widget_info" />
         </receiver>
