@@ -46,7 +46,8 @@
         </activity>
         <activity android:name=".ui.SetupActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.RoomLabActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".ui.ReminderActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:label="New reminder" />
+        <activity android:name=".ui.ReminderActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:label="New reminder"
+            android:theme="@android:style/Theme.DeviceDefault.Light.Dialog" android:taskAffinity="" android:excludeFromRecents="true" />
         <!-- Exported: the launcher finds home-screen widgets through this receiver, and Android hides a widget that is not exported. -->
         <receiver
             android:name=".widget.ReminderWidget"
