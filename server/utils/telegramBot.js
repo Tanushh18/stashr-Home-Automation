@@ -11,6 +11,7 @@ const { runTelegramRead } = require("./telegramRead");
 const TelegramNotification = require("../models/TelegramNotification");
 const { probeService } = require("./healthProbe");
 const reminders = require("./reminders");
+const menu = require("./telegramMenu");
 
 /*
  * Personal Telegram bot. You paste your bot token in Stashr; Stashr registers a webhook, you press Start in the
@@ -246,6 +247,16 @@ async function handleButton(user, state, query) {
     if (r.view) await tg(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: r.view.text.slice(0, 4000), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: r.view.reply_markup || NO_KEYBOARD });
     return;
   }
+  // The menu ("☰ More") and the family card (utils/telegramMenu.js).
+  if (/^(mn|fm):/.test(String(query.data || ""))) {
+    const r = await menu.callback(user._id, String(query.data), { userName: user.name || "" }).catch((e) => { console.log("[menu] button failed:", e.message); return { toast: "That did not work. Try again." }; });
+    await answer(r.toast || "");
+    if (r.ask) { try { await homeSay(user, "location refresh"); } catch { /* the card still refreshes */ } }
+    if (r.view) await tg(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: r.view.text.slice(0, 4000), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: r.view.reply_markup || NO_KEYBOARD });
+    // A command button runs the command as if it was typed.
+    if (r.run) await handleUpdate(state.hookId, state.hookSecret, { message: { message_id: messageId, chat: { id: chatId }, from: query.from, text: "/" + r.run } });
+    return;
+  }
   // "What is this place called?" (utils/placeLearn.js): one tap names a place Stashr learned, "x" = not now.
   const placePick = /^pl:([a-f0-9]{10}):(\d|x)$/.exec(String(query.data || ""));
   if (placePick) {
@@ -384,13 +395,13 @@ async function handleUpdate(hookId, secret, update) {
   if (!/^[a-f0-9]{32}$/.test(String(hookId))) return;
   // Only the bot's settings and the account key are read first. The whole account (projects, monitoring history…) is loaded
   // only for the commands that need it, so reminders and their buttons answer at once.
-  const light = await User.findOne({ telegramHookId: hookId }).select("telegram telegramHookId dataKey");
+  const light = await User.findOne({ telegramHookId: hookId }).select("telegram telegramHookId dataKey name");
   if (!light) return;
   const state = await readState(light);
   if (!state || !state.hookSecret || typeof secret !== "string" || secret.length !== state.hookSecret.length || !crypto.timingSafeEqual(Buffer.from(secret), Buffer.from(state.hookSecret))) return;
   if (update?.callback_query) {
     const data = String(update.callback_query.data || "");
-    return void (await handleButton(data.startsWith("rm:") ? light : await User.findById(light._id), state, update.callback_query));
+    return void (await handleButton(/^(rm:|mn:|fm:(r|from):)/.test(data) ? light : await User.findById(light._id), state, update.callback_query));
   }
   const msg = update?.message;
   if (!msg?.chat?.id || typeof msg.text !== "string") return;
@@ -405,6 +416,9 @@ async function handleUpdate(hookId, secret, update) {
       const view = cmd === "reminder" ? await reminders.start(light, who) : await reminders.list(light);
       return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup }));
     }
+    if (cmd === "family") { const view = await menu.familyView(light._id, { userName: light.name || "" }); return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup })); }
+    if (cmd === "more") { const view = menu.mainView(); return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup })); }
+    if (cmd === "commands") return void (await send(token, chatId, T.HELP));
     if (!cmd && !pendingOf(state)) {
       const view = await reminders.textInput(light, msg.text.trim()).catch(() => null);
       if (view) return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup }));
@@ -419,7 +433,7 @@ async function handleUpdate(hookId, secret, update) {
       state.linkedAt = new Date().toISOString(); state.linkCode = null;
       await writeState(user, state);
       await applyMode(user, state);
-      await send(token, chatId, "✅ <b>Connected to Stashr.</b>\n" + T.UPDATE_MODES[modeOf(state)] + ". Change it any time with /updates.\n\n" + T.HELP, { reply_markup: T.MENU_KEYBOARD });
+      await send(token, chatId, "✅ <b>Connected to Stashr.</b>\n" + T.UPDATE_MODES[modeOf(state)] + ". Change it any time with /updates.\n\n" + T.INTRO, { reply_markup: T.MENU_KEYBOARD });
     } else await send(token, chatId, "This bot is private. Open the link from Stashr → Settings → Telegram to connect it.");
     return;
   }
@@ -437,7 +451,7 @@ async function handleUpdate(hookId, secret, update) {
     }
     if (!cmd && pend?.kind === "name") return void (await startPassword(user, state, text));
     if (cmd && cmd !== "pass" && pend) await setPending(user, state, null);
-    if (cmd === "start" || cmd === "help" || cmd === "menu") { setCommands(token); return void (await send(token, chatId, T.HELP, { reply_markup: T.MENU_KEYBOARD })); }
+    if (cmd === "start" || cmd === "help" || cmd === "menu") { setCommands(token); return void (await send(token, chatId, T.INTRO, { reply_markup: T.MENU_KEYBOARD })); }
     // "/galat" or "/sahi": says whether the last Stashr Home presence alert (left / reached / arriving) was wrong or right. It is kept with the training data.
     if (cmd === "galat" || cmd === "sahi") {
       const TrainLog = require("../models/homeTrainLog");
@@ -486,7 +500,7 @@ async function handleUpdate(hookId, secret, update) {
       if (mutating) return void (await requestHomeAction(user, state, token, chatId, sentence));
       const said = await homeSay(user, sentence);
       if (said) return void (await send(token, chatId, said));
-      if (!cmd) return void (await send(token, chatId, T.HELP, { reply_markup: T.MENU_KEYBOARD }));
+      if (!cmd) return void (await send(token, chatId, T.INTRO, { reply_markup: T.MENU_KEYBOARD }));
     }
     if (cmd === "updates") return void (await send(token, chatId, "", updatesMessage(state)));
     if (cmd === "status") { const s = await snapshot(user); return void (await send(token, chatId, T.digestText(T.summarize(s), { projects: s.projects.filter((p) => p.status !== "archived").length, lastTick: s.lastTick }))); }
@@ -504,7 +518,7 @@ async function handleUpdate(hookId, secret, update) {
     const readReply = await runTelegramRead(user, cmd, args);
     if (readReply) return void (await send(token, chatId, readReply));
     if (cmd === "pass") return void (await handlePassword(user, state, msg, args));
-    await send(token, chatId, "I don't know that command.\n\n" + T.HELP);
+    await send(token, chatId, "I don't know that command. Tap <b>☰ More</b>, or send /commands for the full list.");
   } catch (err) {
     console.error("[telegram] command failed:", cmd || "(text)", err && err.message);
     await send(token, chatId, "⚠️ <b>That did not work.</b>\nThe server answered with an error" + (cmd ? " for /" + T.esc(cmd) : "") + ". Try again in a minute; /status tells you if the server itself is healthy.");

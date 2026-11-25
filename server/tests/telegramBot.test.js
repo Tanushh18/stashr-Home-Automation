@@ -118,6 +118,39 @@ describe("telegram: when the bot speaks on its own", () => {
     expect((await bot.updateSettings(users[0], { updates: "bogus" })).updates).toBe("alerts");
   });
 
+  test("☰ More: a group opens in place, and a command button runs that command; another chat cannot press them", async () => {
+    users = [makeUser({ chatId: 777 })];
+    const tap = (data, chat = 777) => bot.handleUpdate(HOOK, SECRET, { callback_query: { id: "m", data, from: { first_name: "T" }, message: { chat: { id: chat }, message_id: 8, text: "x" } } });
+    await bot.handleUpdate(HOOK, SECRET, msg("☰ More"));
+    expect(sent[0].reply_markup.inline_keyboard.flat().map((b) => b.callback_data)).toEqual(["mn:page:servers", "mn:page:home", "mn:page:money", "mn:page:account", "mn:x"]);
+    await tap("mn:page:servers");
+    const edit = calls.filter((c) => c.method === "editMessageText").pop();
+    expect(edit.body.text.includes("Servers")).toBe(true);
+    expect(edit.body.reply_markup.inline_keyboard.flat().some((b) => b.callback_data === "mn:run:incidents")).toBe(true);
+    const before = sent.length;
+    await tap("mn:run:incidents");
+    expect(sent.length > before).toBe(true);                          // the command ran and answered
+    const after = sent.length;
+    await tap("mn:run:incidents", 1);                                  // another chat
+    expect(sent.length).toBe(after);
+  });
+
+  test("the Family button and /family answer with the card, without loading the whole account", async () => {
+    users = [makeUser({ chatId: 777 })];
+    const menu = require("../utils/telegramMenu");
+    const real = menu.familyView;
+    const asked = [];
+    menu.familyView = async (owner, opts) => { asked.push(opts); return { text: "👨‍👩‍👧 <b>Family now</b>", reply_markup: { inline_keyboard: [[{ text: "🔄 Refresh", callback_data: "fm:r:x" }]] } }; };
+    try {
+      await bot.handleUpdate(HOOK, SECRET, msg("👨‍👩‍👧 Family"));
+      await bot.handleUpdate(HOOK, SECRET, msg("/family"));
+    } finally { menu.familyView = real; }
+    expect(sent.length).toBe(2);
+    expect(sent[0].text.includes("Family now")).toBe(true);
+    expect(sent[0].reply_markup.inline_keyboard[0][0].callback_data).toBe("fm:r:x");
+    expect(asked.length).toBe(2);
+  });
+
   test("/updates shows the choices, and the buttons change the mode", async () => {
     users = [makeUser({ chatId: 777 })];
     await bot.handleUpdate(HOOK, SECRET, msg("/updates"));
@@ -135,7 +168,7 @@ describe("telegram: when the bot speaks on its own", () => {
   test("the menu buttons run their commands, and /menu brings the keyboard back", async () => {
     users = [makeUser({ chatId: 777 })];
     await bot.handleUpdate(HOOK, SECRET, msg("❓ Help"));
-    expect(sent[0].reply_markup.keyboard.flat().map((b) => b.text)).toEqual(["⏰ Reminder", "📋 Reminders", "📊 Status", "🖥 Servers", "❓ Help"]);
+    expect(sent[0].reply_markup.keyboard.flat().map((b) => b.text)).toEqual(["👨‍👩‍👧 Family", "🏠 Today", "⏰ Reminder", "📋 Reminders", "📊 Status", "☰ More"]);
     await bot.handleUpdate(HOOK, SECRET, msg("🔔 Updates"));
     expect(sent[1].text.includes("When should I message you")).toBe(true);
     await bot.handleUpdate(HOOK, SECRET, msg("/menu"));
