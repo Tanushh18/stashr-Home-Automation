@@ -55,6 +55,9 @@ object WaLeadSender {
     /** Returns "Sent to <number>" or throws with a message Stashr can show ("That number is not on WhatsApp", ...). */
     @Suppress("DEPRECATION")
     suspend fun send(ctx: Context, args: JSONObject): String {
+        // A group (the family's "We Three" group): the group sender opens it by name and sends the text from normal WhatsApp.
+        val group = args.optString("group").trim()
+        if (group.isNotEmpty()) return WhatsAppSender.send(ctx, group, args.optString("text").trim())
         val phone = args.optString("phone").filter { it.isDigit() }
         val text = args.optString("text").trim()
         val sendId = args.optString("sendId")
