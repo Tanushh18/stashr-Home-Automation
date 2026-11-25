@@ -85,9 +85,9 @@ function projectText(p) {
 }
 
 /* Buttons of the menu under the chat box -> the command they run. */
-const MENU_BUTTONS = { "⏰ Reminder": "reminder", "📋 Reminders": "reminders", "📊 Status": "status", "🖥 Servers": "servers", "🚨 Incidents": "incidents", "📁 Projects": "projects", "🔑 Passwords": "pass", "🔔 Updates": "updates", "❓ Help": "help" };
+const MENU_BUTTONS = { "👨‍👩‍👧 Family": "family", "🏠 Today": "today", "☰ More": "more", "⏰ Reminder": "reminder", "📋 Reminders": "reminders", "📊 Status": "status", "🖥 Servers": "servers", "🚨 Incidents": "incidents", "📁 Projects": "projects", "🔑 Passwords": "pass", "🔔 Updates": "updates", "❓ Help": "help" };
 const MENU_KEYBOARD = {
-  keyboard: [["⏰ Reminder", "📋 Reminders"], ["📊 Status", "🖥 Servers"], ["❓ Help"]].map((row) => row.map((text) => ({ text }))),
+  keyboard: [["👨‍👩‍👧 Family", "🏠 Today"], ["⏰ Reminder", "📋 Reminders"], ["📊 Status", "☰ More"]].map((row) => row.map((text) => ({ text }))),
   resize_keyboard: true, is_persistent: true, input_field_placeholder: "Tap a button or type /help"
 };
 
@@ -112,4 +112,6 @@ function findByName(list, query, field = "name") {
   return list.filter((x) => value(x).includes(q) || String(x?.url || "").toLowerCase().includes(q));
 }
 
-module.exports = { MENU_BUTTONS, MENU_KEYBOARD, UPDATE_MODES, esc, parseCommand, summarize, digestText, serversText, incidentsText, projectsText, projectText, findByName, HELP };
+const INTRO = "<b>Stashr</b>\nUse the buttons below. <b>☰ More</b> has everything else, and /commands lists every command.";
+
+module.exports = { INTRO, MENU_BUTTONS, MENU_KEYBOARD, UPDATE_MODES, esc, parseCommand, summarize, digestText, serversText, incidentsText, projectsText, projectText, findByName, HELP };
