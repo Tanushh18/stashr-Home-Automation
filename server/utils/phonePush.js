@@ -67,4 +67,16 @@ async function nudgeOwner(owner, now = Date.now()) {
     return sent;
 }
 
-module.exports = { nudgeStale, nudgeOwner, backoff, STALE_MS, EVERY_MS };
+/** Ask one person's phone(s) for a real fix now (a person who is late and whose phone has gone quiet). Returns how many were asked. */
+async function nudgePerson(owner, person, now = Date.now()) {
+    if (!fcm.enabled() || !person) return 0;
+    const phones = await withToken({ owner, kind: "phone", person, "status.agent": "stashr-where", fcmToken: { $nin: ["", null] } });
+    let sent = 0;
+    for (const p of phones) {
+        if (!(await claim(p, now, NOW_EVERY_MS, p.fcmMisses || 0))) continue;
+        if (await ask(p, "now")) sent++;
+    }
+    return sent;
+}
+
+module.exports = { nudgeStale, nudgeOwner, nudgePerson, backoff, STALE_MS, EVERY_MS };

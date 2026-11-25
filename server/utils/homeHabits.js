@@ -74,7 +74,12 @@ function lateNow(people, habits, nowParts, todays) {
         const t = (todays && todays[p.person]) || {};
         if (p.home && h.leave && !t.left) {
             const limit = h.leave.at + Math.max(GRACE_LEAVE, Math.round(h.leave.spread * 2));
-            if (nowParts.minutes > limit && nowParts.minutes < h.leave.at + CUT_OFF) out.push({ person: p.person, kind: "leave", usual: h.leave.at, key: `${nowParts.date}:${p.person}:leave` });
+            if (nowParts.minutes > limit && nowParts.minutes < h.leave.at + CUT_OFF) {
+                // "Still home" is only said when something says so now. A phone that has been silent since before the usual leaving time
+                // proves nothing, so that case is its own message ("silent") and the phone gets asked for a fix.
+                const kind = p.unsure ? "silent" : "leave";
+                out.push({ person: p.person, kind, usual: h.leave.at, silentMin: p.silentMin, key: `${nowParts.date}:${p.person}:${kind}` });
+            }
         } else if (!p.home && h.arrive && t.left && !t.reached) {
             const limit = h.arrive.at + Math.max(GRACE_ARRIVE, Math.round(h.arrive.spread * 2));
             if (nowParts.minutes > limit && nowParts.minutes < h.arrive.at + CUT_OFF) out.push({ person: p.person, kind: "arrive", usual: h.arrive.at, key: `${nowParts.date}:${p.person}:arrive` });
@@ -84,7 +89,9 @@ function lateNow(people, habits, nowParts, todays) {
 }
 
 /** The message (Hinglish, like the rest of the family messages). */
+const quiet = (m) => (m >= 120 ? `${Math.round(m / 60)} ghante` : m >= 60 ? `${Math.floor(m / 60)} ghante ${m % 60} min` : `${m} min`);
 function lateText(l) {
+    if (l.kind === "silent") return `📵 ${l.person} ka phone ${l.silentMin !== undefined ? quiet(l.silentMin) + " se" : "kaafi der se"} location nahi bhej raha. Aam taur par ${hhmm(l.usual)} tak ghar se nikal jaate hain, isliye pata nahi ghar par hain ya nikal chuke. Phone ko jagane ki koshish kar raha hoon.`;
     return l.kind === "leave"
         ? `⏰ ${l.person} aaj late hain: aam taur par ${hhmm(l.usual)} tak ghar se nikal jaate hain, abhi tak ghar par hi hain.`
         : `⏰ ${l.person} abhi tak ghar nahi pahunche: aam taur par ${hhmm(l.usual)} tak aa jaate hain.`;

@@ -65,6 +65,21 @@ describe("who is home: the Wi-Fi and the location decide together", () => {
         expect(p.stale).toBe(true);
     });
 
+    test("a silent phone (3 hours, nothing at all) shown home by its last fix is 'unsure', with how long it has been quiet", () => {
+        const lost = phone({ lastSeen: new Date(now - 3 * 3600_000), status: { wifi: false, ip: "", location: { lat: north(30), lon: 77.209, acc: 20, at: now - 3 * 3600_000 } } });
+        const p = home.presence([{ lanBook: {}, lanLabels: {} }], [lost], now, spot).find((x) => x.person === "Papa");
+        expect(p.home).toBe(true);
+        expect(p.unsure).toBe(true);
+        expect(p.silentMin).toBe(180);
+    });
+
+    test("a phone that checked in 10 minutes ago is not 'unsure' even if its fix is old", () => {
+        const idle = phone({ lastSeen: new Date(now - 10 * 60_000), status: { wifi: false, ip: "", location: { lat: north(30), lon: 77.209, acc: 20, at: now - 3 * 3600_000 } } });
+        const p = home.presence([{ lanBook: {}, lanLabels: {} }], [idle], now, spot).find((x) => x.person === "Papa");
+        expect(p.unsure).toBe(false);
+        expect(p.silentMin).toBe(10);
+    });
+
     test("an old fix OUTSIDE the circle and no Wi-Fi is not home and is flagged stale", () => {
         const lost = phone({ lastSeen: new Date(now - 3 * 3600_000), status: { wifi: false, ip: "", location: { lat: north(4000), lon: 77.209, acc: 20, at: now - 3 * 3600_000 } } });
         const p = home.presence([{ lanBook: {}, lanLabels: {} }], [lost], now, spot).find((x) => x.person === "Papa");

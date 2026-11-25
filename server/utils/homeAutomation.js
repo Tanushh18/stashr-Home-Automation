@@ -694,6 +694,11 @@ async function habitWatch(owner, settings, devices, now = Date.now()) {
     const late = habitsLib.lateNow(people, hit.habits, nowParts, todays);
     const sent = [];
     for (const l of late) {
+        // A silent phone is asked for a fix right away and again every 10 minutes while it stays silent (the message itself is sent once).
+        if (l.kind === "silent") {
+            const bucket = Math.floor(now / (10 * 60_000));
+            if (await claim(`late-ask:${owner}:${l.person}:${bucket}`)) await require("./phonePush").nudgePerson(owner, l.person, now).catch(() => 0);
+        }
         if (!(await claim(`late:${owner}:${l.key}`))) continue;
         await record({ owner, person: l.person, kind: "late", text: habitsLib.lateText(l) });
         sent.push(l);

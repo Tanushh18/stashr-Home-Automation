@@ -68,7 +68,8 @@ function renderReport(d) {
     if (d.headline) out[0] += `\n\n📣 <b>NOW</b>: ${esc(d.headline)}`;
     out[0] += "\n" + BAR;
 
-    const people = (d.people || []).map((p) => `${p.home ? "🟢" : "⚪"} ${esc(p.person)} — ${p.home ? "home" : "away"}${p.since ? " since " + esc(clock(p.since, tz)) : ""}${p.where && !p.home ? " (" + esc(p.where) + ")" : ""}`);
+    const quiet = (m) => (m >= 120 ? `${Math.round(m / 60)} h` : `${m} min`);
+    const people = (d.people || []).map((p) => p.unsure ? `❓ ${esc(p.person)} — last seen home, phone silent${p.silentMin !== undefined ? " for " + quiet(p.silentMin) : ""}` : `${p.home ? "🟢" : "⚪"} ${esc(p.person)} — ${p.home ? "home" : "away"}${p.since ? " since " + esc(clock(p.since, tz)) : ""}${p.where && !p.home ? " (" + esc(p.where) + ")" : ""}`);
     out.push(section("👪 WHO IS HOME", people, 8));
 
     const tvLines = (d.tv || []).map((t) => `${t.state === "on" ? "🟢" : t.state === "standby" ? "🟡" : "⚪"} ${esc(t.name)}: ${esc(t.state)}`);
@@ -140,7 +141,7 @@ async function collectReport({ owner, settings, summary, now = Date.now(), hours
 
     return {
         at: now, tz, periodLabel: `Last ${hours} hours`,
-        people: summary.people.map((p) => ({ person: p.person, home: Boolean(p.home) })),
+        people: summary.people.map((p) => ({ person: p.person, home: Boolean(p.home), unsure: Boolean(p.unsure), silentMin: p.silentMin })),
         tv: summary.devices.filter((d) => d.kind === "tv").map((tv) => ({ name: tv.name, state: tv.online ? (tv.status && tv.status.screen === "off" ? "standby" : "on") : "off" })),
         tvMinutes: usage.minutes || 0, tvApps: usage.apps || {}, tvLimit: (settings.tvLimit && settings.tvLimit.minutes) || 0,
         alerts, whatsapp,

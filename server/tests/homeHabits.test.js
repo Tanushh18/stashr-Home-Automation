@@ -42,6 +42,18 @@ describe("habits learned from reached/left home events", () => {
         expect(habits.lateNow(people, h, { date: "2026-11-05", minutes: 12 * 60, weekday: 4 }, {})).toHaveLength(0);   // hours later it is a different day, not "late"
     });
 
+    test("late to leave but the phone has been silent: it says so instead of claiming the person is still home", () => {
+        const people = [{ person: "Papa", home: true, unsure: true, silentMin: 190 }];
+        const l = habits.lateNow(people, h, { date: "2026-11-05", minutes: 7 * 60 + 45, weekday: 4 }, {});
+        expect(l).toHaveLength(1);
+        expect(l[0].kind).toBe("silent");
+        expect(l[0].key).toBe("2026-11-05:Papa:silent");
+        const text = habits.lateText(l[0]);
+        expect(text).toMatch(/Papa ka phone 3 ghante se location nahi bhej raha/);
+        expect(text).toMatch(/07:10/);
+        expect(/abhi tak ghar par hi hain/.test(text)).toBe(false);
+    });
+
     test("late to arrive: out, left today, past the usual time; nothing on a weekend", () => {
         const out = [{ person: "Papa", home: false }];
         const l = habits.lateNow(out, h, { date: "2026-11-05", minutes: 19 * 60 + 40, weekday: 4 }, { Papa: { left: true } });

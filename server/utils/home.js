@@ -276,6 +276,8 @@ const PHONE_WIFI_MS = 8 * 60 * 1000;
 /** A last known location inside the home circle keeps a person "home" (flagged stale) for up to this long. */
 const LAST_IN_MAX_MS = 24 * 3600 * 1000;
 const MAX_IN_ACC_M = 100;          // a fix must be this accurate to say "inside the home circle"
+/** A person shown home only because of an old fix, whose phone has said nothing for this long, is "unsure": nobody can tell they are still there. */
+const UNSURE_AFTER_MIN = 45;
 
 const rad = (x) => (x * Math.PI) / 180;
 function distM(a, b) {
@@ -328,6 +330,7 @@ function presence(hubs, phones, now = Date.now(), spot = null) {
         p.devices.push(ph.name);
         hasPhone.set(p.person, true);
         const seenAt = ph.lastSeen ? new Date(ph.lastSeen).getTime() : 0;
+        p.reportAt = Math.max(p.reportAt || 0, seenAt, Number(s.location && s.location.at) || 0);
         const wifiNow = seenAt && now - seenAt < PHONE_WIFI_MS && s.wifi && s.ip && upIps.has(s.ip);
         if (wifiNow) { p.wifi = true; p.lastSeen = Math.max(p.lastSeen, seenAt); }
         // Reported a moment ago, but not from an address on the home Wi-Fi: a strong sign the person is out.
@@ -362,6 +365,10 @@ function presence(hubs, phones, now = Date.now(), spot = null) {
         // (the phone has not said it left), flagged stale so the page says the location is not updating.
         else if (!g && p.lastIn && p.fixAt !== undefined && now - p.fixAt <= LAST_IN_MAX_MS) { p.home = true; p.by = "last"; }
         p.stale = Boolean(hasPhone.get(p.person) && spot && !g && !p.wifi && !p.offWifi);
+        // How long the phone has said nothing at all (no location, no check-in), and whether "home" rests only on its old last fix.
+        if (hasPhone.get(p.person) && p.reportAt) p.silentMin = Math.max(0, Math.round((now - p.reportAt) / 60000));
+        p.unsure = Boolean(p.home && p.by === "last" && p.silentMin !== undefined && p.silentMin >= UNSURE_AFTER_MIN);
+        delete p.reportAt;
         delete p.offWifi;
         if (p.fixAt !== undefined) p.fixAgeMin = Math.max(0, Math.round((now - p.fixAt) / 60000));
     }

@@ -156,7 +156,7 @@ function statusLine(devices) {
 function presenceLine(people) {
     if (!people || !people.length) return "Nobody is set up yet. Give a Wi-Fi device a person (Name / room → Person), or pair a family phone.";
     const ago = (m) => (m === undefined ? "" : m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`);
-    const home = people.filter((p) => p.home).map((p) => p.person);
+    const home = people.filter((p) => p.home).map((p) => (p.unsure ? `${p.person} (not sure: phone silent${p.silentMin !== undefined ? ` for ${ago(p.silentMin).replace(" ago", "")}` : ""})` : p.person));
     const out = people.filter((p) => !p.home).map((p) => {
         const far = p.distanceKm !== undefined ? `${p.distanceKm} km away` : "";
         if (p.stale) return `${p.person} (location not updating${p.fixAgeMin !== undefined ? ` for ${ago(p.fixAgeMin).replace(" ago", "")}` : ""}${far ? `, last ${far}` : ""})`;
