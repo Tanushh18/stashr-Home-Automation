@@ -43,8 +43,9 @@ describe("time: wall-clock times are in the account's timezone", () => {
 
 describe("the four contacts", () => {
     test("numbers are the ones given, with the country code", () => {
-        const phones = reminders.CONTACTS.map((c) => c.phone);
+        const phones = reminders.CONTACTS.filter((c) => c.channel !== "group").map((c) => c.phone);
         assert.deepEqual(phones, ["918130483894", "919811946056", "919899334123", "919310994032"]);
+        assert.deepEqual(reminders.CONTACTS.map((c) => c.name), ["Tanush", "Mukta", "Parveen", "ShineOne Estate", "We Three"]);
     });
 });
 
@@ -61,14 +62,14 @@ describe("the Telegram flow: /reminder -> who -> when -> text -> schedule", () =
         const id = view.reply_markup.inline_keyboard[0][0].callback_data.split(":")[2];
 
         let r = await reminders.callback(owner, `rm:to:${id}:mom`, "Yash", NOW);
-        assert.match(r.view.text, /When should it go to Mom/);
+        assert.match(r.view.text, /When should it go to Mukta/);
 
         r = await reminders.callback(owner, `rm:when:${id}:3h`, "Yash", NOW);
         assert.match(r.view.text, /What should the message say|Type the message/);
 
         r = await textInputAt(owner, "look at applicants on unstop", NOW);
         assert.match(r.text, /Check it, then schedule/);
-        assert.match(r.text, /Mom/);
+        assert.match(r.text, /Mukta/);
 
         r = await reminders.callback(owner, `rm:ok:${id}`, "Yash", NOW);
         assert.equal(r.toast, "✅ Scheduled");
@@ -128,15 +129,19 @@ describe("sending: from the normal WhatsApp, one at a time, never over a queued 
         const owner = new mongoose.Types.ObjectId();
         const tablet = await HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW) });
         sender.tabletOf = async () => tablet;
-        const doc = await Reminder.create({ owner, status: "scheduled", contact: "tanush", name: "Tanush", phone: "918130483894", text: "ring the bank", dueAt: new Date(NOW - 1000) });
+        const doc = await Reminder.create({ owner, status: "scheduled", contact: "dad", name: "Parveen", phone: "919899334123", text: "ring the bank", dueAt: new Date(NOW - 1000) });
         await reminders.tickAll(NOW);
         const sent = await WaSend.findOne({ owner }).lean();
         assert.ok(sent, "a WhatsApp send was queued");
         assert.equal(sent.account, "normal");
         assert.equal(sent.kind, "custom");
         assert.equal(sent.text, "ring the bank");
-        assert.equal(sent.phone, "918130483894");
+        assert.equal(sent.phone, "919899334123");
         assert.equal((await Reminder.findById(doc._id).lean()).status, "sending");
+        // The tablet must not archive the chat after a reminder (only lead sheets do that).
+        const stored = await HomeDevice.findById(tablet._id).lean();
+        const cmd = stored.commands.find((c) => c.type === "send_wa");
+        assert.equal(cmd.args.archive, false);
 
         // The tablet answers: the reminder is marked sent.
         await WaSend.updateOne({ _id: sent._id }, { $set: { status: "sent", doneAt: new Date(NOW + 5000) } });
@@ -193,5 +198,59 @@ describe("the calendar: pick the day, the hour and the minute with buttons", () 
         assert.match(r.view.text, /already passed/);
         assert.match(r.view.text, /Pick the day/);
         assert.equal((await Reminder.findById(id).lean()).dueAt, null);
+    });
+});
+
+describe("Tanush's reminders go to Telegram, not WhatsApp", () => {
+    test("a due Tanush reminder is sent as a Telegram card, and the tablet is not used", async () => {
+        const owner = new mongoose.Types.ObjectId();
+        const User = require("../models/schema");
+        const bot = require("../utils/telegramBot");
+        const realFind = User.findById, realCard = bot.sendReminderCard;
+        const cards = [];
+        User.findById = async () => ({ _id: owner });
+        bot.sendReminderCard = async (user, html) => { cards.push(html); return true; };
+        try {
+            const doc = await Reminder.create({ owner, status: "scheduled", contact: "tanush", name: "Tanush", phone: "918130483894", text: "call the bank", dueAt: new Date(NOW - 1000) });
+            await reminders.tickAll(NOW);
+            assert.equal((await Reminder.findById(doc._id).lean()).status, "sent");
+            assert.equal(cards.length, 1);
+            assert.match(cards[0], /REMINDER/);
+            assert.match(cards[0], /<blockquote>call the bank<\/blockquote>/);
+            assert.equal(await WaSend.countDocuments({ owner }), 0);
+        } finally {
+            User.findById = realFind; bot.sendReminderCard = realCard;
+        }
+    });
+});
+
+
+describe("the We Three group reminder", () => {
+    test("it reaches the tablet as a group send, kept in the chat, and the tablet command keeps the group name", async () => {
+        const owner = new mongoose.Types.ObjectId();
+        const tablet = await HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW) });
+        const realTablet = sender.tabletOf;
+        sender.tabletOf = async () => tablet;
+        try {
+            const doc = await Reminder.create({ owner, status: "scheduled", contact: "wethree", name: "We Three", phone: "", text: "dinner at 8", dueAt: new Date(NOW - 1000) });
+            await reminders.tickAll(NOW);
+            const send = await WaSend.findOne({ owner }).lean();
+            assert.ok(send, "a send was queued");
+            assert.equal(send.text, "dinner at 8");
+            const stored = await HomeDevice.findById(tablet._id).lean();
+            const cmd = stored.commands.find((c) => c.type === "send_wa");
+            assert.equal(cmd.args.group, "We Three");
+            assert.equal(cmd.args.archive, false);
+            assert.equal((await Reminder.findById(doc._id).lean()).status, "sending");
+        } finally { sender.tabletOf = realTablet; }
+    });
+
+    test("the tablet command is accepted with a group name and no number", () => {
+        const home = require("../utils/home");
+        const sendId = "a".repeat(24);
+        const cmd = home.cleanCommand("hub", "send_wa", { group: "We Three", text: "hi", sendId });
+        assert.ok(cmd, "accepted");
+        assert.equal(cmd.args.group, "We Three");
+        assert.equal(home.cleanCommand("hub", "send_wa", { text: "hi", sendId }), null, "a number is still needed for a person");
     });
 });

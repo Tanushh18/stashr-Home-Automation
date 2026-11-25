@@ -840,6 +840,14 @@ async function exportNotifications(user, { since, category, limit = 5000 } = {})
 }
 
 /** A photo or a short video to your chat (the tablet camera saw movement). Never throws. */
+/** A reminder card sent to the linked chat. Not subject to the alert choices: the person asked for the reminder. Returns true when Telegram accepted it. */
+async function sendReminderCard(user, html) {
+  const state = await readState(user);
+  if (!state?.chatId || !state.botToken) return false;
+  const r = await send(state.botToken, state.chatId, html);
+  return r.ok === true;
+}
+
 async function notifyUserMedia(user, { kind, buffer, filename, caption, contentType }) {
   try {
     const s = await readState(user);
@@ -854,4 +862,4 @@ async function notifyUserMedia(user, { kind, buffer, filename, caption, contentT
   } catch { return false; }
 }
 
-module.exports = { diagnose, repair, homeSay, notifyUser, notifyEvent, notifySystemEvent, notificationHistory, exportNotifications, notifyUserMedia, modeOf, MODES, connect, disconnect, updateSettings, readState, publicState, handleUpdate, askPlaceName, repointWebhooks, runAllDigests, sendTest, DIGEST_CHOICES, isValidHookId: (id) => mongoose.isValidObjectId(id) || /^[a-f0-9]{32}$/.test(String(id)), withProgress, send };
+module.exports = { diagnose, repair, homeSay, notifyUser, notifyEvent, sendReminderCard, notifySystemEvent, notificationHistory, exportNotifications, notifyUserMedia, modeOf, MODES, connect, disconnect, updateSettings, readState, publicState, handleUpdate, askPlaceName, repointWebhooks, runAllDigests, sendTest, DIGEST_CHOICES, isValidHookId: (id) => mongoose.isValidObjectId(id) || /^[a-f0-9]{32}$/.test(String(id)), withProgress, send };

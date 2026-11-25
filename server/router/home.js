@@ -524,6 +524,20 @@ async function childOf(hub, key, name) {
     return HomeDevice.create({ owner: hub.owner, parent: hub._id, childKey: key, kind: "tv", name: String(name || "TV").trim().slice(0, 60) || "TV" });
 }
 
+// The location app's widget: the same reminders as /reminder in Telegram (utils/reminders.js), sent with the device token.
+const reminders = require("../utils/reminders");
+router.get("/home/agent/reminders/contacts", agentLimiter, (req, res, next) => agentAuth(req, res, next), (req, res) => {
+    res.json({ contacts: reminders.CONTACTS.map((c) => ({ key: c.key, name: c.name })) });
+});
+router.post("/home/agent/reminders", agentLimiter, (req, res, next) => agentAuth(req, res, next), async (req, res) => {
+    try {
+        const b = req.body || {};
+        const r = await reminders.createScheduled(req.device.owner, { contact: b.contact, text: b.text, when: b.when }, req.device.name || "widget", "widget");
+        if (r.error) return res.status(400).json({ error: r.error });
+        res.status(201).json({ id: String(r.reminder._id), name: r.reminder.name, dueAt: r.reminder.dueAt });
+    } catch (e) { res.status(500).json({ error: "Could not save the reminder." }); }
+});
+
 router.post("/home/agent/report", agentLimiter, (req, res, next) => agentAuth(req, res, next), async (req, res) => {
     try {
         const d = req.device, body = req.body || {};

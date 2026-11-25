@@ -69,6 +69,13 @@ class Api(ctx: Context) {
     fun unlink(): JSONObject = post("/home/agent/unlink", JSONObject(), auth = true)
 
     /** POST /home/agent/location. */
+    /** The people a reminder can go to (the same as Telegram's /reminder). */
+    fun reminderContacts(): JSONObject = get("/home/agent/reminders/contacts", auth = true)
+
+    /** A reminder from the widget: contact key, the message, and when ("+3h", "+10m" or "30/11/26 18:00"). */
+    fun createReminder(contact: String, text: String, whenText: String): JSONObject =
+        post("/home/agent/reminders", JSONObject().put("contact", contact).put("text", text).put("when", whenText), auth = true)
+
     fun location(body: JSONObject): JSONObject = post("/home/agent/location", body, auth = true, timeoutMs = 30000)
 
     /** Room Lab: the rooms, whether room location is on for this phone, how many scans each room has, and the room now. */
