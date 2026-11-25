@@ -284,7 +284,7 @@ async function handleButton(user, state, query) {
       await renderOps.resolveIncidents(user, { ids: [resolvePick[2]], reason: "Resolved from Telegram after confirmation.", by: "manual" });
       await audit(user, "incident_resolved", incident.serviceKey, { type: incident.type });
       await answer("Incident resolved.");
-      return void (await tg(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: "✓ Incident resolved from Telegram.", reply_markup: NO_KEYBOARD }));
+      return void (await tg(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: (String(query.message?.text || "").replace(/\n\nResolve this incident\?.*$/s, "") + "\n\n✅ Resolved from Telegram.").slice(0, 4000), disable_web_page_preview: true, reply_markup: NO_KEYBOARD }));
     } catch { await answer("Could not resolve the incident. Try again from Stashr.", true); return; }
   }
   const u = /^u:(ask|alerts|timer)(?::(\d{1,2}))?$/.exec(String(query.data || ""));

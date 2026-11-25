@@ -25,6 +25,7 @@ const INCIDENT_LIMIT = 120;
 const TICK_WINDOW_MS = 10 * 60 * 1000;
 
 const { openEvents, orphanedOpen, closingEvent } = require("./incidentFold");
+const incidentMessages = require("./incidentMessages");
 const { fetchAllPages } = require("./renderPaging");
 const { buildAutoGroups, isAutoGroup } = require("./monitorGroups");
 const asEntry = (entry, dataKey) => {
@@ -202,6 +203,8 @@ async function resolveIncidents(user, { ids = null, reason = "Marked resolved ma
     createdAt: new Date(), updatedAt: new Date()
   }));
   await saveEncryptedList(user._id, "renderIncidents", docs, INCIDENT_LIMIT);
+  const config = await readConfig(user).catch(() => null);
+  for (const target of targets) await incidentMessages.close(user._id, config, target, "✅ Resolved" + (by === "manual" ? " manually" : ""));
   return { resolved: targets.length };
 }
 
@@ -236,7 +239,7 @@ async function sendTelegram(config, message, { silent = false, buttons = null } 
       signal: AbortSignal.timeout(8000)
     });
     const result = await response.json().catch(() => ({}));
-    return response.ok && result.ok ? { sent: true } : { sent: false, reason: "provider_rejected" };
+    return response.ok && result.ok ? { sent: true, messageId: result.result && result.result.message_id } : { sent: false, reason: "provider_rejected" };
   } catch {
     return { sent: false, reason: "provider_unavailable" };
   }
@@ -651,6 +654,12 @@ async function runUserMonitoring(user, options = {}) {
 
   const notifications = [];
   // Down -> alert with sound; recovered -> a quiet follow-up. Automatic clean-ups (deleted services) stay silent.
+  // An alert that is closed (recovered, or cleaned up) loses its buttons and says so, even when no follow-up message is sent.
+  for (const closed of pendingIncidents.filter((item) => item.state === "resolved")) {
+    const mins = Math.max(1, Math.round((Date.parse(closed.at) - Date.parse(closed.openedAt || closed.at)) / 60000));
+    const note = closed.resolvedBy === "auto" ? "✅ Closed automatically (no longer monitored)" : closed.resolvedBy === "manual" ? "✅ Resolved manually" : "✅ Recovered after " + mins + " min";
+    await incidentMessages.close(user._id, config, closed, note);
+  }
   for (const incident of pendingIncidents.filter((item) => item.state === "open" || (item.state === "resolved" && item.resolvedBy !== "auto"))) {
     const minutes = incident.state === "resolved" ? Math.max(1, Math.round((Date.parse(incident.at) - Date.parse(incident.openedAt || incident.at)) / 60000)) : 0;
     const d = incident.details || {};
@@ -662,6 +671,7 @@ async function runUserMonitoring(user, options = {}) {
         + "\nApp: " + incident.groupName + "\nAt: " + new Date(incident.at).toUTCString()
       : "✅ " + incident.serviceName + " recovered after " + minutes + " min\nApp: " + incident.groupName;
     const result = await sendTelegram(config, text, { silent: incident.state === "resolved", buttons: incident.state === "open" ? incidentButtons(incident) : null });
+    if (incident.state === "open" && result.sent) await incidentMessages.remember(user._id, incident, text, result.messageId);
     notifications.push({ incidentId: incident.id, ...result });
   }
   for (const notice of healthRouteNotices) await sendTelegram(config, notice, { silent: true });

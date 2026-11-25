@@ -717,20 +717,27 @@ async function presenceWatch(owner, settings, devices, now = Date.now()) {
     const people = home.presence(devices.filter((d) => d.kind === "hub"), phones, now, settings.homeSpot);
     const old = settings.presenceState || {}, next = {};
     const said = [];
+    const tz = settings.timezone || "Asia/Kolkata";
     for (const p of people) {
         const was = old[p.person];
-        if (!was || typeof was.home !== "boolean") { next[p.person] = { home: p.home }; continue; }
-        if (p.home === was.home) { next[p.person] = { home: was.home }; continue; }
+        // When this person was last SEEN at home on real evidence (not just an old fix), kept to the nearest 10 minutes so the state is not rewritten every minute.
+        const proof = p.home && p.by && p.by !== "last";
+        const seenAt = proof ? (was && was.seenAt && now - was.seenAt < 10 * 60_000 ? was.seenAt : now) : (was && was.seenAt) || undefined;
+        const mark = (o) => (seenAt ? { ...o, seenAt } : o);
+        if (!was || typeof was.home !== "boolean") { next[p.person] = mark({ home: p.home }); continue; }
+        if (p.home === was.home) { next[p.person] = mark({ home: was.home }); continue; }
         // Leaving is announced only on the phone's own location (it is really far away, with a fix good enough to say so), never on the Wi-Fi alone,
         // and only after it has held for 2 minutes. Reaching home keeps the quicker rule.
-        if (!p.home && p.by !== "gps") { next[p.person] = { home: was.home }; continue; }
+        if (!p.home && p.by !== "gps") { next[p.person] = mark({ home: was.home }); continue; }
         // Strong evidence needs no waiting: a good fix (50 m or better), clearly far (over 400 m) and the phone itself says it is moving.
         const strong = !p.home && p.by === "gps" && Number(p.accM) <= 50 && Number(p.distanceM) > 400 && p.moving === true;
         if (strong || (was.pending === p.home && (p.home || now - Number(was.pendingAt || 0) >= 120000))) {
-            next[p.person] = { home: p.home };
+            next[p.person] = mark({ home: p.home });
             const far = !p.home && p.distanceKm !== undefined && p.distanceKm >= 0.3 ? ` (${p.distanceKm} km away)` : "";
-            said.push({ person: p.person, home: p.home, text: p.home ? `🟢 ${p.person} reached home` : `⚪ ${p.person} left home${far}` });
-        } else next[p.person] = was.pending === p.home ? { home: was.home, pending: p.home, pendingAt: was.pendingAt } : { home: was.home, pending: p.home, pendingAt: now };
+            // Said late because the phone was quiet: say when it was last seen at home, so nobody thinks the leaving was just now.
+            const quiet = !p.home && was.seenAt && now - was.seenAt >= 45 * 60_000 ? ` · last seen at home ${localParts(was.seenAt, tz).hhmm}, may have left earlier` : "";
+            said.push({ person: p.person, home: p.home, text: p.home ? `🟢 ${p.person} reached home` : `⚪ ${p.person} left home${far}${quiet}` });
+        } else next[p.person] = mark(was.pending === p.home ? { home: was.home, pending: p.home, pendingAt: was.pendingAt } : { home: was.home, pending: p.home, pendingAt: now });
     }
     if (JSON.stringify(next) !== JSON.stringify(old)) await HomeSettings.updateOne({ owner }, { $set: { presenceState: next } });
     for (const s of said) {
@@ -744,12 +751,12 @@ async function presenceWatch(owner, settings, devices, now = Date.now()) {
     }
 }
 
-async function sendTelegram(owner, text) {
+async function sendTelegram(owner, text, options = {}) {
     const User = require("../models/schema");
     const bot = require("./telegramBot");
     const skip = Object.fromEntries([...User.HISTORY_FIELDS, ...User.PHOTO_FIELDS, "passwords"].map((f) => [f, 0]));
     const user = await User.findById(owner, skip);
-    return user ? bot.notifyUser(user, text) : false;
+    return user ? bot.notifyUser(user, text, options) : false;
 }
 
 const safeKey = (s) => String(s || "Other").replace(/[.$]/g, " ").trim().slice(0, 40) || "Other";

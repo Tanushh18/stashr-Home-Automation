@@ -155,7 +155,10 @@ async function deliver(owner, ev, { now = Date.now() } = {}) {
         }
         recent.set(key, now);
         if (recent.size > 2000) { for (const [k, t] of recent) if (now - t > DEDUPE_MS) recent.delete(k); }
-        const ok = await automation.sendTelegram(owner, line(ev.kind, ev.text, { at, tz, person: ev.person }));
+        // The same line in the same quarter of an hour is stored once for every server (a unique key in the history), so a restart or a second
+        // server copy cannot say it again. The memory check above only saves a database call.
+        const dedupeKey = `feed:${ev.kind}:${Math.floor(at / DEDUPE_MS)}:${require("node:crypto").createHash("md5").update(clean(ev.text)).digest("hex").slice(0, 16)}`;
+        const ok = await automation.sendTelegram(owner, line(ev.kind, ev.text, { at, tz, person: ev.person }), { dedupeKey });
         return ok ? "sent" : "dropped";
     } catch (e) { console.log("[home] feed failed:", e.message); return "dropped"; }
 }

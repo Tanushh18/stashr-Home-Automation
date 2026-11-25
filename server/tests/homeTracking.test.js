@@ -390,6 +390,25 @@ describe("tracking through the server", () => {
         } finally { automation.sendTelegram = real; }
     });
 
+    test("leaving said after a long silence tells when the person was last seen at home", async () => {
+        const auth = await signUp();
+        const tab = await pair(auth, "hub");
+        await report(tab.token, { status: { agent: "stashr-hub" } });
+        const [a] = await link(auth, ["Papa"]);
+        await request(app).put("/home/settings").set(auth).send({ homeSpot: spot });
+        const owner = (await HomeDevice.findOne({ kind: "hub" })).owner;
+        const lines = []; const real = automation.sendTelegram; automation.sendTelegram = async (o, text) => { lines.push(text); return true; };
+        const base = Date.now() - 4 * 3600_000;
+        const watch = async (at) => { const st = await HomeSettings.findOne({ owner }).lean(); await automation.presenceWatch(owner, st, await HomeDevice.find({ owner }).lean(), at); };
+        try {
+            await loc(a.token, north(20), base - 60_000, { acc: 20 }); await watch(base);              // seen at home
+            await loc(a.token, north(2000), base + 3 * 3600_000, { acc: 20, speed: 8, activity: "drive" });   // the first thing it says for 3 hours: far away and driving
+            await watch(base + 3 * 3600_000 + 10_000);
+            expect(lines).toHaveLength(1);
+            expect(lines[0]).toMatch(/Papa left home \(2 km away\) · last seen at home \d\d:\d\d, may have left earlier/);
+        } finally { automation.sendTelegram = real; }
+    });
+
     test("every phone's last 24 hours are kept, with coordinates, and shown on /home/trail (a phone with no place too)", async () => {
         const auth = await signUp();
         const [a, b] = await link(auth, ["Papa", "Mom"]);

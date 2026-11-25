@@ -15,18 +15,19 @@ const NOON = new Date("2026-11-23T14:00:00+05:30").getTime();           // 2 pm,
 const NIGHT = new Date("2026-11-23T02:00:00+05:30").getTime();
 let mongo, owner;
 const sent = [];
+const keys = [];
 let realSend, realReport, reportCalls;
 
 before(async () => {
     mongo = await MongoMemoryServer.create();
     await mongoose.connect(mongo.getUri());
     realSend = automation.sendTelegram; realReport = homeReport.sendReport;
-    automation.sendTelegram = async (o, text) => { sent.push(text); return true; };
+    automation.sendTelegram = async (o, text, options = {}) => { sent.push(text); keys.push(options.dedupeKey); return true; };
     homeReport.sendReport = async (...a) => { reportCalls.push(a); return true; };
 });
 after(async () => { automation.sendTelegram = realSend; homeReport.sendReport = realReport; await mongoose.disconnect(); await mongo.stop(); });
 beforeEach(async () => {
-    sent.length = 0; reportCalls = [];
+    sent.length = 0; keys.length = 0; reportCalls = [];
     owner = new mongoose.Types.ObjectId();
     await HomeSettings.create({ owner });
     await HomeEvent.deleteMany({}); await TelegramNotification.deleteMany({});
@@ -140,6 +141,19 @@ describe("what reaches Telegram", () => {
         assert.equal(await say(ev("presence_away", "⚪ Parveen left home (0.7 km away)"), NOON + 5 * 60000), "dropped");
         assert.equal(await say(ev("presence_away", "⚪ Parveen left home (0.7 km away)"), NOON + 20 * 60000), "sent");
         assert.equal(sent.length, 2);
+    });
+
+    test("every line carries a stable key for the history, so a restart or a second server cannot send the same line again", async () => {
+        const line = "⚪ Parveen left home (0.7 km away)";
+        await say(ev("presence_away", line), NOON);
+        feed._reset();                                                    // as after a restart: the memory is gone
+        await say(ev("presence_away", line), NOON + 60000);               // the same line, a minute later, in the same quarter of an hour
+        assert.equal(keys.length, 2);
+        assert.ok(keys[0] && keys[0] === keys[1]);                        // the same key: the history's unique index drops the second one
+        await say(ev("presence_away", line), NOON + 20 * 60000);
+        assert.notEqual(keys[2], keys[0]);                                // a later quarter of an hour may say it again
+        await say(ev("presence_away", "⚪ Mukta left home (0.7 km away)"), NOON + 21 * 60000);
+        assert.notEqual(keys[3], keys[2]);                                // another line is another key
     });
 
     test("no more than six lines an hour: the rest join the next note, urgent ones always go", async () => {
