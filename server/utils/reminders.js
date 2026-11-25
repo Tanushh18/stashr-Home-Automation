@@ -24,11 +24,12 @@ const CONTACTS = [
     { key: "tanush", name: "Tanush", phone: sender.normalizePhone("8130483894"), channel: "telegram" },   // a Telegram message, not WhatsApp
     { key: "mom", name: "Mukta", phone: sender.normalizePhone("9811946056"), channel: "whatsapp" },
     { key: "dad", name: "Parveen", phone: sender.normalizePhone("9899334123"), channel: "whatsapp" },
-    { key: "shineone", name: "ShineOne Estate", phone: sender.normalizePhone("9310994032"), channel: "whatsapp" }
+    { key: "shineone", name: "ShineOne Estate", phone: sender.normalizePhone("9310994032"), channel: "whatsapp" },
+    { key: "wethree", name: "We Three", phone: "", channel: "group" }       // the family WhatsApp group (sent by the tablet to the group, not a number)
 ];
 const contactOf = (key) => CONTACTS.find((c) => c.key === key) || null;
 const telegramKeys = () => CONTACTS.filter((c) => c.channel === "telegram").map((c) => c.key);
-const channelLabel = (doc) => (contactOf(doc.contact) || {}).channel === "telegram" ? "Telegram" : "normal WhatsApp";
+const channelLabel = (doc) => { const c = (contactOf(doc.contact) || {}).channel; return c === "telegram" ? "Telegram" : c === "group" ? "WhatsApp group" : "normal WhatsApp"; };
 
 /* ---------- time: all wall-clock times are in the account's timezone (Asia/Kolkata unless changed in WhatsApp settings) ---------- */
 
@@ -407,7 +408,8 @@ async function dispatchDue(owner, now = Date.now()) {
         { $set: { status: "sending" }, $inc: { attempts: 1 } }, { sort: { dueAt: 1 }, returnDocument: "after" });
     if (!r) return null;
     const tz = await tzOf(owner);
-    const send = await sender.dispatch({ owner, tablet, sheet: null, recipient: null, phone: r.phone, name: r.name, text: r.text, kind: "custom", day: dateKey(now, tz), now, account: "normal", archiveAfter: false });
+    const contact = contactOf(r.contact) || {};
+    const send = await sender.dispatch({ owner, tablet, sheet: null, recipient: null, phone: r.phone, name: r.name, text: r.text, kind: "custom", day: dateKey(now, tz), now, account: "normal", archiveAfter: false, group: contact.channel === "group" ? contact.name : "" });
     if (!send) { await Reminder.updateOne({ _id: r._id }, { $set: { status: "scheduled" } }); return null; }
     await Reminder.updateOne({ _id: r._id }, { $set: { sendId: send._id } });
     return send;

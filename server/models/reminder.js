@@ -14,7 +14,7 @@ const reminderSchema = new mongoose.Schema({
     dueAt: { type: Date, default: null, index: true },
     account: { type: String, enum: ["normal"], default: "normal" },
     createdBy: { type: String, default: "" },                   // who asked for it (the Telegram name, or the website user)
-    via: { type: String, enum: ["telegram", "web"], default: "telegram" },
+    via: { type: String, enum: ["telegram", "web", "widget"], default: "telegram" },
     sendId: { type: mongoose.Schema.Types.ObjectId, default: null },   // the WhatsApp send on the tablet
     attempts: { type: Number, default: 0 },
     error: { type: String, default: "" },

@@ -43,9 +43,9 @@ describe("time: wall-clock times are in the account's timezone", () => {
 
 describe("the four contacts", () => {
     test("numbers are the ones given, with the country code", () => {
-        const phones = reminders.CONTACTS.map((c) => c.phone);
+        const phones = reminders.CONTACTS.filter((c) => c.channel !== "group").map((c) => c.phone);
         assert.deepEqual(phones, ["918130483894", "919811946056", "919899334123", "919310994032"]);
-        assert.deepEqual(reminders.CONTACTS.map((c) => c.name), ["Tanush", "Mukta", "Parveen", "ShineOne Estate"]);
+        assert.deepEqual(reminders.CONTACTS.map((c) => c.name), ["Tanush", "Mukta", "Parveen", "ShineOne Estate", "We Three"]);
     });
 });
 
@@ -224,3 +224,33 @@ describe("Tanush's reminders go to Telegram, not WhatsApp", () => {
     });
 });
 
+
+describe("the We Three group reminder", () => {
+    test("it reaches the tablet as a group send, kept in the chat, and the tablet command keeps the group name", async () => {
+        const owner = new mongoose.Types.ObjectId();
+        const tablet = await HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW) });
+        const realTablet = sender.tabletOf;
+        sender.tabletOf = async () => tablet;
+        try {
+            const doc = await Reminder.create({ owner, status: "scheduled", contact: "wethree", name: "We Three", phone: "", text: "dinner at 8", dueAt: new Date(NOW - 1000) });
+            await reminders.tickAll(NOW);
+            const send = await WaSend.findOne({ owner }).lean();
+            assert.ok(send, "a send was queued");
+            assert.equal(send.text, "dinner at 8");
+            const stored = await HomeDevice.findById(tablet._id).lean();
+            const cmd = stored.commands.find((c) => c.type === "send_wa");
+            assert.equal(cmd.args.group, "We Three");
+            assert.equal(cmd.args.archive, false);
+            assert.equal((await Reminder.findById(doc._id).lean()).status, "sending");
+        } finally { sender.tabletOf = realTablet; }
+    });
+
+    test("the tablet command is accepted with a group name and no number", () => {
+        const home = require("../utils/home");
+        const sendId = "a".repeat(24);
+        const cmd = home.cleanCommand("hub", "send_wa", { group: "We Three", text: "hi", sendId });
+        assert.ok(cmd, "accepted");
+        assert.equal(cmd.args.group, "We Three");
+        assert.equal(home.cleanCommand("hub", "send_wa", { text: "hi", sendId }), null, "a number is still needed for a person");
+    });
+});
