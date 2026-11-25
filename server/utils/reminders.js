@@ -148,9 +148,7 @@ function stepView(doc, note, tz) {
     if (step === "when") {
         return { text: `${pre}🕒 <b>When should it go to ${esc(doc.name)}?</b>`, reply_markup: { inline_keyboard: [[btn("⏱ 10 min", `rm:when:${id}:10m`), btn("⏱ 1 hour", `rm:when:${id}:1h`), btn("⏱ 3 hours", `rm:when:${id}:3h`)], [btn("🌅 Tomorrow 9:00", `rm:when:${id}:tom`), btn("📅 Pick a date", `rm:when:${id}:date`)], cancelRow(id)] } };
     }
-    if (step === "date") {
-        return { text: `${pre}📅 Type the date and time, like <code>30/11/26 18:00</code>, or <code>+3h</code> / <code>+10m</code>.`, reply_markup: { inline_keyboard: [cancelRow(id)] } };
-    }
+    if (step === "date") return calendarView(doc, tz, Date.now(), "", note);
     if (step === "text") {
         return { text: `${pre}💬 Type the message to send to <b>${esc(doc.name)}</b>.`, reply_markup: { inline_keyboard: [cancelRow(id)] } };
     }
@@ -165,6 +163,53 @@ function stepView(doc, note, tz) {
 const viewOf = (doc, tz) => stepView(doc, "", tz);
 
 const listKeyboard = (items) => [...items.map((r) => [btn(r.label, `rm:m:${String(r._id)}`)]), [btn("➕ New reminder", "rm:new")]];
+
+/* ---------- the calendar: month, then the hour, then the minute, all as buttons ---------- */
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const BLANK = "·";
+const dayLabel = (key) => { const [y, m, d] = key.split("-").map(Number); return `${d} ${MONTHS[m - 1]} ${y}`; };
+
+/** The month grid (Monday first). Days before today are shown but cannot be picked. `ym` is "YYYY-MM"; default: this month. */
+function calendarView(doc, tz, now = Date.now(), ym = "", note = "") {
+    const id = String(doc._id);
+    const today = zonedParts(now, tz);
+    let y = today.y, m = today.mo;
+    if (/^\d{4}-\d{2}$/.test(String(ym))) { y = Number(String(ym).slice(0, 4)); m = Number(String(ym).slice(5, 7)); }
+    const todayKey = dateKey(now, tz);
+    const lead = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7;     // 0 = Monday
+    const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const prev = m === 1 ? [y - 1, 12] : [y, m - 1];
+    const next = m === 12 ? [y + 1, 1] : [y, m + 1];
+    const monthOf = ([yy, mm]) => `${yy}-${pad(mm)}`;
+    const grid = [[btn("‹", `rm:cn:${id}:${monthOf(prev)}`), btn(`${MONTHS[m - 1]} ${y}`, `rm:nop:${id}`), btn("›", `rm:cn:${id}:${monthOf(next)}`)]];
+    grid.push(["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((d) => btn(d, `rm:nop:${id}`)));
+    const cells = [];
+    for (let i = 0; i < lead; i++) cells.push(btn(BLANK, `rm:nop:${id}`));
+    for (let d = 1; d <= days; d++) {
+        const key = `${y}-${pad(m)}-${pad(d)}`;
+        cells.push(key < todayKey ? btn(BLANK, `rm:nop:${id}`) : btn(String(d), `rm:cd:${id}:${key}`));
+    }
+    while (cells.length % 7) cells.push(btn(BLANK, `rm:nop:${id}`));
+    for (let i = 0; i < cells.length; i += 7) grid.push(cells.slice(i, i + 7));
+    grid.push(cancelRow(id));
+    const head = note ? `⚠️ ${esc(note)}\n\n` : "";
+    return { text: `${head}📅 <b>Pick the day for ${esc(doc.name)}</b>\nOr type it, like <code>30/11/26 18:00</code>.`, reply_markup: { inline_keyboard: grid } };
+}
+
+/** The hours of one day. */
+function hourView(doc, dateStr) {
+    const id = String(doc._id);
+    const hours = Array.from({ length: 24 }, (_, h) => btn(`${pad(h)}:00`, `rm:ch:${id}:${dateStr}:${pad(h)}`));
+    return { text: `🕒 <b>${esc(dayLabel(dateStr))}</b>, ${esc(doc.name)}: pick the hour`, reply_markup: { inline_keyboard: [...rows(hours, 6), [btn("‹ Back to days", `rm:cn:${id}:${dateStr.slice(0, 7)}`)], cancelRow(id)] } };
+}
+
+/** The minutes of one hour. */
+function minuteView(doc, dateStr, hour) {
+    const id = String(doc._id);
+    const mins = ["00", "15", "30", "45"].map((mm) => btn(`${hour}:${mm}`, `rm:cm:${id}:${dateStr}:${hour}:${mm}`));
+    return { text: `🕒 <b>${esc(dayLabel(dateStr))}</b>, ${hour}:00: pick the minute`, reply_markup: { inline_keyboard: [mins, [btn("‹ Back to hours", `rm:cd:${id}:${dateStr}`)], cancelRow(id)] } };
+}
 
 /* ---------- the Telegram flow ---------- */
 
@@ -214,7 +259,9 @@ async function textInput(owner, raw, now = Date.now()) {
 
 /** A tap on one of the buttons. Returns { toast, view } where view replaces the message. */
 async function callback(owner, data, who = "", now = Date.now()) {
-    const [, op, id, arg] = String(data || "").split(":");
+    const parts = String(data || "").split(":");
+    const [, op, id] = parts;
+    const arg = parts[3];
     if (op === "new") return { toast: "", view: await start(owner, who) };
     if (op === "list") return { toast: "", view: await list(owner) };
     if (!/^[a-f0-9]{24}$/.test(String(id || ""))) return { toast: "This is out of date." };
@@ -222,6 +269,25 @@ async function callback(owner, data, who = "", now = Date.now()) {
     if (!doc) return { toast: "This reminder is gone." };
     const tz = await tzOf(owner);
 
+    if (op === "nop") return { toast: "" };
+    if (["cn", "cd", "ch", "cm"].includes(op)) {
+        if (!/^[a-f0-9]{24}$/.test(String(id || ""))) return { toast: "This is out of date." };
+        const draft = await Reminder.findOne({ _id: id, owner });
+        if (!draft) return { toast: "This reminder is gone." };
+        if (draft.status !== "draft" && draft.status !== "scheduled") return { toast: "It has already been sent." };
+        const zone = await tzOf(owner);
+        if (op === "cn") return { toast: "", view: calendarView(draft, zone, now, arg || "") };
+        if (op === "cd") return { toast: "", view: hourView(draft, arg) };
+        if (op === "ch") return { toast: "", view: minuteView(draft, arg, parts[4]) };
+        // cm: a day, an hour and a minute are picked
+        const [yy, mo, dd] = arg.split("-").map(Number), hh = Number(parts[4]), mi = Number(parts[5]);
+        const at = zonedToUtc(yy, mo, dd, hh, mi, zone);
+        if (at <= now) return { toast: "", view: calendarView(draft, zone, now, arg.slice(0, 7), "That time has already passed. Pick a later one.") };
+        draft.dueAt = new Date(at);
+        draft.step = nextStep(draft);
+        await draft.save();
+        return { toast: "", view: viewOf(draft, zone) };
+    }
     if (op === "x") {
         if (doc.status === "sending") return { toast: "It is being sent now and cannot be cancelled." };
         if (doc.status !== "draft" && doc.status !== "scheduled") return { toast: "It has already been sent." };

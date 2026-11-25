@@ -162,3 +162,36 @@ describe("sending: from the normal WhatsApp, one at a time, never over a queued 
         assert.equal((await Reminder.findById(doc._id).lean()).status, "scheduled");
     });
 });
+
+describe("the calendar: pick the day, the hour and the minute with buttons", () => {
+    test("the date step shows a month grid, past days cannot be picked, and the picked time is India time", async () => {
+        const owner = new mongoose.Types.ObjectId();
+        const view = await reminders.start(owner, "Yash");
+        const id = view.reply_markup.inline_keyboard[0][0].callback_data.split(":")[2];
+        await reminders.callback(owner, `rm:to:${id}:tanush`, "", NOW);
+        const cal = await reminders.callback(owner, `rm:when:${id}:date`, "", NOW);
+        const days = cal.view.reply_markup.inline_keyboard.flat().filter((b) => /^rm:cd:/.test(b.callback_data));
+        // NOW is 25 Nov 2026 in India: 25 to 30 Nov are pickable, nothing earlier.
+        assert.deepEqual(days.map((b) => b.callback_data.split(":")[3]), ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"]);
+        const hours = await reminders.callback(owner, `rm:cd:${id}:2026-11-30`, "", NOW);
+        assert.match(hours.view.text, /30 Nov 2026/);
+        const minutes = await reminders.callback(owner, `rm:ch:${id}:2026-11-30:18`, "", NOW);
+        assert.equal(minutes.view.reply_markup.inline_keyboard[0].length, 4);
+        const picked = await reminders.callback(owner, `rm:cm:${id}:2026-11-30:18:00`, "", NOW);
+        assert.match(picked.view.text, /Type the message/);
+        assert.equal((await Reminder.findById(id).lean()).dueAt.toISOString(), "2026-11-30T12:30:00.000Z");
+    });
+
+    test("a time that has already passed is refused and the calendar comes back", async () => {
+        const owner = new mongoose.Types.ObjectId();
+        const view = await reminders.start(owner, "Yash");
+        const id = view.reply_markup.inline_keyboard[0][0].callback_data.split(":")[2];
+        await reminders.callback(owner, `rm:to:${id}:mom`, "", NOW);
+        await reminders.callback(owner, `rm:when:${id}:date`, "", NOW);
+        // 25 Nov 2026 at 10:00 India time has already gone (NOW is 11:30)
+        const r = await reminders.callback(owner, `rm:cm:${id}:2026-11-25:10:00`, "", NOW);
+        assert.match(r.view.text, /already passed/);
+        assert.match(r.view.text, /Pick the day/);
+        assert.equal((await Reminder.findById(id).lean()).dueAt, null);
+    });
+});
