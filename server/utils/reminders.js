@@ -21,12 +21,14 @@ const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").
 
 /* The four people. Numbers are normalised the same way the WhatsApp sender normalises them (91 + 10 digits). */
 const CONTACTS = [
-    { key: "tanush", name: "Tanush", phone: sender.normalizePhone("8130483894") },
-    { key: "mom", name: "Mom", phone: sender.normalizePhone("9811946056") },
-    { key: "dad", name: "Dad", phone: sender.normalizePhone("9899334123") },
-    { key: "shineone", name: "Shineone", phone: sender.normalizePhone("9310994032") }
+    { key: "tanush", name: "Tanush", phone: sender.normalizePhone("8130483894"), channel: "telegram" },   // a Telegram message, not WhatsApp
+    { key: "mom", name: "Mukta", phone: sender.normalizePhone("9811946056"), channel: "whatsapp" },
+    { key: "dad", name: "Parveen", phone: sender.normalizePhone("9899334123"), channel: "whatsapp" },
+    { key: "shineone", name: "ShineOne Estate", phone: sender.normalizePhone("9310994032"), channel: "whatsapp" }
 ];
 const contactOf = (key) => CONTACTS.find((c) => c.key === key) || null;
+const telegramKeys = () => CONTACTS.filter((c) => c.channel === "telegram").map((c) => c.key);
+const channelLabel = (doc) => (contactOf(doc.contact) || {}).channel === "telegram" ? "Telegram" : "normal WhatsApp";
 
 /* ---------- time: all wall-clock times are in the account's timezone (Asia/Kolkata unless changed in WhatsApp settings) ---------- */
 
@@ -127,7 +129,7 @@ const cancelRow = (id) => [btn("✖ Cancel", `rm:x:${id}`)];
 
 function summaryOf(doc, tz) {
     const when = doc.dueAt ? fmtWhen(doc.dueAt, tz) : "—";
-    return `👤 To: <b>${esc(doc.name || "—")}</b> (normal WhatsApp)\n🕒 When: <b>${esc(when)}</b>\n💬 “${esc(doc.text || "—")}”`;
+    return `👤 To: <b>${esc(doc.name || "—")}</b> (${channelLabel(doc)})\n🕒 When: <b>${esc(when)}</b>\n💬 “${esc(doc.text || "—")}”`;
 }
 
 /** The question a draft is on right now, or "ready" (a scheduled reminder is always "ready": it is shown with its buttons). */
@@ -143,7 +145,7 @@ function stepView(doc, note, tz) {
     const pre = note ? `⚠️ ${esc(note)}\n\n` : "";
     const step = currentStep(doc);
     if (step === "to") {
-        return { text: `${pre}📨 <b>New WhatsApp reminder</b>\nWho should get it? It goes from normal WhatsApp.`, reply_markup: { inline_keyboard: [...rows(CONTACTS.map((c) => btn(c.name, `rm:to:${id}:${c.key}`)), 2), cancelRow(id)] } };
+        return { text: `${pre}📨 <b>New WhatsApp reminder</b>\nWho should get it? Tanush's reminders come as Telegram messages.`, reply_markup: { inline_keyboard: [...rows(CONTACTS.map((c) => btn(c.name, `rm:to:${id}:${c.key}`)), 2), cancelRow(id)] } };
     }
     if (step === "when") {
         return { text: `${pre}🕒 <b>When should it go to ${esc(doc.name)}?</b>`, reply_markup: { inline_keyboard: [[btn("⏱ 10 min", `rm:when:${id}:10m`), btn("⏱ 1 hour", `rm:when:${id}:1h`), btn("⏱ 3 hours", `rm:when:${id}:3h`)], [btn("🌅 Tomorrow 9:00", `rm:when:${id}:tom`), btn("📅 Pick a date", `rm:when:${id}:date`)], cancelRow(id)] } };
@@ -401,7 +403,7 @@ async function dispatchDue(owner, now = Date.now()) {
     if (last && last.doneAt && now - new Date(last.doneAt).getTime() < MIN_GAP_MS) return null;
     const tablet = await sender.tabletOf(owner, now);
     if (!tablet) return null;
-    const r = await Reminder.findOneAndUpdate({ owner, status: "scheduled", dueAt: { $lte: new Date(now) } },
+    const r = await Reminder.findOneAndUpdate({ owner, status: "scheduled", contact: { $nin: telegramKeys() }, dueAt: { $lte: new Date(now) } },
         { $set: { status: "sending" }, $inc: { attempts: 1 } }, { sort: { dueAt: 1 }, returnDocument: "after" });
     if (!r) return null;
     const tz = await tzOf(owner);
@@ -411,10 +413,33 @@ async function dispatchDue(owner, now = Date.now()) {
     return send;
 }
 
+/** The Telegram card for a reminder: a box with a quote, not the WhatsApp text. */
+function reminderCard(r, tz) {
+    return ["🔔 <b>REMINDER</b>", "━━━━━━━━━━━━━━", `<i>For:</i> <b>${esc(r.name)}</b>`, `<i>When:</i> ${esc(fmtWhen(r.dueAt, tz))}`,
+        "", `<blockquote>${esc(r.text)}</blockquote>`, "━━━━━━━━━━━━━━", "<i>Stashr · Telegram reminder</i>"].join("\n");
+}
+
+/** Sends the next due Telegram reminder of one account to its linked chat. No tablet or WhatsApp queue involved. */
+async function sendTelegramDue(owner, now = Date.now()) {
+    const r = await Reminder.findOneAndUpdate({ owner, status: "scheduled", contact: { $in: telegramKeys() }, dueAt: { $lte: new Date(now) } },
+        { $set: { status: "sending" }, $inc: { attempts: 1 } }, { sort: { dueAt: 1 }, returnDocument: "after" });
+    if (!r) return false;
+    let ok = false;
+    try {
+        const User = require("../models/schema");
+        const bot = require("./telegramBot");
+        const user = await User.findById(owner);
+        ok = user ? await bot.sendReminderCard(user, reminderCard(r, await tzOf(owner))) : false;
+    } catch (e) { console.log("[reminders] telegram send failed:", e.message); ok = false; }
+    await Reminder.updateOne({ _id: r._id }, ok ? { $set: { status: "sent", sentAt: new Date(now), error: "" } } : { $set: { status: "failed", error: "Telegram did not accept the reminder" } });
+    return ok;
+}
+
 async function tickAll(now = Date.now()) {
     await reconcile(now);
     const owners = await Reminder.distinct("owner", { status: "scheduled", dueAt: { $lte: new Date(now) } });
     for (const owner of owners) {
+        try { await sendTelegramDue(owner, now); } catch (e) { console.log("[reminders] telegram failed:", e.message); }
         try { await dispatchDue(owner, now); } catch (e) { console.log("[reminders] send failed:", e.message); }
     }
 }
