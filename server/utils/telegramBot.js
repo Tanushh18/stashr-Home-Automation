@@ -448,7 +448,9 @@ async function handleUpdate(hookId, secret, update) {
       return void (ok || await send(token, chatId, "⚠️ Could not build the report right now."));
     }
     if (cmd === "events") return void (await send(token, chatId, await eventsText(user)));
-    if (cmd === "devices" || cmd === "phones") return void (await send(token, chatId, await devicesText(user, cmd === "phones")));
+    if (cmd === "phones") return void (await send(token, chatId, await phonesText(user)));
+    if (cmd === "usual") return void (await send(token, chatId, await usualText(user)));
+    if (cmd === "devices") return void (await send(token, chatId, await devicesText(user, false)));
     if (cmd === "home" || SHORTCUTS[cmd] || !cmd) {
       const sentence = cmd === "home" ? args.join(" ") : cmd ? SHORTCUTS[cmd](args) : text;
       if (cmd && !sentence.trim()) return void (await send(token, chatId, cmd === "scene" ? "Which scene? e.g. /scene movie night" : "Say what to do, e.g. /home pause the tv, /photo, /who, /volume 30."));
@@ -507,6 +509,22 @@ async function devicesText(user, phonesOnly) {
     return `${on ? "🟢" : "⚪"} ${icon[d.kind] || "▫️"} ${T.esc(d.person || d.name)}${b ? ` 🔋${b.pct}%${b.charging ? "⚡" : ""}` : ""}${cam}${on ? "" : " — not reporting"}`;
   });
   return "<b>" + (phonesOnly ? "📱 Phones" : "🏠 Devices") + "</b>\n" + lines.join("\n");
+}
+
+/** Every family phone: where it is (a named place when it is at one), what it is doing, and how old that is. */
+async function phonesText(user) {
+  const store = require("./dailyModelStore");
+  const settings = await require("./homeAutomation").settingsOf(user._id);
+  const list = await store.phonesNow(user._id, { settings, tz: settings.timezone || "Asia/Kolkata" });
+  if (!list.length) return "No family phones are paired yet.";
+  return "<b>📱 Phones</b>\n" + list.map((p) => `${p.state === "paused" ? "⏸" : p.fresh ? "🟢" : "⚪"} ${T.esc(p.sentence)}`).join("\n");
+}
+
+/** Today so far against the usual days (the daily model), with the phones first. */
+async function usualText(user) {
+  const store = require("./dailyModelStore");
+  const o = await store.overview(user._id);
+  return T.esc(require("./dailyModel").todayText({ date: o.date, phones: o.phones, unusual: o.unusual, days: o.days, ready: o.ready }));
 }
 
 async function requestHomeAction(user, state, token, chatId, sentence) {

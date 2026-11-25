@@ -368,6 +368,7 @@ router.use(require("./home"));
 router.use(require("./homeMore"));
 router.use(require("./homeWhere"));
 router.use(require("./homePlaces"));
+router.use(require("./homeDaily"));
 router.use(require("./homeTraining"));
 router.use(require("./homeInsights"));
 router.use(require("./homeRoom"));
