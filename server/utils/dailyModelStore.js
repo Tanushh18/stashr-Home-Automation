@@ -17,6 +17,7 @@ const { phoneNow } = require("./phoneNow");
 const DAY_MS = 86400000;
 const KEEP_DAYS = 400;
 const HISTORY_DAYS = 30;           // how far back a first run looks (the sources keep 60 to 120 days)
+const ROW_VERSION = 2;             // 2: a source counts only from its first record (before it, 0 meant "not kept"); older rows are made again
 
 /** The household's date (YYYY-MM-DD) of a moment, and the moment a date starts, in a time zone. */
 function dateOf(ms, tz) { return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms)); }
@@ -43,36 +44,40 @@ async function collectDay(owner, date, { settings, tz, now = Date.now() }) {
         (byPerson[person] || (byPerson[person] = [])).push({ at: new Date(s.at).getTime(), lat: s.lat, lon: s.lon, acc: s.acc, act: s.act, same: s.same });
     }
     for (const list of Object.values(byPerson)) list.sort((a, b) => a.at - b.at);
-    const kinds = await HomeEvent.aggregate([{ $match: { owner, at: range } }, { $group: { _id: "$kind", n: { $sum: 1 } } }]);
+    // A source only counts for a day on or after its first record: before that "0" would mean "not kept", and zeros would teach the model a false usual.
+    const firstEvent = await HomeEvent.findOne({ owner }).sort({ at: 1 }).select("at").lean();
+    const kinds = firstEvent && new Date(firstEvent.at).getTime() < until ? await HomeEvent.aggregate([{ $match: { owner, at: range } }, { $group: { _id: "$kind", n: { $sum: 1 } } }]) : null;
     const n = (k) => (kinds.find((x) => x._id === k) || { n: 0 }).n;
-    const events = { arrivals: n("presence_home"), leaves: n("presence_away"), events: kinds.reduce((a, x) => a + x.n, 0), camera: n("camera"), newDevices: n("lan_new") };
+    const events = kinds ? { arrivals: n("presence_home"), leaves: n("presence_away"), events: kinds.reduce((a, x) => a + x.n, 0), camera: n("camera"), newDevices: n("lan_new") } : undefined;
     const usage = (settings.usage || {})[date];
     const speeds = (await HomeSpeed.find({ owner, at: range }).select("down").lean()).map((s) => s.down).filter(Number.isFinite);
-    const total = await TelegramNotification.countDocuments({ owner, createdAt: range });
+    const firstNote = await TelegramNotification.findOne({ owner }).sort({ createdAt: 1 }).select("createdAt").lean();
+    const noteKnown = Boolean(firstNote) && new Date(firstNote.createdAt).getTime() < until;
+    const total = noteKnown ? await TelegramNotification.countDocuments({ owner, createdAt: range }) : 0;
     const failed = total ? await TelegramNotification.countDocuments({ owner, createdAt: range, status: "failed" }) : 0;
     // Money: only how many entries, never the amounts (those are encrypted with the account's key). Left out for an account that has no entries at all.
     const hasMoney = await ExpenseTx.exists({ owner });
     const txCount = hasMoney ? await ExpenseTx.countDocuments({ owner, date }) : undefined;
     // A day Stashr kept nothing for is unknown, not a quiet day of zeros: no row (zeros would teach the model a false "usual").
-    const evidence = samples.length > 0 || events.events > 0 || Boolean(usage) || speeds.length > 0 || total > 0 || (txCount || 0) > 0;
+    const evidence = samples.length > 0 || (events && events.events > 0) || Boolean(usage) || speeds.length > 0 || total > 0 || (txCount || 0) > 0;
     if (!evidence) return {};
-    return dm.dayRow({ phones: byPerson, events, tvMinutes: usage && Number.isFinite(usage.minutes) ? usage.minutes : undefined, speeds, telegram: { total, failed }, txCount }, { from, until, homeSpot: settings.homeSpot });
+    return dm.dayRow({ phones: byPerson, events, tvMinutes: usage && Number.isFinite(usage.minutes) ? usage.minutes : undefined, speeds, telegram: noteKnown ? { total, failed } : undefined, txCount }, { from, until, homeSpot: settings.homeSpot });
 }
 
 async function saveDay(owner, date, metrics, complete, now) {
-    await DailyStat.updateOne({ owner, date }, { $set: { metrics, complete, updatedAt: new Date(now), expireAt: new Date(now + KEEP_DAYS * DAY_MS) } }, { upsert: true });
+    await DailyStat.updateOne({ owner, date }, { $set: { metrics, complete, v: ROW_VERSION, updatedAt: new Date(now), expireAt: new Date(now + KEEP_DAYS * DAY_MS) } }, { upsert: true });
 }
 
 /** Stores every finished day of the last `days` that has no complete row yet. Returns how many were stored. */
 async function ensureHistory(owner, { settings, tz, now = Date.now(), days = HISTORY_DAYS } = {}) {
     const today = dateOf(now, tz);
-    const have = new Set((await DailyStat.find({ owner, complete: true }).select("date").lean()).map((r) => r.date));
+    const have = new Set((await DailyStat.find({ owner, complete: true, v: { $gte: ROW_VERSION } }).select("date").lean()).map((r) => r.date));
     let stored = 0;
     for (let i = days; i >= 1; i--) {
         const date = addDays(today, -i);
         if (have.has(date)) continue;
         const metrics = await collectDay(owner, date, { settings, tz, now });
-        if (!Object.keys(metrics).length) continue;                       // nothing was kept for that day: do not store an empty day as a real one
+        if (!Object.keys(metrics).length) { await DailyStat.deleteOne({ owner, date, complete: true, v: { $lt: ROW_VERSION } }); continue; }   // nothing was kept for that day: no row (an old row made by older rules goes)
         await saveDay(owner, date, metrics, true, now);
         stored++;
     }
@@ -80,7 +85,7 @@ async function ensureHistory(owner, { settings, tz, now = Date.now(), days = HIS
 }
 
 async function finishedRows(owner, limit = 120) {
-    return (await DailyStat.find({ owner, complete: true }).sort({ date: -1 }).limit(limit).lean()).reverse().map((r) => ({ date: r.date, metrics: r.metrics || {} }));
+    return (await DailyStat.find({ owner, complete: true, v: { $gte: ROW_VERSION } }).sort({ date: -1 }).limit(limit).lean()).reverse().map((r) => ({ date: r.date, metrics: r.metrics || {} }));
 }
 
 /** Where each phone is and what it is doing now (named places included). */

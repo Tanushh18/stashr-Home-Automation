@@ -50,6 +50,23 @@ describe("the day's numbers come from what Stashr keeps", () => {
         assert.equal(m["money|tx"], undefined);                        // no money entries at all: not "zero"
     });
 
+    test("a source counts only from its first record: before it, zero means 'not kept', not 'none'", async () => {
+        await sample("2026-11-22", 9, 0, 20);
+        await HomeEvent.create({ owner, kind: "presence_home", text: "back", at: new Date(at("2026-11-24", 18, 0)) });
+        await TelegramNotification.create({ owner, category: "home", body: "x", status: "sent", createdAt: new Date(at("2026-11-24", 10, 0)) });
+        const settings = await HomeSettings.findOne({ owner }).lean();
+        const before = await store.collectDay(owner, "2026-11-22", { settings, tz: TZ, now: NOW });
+        assert.equal(before["phone|Mukta|reports"], 1);
+        assert.equal(before["telegram|total"], undefined);             // the history of notifications began on the 24th
+        assert.equal(before["home|arrivals"], undefined);              // so did the timeline
+        const after = await store.collectDay(owner, "2026-11-24", { settings, tz: TZ, now: NOW });
+        assert.equal(after["telegram|total"], 1);
+        assert.equal(after["home|arrivals"], 1);
+        await sample("2026-11-25", 9, 0, 20);                          // something happened that day (a phone reported), but no Telegram message
+        const quietLater = await store.collectDay(owner, "2026-11-25", { settings, tz: TZ, now: NOW });
+        assert.equal(quietLater["telegram|total"], 0);                 // after the first record a day with none is really none
+    });
+
     test("ensureHistory stores finished days that have data, once; empty days are not invented", async () => {
         await sample("2026-11-23", 9, 0, 20); await sample("2026-11-24", 9, 0, 20);
         const settings = await HomeSettings.findOne({ owner }).lean();
@@ -58,6 +75,22 @@ describe("the day's numbers come from what Stashr keeps", () => {
         const rows = await DailyStat.find({ owner }).sort({ date: 1 }).lean();
         assert.deepEqual(rows.map((r) => r.date), ["2026-11-23", "2026-11-24"]);
         assert.ok(rows.every((r) => r.complete === true));
+    });
+});
+
+describe("rows made by older rules", () => {
+    test("an old row is made again, and an old row of a day with no data is removed", async () => {
+        await sample("2026-11-23", 9, 0, 20);
+        const settings = await HomeSettings.findOne({ owner }).lean();
+        const oldMetrics = { "telegram|total": 0, "home|arrivals": 0 };
+        await DailyStat.create({ owner, date: "2026-11-23", metrics: oldMetrics, complete: true, expireAt: new Date(NOW + 86400000) });      // v defaults to 1
+        await DailyStat.create({ owner, date: "2026-11-20", metrics: oldMetrics, complete: true, expireAt: new Date(NOW + 86400000) });      // a day Stashr kept nothing for
+        await store.ensureHistory(owner, { settings, tz: TZ, now: NOW });
+        const fresh = await DailyStat.findOne({ owner, date: "2026-11-23" }).lean();
+        assert.equal(fresh.v, 2);
+        assert.equal(fresh.metrics["telegram|total"], undefined);
+        assert.equal(fresh.metrics["phone|Mukta|reports"], 1);
+        assert.equal(await DailyStat.countDocuments({ owner, date: "2026-11-20" }), 0);
     });
 });
 

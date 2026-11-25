@@ -7,6 +7,7 @@ const dailyStatSchema = new mongoose.Schema({
     date: { type: String, required: true },                          // YYYY-MM-DD in the household's time zone
     metrics: { type: mongoose.Schema.Types.Mixed, default: {} },     // { "phone|Mukta|km": 12.4, "tv|minutes": 95, ... }
     complete: { type: Boolean, default: false },
+    v: { type: Number, default: 1 },                                 // the version of the rules that made the row; an older row is made again
     updatedAt: { type: Date, default: Date.now },
     expireAt: { type: Date, required: true }
 }, { collection: "daily_stats", minimize: false });

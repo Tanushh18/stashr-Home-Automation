@@ -14,7 +14,7 @@ import { Sparkle, Trash, Check, Star, StarFill } from "../Icons/Icons";
 /** Create or edit an item. `item` null = new. */
 export default function ItemEditor({ open, item, folders, icons, onClose, onSave, onDelete }) {
   const [form, setForm] = useState(emptyItem());
-  const [gen, setGen] = useState({ length: 20, symbols: true, digits: true, upper: true });
+  const [gen] = useState({ length: 20, symbols: true, digits: true, upper: true });
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
