@@ -405,7 +405,7 @@ async function dispatchDue(owner, now = Date.now()) {
         { $set: { status: "sending" }, $inc: { attempts: 1 } }, { sort: { dueAt: 1 }, returnDocument: "after" });
     if (!r) return null;
     const tz = await tzOf(owner);
-    const send = await sender.dispatch({ owner, tablet, sheet: null, recipient: null, phone: r.phone, name: r.name, text: r.text, kind: "custom", day: dateKey(now, tz), now, account: "normal" });
+    const send = await sender.dispatch({ owner, tablet, sheet: null, recipient: null, phone: r.phone, name: r.name, text: r.text, kind: "custom", day: dateKey(now, tz), now, account: "normal", archiveAfter: false });
     if (!send) { await Reminder.updateOne({ _id: r._id }, { $set: { status: "scheduled" } }); return null; }
     await Reminder.updateOne({ _id: r._id }, { $set: { sendId: send._id } });
     return send;

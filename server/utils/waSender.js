@@ -231,12 +231,13 @@ async function onDelivered(commandIds, now = Date.now()) {
 }
 
 /** Queues one message on the tablet and records it. Returns the send, or null when the tablet queue refused it. */
-async function dispatch({ owner, tablet, sheet, recipient, phone, name, text, kind, day, now, account = "business", random = Math.random }) {
+async function dispatch({ owner, tablet, sheet, recipient, phone, name, text, kind, day, now, account = "business", archiveAfter = true, random = Math.random }) {
     const pictures = imagesOf(sheet);
     const imageIndex = pictures.length ? Math.min(pictures.length - 1, Math.floor(random() * pictures.length)) : 0;
     const send = await WaSend.create({ owner, sheet: sheet && sheet._id, recipient: recipient && recipient._id, phone, name: name || "", text, kind, day, device: tablet._id, queuedAt: new Date(now), imageIndex, account });
     await addSteps(send._id, [steps.step("picked", "ok", `${account === "normal" ? "WhatsApp" : "WhatsApp Business"}: ${name || phone}${pictures.length ? `, picture ${imageIndex + 1} of ${pictures.length}` : ", no picture"}`)], now);
-    const entry = await automation.queue(tablet, "send_wa", { phone, text, sendId: String(send._id), image: pictures.length > 0, account });
+    // Lead sheets: a normal WhatsApp chat is archived after the message. Reminders keep the chat where it is (archive: false).
+    const entry = await automation.queue(tablet, "send_wa", { phone, text, sendId: String(send._id), image: pictures.length > 0, account, ...(archiveAfter ? {} : { archive: false }) });
     if (!entry) {
         await addSteps(send._id, [steps.step("queued", "failed", "The tablet's queue is full.")], now, "server");
         await WaSend.updateOne({ _id: send._id }, { $set: { status: "failed", result: "The tablet queue is full", doneAt: new Date(now) } });

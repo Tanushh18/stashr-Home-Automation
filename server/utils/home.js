@@ -59,7 +59,7 @@ const COMMANDS = {
             if (phone.length < 10 || phone.length > 14 || !/^[a-f0-9]{24}$/.test(sendId)) return null;
             const text = typeof a.text === "string" ? a.text.trim().slice(0, 900) : "";
             if (!text && a.image !== true) return null;
-            return { phone, text, sendId, image: a.image === true, account: a.account === "normal" ? "normal" : "business" };
+            return { phone, text, sendId, image: a.image === true, account: a.account === "normal" ? "normal" : "business", ...(a.archive === false ? { archive: false } : {}) };
         }
     },
     phone: {

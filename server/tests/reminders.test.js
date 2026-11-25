@@ -137,6 +137,10 @@ describe("sending: from the normal WhatsApp, one at a time, never over a queued 
         assert.equal(sent.text, "ring the bank");
         assert.equal(sent.phone, "918130483894");
         assert.equal((await Reminder.findById(doc._id).lean()).status, "sending");
+        // The tablet must not archive the chat after a reminder (only lead sheets do that).
+        const stored = await HomeDevice.findById(tablet._id).lean();
+        const cmd = stored.commands.find((c) => c.type === "send_wa");
+        assert.equal(cmd.args.archive, false);
 
         // The tablet answers: the reminder is marked sent.
         await WaSend.updateOne({ _id: sent._id }, { $set: { status: "sent", doneAt: new Date(NOW + 5000) } });

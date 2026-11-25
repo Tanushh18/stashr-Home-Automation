@@ -29,8 +29,8 @@ object WaLeadSender {
     fun packageOf(account: String) = if (account == "normal") NORMAL else PACKAGE
     private const val JOB_MS = 80_000L
 
-    class Job(val phone: String, val text: String, val withImage: Boolean, @Volatile var deadline: Long, val pkg: String = PACKAGE) {
-        val archive: Boolean get() = pkg == NORMAL           // a chat messaged from normal WhatsApp is archived afterwards (Business chats stay)
+    class Job(val phone: String, val text: String, val withImage: Boolean, @Volatile var deadline: Long, val pkg: String = PACKAGE, val archiveAfter: Boolean = true) {
+        val archive: Boolean get() = pkg == NORMAL && archiveAfter   // a lead chat messaged from normal WhatsApp is archived afterwards (Business chats stay; reminders are kept: archiveAfter = false)
         @Volatile var archiveNote = ""                       // "archived", or why it could not be
         @Volatile var stage = 0            // 0 wait for the chat (then share the picture), 3 the picture preview's Send, 4 wait for the chat to come back, 5-7 archive the chat (normal WhatsApp)
         @Volatile var shareWanted = false  // the chat is open: the picture file can be shared into it now
@@ -74,7 +74,7 @@ object WaLeadSender {
             withContext(Dispatchers.IO) { writeShareFile(ctx, bytes, sendId) }
         } else null
         val wasOff = ScreenGuard.wasOff(ctx)
-        val j = Job(phone, text, withImage, System.currentTimeMillis() + JOB_MS, pkg)
+        val j = Job(phone, text, withImage, System.currentTimeMillis() + JOB_MS, pkg, args.optBoolean("archive", true))
         job = j
         val wl = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(
             PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "stashr:wa-lead")
