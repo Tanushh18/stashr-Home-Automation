@@ -97,7 +97,7 @@ export default function ProjectOverview({ project, refreshKey, onConnect }) {
         {s?.linked && s.service ? (
           <>{s.autoLinked ? "Linked automatically to " : "Linked to "}<strong>{s.service.name}</strong> ({s.service.accountName}){s.service.region ? " · " + s.service.region : ""}{s.service.plan ? " · " + s.service.plan : ""}{safe(s.service.dashboardUrl) ? <> · <a href={s.service.dashboardUrl} target="_blank" rel="noreferrer noopener">Render <External size={11} /></a></> : null}</>
         ) : s?.ambiguous ? (
-          <>{s.ambiguous} Render services use this repository, so it was not linked automatically. Set the project’s <em>Hosting service name</em> to the right one.</>
+          <>{s.ambiguous} Render services use this repository, so it was not linked automatically. Pick the right one under <em>Render environment sync</em> below (choose the account, then the service, then Link).</>
         ) : s?.linked ? "The linked Render service was not found in your connected accounts." : s ? "No Render service uses this repository yet." : null}
         {repo ? <>{s ? " · " : ""}{githubUrl(repo.url) ? <a href={repo.url} target="_blank" rel="noreferrer noopener">{repo.fullName} <External size={11} /></a> : repo.fullName}</> : null}
         {gh.state === "disconnected" ? <>{" · "}<button type="button" className="btn btn--ghost btn--sm" onClick={onConnect}>Connect GitHub for CI, commits and drift</button></> : null}
