@@ -8,7 +8,8 @@ const UserStub = {
   publicEntry: (entry) => ({ ...(entry.data?.sealed ?? entry.fields), _id: entry._id }),
   sealEntry: (key, fields) => ({ sealed: JSON.parse(JSON.stringify(fields)) }),
   updateOne: async (filter, update) => { if (update.$set?.telegram) { stored = update.$set.telegram[0]; users[0].telegram = [stored]; } },
-  findOne: async (q) => users.find((u) => u.telegramHookId === q.telegramHookId) || null,
+  findOne: (q) => ({ select: async () => users.find((u) => u.telegramHookId === q.telegramHookId) || null }),
+  findById: async (id) => users.find((u) => String(u._id) === String(id)) || null,
   find: () => ({ limit: async () => users })
 };
 const originalLoad = Module._load;

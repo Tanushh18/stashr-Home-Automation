@@ -382,17 +382,36 @@ async function handleButton(user, state, query) {
 /* ---------- incoming messages ---------- */
 async function handleUpdate(hookId, secret, update) {
   if (!/^[a-f0-9]{32}$/.test(String(hookId))) return;
-  const user = await User.findOne({ telegramHookId: hookId });
-  if (!user) return;
-  const state = await readState(user);
+  // Only the bot's settings and the account key are read first. The whole account (projects, monitoring history…) is loaded
+  // only for the commands that need it, so reminders and their buttons answer at once.
+  const light = await User.findOne({ telegramHookId: hookId }).select("telegram telegramHookId dataKey");
+  if (!light) return;
+  const state = await readState(light);
   if (!state || !state.hookSecret || typeof secret !== "string" || secret.length !== state.hookSecret.length || !crypto.timingSafeEqual(Buffer.from(secret), Buffer.from(state.hookSecret))) return;
-  if (update?.callback_query) return void (await handleButton(user, state, update.callback_query));
+  if (update?.callback_query) {
+    const data = String(update.callback_query.data || "");
+    return void (await handleButton(data.startsWith("rm:") ? light : await User.findById(light._id), state, update.callback_query));
+  }
   const msg = update?.message;
   if (!msg?.chat?.id || typeof msg.text !== "string") return;
   const chatId = msg.chat.id;
   const { cmd, args } = T.parseCommand(msg.text);
   const token = state.botToken;
 
+  // Fast path (reminders only): answered without loading the whole account, and without the "working on it" note.
+  if (state.chatId && String(chatId) === String(state.chatId)) {
+    const who = [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ") || msg.from?.username || "";
+    if (cmd === "reminder" || cmd === "reminders") {
+      const view = cmd === "reminder" ? await reminders.start(light, who) : await reminders.list(light);
+      return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup }));
+    }
+    if (!cmd && !pendingOf(state)) {
+      const view = await reminders.textInput(light, msg.text.trim()).catch(() => null);
+      if (view) return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup }));
+    }
+  }
+
+  const user = await User.findById(light._id);
   // Linking: /start <one-time code> from the chat that should receive everything.
   if (!state.chatId) {
     if (cmd === "start" && args[0] && state.linkCode && args[0] === state.linkCode && Date.now() < (state.linkExpires || 0)) {
@@ -411,16 +430,6 @@ async function handleUpdate(hookId, secret, update) {
     // Plain text while the bot is waiting for something: a PIN, or the name of a login.
     const text = msg.text.trim();
     const pend = pendingOf(state);
-    // /reminder and /reminders (WhatsApp messages): the typed date or message of a reminder being made.
-    if (!cmd && !pend) {
-      const view = await reminders.textInput(user, text).catch(() => null);
-      if (view) return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup }));
-    }
-    if (cmd === "reminder" || cmd === "reminders") {
-      const who = [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ") || msg.from?.username || "";
-      const view = cmd === "reminder" ? await reminders.start(user, who) : await reminders.list(user);
-      return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup }));
-    }
     if (!cmd && /^\d{4,8}$/.test(text)) {
       if (pend?.kind === "pin") return void (await completePassword(user, state, msg, pend));
       wipe(state, msg.message_id, 500); // a PIN typed by itself is never left in the chat
