@@ -19,6 +19,8 @@ const { ADMINS, DEFAULTS, OFFABLE, APP_LABELS, SLUG, urlsFor } = require("../uti
 const RegistryVisit = require("../models/registryVisit");
 const { recordVisit, summarize } = require("../utils/registryVisits");
 const { onStashrListSaved, needsPrimaryCheck } = require("../utils/stashrMainChange");
+const User = require("../models/schema");
+const { projectListRows } = require("../utils/registryProjectLists");
 const MAX_URLS = 10;
 
 const isAdminUser = (user) => Boolean(user && user.email && ADMINS.includes(String(user.email).toLowerCase()));
@@ -81,8 +83,22 @@ router.get("/registry", authenticate, requireAdmin, async (req, res) =>
                 updatedAt: doc ? doc.updatedAt : null
             };
         });
+        // The lists that projects publish (any other name) belong on this page too, with the project they come from.
+        const owned = docs.filter((d) => !DEFAULTS[d.app] && d.owner && String(d.owner) === String(req.rootUser._id));
+        let projectLists = [];
+        if (owned.length)
+        {
+            const dataKey = await req.rootUser.getDataKey();
+            const projects = [];
+            for (const entry of req.rootUser.projects || [])
+            {
+                try { const f = User.publicEntry(entry, dataKey); if (f && !f.broken && f.registryApp) projects.push({ id: String(entry._id), name: f.name, registryApp: f.registryApp }); }
+                catch (e) { /* a project that cannot be read is skipped */ }
+            }
+            projectLists = projectListRows(owned, projects);
+        }
         res.set("Cache-Control", "no-store");
-        return res.json({ apps });
+        return res.json({ apps, projectLists });
     }
     catch (error)
     {

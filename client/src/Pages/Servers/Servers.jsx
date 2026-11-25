@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import { Arrow, Trash } from "../../Components/Icons/Icons";
@@ -10,6 +10,9 @@ import StashrPropagation from "./StashrPropagation";
 import { registryMood } from "../../lib/pageMoods";
 import { addUrl, moveUrl, setPrimary, isDirty, describeChanges } from "../../lib/serverList";
 import { useDialogs } from "../../Components/UI/Dialogs";
+
+// The full Render manager for one server, opened as a popup (loaded only when it is first opened).
+const ServiceManagerDialog = lazy(() => import("./ServiceManagerDialog"));
 /* One app's editable URL list. Saving updates the registry; apps pick it up the next time they start. */
 const ago = (value) => {
   const t = new Date(value).getTime();
@@ -106,6 +109,7 @@ function AppCard({ entry, sync, onSaved, onSyncChanged }) {
   const renderServers = sync?.items?.filter((i) => i.kind === "render").length || 0;
   const [addOpen, setAddOpen] = useState(false);
   const [announce, setAnnounce] = useState("");
+  const [managerUrl, setManagerUrl] = useState(""); // the server whose Render manager is open
   const dirty = isDirty(urls, entry.urls);
   // Optimistic: flip immediately, roll back only if the server refuses.
   const [autoOn, setAutoOn] = useState(sync?.autoSync ?? true);
@@ -207,6 +211,12 @@ function AppCard({ entry, sync, onSaved, onSyncChanged }) {
               {h?.state === "down" && <span className="servers__ms servers__ms--bad">down</span>}
               {sync ? <RenderTag item={item} willRemove={autoOn && sync.willRemove?.includes(url)} /> : null}
               <span className="servers__tools">
+                {/* A Render server opens its own manager here; any other server (Oracle, a custom host) goes to the Server Manager page. */}
+                {/\.onrender\.com/i.test(url) || item?.kind === "render" ? (
+                  <button type="button" className="btn btn--ghost btn--sm" onClick={() => setManagerUrl(url)} aria-label={"Open the manager for " + url}>Manager</button>
+                ) : (
+                  <Link to="/server-manager" className="btn btn--ghost btn--sm" aria-label={"Open Server Manager for " + url}>Manager</Link>
+                )}
                 <button type="button" className="btn btn--ghost btn--sm" onClick={() => test(url)} aria-label={"Check health of " + url} disabled={h?.state === "checking"}>
                   {h?.state === "checking" ? "Checking…" : "Check health"}
                 </button>
@@ -290,6 +300,7 @@ function AppCard({ entry, sync, onSaved, onSyncChanged }) {
         </div>
       )}
       {envOpen && <EnvSyncModal app={entry.app} label={entry.label} onClose={() => setEnvOpen(false)} />}
+      {managerUrl && <Suspense fallback={null}><ServiceManagerDialog url={managerUrl} onClose={() => setManagerUrl("")} /></Suspense>}
     </section>
   );
 }
@@ -344,6 +355,7 @@ function VisitorsCard() {
 
 export default function Servers() {
   const [apps, setApps] = useState(null);
+  const [projectLists, setProjectLists] = useState([]); // the public lists that projects publish, mapped to their project
   const [sync, setSync] = useState({}); // app -> Render sync info (automatic; optional)
   const [error, setError] = useState("");
   const [syncError, setSyncError] = useState("");
@@ -370,13 +382,15 @@ export default function Servers() {
 
   useEffect(() => {
     api.getRegistry()
-      .then((res) => setApps(res.data.apps))
+      .then((res) => { setApps(res.data.apps); setProjectLists(res.data.projectLists || []); })
       .catch((err) => setError(api.errorMessage(err, "Could not load the server list.")));
     loadSync();
   }, [loadSync]);
 
-  const onSaved = (app, urls) =>
+  const onSaved = (app, urls) => {
     setApps((list) => list.map((a) => (a.app === app ? { ...a, urls, saved: true } : a)));
+    setProjectLists((list) => list.map((a) => (a.app === app ? { ...a, urls, saved: true } : a)));
+  };
 
   return (
     <div className="servers page">
@@ -412,6 +426,22 @@ export default function Servers() {
               <AppCard key={entry.app + entry.urls.join("|")} entry={entry} sync={sync[entry.app]} onSaved={onSaved} onSyncChanged={loadSync} />
             ))}
           </div>
+        )}
+        {apps && projectLists.length > 0 && (
+          <>
+            <h2 className="servers__section">Project lists</h2>
+            <p className="servers__hint">Lists that your projects publish at <code>/registry/&lt;name&gt;</code>. They are edited here, next to the other apps; each one is mapped to its project.</p>
+            <div className="servers__grid">
+              {projectLists.map((entry) => (
+                <div key={entry.app + entry.urls.join("|")}>
+                  <AppCard entry={entry} sync={undefined} onSaved={onSaved} onSyncChanged={loadSync} />
+                  <p className="servers__hint">
+                    <code>/registry/{entry.app}</code> · {entry.project ? <>project <Link to={"/projects/" + entry.project.id}>{entry.project.name}</Link></> : "no project uses this list any more"}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </div>
     </div>

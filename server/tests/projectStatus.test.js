@@ -144,6 +144,35 @@ describe("project status and health", () =>
     expect(JSON.stringify(s)).not.toContain("rnd_k");
   });
 
+  test("a suspended Render service is a parked copy, not an outage, when the project is served from another server", async () =>
+  {
+    renderImpl = async (key, path) =>
+    {
+      if (path.startsWith("/v1/services?")) return [renderService("srv-1", "dealradar-api", { suspended: "suspended" })];
+      return [{ deploy: { id: "d1", status: "live", createdAt: "2026-01-02T00:00:00Z", commit: { id: "aaaaaaa1111", message: "Ship it" } } }];
+    };
+    githubAccounts = [{ token: "t" }];
+    githubImpl = async (token, path) => (path.includes("/actions/runs")
+      ? { ok: true, status: 200, body: { workflow_runs: [{ name: "CI", status: "completed", conclusion: "success", head_branch: "main" }] } }
+      : { ok: true, status: 200, body: { status: "ahead", ahead_by: 26, commits: [] } });
+    // Nothing else serves it: the suspension and the 26 undeployed commits count.
+    const plain = await getProjectStatuses(makeUser([linkedProject()]), { refresh: true });
+    expect(plain.statuses[0].health.level).toBe("red");
+    expect(plain.statuses[0].health.score).toBe(100 - 25 - 20);
+    expect(plain.statuses[0].servedElsewhere).toBeUndefined();
+    // The same project with a live address that is not on Render: nothing is counted against it.
+    const moved = project(1, { repoUrl: REPO, renderAccountId: ID(9), renderServiceId: "srv-1", renderAutoSync: "on", renderSyncedAt: new Date().toISOString(), serverUrls: [{ url: "https://api.130-210-11-74.sslip.io", enabled: true }, { url: "https://dealradar-api.onrender.com", enabled: true }] });
+    const result = await getProjectStatuses(makeUser([moved]), { refresh: true });
+    const s = result.statuses[0];
+    expect(s.servedElsewhere).toBe(true);
+    expect(s.health.level).toBe("green");
+    expect(s.health.score).toBe(100);
+    expect(s.health.reasons.map((r) => r.text).join("|")).toContain("Runs on another server");
+    // A switched-off or Render-only list does not count as another server.
+    const off = project(1, { repoUrl: REPO, renderAccountId: ID(9), renderServiceId: "srv-1", renderAutoSync: "on", renderSyncedAt: new Date().toISOString(), serverUrls: [{ url: "https://api.130-210-11-74.sslip.io", enabled: false }, { url: "https://dealradar-api.onrender.com", enabled: true }] });
+    expect((await getProjectStatuses(makeUser([off]), { refresh: true })).statuses[0].health.score).toBe(55);
+  });
+
   test("healthy project is green; open monitoring incidents count against it", async () =>
   {
     githubAccounts = [{ token: "t" }];

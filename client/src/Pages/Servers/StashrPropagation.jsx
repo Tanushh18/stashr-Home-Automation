@@ -86,6 +86,7 @@ export default function StashrPropagation() {
   const lastRun = Object.fromEntries((data.lastRun || []).map((r) => [r.projectId, r]));
   // Only projects that have a linked Render server are listed; projects with none are hidden.
   const linkedProjects = data.projects.filter((p) => p.services > 0);
+  const unlinked = data.projects.filter((p) => !(p.services > 0));
   const fe = data.frontend;
   return (
     <section className="card servers__card">
@@ -130,6 +131,11 @@ export default function StashrPropagation() {
         })}
         {linkedProjects.length === 0 && <li className="servers__row">No project has a linked server yet.</li>}
       </ul>
+      {unlinked.length > 0 && (
+        <small className="servers__hint">
+          Not listed, no server linked ({unlinked.length}): {unlinked.map((p) => p.name).join(", ")}. Open the project to link its Render server; a repo used by several Render servers has to be picked by hand.
+        </small>
+      )}
 
       <label className="servers__auto">
         <input

@@ -4,7 +4,7 @@ const renderOps = require("./renderOps");
 const { fetchAllPages } = require("./renderPaging");
 const { mapWithConcurrency } = require("./renderGuards");
 const { matchService, linkPatch, refreshLinks } = require("./projectLink");
-const { projectHealth, openIncidentCount } = require("./projectHealth");
+const { projectHealth, openIncidentCount, servedElsewhere } = require("./projectHealth");
 const { parseGithubRepo, ciSummary, shapeCompare } = require("./github");
 const { githubGet, loadGithubAccounts, resolveRepo } = require("./githubClient");
 const { syncProjectEnv } = require("./renderEnvSync");
@@ -147,6 +147,13 @@ async function projectStatus(ctx, entry, fields, extras = {}) {
     }
   } else if (target && !ctx.github.length) out.github = { connected: false };
 
+  // A suspended Render service is only a parked copy when the project is served from another server (its Server URLs include one that is not
+  // on Render): its suspension, its undeployed commits, its last deploy and its incidents say nothing about the live app, so they are not counted.
+  if (service && service.suspended === true && servedElsewhere(fields.serverUrls)) {
+    signals.parked = true; signals.suspended = false;
+    delete signals.deployStatus; delete signals.driftStatus; delete signals.behindBy; delete signals.openIncidents;
+    out.servedElsewhere = true;
+  }
   out.health = projectHealth(signals);
   return out;
 }

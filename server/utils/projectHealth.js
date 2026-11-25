@@ -12,9 +12,25 @@ function openIncidentCount(incidents, serviceKey) {
   return [...latest.values()].filter((i) => i.state === "open").length;
 }
 
+const hostOf = (url) => { try { return new URL(String(url || "")).hostname.toLowerCase(); } catch { return ""; } };
+
+/**
+ * True when the project's own Server URLs include a switched-on address that is not on Render (an Oracle server, a custom domain).
+ * Such a project runs somewhere else, so a suspended Render service is a parked copy, not an outage.
+ */
+function servedElsewhere(serverUrls) {
+  return (Array.isArray(serverUrls) ? serverUrls : []).some((row) => {
+    if (!row || row.enabled === false) return false;
+    const host = hostOf(row.url);
+    return Boolean(host) && !/\.onrender\.com$/.test(host);
+  });
+}
+
 /**
  * signals: { suspended?, deployStatus?, ciState?, ciBranch?, behindBy?, driftStatus?, branch?,
- *            openIncidents?, envSyncAgeHours?, autoSync? }   (undefined = unknown)
+ *            openIncidents?, envSyncAgeHours?, autoSync?, parked? }   (undefined = unknown)
+ * parked: the Render copy is suspended but the app is served from another server; the caller leaves out the Render-only signals
+ * and this adds a note so the page says why nothing is counted against it.
  */
 function projectHealth(s = {}) {
   let score = 100;
@@ -45,6 +61,7 @@ function projectHealth(s = {}) {
     if (s.envSyncAgeHours > 48) hit(5, "info", "Environment variables not synced for " + Math.floor(s.envSyncAgeHours / 24) + " days");
   }
 
+  if (s.parked) reasons.push({ severity: "info", text: "Runs on another server; the suspended Render copy is not counted" });
   if (!known) return { level: "unknown", score: null, reasons: [{ severity: "info", text: "Not enough connected data yet" }] };
   score = Math.max(0, score);
   const rank = { critical: 0, warn: 1, info: 2 };
@@ -52,4 +69,4 @@ function projectHealth(s = {}) {
   return { level: score >= 85 ? "green" : score >= 60 ? "amber" : "red", score, reasons };
 }
 
-module.exports = { projectHealth, openIncidentCount };
+module.exports = { projectHealth, openIncidentCount, servedElsewhere };
