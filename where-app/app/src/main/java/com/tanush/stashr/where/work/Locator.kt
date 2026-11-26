@@ -30,9 +30,10 @@ object Locator {
     fun toFix(l: Location) = Fix(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 0f, if (l.time > 0) l.time else System.currentTimeMillis(), if (l.hasSpeed()) l.speed else null)
 
     @SuppressLint("MissingPermission")
-    suspend fun one(ctx: Context, live: Boolean = false, networkOnly: Boolean = false, precise: Boolean = false, wantSpeed: Boolean = false): Fix? {
+    suspend fun one(ctx: Context, live: Boolean = false, networkOnly: Boolean = false, precise: Boolean = false, wantSpeed: Boolean = false, offline: Boolean = false, allowGps: Boolean = true): Fix? {
         if (!hasPermission(ctx)) return null
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        if (offline) return offlineFix(ctx, lm, allowGps)
         return try {
             var best: Location? = null
             val timeout = if (live) 15_000L else 20_000L
@@ -50,6 +51,26 @@ object Locator {
                 if (gps != null) { best = gps; Prefs(ctx).cost("gpsFixes") }
             }
             best?.let { toFix(it) }
+        } catch (e: SecurityException) { null } catch (e: Exception) { null }
+    }
+
+    /**
+     * No internet: the fused and network providers cannot answer, so waiting for them only burns battery. A fix another app took in the
+     * last three minutes is used (free); otherwise GPS is asked once and given up after 15 seconds, unless [allowGps] is off (low battery).
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun offlineFix(ctx: Context, lm: LocationManager, allowGps: Boolean): Fix? {
+        return try {
+            var best: Location? = null
+            for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)) {
+                val last = try { lm.getLastKnownLocation(provider) } catch (e: Exception) { null } ?: continue
+                if (System.currentTimeMillis() - last.time < 3 * 60_000L && (best == null || last.time > best.time)) best = last
+            }
+            if (best != null) return toFix(best)
+            if (!allowGps || !safeEnabled(lm, LocationManager.GPS_PROVIDER)) return null
+            val gps = fresh(lm, LocationManager.GPS_PROVIDER, 15_000L, true)
+            if (gps != null) Prefs(ctx).cost("gpsFixes")
+            gps?.let { toFix(it) }
         } catch (e: SecurityException) { null } catch (e: Exception) { null }
     }
 

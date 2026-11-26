@@ -32,7 +32,8 @@ class LogicTest {
         assertEquals(900, Logic.clampDelay(0))
         assertEquals(60, Logic.clampDelay(5))
         assertEquals(300, Logic.clampDelay(300))
-        assertEquals(1800, Logic.clampDelay(99999))
+        assertEquals(3600, Logic.clampDelay(99999))        // the longest, for a resting phone whose routine says the person stays
+        assertEquals(1800, Logic.clampDelay(1800))
     }
 
     @Test fun liveDelayIsFiveToThirtySeconds() {
@@ -44,7 +45,7 @@ class LogicTest {
         // not live: the old 1 to 30 minutes
         assertEquals(60, Logic.clampDelay(8, false))
         assertEquals(900, Logic.clampDelay(null, false))
-        assertEquals(1800, Logic.clampDelay(9999, false))
+        assertEquals(3600, Logic.clampDelay(9999, false))
     }
 
     @Test fun preciseFlagIsParsed() {
@@ -109,6 +110,8 @@ class LogicTest {
     @Test fun lowBatteryDoublesTheDelay() {
         assertEquals(1200, Logic.batteryDelay(15, false, false, 600))
         assertEquals(1800, Logic.batteryDelay(10, false, false, 1500))
+        assertEquals(3600, Logic.batteryDelay(10, false, false, 3600))      // a long sleep the server chose is not shortened by a low battery
+        assertEquals(3600, Logic.batteryDelay(70, false, false, 3600, powerSave = true))
         assertEquals(1200, Logic.batteryDelay(20, false, false, 600))      // 20% counts as low now
         assertEquals(600, Logic.batteryDelay(21, false, false, 600))
         assertEquals(600, Logic.batteryDelay(10, true, false, 600))     // charging
@@ -260,7 +263,7 @@ class LogicTest {
         assertEquals(1, com.tanush.stashr.where.core.Trail.toJson(t, 1_100_000).length())   // the point at the upload's own time stays out
         assertEquals(2, com.tanush.stashr.where.core.Trail.toJson(t, 2_000_000).length())
         var many = ""
-        for (i in 1..30) many = com.tanush.stashr.where.core.Trail.add(many, 28.0 + i * 0.01, 77.2, 20f, 1_000_000L + i * 120_000L)
+        for (i in 1..(com.tanush.stashr.where.core.Trail.MAX + 10)) many = com.tanush.stashr.where.core.Trail.add(many, 28.0 + i * 0.0001, 77.2, 20f, 1_000_000L + i * 120_000L)
         assertEquals(com.tanush.stashr.where.core.Trail.MAX, many.lines().size)
     }
 

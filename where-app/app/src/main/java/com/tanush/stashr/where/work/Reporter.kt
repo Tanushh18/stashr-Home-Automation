@@ -47,14 +47,26 @@ object Reporter {
         val precise = prefs.precise && !liveMode
         val now = System.currentTimeMillis()
         if (!online(app)) {
-            // No internet is no reason to lose where the phone is: GPS works offline. Keep the newest fix and send it, with its real time, once back online.
+            // No internet is no reason to lose where the phone is: GPS works offline. Every fix is kept in the trail (the newest also as the
+            // "offline fix"), and all of them go up with their real times once the phone is back online, so the server can tell when it left home.
+            // The look is cheap: GPS only (the network cannot answer), once, and spaced out by what the phone is doing (see Logic.offlineDelaySec).
+            val (offPct, offCharging) = battery(app)
+            var moving = true
             if (!liveMode && Locator.hasPermission(app)) {
-                Locator.one(app, false, networkOnly = false)?.let { f ->
-                    prefs.offLat = f.lat; prefs.offLon = f.lon; prefs.offAcc = f.acc; prefs.offAt = f.at; prefs.offSpeed = f.speed ?: -1f
+                Locator.one(app, false, offline = true, allowGps = Logic.offlineGpsAllowed(offPct, offCharging))?.let { f ->
+                    if (f.at > prefs.offAt) {
+                        if (prefs.offAt > 0 && !prefs.offLat.isNaN()) {
+                            val moved = Logic.distanceM(prefs.offLat, prefs.offLon, f.lat, f.lon)
+                            moving = moved >= Logic.OFFLINE_STILL_M || (f.speed ?: 0f) >= 1.5f
+                            prefs.offStill = if (moving) 0 else prefs.offStill + 1
+                        }
+                        prefs.offLat = f.lat; prefs.offLon = f.lon; prefs.offAcc = f.acc; prefs.offAt = f.at; prefs.offSpeed = f.speed ?: -1f
+                        prefs.trail = Trail.add(prefs.trail, f.lat, f.lon, f.acc, f.at)
+                    }
                 }
             }
             prefs.lastError = "No connection; will try again soon"
-            Scheduler.next(app, if (liveMode) 10 else 300, liveMode)
+            Scheduler.next(app, if (liveMode) 10 else Logic.offlineDelaySec(offPct, offCharging, powerSave(app), moving, prefs.offStill), liveMode)
             return Result.Failed(prefs.lastError)
         }
         val (pct, charging) = battery(app)
@@ -76,6 +88,8 @@ object Reporter {
                 val old = Fix(prefs.offLat, prefs.offLon, prefs.offAcc, prefs.offAt, prefs.offSpeed.takeIf { it >= 0 })
                 Api(app).location(body(app, old, pct, charging))
                 prefs.offAt = 0L
+                prefs.offStill = 0
+                prefs.trail = Trail.dropUpTo(prefs.trail, old.at)       // the points up to this fix went up with it
             } catch (e: ApiError) {
                 if (e.status == 401) { disconnect(app, "Stashr disconnected this phone. Link it again with a new code."); return Result.Unlinked }
                 prefs.offAt = 0L           // the server refused it: do not keep sending it

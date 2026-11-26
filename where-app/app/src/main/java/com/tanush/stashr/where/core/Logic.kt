@@ -30,9 +30,10 @@ object Logic {
     const val DEFAULT_DELAY_SEC = 900
     const val MIN_DELAY_SEC = 60
     const val MAX_DELAY_SEC = 1800
+    const val LONG_DELAY_SEC = 3600       // only a phone resting at a place whose routine says the person stays (the server decides); real movement wakes it at once (geofence, motion sensor)
 
     /** The server says when to look again; keep it between 1 and 30 minutes, 15 when it says nothing. */
-    fun clampDelay(sec: Int?): Int = if (sec == null || sec <= 0) DEFAULT_DELAY_SEC else sec.coerceIn(MIN_DELAY_SEC, MAX_DELAY_SEC)
+    fun clampDelay(sec: Int?): Int = if (sec == null || sec <= 0) DEFAULT_DELAY_SEC else sec.coerceIn(MIN_DELAY_SEC, LONG_DELAY_SEC)
 
     const val LIVE_MIN_DELAY_SEC = 5
     const val LIVE_MAX_DELAY_SEC = 30
@@ -205,9 +206,30 @@ object Logic {
     /** A Wi-Fi change (left home, came back) asks for a real fix now, unless the battery is low or one just went out. */
     fun wifiTriggerWorthIt(pct: Int, charging: Boolean, sinceUploadMs: Long) = !lowBattery(pct, charging, false) && sinceUploadMs >= WIFI_DEBOUNCE_MS
     fun batteryDelay(pct: Int, charging: Boolean, live: Boolean, delaySec: Int, powerSave: Boolean = false, coming: Boolean = false): Int =
-        if (lowBattery(pct, charging, live)) (delaySec * 2).coerceAtMost(MAX_DELAY_SEC)
-        else if (powerSave && !charging && !live && !coming) (delaySec * 3 / 2).coerceAtMost(MAX_DELAY_SEC)   // Android battery saver: look a half less often, unless heading home
+        if (lowBattery(pct, charging, live)) (delaySec * 2).coerceAtMost(maxOf(MAX_DELAY_SEC, delaySec))          // never shorter than the sleep the server chose
+        else if (powerSave && !charging && !live && !coming) (delaySec * 3 / 2).coerceAtMost(maxOf(MAX_DELAY_SEC, delaySec))   // Android battery saver: look a half less often, unless heading home
         else delaySec
+
+    // ---- no internet: stay cheap ----
+    const val OFFLINE_MOVING_SEC = 300      // on the move: every 5 minutes
+    const val OFFLINE_IDLE_SEC = 900        // not moving: every 15 minutes
+    const val OFFLINE_STILL_SEC = 1800      // still for three checks in a row: every 30 minutes
+    const val OFFLINE_STILL_M = 60.0        // less than this since the last offline fix counts as standing still
+
+    /**
+     * Seconds to the next check while the phone has no internet. Moving: 5 minutes. Not moving: 15, and 30 once it has stood still for
+     * three checks. A low battery doubles it and Android's battery saver adds half, never past the longest delay. Charging changes nothing.
+     */
+    fun offlineDelaySec(pct: Int, charging: Boolean, powerSave: Boolean, moving: Boolean, stillChecks: Int): Int {
+        var d = if (moving) OFFLINE_MOVING_SEC else if (stillChecks >= 3) OFFLINE_STILL_SEC else OFFLINE_IDLE_SEC
+        if (!charging) {
+            if (lowBattery(pct, false, false)) d *= 2 else if (powerSave) d = d * 3 / 2
+        }
+        return d.coerceAtMost(MAX_DELAY_SEC)
+    }
+
+    /** GPS is not woken at 10% or less on battery; free fixes other apps already took are still kept. */
+    fun offlineGpsAllowed(pct: Int, charging: Boolean): Boolean = charging || pct !in 0..10
 
     /** A fix that is only this old can be reused instead of asking again: seconds when the phone is moving or heading home (a minute of driving is a kilometre), minutes otherwise. */
     fun reuseFixMs(speedMs: Float, coming: Boolean): Long = if (coming || speedMs >= 2f) 30_000L else REUSE_FIX_MS
