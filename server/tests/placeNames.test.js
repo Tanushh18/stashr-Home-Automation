@@ -1,5 +1,6 @@
 const { describe, test } = require("node:test");
 const assert = require("node:assert/strict");
+delete process.env.PLACE_NAMES;                 // these tests are about naming: the "off" switch must not be set for them
 const names = require("../utils/placeNames");
 
 const jsonRes = (body, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => body });
