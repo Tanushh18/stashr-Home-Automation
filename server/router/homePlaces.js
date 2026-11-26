@@ -1,6 +1,8 @@
 /**
  * The places Stashr learned from the family's phones (utils/placeLearn.js, docs/PLACE_LEARNING_PLAN.md), for the Places card.
  *
+ *   GET    /home/models                      how much each model has learned
+ *   GET    /home/models/accuracy             how accurate each model is (ETA error, hits, alert ratings, battery)
  *   GET    /home/learned-places              what was learned, who is where, how good it is
  *   PUT    /home/learned-places/:id          { name }        name or rename a place
  *   DELETE /home/learned-places/:id          forget one place (it is learned again if the phones keep going there)
@@ -30,6 +32,12 @@ router.get("/home/learned-places", authenticate, async (req, res) => {
 router.get("/home/learned-places/by-phone", authenticate, async (req, res) => {
     try { res.set("Cache-Control", "no-store"); return res.json(await overviews.placesByPhone(req.rootUser._id)); }
     catch (e) { return fail(res, e, "Could not load the places by phone."); }
+});
+
+// How accurate each model is: arrival-time error, place and destination hits, the family's alert ratings, the battery forecast.
+router.get("/home/models/accuracy", authenticate, async (req, res) => {
+    try { res.set("Cache-Control", "no-store"); return res.json(await overviews.accuracyReport(req.rootUser._id)); }
+    catch (e) { return fail(res, e, "Could not read how accurate the models are."); }
 });
 
 // How much each model has learned.

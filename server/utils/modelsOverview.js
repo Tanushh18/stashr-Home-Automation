@@ -5,6 +5,9 @@
  */
 const routine = require("./placeRoutine");
 const modelUse = require("./modelUse");
+const feedbackModel = require("./feedbackModel");
+const batteryForecast = require("./batteryForecast");
+const etaModel = require("./etaModel");
 
 const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const pct = (v) => (v == null || !Number.isFinite(Number(v)) ? "—" : Math.round(Number(v) * 100) + "%");
@@ -71,6 +74,15 @@ function statusText(s, now = Date.now()) {
     L.push(`   arrival time and destination guesses learn from every finished trip (${s.trips} logged)`);
     L.push("", `🏠 <b>Rooms</b> · ${s.rooms ? "trained" : "not trained"}`);
     L.push(s.rooms ? `   ${s.rooms} labelled scans` : "   stand in a room and tap “main yahan hoon” in Stashr Home to teach it");
+    if (s.eta && s.eta.n) L.push("", `⏱ <b>Arrival times</b>`, `   ${s.eta.n} finished trips: the estimate is off by ${s.eta.maeMin} min on average, within 20% on ${s.eta.within20pct}%`);
+    if (s.feedback && s.feedback.total) {
+        L.push("", `👍👎 <b>Your alert ratings</b> · ${s.feedback.wrong} wrong of ${s.feedback.total}`);
+        for (const l of feedbackModel.lines(s.feedback)) L.push("   " + l);
+    }
+    if (s.battery && s.battery.length) {
+        L.push("", `🔋 <b>Battery</b>`);
+        for (const b of s.battery) L.push(`   ${esc(b.person)}: ${esc(b.text)}`);
+    }
     // Is it really used? What each model's answers decided in the last week (utils/modelUse.js).
     const u = modelUse.usageLines(s.use, 7);
     L.push("", "✅ <b>Is it really working?</b> (last 7 days)");
@@ -88,6 +100,37 @@ async function placesByPhone(owner) {
     return { phones: groups, trainedAt: doc && doc.trainedAt ? new Date(doc.trainedAt).getTime() : null, pending: Boolean(doc && (doc.places || []).length && !Object.keys(doc.routines || {}).length), places: ((doc && doc.places) || []).length };
 }
 
+/** Per phone: how fast its battery goes down and when it reaches 10% (utils/batteryForecast.js). Phones with no answer are left out. */
+function batteryText(phones, fixRows, now) {
+    const out = [];
+    for (const ph of phones) {
+        const id = String(ph._id);
+        const pts = fixRows.filter((r) => String(r.phone || "") === id).map((r) => ({ at: new Date(r.at).getTime(), battery: r.data && r.data.battery, charging: r.data && r.data.charging }));
+        const f = batteryForecast.forecast(pts, now);
+        const text = batteryForecast.text(f);
+        if (text) out.push({ person: String(ph.person || ph.name || "Phone"), text });
+    }
+    return out;
+}
+
+/**
+ * The accuracy of each model, for the page and the route (GET /home/models/accuracy): how far the arrival-time estimate is off,
+ * how often the place model and the destination model were right, what the family said about the alerts, and the battery.
+ */
+async function accuracyReport(owner, now = Date.now()) {
+    const status = await modelStatus(owner, now);
+    const LearnedPlace = require("../models/learnedPlace");
+    const doc = await LearnedPlace.findOne({ owner }).select("accuracy").lean();
+    const acc = (doc && doc.accuracy) || {};
+    return {
+        eta: { overall: status.eta, byMode: status.etaByMode },
+        places: { overall: acc.overall || null, nextPlace: acc.nextPlace || null, trainedAt: acc.trainedAt ? new Date(acc.trainedAt).getTime() : null, kept: acc.kept || "" },
+        feedback: status.feedback,
+        battery: status.battery,
+        use: status.use
+    };
+}
+
 /** Reads how much each model has learned. */
 async function modelStatus(owner, now = Date.now()) {
     const LearnedPlace = require("../models/learnedPlace"), PlaceSample = require("../models/placeSample"), DailyStat = require("../models/dailyStat");
@@ -101,6 +144,10 @@ async function modelStatus(owner, now = Date.now()) {
         HomeEvent.find({ owner, kind: { $in: ["presence_away", "presence_home"] }, person: { $ne: "" }, at: { $gte: new Date(now - habits.WINDOW_DAYS * 86400000) } }).select("person kind at").lean(),
         HomeRoomSample.countDocuments({ owner }), HomeTrainLog.countDocuments({ owner, kind: { $in: ["trip", "arrival_check"] } })
     ]);
+    const feedbackRows = await require("../models/homeTrainLog").find({ owner, kind: "feedback" }).select("data").lean();
+    const tripLogs = await require("../models/homeTrainLog").find({ owner, kind: "trip", at: { $gte: new Date(now - 30 * 86400000) } }).select("data").lean();
+    const phonesForBattery = await require("../models/homeDevice").find({ owner, kind: "phone" }).select("name person").lean();
+    const fixRows = await require("../models/homeTrainLog").find({ owner, kind: "fix", at: { $gte: new Date(now - 3 * 86400000) } }).select("phone at data").lean();
     const acc = (doc && doc.accuracy) || {}, places = (doc && doc.places) || [];
     const routines = (doc && doc.routines) || {};
     let count = 0, reliable = 0;
@@ -117,7 +164,11 @@ async function modelStatus(owner, now = Date.now()) {
         daily: { days: rows.length, needed: dm.MIN_OBS, ready: rows.length >= dm.MIN_OBS, beatsNaive: bt.beatsNaive },
         habits: { people: Object.keys(learned).length },
         rooms, trips,
-        use: (await modelUse.summary(owner, 7, now)).totals
+        use: (await modelUse.summary(owner, 7, now)).totals,
+        feedback: feedbackModel.summarize(feedbackRows),
+        eta: etaModel.summarize(tripLogs.flatMap((t) => (t.data && t.data.rows) || [])),
+        etaByMode: etaModel.summarizeByMode(tripLogs.flatMap((t) => (t.data && t.data.rows) || [])),
+        battery: batteryText(phonesForBattery, fixRows, now)
     };
 }
 
@@ -132,4 +183,4 @@ async function insightsText(owner, now = Date.now()) {
     return head + tail + (ins ? `\n\n<i>Report made ${esc(ago(ins.at, now))}.</i>` : "");
 }
 
-module.exports = { groupByPhone, placesText, statusText, placesByPhone, modelStatus, insightsText };
+module.exports = { groupByPhone, placesText, statusText, placesByPhone, modelStatus, insightsText, accuracyReport, batteryText };

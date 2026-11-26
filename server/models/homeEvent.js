@@ -11,5 +11,6 @@ const homeEventSchema = new mongoose.Schema({
     at: { type: Date, default: Date.now }
 });
 homeEventSchema.index({ at: 1 }, { expireAfterSeconds: 60 * 24 * 3600 }); // keep 60 days
+homeEventSchema.index({ owner: 1, kind: 1, at: -1 });                          // the model and alert queries filter by owner, kind and time
 
 module.exports = mongoose.models.HomeEvent || mongoose.model("HomeEvent", homeEventSchema);
