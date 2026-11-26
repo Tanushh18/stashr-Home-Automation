@@ -186,7 +186,7 @@ function inherit(places, prior) {
             const same = d <= 150 || (shared >= 3 && d <= CAMPUS_M);
             if (same && d < bestD) { best = q; bestD = d; }
         }
-        if (best) { used.add(best.id); p.id = best.id; p.name = best.name || ""; p.source = best.source || ""; p.createdAt = best.createdAt; }
+        if (best) { used.add(best.id); p.id = best.id; p.name = best.name || ""; p.source = best.source || ""; p.createdAt = best.createdAt; if (best.address) p.address = best.address; if (best.nameSource) p.nameSource = best.nameSource; if (best.nameTried) p.nameTried = best.nameTried; }
         else { p.id = newId(); p.createdAt = Date.now(); }
     }
     return places;

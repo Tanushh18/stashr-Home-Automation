@@ -36,6 +36,7 @@ const phonePush = require("../utils/phonePush");
 const houseMap = require("../utils/homeMap");
 const roomLive = require("../utils/roomLive");
 const placeLearn = require("../utils/placeLearn");
+const leaveTime = require("../utils/leaveTime");
 const placeTrail = require("../utils/placeTrail");
 const placeFixes = require("../utils/placeFixes");
 const homeRouter = require("./home");
@@ -258,10 +259,12 @@ router.post("/home/agent/location", agentLimiter, (req, res, next) => homeRouter
         const where = automation.whereIs({ ...settings, etaState: state }, me, now);
         // Fixes the phone kept since its last upload (it sends them together, so its radio wakes less often): they go into the trail oldest first.
         if (Array.isArray(b.trail)) {
-            const pts = b.trail.slice(0, 30).map((p) => ({ lat: num(p && p.lat), lon: num(p && p.lon), at: num(p && p.at), acc: num(p && p.acc) || 0 }))
+            const pts = b.trail.slice(0, 300).map((p) => ({ lat: num(p && p.lat), lon: num(p && p.lon), at: num(p && p.at), acc: num(p && p.acc) || 0 }))
                 .filter((p) => p.lat >= -90 && p.lat <= 90 && p.lon >= -180 && p.lon <= 180 && p.at > now - 24 * 3600_000 && p.at < at).sort((x, y) => x.at - y.at);
             for (const p of pts) await placeFixes.keep(d.owner, d._id, p, { now: p.at }).catch(() => {});
             void placeLearn.keepPoints(d.owner, d._id, pts, { now });         // and the training data: these are real positions too
+            // Points kept while the phone had no internet tell WHEN it left home, which the "left home" alert then says.
+            void leaveTime.noteDeparture({ owner: d.owner, person: d.person || d.name, spot: settings.homeSpot, prev, trail: pts, loc, now });
         }
         void placeFixes.keep(d.owner, d._id, loc, { now }).catch(() => {});
         // Phones travelling together share one position: this fix also becomes the position of a mate whose own fix is older (never a phone with syncing off).

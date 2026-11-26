@@ -40,7 +40,10 @@ async function ask(lat, lon) {
         });
         if (!res.ok) return null;
         const j = await res.json();
-        return j && !j.error ? { address: shorten(j), full: String(j.display_name || "").slice(0, 240) } : null;
+        if (!j || j.error) return null;
+        // A named place (a shop, an office, a school…) rather than just a road: its name is worth showing.
+        const poi = j.name && ["amenity", "shop", "office", "tourism", "leisure", "healthcare", "education", "craft"].includes(j.category) ? String(j.name).slice(0, 60) : "";
+        return { address: shorten(j), full: String(j.display_name || "").slice(0, 240), ...(poi ? { poi } : {}) };
     } catch (e) { return null; }
 }
 

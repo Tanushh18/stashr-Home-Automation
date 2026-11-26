@@ -2,6 +2,7 @@ process.env.ALLOW_SIGNUP = "true";
 process.env.SECRET_KEY = "test-secret";
 process.env.CRYPTO_SECRET_KEY = "test-crypto-secret";
 process.env.RATE_LIMIT_MAX = "1000";
+process.env.PLACE_NAMES = "off";                 // no lookups on the internet from a test
 const { describe, test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -230,7 +231,9 @@ describe("arriving, leaving, naming", () => {
         learn.forget(owner);
         learn.hintFor(owner);                                              // fills the cache in the background
         await new Promise((r) => setTimeout(r, 150));
-        const resting = learn.planFor(owner, phone._id, { lat: office.lat, lon: office.lon, speed: 0, act: "still" }, 70);
+        // (judged in the evening, near the usual leave time: earlier in the day a routine lets a resting phone sleep longer, which has its own test)
+        const evening = Date.UTC(2026, 10, 10, 17, 50) - 330 * 60000;
+        const resting = learn.planFor(owner, phone._id, { lat: office.lat, lon: office.lon, speed: 0, act: "still" }, 70, evening);
         assert.equal(resting.kind, "resting");
         assert.equal(resting.sec, 30 * 60);
         // the same phone driving 4 km from anything it knows: a long sleep and a cheap fix
@@ -244,6 +247,63 @@ describe("arriving, leaving, naming", () => {
         assert.ok(near.sec < 60, String(near.sec));
         // resting needs the phone to be still: walking about inside the place is not resting
         assert.equal(learn.planFor(owner, phone._id, { lat: office.lat, lon: office.lon, speed: 1.4, act: "walk" }, 70).kind, "moving");
+    });
+
+    test("the nightly training learns each phone's routine at each place, and writes the morning report", async () => {
+        await PlaceSample.insertMany(rowsOf(train, phone._id));
+        await learn.train(owner, { now: at(41, "03:00") });
+        const doc = await LearnedPlace.findOne({ owner }).lean();
+        const office = doc.places.find((p) => model.dist(p, PLACES.office) < 80);
+        const mine = doc.routines[String(phone._id)];
+        assert.ok(mine && mine[office.id], "a routine for this phone at the office");
+        const r = mine[office.id];
+        assert.ok(r.visits >= 3 && r.days >= 3);
+        assert.ok(r.weekday && r.weekday.days >= 3, "a weekday routine");
+        assert.ok(r.weekday.arrive.at >= 6 * 60 && r.weekday.arrive.at <= 12 * 60, String(r.weekday.arrive.at));      // arrives in the morning
+        assert.ok(r.weekday.leave.at >= 15 * 60 && r.weekday.leave.at <= 21 * 60, String(r.weekday.leave.at));        // leaves in the evening
+        // the morning report was written, and says what the first model found
+        assert.equal(doc.insights.changed, true);
+        assert.match(doc.insights.text, /First model ready/);
+    });
+
+    test("a resting phone sleeps up to an hour long before its person usually leaves, and the use is counted", async () => {
+        const modelUse = require("../utils/modelUse");
+        await PlaceSample.insertMany(rowsOf(train, phone._id));
+        await learn.train(owner, { now: at(41, "03:00") });
+        const office = (await LearnedPlace.findOne({ owner }).lean()).places.find((p) => model.dist(p, PLACES.office) < 80);
+        await LearnedPlace.updateOne({ owner }, { $set: {
+            ["phones." + phone._id]: { cur: office.id, since: Date.now() },
+            ["routines." + phone._id]: { [office.id]: { visits: 12, days: 12, weekday: { days: 12, arrive: { at: 580, spread: 5 }, leave: { at: 1090, spread: 15 }, stayMin: 500 }, weekend: null } }
+        } });
+        learn.forget(owner); learn.hintFor(owner);
+        await new Promise((r) => setTimeout(r, 150));
+        modelUse._pending.clear();
+        const tuesday11 = Date.UTC(2026, 10, 10, 11, 0) - 330 * 60000;              // Tue 10 Nov 2026, 11:00 India time
+        const plan = learn.planFor(owner, phone._id, { lat: office.lat, lon: office.lon, speed: 0, act: "still" }, 70, tuesday11);
+        assert.equal(plan.kind, "resting");
+        assert.equal(plan.sec, 3600);                                                  // the normal rest is 30 minutes
+        const counts = [...modelUse._pending.values()][0].counts;
+        assert.equal(counts.plan_resting, 1);
+        assert.equal(counts.plan_stretch, 1);
+        assert.equal(counts.plan_added_sec, 1800);
+        // close to the usual leave time the normal plan applies again
+        const tuesday1730 = Date.UTC(2026, 10, 10, 17, 30) - 330 * 60000;
+        assert.equal(learn.planFor(owner, phone._id, { lat: office.lat, lon: office.lon, speed: 0, act: "still" }, 70, tuesday1730).sec, 30 * 60);
+    });
+
+    test("does the model agree with an automation the owner set up by hand? yes when it has the phone there, no when it does not, nothing when it knows nothing", async () => {
+        await PlaceSample.insertMany(rowsOf(train, phone._id));
+        await learn.train(owner, { now: at(41, "03:00") });
+        const office = (await LearnedPlace.findOne({ owner }).lean()).places.find((p) => model.dist(p, PLACES.office) < 80);
+        await LearnedPlace.updateOne({ owner }, { $set: { ["phones." + phone._id]: { cur: office.id, since: Date.now() } } });
+        learn.forget(owner); learn.hintFor(owner);
+        await new Promise((r) => setTimeout(r, 150));
+        const spot = { lat: office.lat, lon: office.lon, radius: 100 };
+        assert.equal(learn.agreement(owner, phone._id, spot, true), true);             // "reached office" while the model has it at the office
+        assert.equal(learn.agreement(owner, phone._id, spot, false), false);           // "left office" while the model still has it there
+        assert.equal(learn.agreement(owner, phone._id, { lat: 12.9, lon: 77.5, radius: 100 }, true), null);          // a place the model has not learned
+        assert.equal(learn.agreement(owner, new mongoose.Types.ObjectId(), spot, true), null);                       // a phone it knows nothing about
+        assert.equal(learn.agreement(new mongoose.Types.ObjectId(), phone._id, spot, true), null);                   // an account with no model
     });
 
     test("is this trip going home? from the office toward the market it is not; toward home it is; with nothing to go on it says so", async () => {

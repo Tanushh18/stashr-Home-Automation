@@ -147,6 +147,7 @@ async function announce(owner, device, ev, doc, cfg) {
     if (!(await automation.claim(key))) return;
     const base = { owner, device: device._id, deviceName: device.name, person: who, at: new Date(ev.at) };
     const home = isHomePlace(place, cfg);
+    require("./modelUse").bump(owner, ev.kind === "arrive" ? "place_arrive" : "place_leave");          // the place model recognised this (counted: utils/modelUse.js)
     if (ev.kind === "arrive") {
         if (!place.name) {
             // A regular place with no name yet: say so once, with buttons. The tap names it for good.
@@ -258,12 +259,13 @@ async function train(owner, { now = Date.now(), force = false, notify = false } 
     const hadPlaces = Boolean(old && Array.isArray(old.places) && old.places.length);
     const worse = hadPlaces && (thinTest || Boolean(prev && prev.n >= 10 && ((cv.overall.recall != null && prev.recall != null && cv.overall.recall < prev.recall - 0.1) || (cv.overall.precision != null && prev.precision != null && cv.overall.precision < prev.precision - 0.1))));
     // Which place follows which, per person (Ashbrook and Starner; Gambs et al.), and how often the most likely next place is right (leaving each visit out in turn).
-    const markov = {}, hits = { n: 0, ok: 0 };
+    const markov = {}, hits = { n: 0, ok: 0 }, routineStays = [];
     for (const [phoneId, list] of byPhone) {
         const visits = [];
         for (const stay of model.staysFrom(list)) {
             let place = null, bd = Infinity;
             for (const p of trained.places) { const d = model.dist(p, stay); if (d <= p.radiusM + 80 && d < bd) { place = p; bd = d; } }
+            if (place) routineStays.push({ phone: phoneId, place: place.id, from: stay.from, to: stay.to });          // for the routines: who is at which place, and when
             if (!place || (visits.length && visits[visits.length - 1].id === place.id)) continue;
             visits.push({ id: place.id, hour: model.weekHour(stay.to, cfg.tz) % 24 });
         }
@@ -272,8 +274,18 @@ async function train(owner, { now = Date.now(), force = false, notify = false } 
         if (a.n) { hits.n += a.n; hits.ok += Math.round(a.top1 * a.n); }
     }
     const accuracy = { trainedAt: now, samples: rows.length, stays: trained.stays.length, overall: cv.overall, places: cv.places, nextPlace: { n: hits.n, top1: hits.n ? Math.round((hits.ok / hits.n) * 1000) / 1000 : null }, kept: worse ? "The new model could not be shown to be better (not enough test days or it scored lower), so the previous places were kept." : "" };
+    // Every night: when each person usually arrives and leaves each place, and a name and address for the places that have none (Google, else OpenStreetMap).
+    const routines = require("./placeRoutine").routinesFor(routineStays, cfg.tz);
+    await require("./placeNames").fillNames(trained.places, { max: 12 }).catch(() => 0);
     const set = { accuracy, trainedAt: new Date(now) };
-    if (!worse) { set.places = trained.places; set.markov = markov; }
+    if (!worse) { set.places = trained.places; set.markov = markov; set.routines = routines; }
+    // What changed tonight, in words, for the morning report (utils/modelInsights.js). Nothing changed: nothing is sent.
+    try {
+        const phonesNow = await require("../models/homeDevice").find({ owner, kind: "phone" }).select("name person").lean();
+        const people = Object.fromEntries(phonesNow.map((x) => [String(x._id), x.person || x.name]));
+        const ins = require("./modelInsights").nightly({ before: old, after: { places: set.places || (old && old.places) || [], routines: set.routines || (old && old.routines) || {}, accuracy }, people, now });
+        set.insights = { at: now, changed: ins.changed, text: ins.text, sentDay: "" };
+    } catch (e) { console.log("[places] report failed:", e.message); }
     await LearnedPlace.updateOne({ owner }, { $set: set, $setOnInsert: { owner, phones: {}, asked: {} } }, { upsert: true });
     forget(owner);
     const pct = (v) => (v == null ? "—" : Math.round(v * 100) + "%");
@@ -284,7 +296,28 @@ async function train(owner, { now = Date.now(), force = false, notify = false } 
 const lastTry = new Map();         // owner -> ms of the last first-model attempt
 
 /** Every minute (from the home sweep): the nightly training at 03:00 local time, and a first model as soon as there is enough to learn from. */
+/** At 8 am local time: what the model learned overnight and whether it is really being used. Once a day, and only when something changed. */
+async function morningReport(now) {
+    const automation = require("./homeAutomation"), modelUse = require("./modelUse");
+    const owners = await HomeSettings.find({ "placeLearning.enabled": { $ne: false } }).select("owner timezone placeLearning").lean();
+    for (const s of owners) {
+        const tz = s.timezone || "Asia/Kolkata";
+        const day = model.dayKey(now, tz), hour = Number(new Date(now).toLocaleString("en-GB", { timeZone: tz, hour: "2-digit", hour12: false })) % 24;
+        if (hour !== 8 || (s.placeLearning && s.placeLearning.lastReportDay === day)) continue;
+        const doc = await LearnedPlace.findOne({ owner: s.owner }).select("insights").lean();
+        if (!doc || !doc.insights || !doc.insights.changed || !doc.insights.text || doc.insights.sentDay === day) continue;
+        if (!(await automation.claim(`places:report:${s.owner}:${day}`).catch(() => false))) continue;
+        await HomeSettings.updateOne({ owner: s.owner }, { $set: { "placeLearning.lastReportDay": day } });
+        const used = modelUse.usageLines((await modelUse.summary(s.owner, 7, now)).totals, 7);
+        const text = doc.insights.text + (used.used ? "\n\n✅ <b>Is it really working?</b> (last 7 days)\n" + used.lines.join("\n") : "");
+        await automation.sendTelegram(s.owner, text).catch(() => false);
+        await LearnedPlace.updateOne({ owner: s.owner }, { $set: { "insights.sentDay": day } });
+    }
+}
+
 async function tickAll(now = Date.now()) {
+    await require("./modelUse").flush();                                     // what the models were used for, written once a minute
+    await morningReport(now).catch((e) => console.log("[places] morning report failed:", e.message));
     const owners = await HomeSettings.find({ "placeLearning.enabled": { $ne: false } }).select("owner timezone placeLearning").lean();
     for (const s of owners) {
         const tz = s.timezone || "Asia/Kolkata";
@@ -307,7 +340,7 @@ async function tickAll(now = Date.now()) {
         if (!(await require("./homeAutomation").claim(`places:train:${s.owner}:${day}:${hour === 3 ? "night" : "first" + Math.floor(now / (6 * 3600000))}`).catch(() => false))) continue;
         try {
             await HomeSettings.updateOne({ owner: s.owner }, { $set: { "placeLearning.lastTrainDay": day } });
-            const r = await train(s.owner, { now, notify: true });
+            const r = await train(s.owner, { now, notify: hour !== 3 });                 // the nightly one is quiet: the 8 am report says what it learned
             if (r) console.log(`[places] trained ${s.owner}: ${r.places} places from ${r.samples} samples`);
         } catch (e) { console.log("[places] training failed:", e.message); }
         return;                                       // one account a minute at most
@@ -375,7 +408,22 @@ function hintFor(owner, battery = null) {
  * it can sleep, and a phone resting at a place it knows can sleep long (its motion sensor and the geofence wake it). From the cache, never waits.
  * -> { sec, method, kind } or null when nothing is learned yet (the phone then follows the usual rules).
  */
-function planFor(owner, deviceId, loc, battery = null) {
+/**
+ * Does the place model agree with one of the owner's own place automations? `spot` is the place the owner set ({ lat, lon, radius }). true when the model has the phone
+ * at the learned place at that spot (for an arrival) or not at it (for a departure); null when the model has no opinion (nothing learned there yet).
+ */
+function agreement(owner, deviceId, spot, arrive) {
+    const hit = docCache.get(String(owner));
+    if (!hit || !hit.v || !Array.isArray(hit.v.places) || !spot || !Number.isFinite(Number(spot.lat))) return null;
+    const st = hit.v.phones && hit.v.phones[String(deviceId)];
+    if (!st) return null;
+    const near = hit.v.places.find((q) => model.dist(q, { lat: Number(spot.lat), lon: Number(spot.lon) }) <= (Number(spot.radius) || 100) + (Number(q.radiusM) || 60));
+    if (!near) return null;
+    const at = st.cur === near.id || (st.pend && (st.pend === near.id || st.pend.id === near.id));
+    return arrive ? Boolean(at) : !at;
+}
+
+function planFor(owner, deviceId, loc, battery = null, now = Date.now()) {
     const trackPlan = require("./trackPlan");
     const hit = docCache.get(String(owner)), cfg = cfgCache.get(String(owner));
     if (!hit || !hit.v || !hit.v.places || !hit.v.places.length || !(cfg && cfg.v.enabled)) return null;
@@ -389,6 +437,15 @@ function planFor(owner, deviceId, loc, battery = null) {
     const speed = Number.isFinite(Number(loc.speed)) ? Number(loc.speed) : 0;
     const still = loc.act === "still" || (!loc.act && speed < 0.6);
     const plan = trackPlan.plan({ edge: trackPlan.edgeDistance(here, places, model.dist), speed, act: loc.act || "", resting: Boolean(st && st.cur) && still && speed < 0.6, battery });
+    // Resting at a place the person usually stays at until later: sleep until shortly before the usual leave time (utils/placeRoutine.js). Moving always wakes the phone
+    // at once (the place's geofence and its motion sensor), so a long sleep does not miss a departure.
+    if (plan.kind === "resting" && st && st.cur) {
+        const routine = hit.v.routines && hit.v.routines[String(deviceId)] && hit.v.routines[String(deviceId)][st.cur];
+        const rest = require("./placeRoutine").restSleepSec(routine, now, cfg.v.tz || "Asia/Kolkata");
+        const use = require("./modelUse");
+        use.bump(owner, "plan_resting");
+        if (rest && rest.sec > plan.sec) { use.bump(owner, "plan_stretch"); use.bump(owner, "plan_added_sec", rest.sec - plan.sec); plan.sec = rest.sec; plan.why = rest.why; }
+    }
     // Where GPS is usually poor (indoors, a basement car park) asking for it wastes the battery: the nearest such place is located by the network and Wi-Fi instead.
     if (plan.method === "gps" && plan.kind === "moving") {
         let near = null, nd = Infinity;
@@ -418,4 +475,4 @@ function headingHomeProb(owner, deviceId, loc) {
     return row ? row.p : null;
 }
 
-module.exports = { announceLive, keepPoints, headingHomeProb, planFor, observe, train, tickAll, overview, setName, nameFromTelegram, removePlace, mergePlaces, setSettings, wipe, hintFor, autoName, keep, wifiOf, connOf, NAMES, forget, docOf, cfgOf };
+module.exports = { announceLive, keepPoints, headingHomeProb, planFor, agreement, observe, train, tickAll, overview, setName, nameFromTelegram, removePlace, mergePlaces, setSettings, wipe, hintFor, autoName, keep, wifiOf, connOf, NAMES, forget, docOf, cfgOf };

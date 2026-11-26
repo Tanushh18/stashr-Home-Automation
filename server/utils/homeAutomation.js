@@ -10,6 +10,7 @@ const HomeSettings = require("../models/homeSettings");
 const HomeClaim = require("../models/homeClaim");
 const HomeSpeed = require("../models/homeSpeed");
 const home = require("./home");
+const leaveTime = require("./leaveTime");
 const weather = require("./homeWeather");
 const route = require("./homeRoute");
 const etaModel = require("./etaModel");
@@ -243,6 +244,8 @@ async function geoTick(owner, now, settings, devices) {
         }
         if (!sendState) { if (p.pending && p.pending.state) await HomeSettings.updateOne({ owner }, { $unset: { [`places.${i}.pending`]: 1 } }); continue; }
         const arrive = sendState === "in";
+        // One of YOUR place automations fires: did the place model, which works it out on its own, say the same? (counted: utils/modelUse.js)
+        { const use = require("./modelUse"), agree = require("./placeLearn").agreement(owner, phone._id, p, arrive); use.bump(owner, "auto_fired"); if (agree === true) use.bump(owner, "auto_agree"); else if (agree === false) use.bump(owner, "auto_disagree"); }
         // "Tell me on Telegram when they leave / reach": always, whatever the WhatsApp message or the time window says.
         const tgOn = (arrive ? p.tgArrive : p.tgLeave) === true;
         if (tgOn) {
@@ -452,7 +455,9 @@ async function etaTick(owner, now, settings, devices) {
             // Once places are learned, "heading home" also has to be where the trip is going (utils/destModel.js): from the office toward the market is not a trip home.
             // null = it cannot tell (nothing learned, or the trip began somewhere unknown): the usual rules apply.
             const toHome = !atHome && !coming ? require("./placeLearn").headingHomeProb(owner, ph._id, { lat: Number(loc.lat), lon: Number(loc.lon) }) : null;
-            if (!atHome && !coming && turnedBack && converging(hist) && (toHome === null || toHome >= 0.35) && ((driving && approach >= 1 && approachM >= 300) || (walker && approach >= 1 && approachM >= 150) || (approach >= 2 && approachM >= 400))) coming = true;
+            const looksHome = !atHome && !coming && turnedBack && converging(hist) && ((driving && approach >= 1 && approachM >= 300) || (walker && approach >= 1 && approachM >= 150) || (approach >= 2 && approachM >= 400));
+            if (looksHome && toHome !== null) require("./modelUse").bump(owner, toHome >= 0.35 ? "dest_confirmed" : "dest_blocked");     // the destination model decided this one
+            if (looksHome && (toHome === null || toHome >= 0.35)) coming = true;
             if (coming && (next.still || 0) >= 2 && !(Number(loc.speed) >= 2.5) && !walker) { coming = false; approach = 0; approachM = 0; }
             next.act = act;
             next.approach = approach; next.approachM = approachM;
@@ -471,6 +476,7 @@ async function etaTick(owner, now, settings, devices) {
                 else if (got) next.route = r0;
             }
             if (got && next.route && next.route.at && next.route.lat === Number(loc.lat) && next.route.lon === Number(loc.lon)) hist[hist.length - 1].rs = got.seconds;     // a fresh routing time: it also measures the traffic
+            require("./modelUse").bump(owner, "eta_estimate");
             const est = etaModel.estimate({ straightM: d, route: got, obs: etaModel.observed(hist, Number(loc.at)), cong: etaModel.congestion(hist, Number(loc.at)), factor, gpsSpeed: Number(loc.speed) });
             // A walker is on foot: the car estimate does not apply, keep to 5 km/h... 1.4 m/s on the road distance.
             // On foot or by bike (the phone says so, or a walking speed close to home): the road distance at that speed, however far.
@@ -701,6 +707,7 @@ async function habitWatch(owner, settings, devices, now = Date.now()) {
         }
         if (!(await claim(`late:${owner}:${l.key}`))) continue;
         await record({ owner, person: l.person, kind: "late", text: habitsLib.lateText(l) });
+        require("./modelUse").bump(owner, "habit_late");
         sent.push(l);
     }
     return sent;
@@ -723,7 +730,10 @@ async function presenceWatch(owner, settings, devices, now = Date.now()) {
         // When this person was last SEEN at home on real evidence (not just an old fix), kept to the nearest 10 minutes so the state is not rewritten every minute.
         const proof = p.home && p.by && p.by !== "last";
         const seenAt = proof ? (was && was.seenAt && now - was.seenAt < 10 * 60_000 ? was.seenAt : now) : (was && was.seenAt) || undefined;
-        const mark = (o) => (seenAt ? { ...o, seenAt } : o);
+        // The real time of leaving, when the phone kept its points offline (utils/leaveTime.js): carried until the alert is said, and dropped
+        // when the person is home again or the hint is older than the last time they were seen at home.
+        const hint = was && was.leftHint && !p.home && (!was.seenAt || Number(was.leftHint.at) >= was.seenAt - 15 * 60_000) ? was.leftHint : null;
+        const mark = (o) => ({ ...o, ...(seenAt ? { seenAt } : {}), ...(hint ? { leftHint: hint } : {}) });
         if (!was || typeof was.home !== "boolean") { next[p.person] = mark({ home: p.home }); continue; }
         if (p.home === was.home) { next[p.person] = mark({ home: was.home }); continue; }
         // Leaving is announced only on the phone's own location (it is really far away, with a fix good enough to say so), never on the Wi-Fi alone,
@@ -732,11 +742,10 @@ async function presenceWatch(owner, settings, devices, now = Date.now()) {
         // Strong evidence needs no waiting: a good fix (50 m or better), clearly far (over 400 m) and the phone itself says it is moving.
         const strong = !p.home && p.by === "gps" && Number(p.accM) <= 50 && Number(p.distanceM) > 400 && p.moving === true;
         if (strong || (was.pending === p.home && (p.home || now - Number(was.pendingAt || 0) >= 120000))) {
-            next[p.person] = mark({ home: p.home });
+            next[p.person] = seenAt ? { home: p.home, seenAt } : { home: p.home };      // the leaving hint, if there was one, is used up here
             const far = !p.home && p.distanceKm !== undefined && p.distanceKm >= 0.3 ? ` (${p.distanceKm} km away)` : "";
-            // Said late because the phone was quiet: say when it was last seen at home, so nobody thinks the leaving was just now.
-            const quiet = !p.home && was.seenAt && now - was.seenAt >= 45 * 60_000 ? ` · last seen at home ${localParts(was.seenAt, tz).hhmm}, may have left earlier` : "";
-            said.push({ person: p.person, home: p.home, text: p.home ? `🟢 ${p.person} reached home` : `⚪ ${p.person} left home${far}${quiet}` });
+            // "Left home at 9:14 · reported 9:31" when the real time is known; else, said late because the phone was quiet, when it was last seen at home.
+            said.push({ person: p.person, home: p.home, text: p.home ? `🟢 ${p.person} reached home` : leaveTime.leftMessage({ person: p.person, far, hint, seenAt: was.seenAt, now, hhmm: (ms) => localParts(ms, tz).hhmm }) });
         } else next[p.person] = mark(was.pending === p.home ? { home: was.home, pending: p.home, pendingAt: was.pendingAt } : { home: was.home, pending: p.home, pendingAt: now });
     }
     if (JSON.stringify(next) !== JSON.stringify(old)) await HomeSettings.updateOne({ owner }, { $set: { presenceState: next } });
