@@ -733,7 +733,9 @@ async function presenceWatch(owner, settings, devices, now = Date.now()) {
         // The real time of leaving, when the phone kept its points offline (utils/leaveTime.js): carried until the alert is said, and dropped
         // when the person is home again or the hint is older than the last time they were seen at home.
         const hint = was && was.leftHint && !p.home && (!was.seenAt || Number(was.leftHint.at) >= was.seenAt - 15 * 60_000) ? was.leftHint : null;
-        const mark = (o) => ({ ...o, ...(seenAt ? { seenAt } : {}), ...(hint ? { leftHint: hint } : {}) });
+        // The arrival hint (the real time of reaching home, kept offline): carried until the "reached home" alert is said.
+        const arrHint = was && was.arrivedHint && p.home && now - Number(was.arrivedHint.at) <= 24 * 3600_000 ? was.arrivedHint : null;
+        const mark = (o) => ({ ...o, ...(seenAt ? { seenAt } : {}), ...(hint ? { leftHint: hint } : {}), ...(was && was.arrivedHint && !(was.home === true) ? { arrivedHint: was.arrivedHint } : {}) });
         if (!was || typeof was.home !== "boolean") { next[p.person] = mark({ home: p.home }); continue; }
         if (p.home === was.home) { next[p.person] = mark({ home: was.home }); continue; }
         // Leaving is announced only on the phone's own location (it is really far away, with a fix good enough to say so), never on the Wi-Fi alone,
@@ -742,10 +744,10 @@ async function presenceWatch(owner, settings, devices, now = Date.now()) {
         // Strong evidence needs no waiting: a good fix (50 m or better), clearly far (over 400 m) and the phone itself says it is moving.
         const strong = !p.home && p.by === "gps" && Number(p.accM) <= 50 && Number(p.distanceM) > 400 && p.moving === true;
         if (strong || (was.pending === p.home && (p.home || now - Number(was.pendingAt || 0) >= 120000))) {
-            next[p.person] = seenAt ? { home: p.home, seenAt } : { home: p.home };      // the leaving hint, if there was one, is used up here
+            next[p.person] = seenAt ? { home: p.home, seenAt } : { home: p.home };      // the leaving hint, if there was one, is used up here (and the arrival hint once reached home)
             const far = !p.home && p.distanceKm !== undefined && p.distanceKm >= 0.3 ? ` (${p.distanceKm} km away)` : "";
             // "Left home at 9:14 · reported 9:31" when the real time is known; else, said late because the phone was quiet, when it was last seen at home.
-            said.push({ person: p.person, home: p.home, text: p.home ? `🟢 ${p.person} reached home` : leaveTime.leftMessage({ person: p.person, far, hint, seenAt: was.seenAt, now, hhmm: (ms) => localParts(ms, tz).hhmm }) });
+            said.push({ person: p.person, home: p.home, at: p.home && arrHint ? Number(arrHint.at) : undefined, text: p.home ? leaveTime.arrivedMessage({ person: p.person, hint: arrHint, now, hhmm: (ms) => localParts(ms, tz).hhmm }) : leaveTime.leftMessage({ person: p.person, far, hint, seenAt: was.seenAt, now, hhmm: (ms) => localParts(ms, tz).hhmm }) });
         } else next[p.person] = mark(was.pending === p.home ? { home: was.home, pending: p.home, pendingAt: was.pendingAt } : { home: was.home, pending: p.home, pendingAt: now });
     }
     if (JSON.stringify(next) !== JSON.stringify(old)) await HomeSettings.updateOne({ owner }, { $set: { presenceState: next } });
@@ -755,8 +757,8 @@ async function presenceWatch(owner, settings, devices, now = Date.now()) {
         // The arrival logic ("Papa is arriving in 5 mins", "Open the door: Papa arrived home") may have just said it: do not say it twice.
         // The event is still written to the timeline (habits and questions need it), just not sent to Telegram a second time.
         const dup = s.home && await HomeEvent.exists({ owner, at: { $gte: new Date(now - 6 * 60_000) }, text: new RegExp(`${s.person.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*(arrived|about to arrive)`, "i") });
-        if (dup) await HomeEvent.create({ owner, person: s.person, kind: "presence_home", text: s.text, at: new Date(now) }).catch(() => {});
-        else await record({ owner, person: s.person, kind: s.home ? "presence_home" : "presence_away", text: s.text });
+        if (dup) await HomeEvent.create({ owner, person: s.person, kind: "presence_home", text: s.text, at: new Date(s.at || now) }).catch(() => {});
+        else await record({ owner, person: s.person, kind: s.home ? "presence_home" : "presence_away", text: s.text, at: s.at ? new Date(s.at) : undefined });
     }
 }
 
