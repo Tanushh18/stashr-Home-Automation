@@ -40,11 +40,11 @@ async function runTelegramRead(user,cmd,args=[]) {
         const targets = await ops.listTargets(user, String(p._id));
         for (const t of targets) {
           const d = t.latestDeploy;
-          if (d) lines.push((/live|ready|success/i.test(d.status) ? "🟢" : /fail|error/i.test(d.status) ? "🔴" : "🟡") + " <b>" + esc(p.name || "Project") + "</b> · " + esc(t.name) + " — " + esc(d.status) + (d.at ? " · " + esc(dateText(d.at)) : "") + (d.commit ? "\\n  " + esc(d.commit) : ""));
+          if (d) lines.push((/live|ready|success/i.test(d.status) ? "🟢" : /fail|error/i.test(d.status) ? "🔴" : "🟡") + " <b>" + esc(p.name || "Project") + "</b> · " + esc(t.name) + " — " + esc(d.status) + (d.at ? " · " + esc(dateText(d.at)) : "") + (d.commit ? "\n  " + esc(d.commit) : ""));
           else if (t.error) lines.push("⚪ " + esc(p.name || "Project") + " · " + esc(t.name) + " — " + esc(t.error));
         }
       }
-      return lines.length > 1 ? lines.join("\\n") : "No deployment records are available for these projects.";
+      return lines.length > 1 ? lines.join("\n") : "No deployment records are available for these projects.";
     }
     case "logs": {
       const projectId = String(args[0] || ""), ref = String(args[1] || "");
@@ -55,7 +55,7 @@ async function runTelegramRead(user,cmd,args=[]) {
         const safe = String(line.text || "").replace(/(Bearer\s+)[A-Za-z0-9._~-]+/gi, "$1[REDACTED]").replace(/(password|secret|token|api[_-]?key)\s*[:=]\s*[^\s,;]+/gi, "$1=[REDACTED]").replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[REDACTED_EMAIL]").slice(0, 300);
         return "• " + esc(safe);
       });
-      return "<b>Recent logs · " + esc(target.name) + "</b>\\n" + (lines.length ? lines.join("\\n") : "No recent log lines.");
+      return "<b>Recent logs · " + esc(target.name) + "</b>\n" + (lines.length ? lines.join("\n") : "No recent log lines.");
     }
     case "secretscan": {const r=await require("./secretExposureRunner").scanUser(user),lines=["<b>Environment exposure scan</b>","Services scanned: "+r.scanned+"/"+r.total,"Potential exposed variables: "+r.findings.length,"Stale backend URL references: "+r.staleAddresses.length];for(const f of r.findings.slice(0,8))lines.push("⚠️ "+esc(f.service)+" · "+esc(f.key)+" · "+esc(f.reason||"exposure risk"));for(const f of r.staleAddresses.slice(0,8))lines.push("🔗 "+esc(f.service)+" · "+esc(f.key)+" · stale address");if(!r.complete)lines.push("⚠️ Inventory incomplete; results are partial.");return lines.join("\n");}
     case "extension": return "<b>Browser extension</b>\nPassword lookup endpoints exist. The backend does not record an extension heartbeat or installed version, so Telegram cannot truthfully report whether a browser extension is online.";
