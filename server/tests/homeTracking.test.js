@@ -390,6 +390,41 @@ describe("tracking through the server", () => {
         } finally { automation.sendTelegram = real; }
     });
 
+    test("points kept while the phone had no internet tell when the person really left, and the alert says so", async () => {
+        const auth = await signUp();
+        const tab = await pair(auth, "hub");
+        await report(tab.token, { status: { agent: "stashr-hub" } });
+        const [a] = await link(auth, ["Papa"]);
+        await request(app).put("/home/settings").set(auth).send({ homeSpot: spot });
+        const owner = (await HomeDevice.findOne({ kind: "hub" })).owner;
+        const lines = []; const real = automation.sendTelegram; automation.sendTelegram = async (o, text) => { lines.push(text); return true; };
+        const now = Date.now();
+        const watch = async (at) => { const st = await HomeSettings.findOne({ owner }).lean(); await automation.presenceWatch(owner, st, await HomeDevice.find({ owner }).lean(), at); };
+        try {
+            await loc(a.token, north(20), now - 3_600_000, { acc: 20 });          // at home an hour ago
+            await watch(now - 3_590_000);                                           // first look: only remembered
+            // Back online 2 km away: the points the phone kept offline go up with the newest fix.
+            const trail = [
+                { lat: north(30), lon: 77.209, acc: 20, at: now - 50 * 60_000 },
+                { lat: north(150), lon: 77.209, acc: 20, at: now - 45 * 60_000 },     // last one inside
+                { lat: north(900), lon: 77.209, acc: 20, at: now - 44 * 60_000 },     // first one outside
+                { lat: north(1500), lon: 77.209, acc: 20, at: now - 30 * 60_000 }
+            ];
+            await loc(a.token, north(2000), now - 60_000, { acc: 20, speed: 8, activity: "drive", trail });
+            await new Promise((r) => setTimeout(r, 150));                           // the leaving time is noted in the background
+            const crossed = require("../utils/leaveTime").departureTime(trail.slice(1, 3), spot);
+            const st = await HomeSettings.findOne({ owner }).lean();
+            expect(Math.abs(st.presenceState.Papa.leftHint.at - crossed) < 2000).toBe(true);
+            await watch(now);
+            expect(lines).toHaveLength(1);
+            expect(lines[0]).toContain(`Papa left home at ${automation.localParts(crossed, "Asia/Kolkata").hhmm}`);
+            expect(lines[0]).toMatch(/\(2 km away\) · reported/);
+            // said once: the hint is used up
+            const after = await HomeSettings.findOne({ owner }).lean();
+            expect(after.presenceState.Papa.leftHint).toBeUndefined();
+        } finally { automation.sendTelegram = real; }
+    });
+
     test("leaving said after a long silence tells when the person was last seen at home", async () => {
         const auth = await signUp();
         const tab = await pair(auth, "hub");

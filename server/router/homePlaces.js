@@ -14,6 +14,7 @@ const router = express.Router();
 const authenticate = require("../middlewares/authenticate");
 const rateLimit = require("../middlewares/rateLimit");
 const learn = require("../utils/placeLearn");
+const overviews = require("../utils/modelsOverview");
 
 const limiter = rateLimit({ windowMs: 60 * 1000, max: 30, message: "Too many changes. Slow down." });
 const trainLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 3, message: "Learning again takes a moment. Try in a few minutes." });
@@ -23,6 +24,18 @@ const fail = (res, e, fallback) => res.status(500).json({ error: fallback });
 router.get("/home/learned-places", authenticate, async (req, res) => {
     try { res.set("Cache-Control", "no-store"); return res.json(await learn.overview(req.rootUser._id)); }
     catch (e) { return fail(res, e, "Could not load the places."); }
+});
+
+// Every learned place grouped by the phone that goes there, with the usual times (the Places page).
+router.get("/home/learned-places/by-phone", authenticate, async (req, res) => {
+    try { res.set("Cache-Control", "no-store"); return res.json(await overviews.placesByPhone(req.rootUser._id)); }
+    catch (e) { return fail(res, e, "Could not load the places by phone."); }
+});
+
+// How much each model has learned.
+router.get("/home/models", authenticate, async (req, res) => {
+    try { res.set("Cache-Control", "no-store"); return res.json(await overviews.modelStatus(req.rootUser._id)); }
+    catch (e) { return fail(res, e, "Could not read what Stashr has learned."); }
 });
 
 router.put("/home/learned-places-settings", authenticate, limiter, async (req, res) => {

@@ -40,6 +40,7 @@ object Scheduler {
     private const val MOTION = "where-motion"
     private const val GEO = "where-geo"
     private const val WAKE = "where-wake"
+    private const val NET_BACK = "where-net-back"
 
     fun start(ctx: Context) {
         val app = ctx.applicationContext
@@ -49,6 +50,7 @@ object Scheduler {
         if (wm.getWorkInfosForUniqueWork(NEXT).get().none { !it.state.isFinished }) next(app, 60)
         registerPassive(app)
         registerWifi(app)
+        registerAnyNetwork(app)
         GeofenceWake.sync(app)
         ActivityWake.register(app)
         fetchPushToken(app)
@@ -142,7 +144,9 @@ object Scheduler {
         cancelAlarm(app)
         unregisterPassive(app)
         unregisterWifi(app)
+        unregisterAnyNetwork(app)
         wm.cancelUniqueWork(WIFI_CHANGED)
+        wm.cancelUniqueWork(NET_BACK)
         wm.cancelUniqueWork(PUSHED)
         wm.cancelUniqueWork(MOTION); wm.cancelUniqueWork(GEO); wm.cancelUniqueWork(WAKE)
         GeofenceWake.clear(app); ActivityWake.unregister(app)
@@ -161,6 +165,34 @@ object Scheduler {
             val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiIntent(ctx))
         } catch (e: Exception) { /* the timed checks still run */ }
+    }
+
+    private fun anyNetIntent(ctx: Context): PendingIntent =
+        PendingIntent.getBroadcast(ctx, 12, Intent(ctx, NetworkReceiver::class.java).setPackage(ctx.packageName).putExtra("any", true), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+
+    /**
+     * Any connection coming back, mobile data included, sends what the phone kept while it had no internet, at once (see [networkBack]).
+     * It does nothing, and costs nothing, while nothing is kept.
+     */
+    fun registerAnyNetwork(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
+        try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), anyNetIntent(ctx))
+        } catch (e: Exception) { /* the timed checks still run */ }
+    }
+
+    private fun unregisterAnyNetwork(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
+        try { (ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(anyNetIntent(ctx)) } catch (e: Exception) { }
+    }
+
+    /** A connection is back: when fixes were kept offline, a real report goes out in a few seconds (it sends the kept points first). */
+    fun networkBack(ctx: Context) {
+        if (Prefs(ctx).offAt <= 0L) return                    // nothing kept: nothing to send
+        val req = OneTimeWorkRequestBuilder<LocationWorker>().setInitialDelay(3, TimeUnit.SECONDS).setInputData(workDataOf("net" to true))
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+        WorkManager.getInstance(ctx.applicationContext).enqueueUniqueWork(NET_BACK, ExistingWorkPolicy.REPLACE, req)
     }
 
     private fun unregisterWifi(ctx: Context) {
@@ -227,6 +259,11 @@ class LocationWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         if (inputData.getBoolean("wake", false)) {
             // The backup alarm of a heading-home check: only when the scheduled check really is late (over 80% of the last delay since the last call).
             if (System.currentTimeMillis() - prefs.callAt > prefs.lastDelaySec * 800L) Reporter.run(applicationContext)
+            return Result.success()
+        }
+        if (inputData.getBoolean("net", false)) {
+            // The internet is back and fixes were kept while it was away: send them now, with a fresh fix after them.
+            if (prefs.offAt > 0L) Reporter.run(applicationContext, force = true)
             return Result.success()
         }
         if (inputData.getBoolean("wifi", false)) {

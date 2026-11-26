@@ -84,6 +84,7 @@ class Prefs(ctx: Context) {
     var offAcc: Float get() = p.getFloat("offAcc", 0f); set(v) = p.edit().putFloat("offAcc", v).apply()
     var offAt: Long get() = p.getLong("offAt", 0L); set(v) = p.edit().putLong("offAt", v).apply()
     var offSpeed: Float get() = p.getFloat("offSpeed", -1f); set(v) = p.edit().putFloat("offSpeed", v).apply()
+    var offStill: Int get() = p.getInt("offStill", 0); set(v) = p.edit().putInt("offStill", v).apply()       // offline checks in a row that found the phone standing still
 
     /** The last fix that reached the server. */
     var upLat: Double get() = Double.fromBits(p.getLong("upLat", Double.NaN.toRawBits())); set(v) = p.edit().putLong("upLat", v.toRawBits()).apply()

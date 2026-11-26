@@ -12,6 +12,7 @@ const TelegramNotification = require("../models/TelegramNotification");
 const { probeService } = require("./healthProbe");
 const reminders = require("./reminders");
 const menu = require("./telegramMenu");
+const overviews = require("./modelsOverview");
 
 /*
  * Personal Telegram bot. You paste your bot token in Stashr; Stashr registers a webhook, you press Start in the
@@ -417,6 +418,9 @@ async function handleUpdate(hookId, secret, update) {
       return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup }));
     }
     if (cmd === "family") { const view = await menu.familyView(light._id, { userName: light.name || "" }); return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup })); }
+    if (cmd === "myplaces") { const r = await overviews.placesByPhone(light._id); return void (await send(token, chatId, overviews.placesText(r.phones, { pending: r.pending }))); }
+    if (cmd === "insights") return void (await send(token, chatId, await overviews.insightsText(light._id)));
+    if (cmd === "models") { const s = await overviews.modelStatus(light._id); return void (await send(token, chatId, overviews.statusText(s))); }
     if (cmd === "more") { const view = menu.mainView(); return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup })); }
     if (cmd === "commands") return void (await send(token, chatId, T.HELP));
     if (!cmd && !pendingOf(state)) {

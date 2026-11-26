@@ -17,7 +17,7 @@ const rowsOf = (list, size) => { const out = []; for (let i = 0; i < list.length
 /* The groups behind "☰ More". Each item is [label, command]. */
 const PAGES = {
     servers: { label: "🖥 Servers", items: [["🖥 Servers", "servers"], ["🚨 Incidents", "incidents"], ["📁 Projects", "projects"], ["🚀 Deploys", "deploys"], ["🩺 Health", "health"], ["📈 Metrics", "metrics"]] },
-    home: { label: "🏠 Home", items: [["👨‍👩‍👧 Family", "family"], ["📱 Phones", "phones"], ["📅 Today", "today"], ["📊 Usual", "usual"], ["🧭 Coming", "coming"], ["💡 Devices", "devices"]] },
+    home: { label: "🏠 Home", items: [["👨‍👩‍👧 Family", "family"], ["📍 My places", "myplaces"], ["🧭 Coming", "coming"], ["📅 Today", "today"], ["🧠 Learned", "models"], ["💡 Insights", "insights"]] },
     money: { label: "💰 Money & Photos", items: [["💸 Spending", "spending"], ["🗓 This month", "expensemonth"], ["🧾 Expenses", "expenses"], ["📷 Photos", "photos"], ["📥 Imports", "photoimports"]] },
     account: { label: "⚙️ Account", items: [["🔑 Passwords", "pass"], ["🔔 Updates", "updates"], ["🛡 Security", "security"], ["📖 All commands", "commands"], ["❓ Help", "help"]] }
 };

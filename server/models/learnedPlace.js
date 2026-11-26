@@ -11,6 +11,8 @@ const learnedPlaceSchema = new mongoose.Schema({
     phones: { type: mongoose.Schema.Types.Mixed, default: {} },
     accuracy: { type: mongoose.Schema.Types.Mixed, default: {} },
     asked: { type: mongoose.Schema.Types.Mixed, default: {} },
+    routines: { type: mongoose.Schema.Types.Mixed, default: {} },      // { <phone id>: { <place id>: { visits, days, weekday, weekend… } } }: when each person usually arrives and leaves (utils/placeRoutine.js)
+    insights: { type: mongoose.Schema.Types.Mixed, default: {} },      // the last nightly report: { at, changed, text, sentDay } (utils/modelInsights.js)
     markov: { type: mongoose.Schema.Types.Mixed, default: {} },       // { <phone id>: { o0, o1, o2 } }: which place follows which (utils/destModel.js)
     trainedAt: { type: Date, default: null }
 }, { collection: "learned_places", minimize: false });
