@@ -99,7 +99,7 @@ async function modelStatus(owner, now = Date.now()) {
         LearnedPlace.findOne({ owner }).lean(), PlaceSample.countDocuments({ owner }), PlaceSample.findOne({ owner }).sort({ at: 1 }).select("at").lean(),
         DailyStat.find({ owner, complete: true }).sort({ date: 1 }).select("date metrics").lean(),
         HomeEvent.find({ owner, kind: { $in: ["presence_away", "presence_home"] }, person: { $ne: "" }, at: { $gte: new Date(now - habits.WINDOW_DAYS * 86400000) } }).select("person kind at").lean(),
-        HomeRoomSample.countDocuments({ owner }), HomeTrainLog.countDocuments({ owner, kind: /^eta/ })
+        HomeRoomSample.countDocuments({ owner }), HomeTrainLog.countDocuments({ owner, kind: { $in: ["trip", "arrival_check"] } })
     ]);
     const acc = (doc && doc.accuracy) || {}, places = (doc && doc.places) || [];
     const routines = (doc && doc.routines) || {};
