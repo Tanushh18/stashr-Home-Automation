@@ -503,6 +503,8 @@ export const searchPlace = (q) => instance.get("/home/geocode", { params: { q } 
 export const getTrainingStats = () => instance.get("/home/training/stats").then((r) => r.data);
 export const downloadTrainingExport = (types) => instance.get("/home/training/export", { params: types ? { types } : {}, responseType: "blob", timeout: 300000 }).then((r) => r.data);
 export const getLearnedPlaces = () => instance.get("/home/learned-places").then((r) => r.data);
+export const getPlacesByPhone = () => instance.get("/home/learned-places/by-phone").then((r) => r.data);
+export const getModelStatus = () => instance.get("/home/models").then((r) => r.data);
 export const setLearnedPlacesSettings = (body) => instance.put("/home/learned-places-settings", body).then((r) => r.data);
 export const trainLearnedPlaces = () => instance.post("/home/learned-places/train", {}, { timeout: 60000 }).then((r) => r.data);
 export const renameLearnedPlace = (id, name) => instance.put("/home/learned-places/" + encodeURIComponent(id), { name }).then((r) => r.data);
