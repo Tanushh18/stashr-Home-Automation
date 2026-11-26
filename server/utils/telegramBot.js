@@ -283,7 +283,7 @@ async function handleButton(user, state, query) {
     await answer("Confirmed. Executing…");
     let reply = null;
     try { reply = await homeSay(user, pending.sentence); } catch { reply = "The action failed. Check Stashr Home for the current device state."; }
-    return void (await tg(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: "✅ <b>Confirmed</b>\\n" + (reply || "The assistant did not return a result."), parse_mode: "HTML", reply_markup: NO_KEYBOARD }));
+    return void (await tg(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: "✅ <b>Confirmed</b>\n" + (reply || "The assistant did not return a result."), parse_mode: "HTML", reply_markup: NO_KEYBOARD }));
   }
   const resolvePick = /^ir:([yn]):([0-9a-f-]{36})$/.exec(String(query.data || ""));
   if (resolvePick) {
@@ -483,7 +483,7 @@ async function handleUpdate(hookId, secret, update) {
       state.pendingPlace = null; await writeState(user, state);
       return void (await send(token, chatId, place ? "✅ Saved: <b>" + T.esc(place.name) + "</b>. I will tell you when someone reaches or leaves it." : "That place is no longer on the list."));
     }
-    if (cmd === "notifications") return void (await send(token, chatId, "<b>Telegram notifications</b>\\nEnabled categories: " + catalog.normalizeNotificationCategories(state.notificationCategories).map(T.esc).join(", ") + "\\nChange category preferences in Stashr → Settings → Telegram."));
+    if (cmd === "notifications") return void (await send(token, chatId, "<b>Telegram notifications</b>\nEnabled categories: " + catalog.normalizeNotificationCategories(state.notificationCategories).map(T.esc).join(", ") + "\nChange category preferences in Stashr → Settings → Telegram."));
     if (cmd === "report" || cmd === "week") {
       await send(token, chatId, "📊 Building your report…");
       const ok = await require("./homeReport").sendReport(user._id, { hours: cmd === "week" ? 168 : 24 });
@@ -501,6 +501,11 @@ async function handleUpdate(hookId, secret, update) {
       const said = await homeSay(user, sentence);
       if (said) return void (await send(token, chatId, said));
       if (!cmd) return void (await send(token, chatId, T.INTRO, { reply_markup: T.MENU_KEYBOARD }));
+      // A home shortcut with nothing to say: tell the person why, instead of "I don't know that command".
+      const HomeDevice = require("../models/homeDevice");
+      return void (await send(token, chatId, (await HomeDevice.exists({ owner: user._id }))
+        ? "🏠 I could not read an answer for /" + cmd + " just now. Try 👨‍👩‍👧 Family, or /phones."
+        : "🏠 No Stashr Home devices are linked to this account yet, so there is nothing to show for /" + cmd + ". Link the family phones in Stashr Location and the tablet in Stashr Hub."));
     }
     if (cmd === "updates") return void (await send(token, chatId, "", updatesMessage(state)));
     if (cmd === "status") { const s = await snapshot(user); return void (await send(token, chatId, T.digestText(T.summarize(s), { projects: s.projects.filter((p) => p.status !== "archived").length, lastTick: s.lastTick }))); }
@@ -573,7 +578,7 @@ async function requestHomeAction(user, state, token, chatId, sentence) {
   const actionToken = crypto.randomBytes(12).toString("hex");
   state.pendingAction = { token: actionToken, sentence: String(sentence).slice(0, 200), expiresAt: Date.now() + 2 * 60 * 1000 };
   await writeState(user, state);
-  return send(token, chatId, "⚠️ <b>Confirm this Stashr Home action</b>\\n" + T.esc(sentence) + "\\n\\nThis request expires in 2 minutes.", {
+  return send(token, chatId, "⚠️ <b>Confirm this Stashr Home action</b>\n" + T.esc(sentence) + "\n\nThis request expires in 2 minutes.", {
     reply_markup: { inline_keyboard: [[{ text: "✅ Confirm and run", callback_data: "a:y:" + actionToken }, { text: "✖ Cancel", callback_data: "a:n:" + actionToken }]] }
   });
 }
@@ -754,7 +759,7 @@ async function notifyEvent(user, event = {}) {
     if (!body) return false;
     const dedupeKey = event.dedupeKey ? crypto.createHash("sha256").update(String(event.dedupeKey)).digest("hex") : undefined;
     let row;
-    try { row = await TelegramNotification.create({ owner: user._id, category, title, body: (title ? "<b>" + T.esc(title) + "</b>\\n" : "") + (event.html === false ? T.esc(body) : body), dedupeKey, status: "pending", attempts: 0, nextAttemptAt: new Date() }); }
+    try { row = await TelegramNotification.create({ owner: user._id, category, title, body: (title ? "<b>" + T.esc(title) + "</b>\n" : "") + (event.html === false ? T.esc(body) : body), dedupeKey, status: "pending", attempts: 0, nextAttemptAt: new Date() }); }
     catch (error) { if (error?.code === 11000) return false; throw error; }
     const result = await send(state.botToken, state.chatId, row.body);
     await TelegramNotification.updateOne({ _id: row._id }, { $set: { status: result.ok ? "sent" : "pending", attempts: 1, sentAt: result.ok ? new Date() : null, nextAttemptAt: new Date(Date.now() + 60000), lastError: result.ok ? "" : "Telegram delivery failed" } });

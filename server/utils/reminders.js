@@ -141,7 +141,7 @@ function currentStep(doc) {
 }
 
 /** The message for a draft or scheduled reminder: the question it is on, or the summary with its buttons. */
-function stepView(doc, note, tz) {
+function stepView(doc, note, tz, now = Date.now()) {
     const id = String(doc._id);
     const pre = note ? `⚠️ ${esc(note)}\n\n` : "";
     const step = currentStep(doc);
@@ -151,7 +151,7 @@ function stepView(doc, note, tz) {
     if (step === "when") {
         return { text: `${pre}🕒 <b>When should it go to ${esc(doc.name)}?</b>`, reply_markup: { inline_keyboard: [[btn("⏱ 10 min", `rm:when:${id}:10m`), btn("⏱ 1 hour", `rm:when:${id}:1h`), btn("⏱ 3 hours", `rm:when:${id}:3h`)], [btn("🌅 Tomorrow 9:00", `rm:when:${id}:tom`), btn("📅 Pick a date", `rm:when:${id}:date`)], cancelRow(id)] } };
     }
-    if (step === "date") return calendarView(doc, tz, Date.now(), "", note);
+    if (step === "date") return calendarView(doc, tz, now, "", note);
     if (step === "text") {
         return { text: `${pre}💬 Type the message to send to <b>${esc(doc.name)}</b>.`, reply_markup: { inline_keyboard: [cancelRow(id)] } };
     }
@@ -163,7 +163,7 @@ function stepView(doc, note, tz) {
     return { text: `${pre}${head}\n\n${summaryOf(doc, tz)}`, reply_markup: { inline_keyboard: keys } };
 }
 
-const viewOf = (doc, tz) => stepView(doc, "", tz);
+const viewOf = (doc, tz, now = Date.now()) => stepView(doc, "", tz, now);
 
 const listKeyboard = (items) => [...items.map((r) => [btn(r.label, `rm:m:${String(r._id)}`)]), [btn("➕ New reminder", "rm:new")]];
 
@@ -248,11 +248,11 @@ async function textInput(owner, raw, now = Date.now()) {
     const tz = await tzOf(owner);
     if (doc.step === "date") {
         const r = parseWhen(raw, now, tz);
-        if (r.error) return stepView(doc, r.error, tz);
+        if (r.error) return stepView(doc, r.error, tz, now);
         doc.dueAt = new Date(r.dueAt);
     } else {
         const text = String(raw || "").trim().slice(0, 900);
-        if (!text) return stepView(doc, "Type the message.", tz);
+        if (!text) return stepView(doc, "Type the message.", tz, now);
         doc.text = text;
     }
     doc.step = nextStep(doc);
@@ -306,7 +306,7 @@ async function callback(owner, data, who = "", now = Date.now()) {
         return { toast: "", view: viewOf(doc, tz, now) };
     }
     if (op === "when") {
-        if (arg === "date") { doc.step = "date"; await doc.save(); return { toast: "", view: stepView(doc, "", tz) }; }
+        if (arg === "date") { doc.step = "date"; await doc.save(); return { toast: "", view: stepView(doc, "", tz, now) }; }
         const dueAt = presetDue(arg, now, tz);
         if (!dueAt) return { toast: "Pick one of the times." };
         doc.dueAt = new Date(dueAt);
@@ -318,7 +318,7 @@ async function callback(owner, data, who = "", now = Date.now()) {
         if (!["to", "when", "text"].includes(arg)) return { toast: "Unknown field." };
         if (doc.status === "sending" || doc.status === "sent") return { toast: "It has already been sent." };
         doc.step = arg; await doc.save();
-        return { toast: "", view: stepView(doc, "", tz) };
+        return { toast: "", view: stepView(doc, "", tz, now) };
     }
     if (op === "m") {
         if (doc.status === "scheduled" || doc.status === "draft") return { toast: "", view: viewOf(doc, tz, now) };
@@ -329,7 +329,7 @@ async function callback(owner, data, who = "", now = Date.now()) {
         const why = missing(doc, now);
         if (why) {
             if (why.startsWith("That time")) { doc.dueAt = null; doc.step = "when"; await doc.save(); }
-            return { toast: why, view: stepView(doc, why, tz) };
+            return { toast: why, view: stepView(doc, why, tz, now) };
         }
         doc.status = "scheduled"; doc.step = "ready"; await doc.save();
         return { toast: "✅ Scheduled", view: { text: `✅ <b>Scheduled.</b>\n\n${summaryOf(doc, tz)}\n\nIt goes out from the tablet's normal WhatsApp at that time (or as soon as the tablet is free and online).`, reply_markup: { inline_keyboard: [[btn("📋 Reminders", "rm:list"), btn("➕ New reminder", "rm:new")]] } } };
