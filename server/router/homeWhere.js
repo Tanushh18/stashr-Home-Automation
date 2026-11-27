@@ -265,6 +265,7 @@ router.post("/home/agent/location", agentLimiter, (req, res, next) => homeRouter
             void placeLearn.keepPoints(d.owner, d._id, pts, { now });         // and the training data: these are real positions too
             // Points kept while the phone had no internet tell WHEN it left home, which the "left home" alert then says.
             void leaveTime.noteDeparture({ owner: d.owner, person: d.person || d.name, spot: settings.homeSpot, prev, trail: pts, loc, now });
+            void leaveTime.noteArrival({ owner: d.owner, person: d.person || d.name, spot: settings.homeSpot, prev, trail: pts, loc, now });
         }
         void placeFixes.keep(d.owner, d._id, loc, { now }).catch(() => {});
         // Phones travelling together share one position: this fix also becomes the position of a mate whose own fix is older (never a phone with syncing off).
