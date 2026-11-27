@@ -40,6 +40,10 @@ const homeSettingsSchema = new mongoose.Schema({
     // Family insights: keep a location history for places, trips and the commute (off until the owner turns it on).
     history: { enabled: { type: Boolean, default: false }, speedKmh: { type: Number, default: 80 } },
     // Place learning (docs/PLACE_LEARNING_PLAN.md): the phones' reports are kept 120 days and a model learns the places they visit, names them, and tells Telegram.
+    // The switch for what the models DECIDE (utils/modelActions.js). Off (the default): the rules you set run as they always did, and the models only record what they would have done.
+    modelDriven: { on: { type: Boolean, default: false }, since: { type: Date, default: null } },
+    // Before someone arrives: run a scene (AC, lights) when they are about this many minutes away. Used only while the model switch is on.
+    arrivalPrep: { sceneId: { type: String, default: "" }, minutes: { type: Number, default: 10 } },
     placeLearning: { enabled: { type: Boolean, default: true }, askNames: { type: Boolean, default: true }, lastTrainDay: { type: String, default: "" }, shareForTraining: { type: Boolean, default: false } },
     spots: { type: [mongoose.Schema.Types.Mixed], default: [] },   // named places: { id, name, lat, lon, radius }
     // Live map on the TV: phones that are out check their location every few seconds while the TV shows it.

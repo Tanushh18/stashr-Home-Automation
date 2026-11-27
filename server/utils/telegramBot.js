@@ -420,6 +420,8 @@ async function handleUpdate(hookId, secret, update) {
     if (cmd === "family") { const view = await menu.familyView(light._id, { userName: light.name || "" }); return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup })); }
     if (cmd === "myplaces") { const r = await overviews.placesByPhone(light._id); return void (await send(token, chatId, overviews.placesText(r.phones, { pending: r.pending }))); }
     if (cmd === "insights") return void (await send(token, chatId, await overviews.insightsText(light._id)));
+    // "/yaad Mukta Home dudh lana": a reminder that waits for a place. With no text it lists the waiting ones.
+    if (cmd === "yaad") return void (await send(token, chatId, await placeReminderCommand(light._id, args.join(" "), who)));
     if (cmd === "models") { const s = await overviews.modelStatus(light._id); return void (await send(token, chatId, overviews.statusText(s))); }
     if (cmd === "more") { const view = menu.mainView(); return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup })); }
     if (cmd === "commands") return void (await send(token, chatId, T.HELP));
@@ -883,6 +885,25 @@ async function notifyUserMedia(user, { kind, buffer, filename, caption, contentT
     const json = await res.json().catch(() => ({}));
     return Boolean(json.ok);
   } catch { return false; }
+}
+
+/** /yaad: makes a place reminder from the words after the command, or lists the waiting ones. Returns the reply text. */
+async function placeReminderCommand(owner, text, who) {
+  const PlaceReminder = require("../models/placeReminder"), HomeDevice = require("../models/homeDevice"), LearnedPlace = require("../models/learnedPlace"), HomeSettings = require("../models/homeSettings");
+  const T0 = "Format: <code>/yaad Mukta Home dudh lana</code>\nPlace ke baad <code>nikalte</code> likho to jab wo wahan se nikle. Naam na likho to koi bhi.";
+  if (!String(text || "").trim()) {
+    const rows = await PlaceReminder.find({ owner, status: "active" }).sort({ createdAt: -1 }).limit(15).lean();
+    if (!rows.length) return "Koi place reminder nahi hai.\n\n" + T0;
+    return "<b>📍 Place reminders</b>\n" + rows.map((r) => "• " + T.esc(r.person || "koi bhi") + " · " + T.esc(r.place) + (r.event === "leave" ? " se nikle" : " pahunche") + ": " + T.esc(r.text)).join("\n") + "\n\nHatane ke liye: Stashr Home → Places.";
+  }
+  const [phones, doc, s] = await Promise.all([HomeDevice.find({ owner, kind: "phone" }).select("name person").lean(), LearnedPlace.findOne({ owner }).select("places").lean(), HomeSettings.findOne({ owner }).select("places").lean()]);
+  const people = phones.map((p) => String(p.person || p.name || "").trim()).filter(Boolean);
+  const places = [...new Set(["Home", ...((doc && doc.places) || []).map((p) => p.name), ...((s && s.places) || []).map((p) => p.name)].filter(Boolean))];
+  const r = require("./modelActions").parseReminder(text, people, places);
+  if (!r) return "Place ya yaad ka text samajh nahi aaya. Jaane hue places: " + (places.map(esc).join(", ") || "koi nahi") + "\n\n" + T0;
+  await PlaceReminder.create({ owner, person: r.person, place: r.place, event: r.event, text: r.text, createdBy: who || "telegram" });
+  const on = require("./modelActions").driven(owner);
+  return "✅ Yaad rakha: " + T.esc(r.person || "koi bhi") + (r.event === "leave" ? " jab " + T.esc(r.place) + " se nikle" : " jab " + T.esc(r.place) + " pahunche") + " → " + T.esc(r.text) + (on ? "" : "\n\n<i>Abhi models ka switch OFF hai, isliye ye bheja nahi jayega. Stashr Home → Places mein ON karo (20–25 din ke data ke baad).</i>");
 }
 
 module.exports = { diagnose, repair, homeSay, notifyUser, notifyEvent, sendReminderCard, notifySystemEvent, notificationHistory, exportNotifications, notifyUserMedia, modeOf, MODES, connect, disconnect, updateSettings, readState, publicState, handleUpdate, askPlaceName, repointWebhooks, runAllDigests, sendTest, DIGEST_CHOICES, isValidHookId: (id) => mongoose.isValidObjectId(id) || /^[a-f0-9]{32}$/.test(String(id)), withProgress, send };

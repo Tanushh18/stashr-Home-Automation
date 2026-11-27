@@ -2,6 +2,9 @@
  * The places Stashr learned from the family's phones (utils/placeLearn.js, docs/PLACE_LEARNING_PLAN.md), for the Places card.
  *
  *   GET    /home/models                      how much each model has learned
+ *   GET|PUT /home/models/mode                the switch: let the models decide (default off)
+ *   PUT    /home/models/prep                 the scene to run before someone arrives
+ *   GET|POST|DELETE /home/place-reminders    reminders that wait for a place
  *   GET    /home/models/accuracy             how accurate each model is (ETA error, hits, alert ratings, battery)
  *   GET    /home/learned-places              what was learned, who is where, how good it is
  *   PUT    /home/learned-places/:id          { name }        name or rename a place
@@ -38,6 +41,54 @@ router.get("/home/learned-places/by-phone", authenticate, async (req, res) => {
 router.get("/home/models/accuracy", authenticate, async (req, res) => {
     try { res.set("Cache-Control", "no-store"); return res.json(await overviews.accuracyReport(req.rootUser._id)); }
     catch (e) { return fail(res, e, "Could not read how accurate the models are."); }
+});
+
+// The switch: let the models decide (on) or only record what they would have done (off, the default).
+router.get("/home/models/mode", authenticate, async (req, res) => {
+    try { res.set("Cache-Control", "no-store"); return res.json(await overviews.modeStatus(req.rootUser._id)); }
+    catch (e) { return fail(res, e, "Could not read the switch."); }
+});
+router.put("/home/models/mode", authenticate, limiter, async (req, res) => {
+    try {
+        const on = req.body && req.body.on === true;
+        const HomeSettings = require("../models/homeSettings");
+        await HomeSettings.updateOne({ owner: req.rootUser._id }, { $set: { "modelDriven.on": on, "modelDriven.since": on ? new Date() : null } }, { upsert: true });
+        learn.clearCfg(req.rootUser._id);
+        return res.json(await overviews.modeStatus(req.rootUser._id));
+    } catch (e) { return fail(res, e, "Could not change the switch."); }
+});
+// The scene that runs when someone is about N minutes from home (only while the switch is on).
+router.put("/home/models/prep", authenticate, limiter, async (req, res) => {
+    try {
+        const sceneId = String((req.body && req.body.sceneId) || "").slice(0, 60);
+        const minutes = Math.min(30, Math.max(2, Math.round(Number(req.body && req.body.minutes) || 10)));
+        await require("../models/homeSettings").updateOne({ owner: req.rootUser._id }, { $set: { "arrivalPrep.sceneId": sceneId, "arrivalPrep.minutes": minutes } }, { upsert: true });
+        return res.json(await overviews.modeStatus(req.rootUser._id));
+    } catch (e) { return fail(res, e, "Could not save the scene."); }
+});
+
+// Reminders that wait for a place: "when Mukta reaches Home: buy milk".
+router.get("/home/place-reminders", authenticate, async (req, res) => {
+    try {
+        const rows = await require("../models/placeReminder").find({ owner: req.rootUser._id, status: "active" }).sort({ createdAt: -1 }).limit(100).lean();
+        return res.json({ reminders: rows.map((x) => ({ id: String(x._id), person: x.person, place: x.place, event: x.event, text: x.text, createdAt: x.createdAt })) });
+    } catch (e) { return fail(res, e, "Could not read the reminders."); }
+});
+router.post("/home/place-reminders", authenticate, limiter, async (req, res) => {
+    try {
+        const b = req.body || {};
+        const place = String(b.place || "").trim().slice(0, 80), text = String(b.text || "").trim().slice(0, 300);
+        if (!place || !text) return res.status(400).json({ error: "Say which place and what to remind." });
+        const row = await require("../models/placeReminder").create({ owner: req.rootUser._id, person: String(b.person || "").trim().slice(0, 60), place, event: b.event === "leave" ? "leave" : "arrive", text, createdBy: "web" });
+        return res.json({ id: String(row._id) });
+    } catch (e) { return fail(res, e, "Could not save the reminder."); }
+});
+router.delete("/home/place-reminders/:id", authenticate, limiter, async (req, res) => {
+    try {
+        if (!/^[a-f0-9]{24}$/.test(String(req.params.id))) return res.status(400).json({ error: "Bad id." });
+        await require("../models/placeReminder").updateOne({ _id: req.params.id, owner: req.rootUser._id, status: "active" }, { $set: { status: "cancelled" } });
+        return res.json({ ok: true });
+    } catch (e) { return fail(res, e, "Could not remove the reminder."); }
 });
 
 // How much each model has learned.

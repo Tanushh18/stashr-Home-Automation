@@ -88,6 +88,15 @@ function statusText(s, now = Date.now()) {
     L.push("", "✅ <b>Is it really working?</b> (last 7 days)");
     if (u.used) for (const l of u.lines) L.push("   " + l);
     else L.push("   No decision has used a model yet. They start being used as soon as places are learned (about a week of normal days).");
+    if (s.mode) {
+        const m = s.mode, w = m.wouldHave;
+        L.push("", `🎛 <b>Let the models decide</b> · ${m.on ? "ON" : "OFF"}`);
+        if (m.on) L.push(`   your rules follow the models. Done in the last 30 days: ${m.did.reminder} place reminders, ${m.did.prep} scenes before arrival, ${m.did.late} "later than usual" notes`);
+        else {
+            L.push(`   your own rules still run as you set them. ${m.dataDays} of ${m.targetDays} days of data${m.ready ? ": ready to switch on" : ""}`);
+            L.push(`   would have done in the last 30 days: ${w.circle} place-rule changes, ${w.reminder} reminders, ${w.prep} scenes, ${w.late} "later than usual" notes`);
+        }
+    }
     L.push("", "The place model trains again every night at 03:00; routines and place names are refreshed with it. A short report comes at 8 am when something changed.");
     return L.join("\n");
 }
@@ -165,10 +174,37 @@ async function modelStatus(owner, now = Date.now()) {
         habits: { people: Object.keys(learned).length },
         rooms, trips,
         use: (await modelUse.summary(owner, 7, now)).totals,
+        mode: await modeStatus(owner, now),
         feedback: feedbackModel.summarize(feedbackRows),
         eta: etaModel.summarize(tripLogs.flatMap((t) => (t.data && t.data.rows) || [])),
         etaByMode: etaModel.summarizeByMode(tripLogs.flatMap((t) => (t.data && t.data.rows) || [])),
         battery: batteryText(phonesForBattery, fixRows, now)
+    };
+}
+
+/**
+ * The "let the models decide" switch: on or off, how many days of data there are against the target, what the models WOULD have done while it was off
+ * (shadow counts, last 30 days), what they did while it was on, and the reminders waiting for a place.
+ */
+async function modeStatus(owner, now = Date.now()) {
+    const HomeSettings = require("../models/homeSettings"), PlaceSample = require("../models/placeSample"), PlaceReminder = require("../models/placeReminder");
+    const actions = require("./modelActions");
+    const [s, oldest, waiting, use] = await Promise.all([
+        HomeSettings.findOne({ owner }).select("modelDriven arrivalPrep scenes").lean(),
+        PlaceSample.findOne({ owner }).sort({ at: 1 }).select("at").lean(),
+        PlaceReminder.countDocuments({ owner, status: "active" }),
+        modelUse.summary(owner, 30, now)
+    ]);
+    const t = use.totals || {};
+    const days = oldest ? Math.max(0, Math.floor((now - new Date(oldest.at).getTime()) / 86400000)) : 0;
+    return {
+        on: Boolean(s && s.modelDriven && s.modelDriven.on), since: s && s.modelDriven && s.modelDriven.since ? new Date(s.modelDriven.since).getTime() : null,
+        dataDays: days, targetDays: actions.TARGET_DAYS, ready: days >= actions.TARGET_DAYS,
+        wouldHave: { circle: t.shadow_circle || 0, reminder: t.shadow_reminder || 0, prep: t.shadow_prep || 0, late: t.shadow_late || 0 },
+        did: { reminder: t.reminder_sent || 0, prep: t.prep_run || 0, late: t.late_sent || 0 },
+        waitingReminders: waiting,
+        prep: { sceneId: (s && s.arrivalPrep && s.arrivalPrep.sceneId) || "", minutes: (s && s.arrivalPrep && s.arrivalPrep.minutes) || 10 },
+        scenes: ((s && s.scenes && s.scenes.length ? s.scenes : require("./homeAutomation").DEFAULT_SCENES) || []).map((x) => ({ id: x.id, name: x.name }))
     };
 }
 
@@ -183,4 +219,4 @@ async function insightsText(owner, now = Date.now()) {
     return head + tail + (ins ? `\n\n<i>Report made ${esc(ago(ins.at, now))}.</i>` : "");
 }
 
-module.exports = { groupByPhone, placesText, statusText, placesByPhone, modelStatus, insightsText, accuracyReport, batteryText };
+module.exports = { groupByPhone, placesText, statusText, placesByPhone, modelStatus, modeStatus, insightsText, accuracyReport, batteryText };
