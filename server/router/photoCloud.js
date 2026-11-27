@@ -20,7 +20,7 @@ const MOVIE_FULL_SCOPE = "https://www.googleapis.com/auth/drive";
    redirect address already registered with Google (the callback below), and asks for Drive access only. */
 router.get("/home/movies/google/start", authenticate, async (req, res) => {
     const clientId = process.env.GOOGLE_CLIENT_ID;
-    const redirectUri = require("../utils/googleRedirect").googleRedirectUri();
+    const redirectUri = require("../utils/googleRedirect").googleRedirectUri(process.env, req);
     if (!clientId || !process.env.SECRET_KEY) return res.status(503).json({ error: "Google OAuth is not configured on this server yet." });
     const full = String(req.query.full || "") === "1";
     const state = jwt.sign({ uid: String(req.rootUser._id), kind: "movies", full, label: clean(req.query.label || "Google Drive (movies)", 80), returnTo: "/smart-home" }, process.env.SECRET_KEY, { expiresIn: "10m" });
@@ -38,7 +38,7 @@ router.get("/photo-cloud/google/callback", async (req, res) => {
         if (claims.kind === "gmail") return await require("./expensesGmail").callback(req, claims, back);
         if (claims.kind !== "movies") return back("error", errorReturn);
         if (!req.query.code) return back("cancelled", claims.returnTo);
-        const redirectUri = require("../utils/googleRedirect").googleRedirectUri();
+        const redirectUri = require("../utils/googleRedirect").googleRedirectUri(process.env, req);
         const tokenResponse = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ code: String(req.query.code), client_id: process.env.GOOGLE_CLIENT_ID, client_secret: process.env.GOOGLE_CLIENT_SECRET || "", redirect_uri: redirectUri, grant_type: "authorization_code" }) });
         const tokens = await tokenResponse.json();
         if (!tokenResponse.ok || !tokens.access_token) throw new Error("Google token exchange failed");

@@ -55,7 +55,7 @@ router.post("/expenses/gmail/start", authenticate, writeLimiter, async (req, res
     try {
         if (!gm.configured()) return res.status(503).json({ error: "Google sign-in is not set up on this server yet (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)." });
         const state = jwt.sign({ uid: String(req.rootUser._id), kind: "gmail", returnTo: "/money" }, process.env.SECRET_KEY, { expiresIn: "10m" });
-        res.json({ url: gm.authUrl(state) });
+        res.json({ url: gm.authUrl(state, require("../utils/googleRedirect").googleRedirectUri(process.env, req)) });
     } catch (e) { fail(res, e, "Could not start the Google sign-in."); }
 });
 
@@ -63,7 +63,7 @@ router.post("/expenses/gmail/start", authenticate, writeLimiter, async (req, res
 router.callback = async (req, claims, back) => {
     try {
         if (!req.query.code) return back("cancelled", claims.returnTo);
-        const got = await gm.exchange(String(req.query.code), deps.fetch);
+        const got = await gm.exchange(String(req.query.code), deps.fetch, require("../utils/googleRedirect").googleRedirectUri(process.env, req));
         const user = await User.findById(claims.uid);
         if (!user) return back("error", claims.returnTo);
         const key = await user.getDataKey();

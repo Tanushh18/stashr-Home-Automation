@@ -22,8 +22,8 @@ const open = (key, enc) => { if (!enc) return { refreshToken: "", password: "" }
 const seal = (key, s) => sealJSONWithKey(key, { refreshToken: s.refreshToken || "", password: s.password || "" });
 
 /** The Google sign-in address (read-only Gmail); `state` is the signed token the callback checks. */
-function authUrl(state) {
-    const p = new URLSearchParams({ client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(), response_type: "code", access_type: "offline", prompt: "consent", scope: ["openid", "email", SCOPE].join(" "), state });
+function authUrl(state, redirect = redirectUri()) {
+    const p = new URLSearchParams({ client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: redirect, response_type: "code", access_type: "offline", prompt: "consent", scope: ["openid", "email", SCOPE].join(" "), state });
     return `https://accounts.google.com/o/oauth2/v2/auth?${p.toString()}`;
 }
 
@@ -34,8 +34,8 @@ async function postForm(fetchFn, url, body) {
 }
 
 /** The code from Google's redirect -> { email, refreshToken } (throws when Google refuses or read access was not granted). */
-async function exchange(code, fetchFn = fetch) {
-    const t = await postForm(fetchFn, "https://oauth2.googleapis.com/token", { code, client_id: process.env.GOOGLE_CLIENT_ID, client_secret: process.env.GOOGLE_CLIENT_SECRET, redirect_uri: redirectUri(), grant_type: "authorization_code" });
+async function exchange(code, fetchFn = fetch, redirect = redirectUri()) {
+    const t = await postForm(fetchFn, "https://oauth2.googleapis.com/token", { code, client_id: process.env.GOOGLE_CLIENT_ID, client_secret: process.env.GOOGLE_CLIENT_SECRET, redirect_uri: redirect, grant_type: "authorization_code" });
     if (!t.ok || !t.data.access_token) throw err("Google did not accept the sign-in.");
     if (!String(t.data.scope || "").split(/\s+/).includes(SCOPE)) throw err("Gmail read access was not allowed.", 400, "missing_scope");
     const pr = await fetchFn("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: `Bearer ${t.data.access_token}` } });
