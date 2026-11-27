@@ -13,7 +13,7 @@ const MAX_PDF = 8 * 1024 * 1024;
 const EVERY_MS = 6 * 3600 * 1000;
 const SEEN_KEEP = 300;
 
-const redirectUri = () => process.env.GOOGLE_PHOTO_REDIRECT_URI || `${process.env.SELF_URL || "http://localhost:8000"}/photo-cloud/google/callback`;
+const redirectUri = () => require("./googleRedirect").googleRedirectUri();
 const configured = () => Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.SECRET_KEY);
 const err = (message, status = 400, code) => Object.assign(new Error(message), { status, ...(code ? { code } : {}) });
 const validSender = (s) => /^[^\s@<>"]{1,64}@[A-Za-z0-9.-]{3,100}$/.test(String(s || "").trim());
