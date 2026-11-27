@@ -5,6 +5,7 @@
  *   GET|PUT /home/models/mode                the switch: let the models decide (default off)
  *   PUT    /home/models/prep                 the scene to run before someone arrives
  *   GET|POST|DELETE /home/place-reminders    reminders that wait for a place
+ *   GET    /home/models/replay               ?phone=&from=&until=&start=  why the model said what it said, per fix, on the live model (read-only)
  *   GET    /home/models/accuracy             how accurate each model is (ETA error, hits, alert ratings, battery)
  *   GET    /home/learned-places              what was learned, who is where, how good it is
  *   PUT    /home/learned-places/:id          { name }        name or rename a place
@@ -89,6 +90,20 @@ router.delete("/home/place-reminders/:id", authenticate, limiter, async (req, re
         await require("../models/placeReminder").updateOne({ _id: req.params.id, owner: req.rootUser._id, status: "active" }, { $set: { status: "cancelled" } });
         return res.json({ ok: true });
     } catch (e) { return fail(res, e, "Could not remove the reminder."); }
+});
+
+// Why did the model say that? Replays one phone's saved fixes through the LIVE model and returns, per fix, what it thought. Read-only; the fingerprints stay on the server.
+const replayLimiter = rateLimit({ windowMs: 60 * 1000, max: 12, message: "Too many replays. Slow down." });
+router.get("/home/models/replay", authenticate, replayLimiter, async (req, res) => {
+    try {
+        const t = (v) => { const n = Number(v); const x = Number.isFinite(n) ? n : Date.parse(String(v || "")); return Number.isFinite(x) ? x : null; };
+        const until = t(req.query.until) ?? Date.now(), from = t(req.query.from) ?? until - 3 * 3600 * 1000;
+        if (!(until > from) || until - from > 24 * 3600 * 1000) return res.status(400).json({ error: "Ask for a window of at most 24 hours (from and until, as ISO times or milliseconds)." });
+        if (!req.query.phone) return res.status(400).json({ error: "Say which phone: its id, or its person name." });
+        res.set("Cache-Control", "no-store");
+        const out = await require("../utils/modelReplay").replayLive(req.rootUser._id, { phone: String(req.query.phone).slice(0, 80), from, until, start: String(req.query.start || "").slice(0, 80) });
+        return res.status(out.error ? 404 : 200).json(out);
+    } catch (e) { return fail(res, e, "Could not replay."); }
 });
 
 // How much each model has learned.
