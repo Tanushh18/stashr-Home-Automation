@@ -257,7 +257,10 @@ async function train(owner, { now = Date.now(), force = false, notify = false } 
     // Not enough arrivals in the test days to measure the new model (fewer than 10): it is not proven better, so the saved places stay.
     const thinTest = cv.overall.n < 10;
     const hadPlaces = Boolean(old && Array.isArray(old.places) && old.places.length);
-    const worse = hadPlaces && (thinTest || Boolean(prev && prev.n >= 10 && ((cv.overall.recall != null && prev.recall != null && cv.overall.recall < prev.recall - 0.1) || (cv.overall.precision != null && prev.precision != null && cv.overall.precision < prev.precision - 0.1))));
+    // A model that found MORE places than the saved one has learned something new: it is kept even when its test is thin, because the saved model can never grow otherwise
+    // (its accuracy came from a different, smaller test). A model with fewer or the same places still has to prove itself.
+    const learnedMore = hadPlaces && trained.places.length > old.places.length && (cv.overall.precision == null || cv.overall.precision >= 0.5);
+    const worse = hadPlaces && !learnedMore && (thinTest || Boolean(prev && prev.n >= 10 && ((cv.overall.recall != null && prev.recall != null && cv.overall.recall < prev.recall - 0.1) || (cv.overall.precision != null && prev.precision != null && cv.overall.precision < prev.precision - 0.1))));
     // Which place follows which, per person (Ashbrook and Starner; Gambs et al.), and how often the most likely next place is right (leaving each visit out in turn).
     const markov = {}, hits = { n: 0, ok: 0 }, routineStays = [];
     for (const [phoneId, list] of byPhone) {
