@@ -47,3 +47,18 @@ Settings (server environment):
 - With no internet, every GPS fix is kept (up to 300) with its real time and all of them go up when a connection returns, so the server can say when someone left home.
 - Offline checks are cheap: GPS only, once; a free fix from another app is used when young; the gap grows when the phone stands still, when the battery is low, or in battery saver; GPS is not woken at 10% or less.
 - A phone resting at a place whose routine says the person stays may sleep up to an hour when the server says so. Real movement still wakes it at once (the place's geofence and the motion sensor).
+
+## The switch: "Let the models decide" (Stashr Home → Places)
+
+Off by default. **Off:** every rule you set runs exactly as it always did. The models keep learning and only write down what they *would* have done ("shadow" rows in the training log, and counts in `/models` and on the Places page). **On:** the same decisions are carried out. Turn it on after about 25 days of data (the page shows the days).
+
+What it controls:
+
+| Feature | Off | On |
+|---|---|---|
+| Place reminders (`/yaad Mukta Home dudh lana`, or the Places page) | noted | sent on Telegram once, when the place model sees the person reach or leave that place |
+| Scene before arrival (pick a scene and minutes on the Places page) | noted | the scene runs when someone is about that many minutes from home |
+| Your own place rules (circles with a WhatsApp message) | noted when the model and the circle disagree | the circle follows the place model's steadier in/out (it needs two readings to leave and ignores poor fixes); your message, time window and Telegram options are unchanged |
+| "Later than usual" note (`utils/modelActions.js`, `lateCheck`) | noted | Telegram note, once a day per person, e.g. "Mukta aam taur par 15:00 tak ghar aa jaate hain, abhi tak nahi aaye" (only for firm routines, arrival between 10:00 and 22:00) |
+
+API: `GET/PUT /home/models/mode`, `PUT /home/models/prep`, `GET/POST/DELETE /home/place-reminders`.

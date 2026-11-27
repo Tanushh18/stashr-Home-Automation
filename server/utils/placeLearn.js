@@ -32,8 +32,8 @@ const TTL = 60 * 1000;
 async function cfgOf(owner, now = Date.now()) {
     const k = String(owner), hit = cfgCache.get(k);
     if (hit && now - hit.at < TTL) return hit.v;
-    const s = await HomeSettings.findOne({ owner }).select("placeLearning timezone homeSpot places spots").lean();
-    const v = { enabled: !s || !s.placeLearning || s.placeLearning.enabled !== false, askNames: !s || !s.placeLearning || s.placeLearning.askNames !== false, tz: (s && s.timezone) || "Asia/Kolkata", homeSpot: s && s.homeSpot, places: (s && s.places) || [], spots: (s && s.spots) || [] };
+    const s = await HomeSettings.findOne({ owner }).select("placeLearning timezone homeSpot places spots modelDriven").lean();
+    const v = { enabled: !s || !s.placeLearning || s.placeLearning.enabled !== false, askNames: !s || !s.placeLearning || s.placeLearning.askNames !== false, tz: (s && s.timezone) || "Asia/Kolkata", driven: Boolean(s && s.modelDriven && s.modelDriven.on), homeSpot: s && s.homeSpot, places: (s && s.places) || [], spots: (s && s.spots) || [] };
     cfgCache.set(k, { at: now, v });
     if (cfgCache.size > 300) cfgCache.delete(cfgCache.keys().next().value);
     return v;
@@ -147,6 +147,7 @@ async function announce(owner, device, ev, doc, cfg) {
     if (!(await automation.claim(key))) return;
     const base = { owner, device: device._id, deviceName: device.name, person: who, at: new Date(ev.at) };
     const home = isHomePlace(place, cfg);
+    if (place.name) require("./modelActions").onPlaceEvent(owner, { person: who, place: place.name, kind: ev.kind, at: ev.at }).catch(() => {});      // reminders waiting for this place
     require("./modelUse").bump(owner, ev.kind === "arrive" ? "place_arrive" : "place_leave");          // the place model recognised this (counted: utils/modelUse.js)
     if (ev.kind === "arrive") {
         if (!place.name) {
@@ -305,6 +306,7 @@ async function morningReport(now) {
     const owners = await HomeSettings.find({ "placeLearning.enabled": { $ne: false } }).select("owner timezone placeLearning").lean();
     for (const s of owners) {
         const tz = s.timezone || "Asia/Kolkata";
+        require("./modelActions").lateCheck(s.owner, now).catch(() => {});                  // who is later than usual (notes it, or says it when the switch is on)
         const day = model.dayKey(now, tz), hour = Number(new Date(now).toLocaleString("en-GB", { timeZone: tz, hour: "2-digit", hour12: false })) % 24;
         if (hour !== 8 || (s.placeLearning && s.placeLearning.lastReportDay === day)) continue;
         const doc = await LearnedPlace.findOne({ owner: s.owner }).select("insights").lean();
@@ -426,6 +428,27 @@ function agreement(owner, deviceId, spot, arrive) {
     return arrive ? Boolean(at) : !at;
 }
 
+/** Is the "let the models decide" switch on for this owner? Read from the settings cache (false until read once). */
+function drivenSync(owner) { const h = cfgCache.get(String(owner)); return Boolean(h && h.v && h.v.driven); }
+function clearCfg(owner) { cfgCache.delete(String(owner)); }
+
+/**
+ * What the place model says about one of the owner's own place circles: "in" (it has the phone at the learned place there), "out" (it has the phone at another place,
+ * or knows it left this one), or null (no opinion: nothing learned there, or it cannot tell yet). Used by the owner's place rules when the switch is on, so a rule
+ * follows the model's steadier reading (it needs two readings to leave and ignores poor fixes) and not one raw GPS circle.
+ */
+function verdictFor(owner, deviceId, spot) {
+    const hit = docCache.get(String(owner));
+    if (!hit || !hit.v || !Array.isArray(hit.v.places) || !spot || !Number.isFinite(Number(spot.lat))) return null;
+    const st = hit.v.phones && hit.v.phones[String(deviceId)];
+    if (!st) return null;
+    const near = hit.v.places.find((q) => model.dist(q, { lat: Number(spot.lat), lon: Number(spot.lon) }) <= (Number(spot.radius) || 100) + (Number(q.radiusM) || 60));
+    if (!near) return null;
+    if (st.cur === near.id) return "in";
+    if (st.cur || st.last === near.id) return "out";
+    return null;
+}
+
 function planFor(owner, deviceId, loc, battery = null, now = Date.now()) {
     const trackPlan = require("./trackPlan");
     const hit = docCache.get(String(owner)), cfg = cfgCache.get(String(owner));
@@ -478,4 +501,4 @@ function headingHomeProb(owner, deviceId, loc) {
     return row ? row.p : null;
 }
 
-module.exports = { announceLive, keepPoints, headingHomeProb, planFor, agreement, observe, train, tickAll, overview, setName, nameFromTelegram, removePlace, mergePlaces, setSettings, wipe, hintFor, autoName, keep, wifiOf, connOf, NAMES, forget, docOf, cfgOf };
+module.exports = { announceLive, keepPoints, headingHomeProb, planFor, agreement, verdictFor, drivenSync, clearCfg, observe, train, tickAll, overview, setName, nameFromTelegram, removePlace, mergePlaces, setSettings, wipe, hintFor, autoName, keep, wifiOf, connOf, NAMES, forget, docOf, cfgOf };

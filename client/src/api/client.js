@@ -688,3 +688,11 @@ export const startGmailStatements = () => instance.post("/expenses/gmail/start")
 export const saveGmailStatements = (body) => instance.put("/expenses/gmail", body).then((r) => r.data);
 export const importGmailStatements = () => instance.post("/expenses/gmail/import", null, { timeout: 180000 }).then((r) => r.data);
 export const disconnectGmailStatements = () => instance.delete("/expenses/gmail").then((r) => r.data);
+
+// Let the models decide (off by default), the scene before arrival, and reminders that wait for a place.
+export const getModelMode = () => instance.get("/home/models/mode").then((r) => r.data);
+export const setModelMode = (on) => instance.put("/home/models/mode", { on }).then((r) => r.data);
+export const setModelPrep = (sceneId, minutes) => instance.put("/home/models/prep", { sceneId, minutes }).then((r) => r.data);
+export const getPlaceReminders = () => instance.get("/home/place-reminders").then((r) => r.data);
+export const addPlaceReminder = (body) => instance.post("/home/place-reminders", body).then((r) => r.data);
+export const deletePlaceReminder = (id) => instance.delete("/home/place-reminders/" + encodeURIComponent(id)).then((r) => r.data);

@@ -5,6 +5,7 @@ import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
 import { getPlacesByPhone, getModelStatus, renameLearnedPlace } from "../../api/client";
 import { ago } from "../../lib/smartHome";
+import ModelSwitch from "./ModelSwitch";
 import "../Render/RenderDashboard.css";
 import "./SmartHome.css";
 
@@ -129,6 +130,7 @@ export default function PlacesPage() {
       {data && !data.phones.length ? <p className="sh-dim">No family phones are paired yet. Link one in Stashr Location.</p> : null}
       {data ? data.phones.map((g) => <PhoneBlock key={g.phoneId} g={g} onRename={rename} />) : null}
       <LearnedPanel s={status} />
+      <ModelSwitch />
     </main>
   );
 }

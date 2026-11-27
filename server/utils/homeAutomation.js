@@ -228,6 +228,15 @@ async function geoTick(owner, now, settings, devices) {
             if ((chk.seenAt || 0) !== (Number(p.outSeenAt) || 0)) await HomeSettings.updateOne({ owner }, chk.seenAt ? { $set: { [`places.${i}.outSeenAt`]: chk.seenAt } } : { $unset: { [`places.${i}.outSeenAt`]: 1 } });
             if (next === "out" && !chk.confirmed) next = "in";                // not sure yet: stay "in" until the next reading
         }
+        // The place model's own reading of this circle. With the switch OFF it is only noted (when it differs from the circle); ON, the circle follows the model.
+        if (p.state) {
+            const lv = require("./placeLearn").verdictFor(owner, phone._id, p);
+            if (lv && lv !== next) {
+                const mine = phone.person || phone.name;
+                if (require("./modelActions").driven(owner)) next = lv;
+                else if (await claim(`shadow:circle:${owner}:${p.id}:${lv}:${Math.floor(now / (30 * 60000))}`)) require("./modelActions").shadow(owner, "circle", `${mine} at ${p.name}: the circle says ${next}, the place model says ${lv}`, now);
+            }
+        }
         // Two-way check for the home: the location AND the home Wi-Fi must agree. "In" needs the phone to answer on the Wi-Fi
         // (as the tablet's scan sees it), "out" needs it to be gone from it. When they disagree nothing changes yet.
         if (needsWifi(p, settings)) {
@@ -515,6 +524,7 @@ async function etaTick(owner, now, settings, devices) {
                 const text = next.minutes <= 1 ? `${who} is about to arrive` : `${who} is arriving in ${next.minutes} mins`;
                 void trainLog.note(owner, ph._id, "eta_notice", { text, minutes: next.minutes, etaSec: next.etaSec, d: Math.round(d), src: next.src, milestones: hit, fixAt: Number(loc.at) }, now);
                 await announce(owner, text, { settings, devices, exceptDevice: ph._id, now });
+                await require("./modelActions").prep(owner, { settings, devices, person, minutes: next.minutes, key, now }).catch(() => false);
             }
         }
         if (!atHome && old.atHome === true && fresh && settings.rain !== false && ph.status && ph.status.agent === "stashr-where"
