@@ -217,7 +217,9 @@ function scorePlace(place, obs, wh = -1) {
     const heard = new Map((obs.wifi || []).map((w) => [w.b, Number(w.r)]));
     const anchors = place.fingerprint.filter((w) => w.f >= 0.4);
     let w = -1;
-    if ((heard.size >= 2 || obs.conn) && anchors.length) {
+    // A reading with no Wi-Fi list (Android often gives none in the background) says NOTHING about the place: only a real list of two or more networks can count
+    // against it. Being connected to a network this place knows still counts for it (below), but an empty list never counts as "not here".
+    if (heard.size >= 2 && anchors.length) {
         // PlaceSense (Kim, Hightower, Govindan, Estrin, UbiComp 2009): how OFTEN a network is heard at a place (its response rate) predicts the place better than how loud it
         // is, and the networks heard almost every time ("representative", rate >= 0.9) are the ones that matter. So being heard carries most of the weight, the signal
         // strength only refines it, and a representative network counts double.
@@ -228,8 +230,8 @@ function scorePlace(place, obs, wh = -1) {
             if (heard.has(a.b)) got += weight * (0.6 + 0.4 * Math.exp(-0.5 * ((heard.get(a.b) - a.r) / (Math.max(a.sd, 5) * 1.8)) ** 2));
         }
         w = expected ? got / expected : 0;
-        if (obs.conn && (place.conn || []).some((c) => c.b === obs.conn && c.f >= 0.5)) w = Math.min(1, w + 0.25);
     }
+    if (obs.conn && (place.conn || []).some((c) => c.b === obs.conn && c.f >= 0.5)) w = w >= 0 ? Math.min(1, w + 0.25) : 0.85;
     let s;
     if (hasGps && w >= 0) s = g ** 0.4 * w ** 0.6;
     else if (hasGps) s = 0.8 * g;
