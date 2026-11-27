@@ -19,7 +19,7 @@ const RULES = [
   [(p) => p === "/media", { scene: "gallery", variant: "gallery", env: "media" }],
   [(p) => p === "/smart-home", { scene: "habitat", variant: "habitat", env: "home" }],
   [(p) => ["/admin", "/ggnhome-admin", "/app-updates"].includes(p), { scene: "universe", variant: "backdrop", env: "admin" }],
-  [(p) => ["/apps", "/privacy", "/logout"].includes(p), { scene: "universe", variant: "backdrop", env: "ecosystem" }],
+  [(p) => ["/privacy", "/logout"].includes(p), { scene: "universe", variant: "backdrop", env: "ecosystem" }],
 ];
 
 /** Environment for a pathname, or null (Home has its own hero; Photos opts out). */

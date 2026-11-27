@@ -74,7 +74,6 @@ export default function BottomNav() {
               <h3>Account</h3>
               <ul>
                 <li><Link to="/settings" className="moresheet__link"><NavIcon name="gear" /> Settings</Link></li>
-                <li><Link to="/apps" className="moresheet__link"><NavIcon name="apps" /> Apps and extension</Link></li>
                 <li><button type="button" className="moresheet__link" onClick={toggle}><NavIcon name={theme === "light" ? "moon" : "sun"} /> {theme === "light" ? "Dark theme" : "Light theme"}</button></li>
                 <li><button type="button" className="moresheet__link" onClick={() => { setSheet(false); lock(); }}><NavIcon name="lock" /> Lock vault</button></li>
                 <li><Link to="/logout" className="moresheet__link is-danger"><NavIcon name="logout" /> Sign out</Link></li>

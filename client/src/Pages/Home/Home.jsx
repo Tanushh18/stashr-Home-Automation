@@ -59,16 +59,6 @@ const DESTINATIONS = [
     body: "Services, cron jobs and deploys for your infrastructure, watched from one place.",
     to: "/services",
   },
-  {
-    code: "APP",
-    district: "apps",
-    icon: <Globe size={20} />,
-    title: "Web, Android, Chrome",
-    tag: "Connections everywhere",
-    body: "Same account everywhere. Android autofill and a Chrome extension fill logins for you.",
-    to: "/apps",
-    open: true,
-  },
 ];
 
 const STEPS = [
@@ -76,9 +66,6 @@ const STEPS = [
   { title: "Add or import your data", body: "Type logins in, or import a CSV from Chrome, Bitwarden, 1Password or LastPass." },
   { title: "Access your secure ecosystem anywhere", body: "Open it on the web, on your phone, or let autofill do it." },
 ];
-
-const ANDROID_URL =
-  import.meta.env.VITE_ANDROID_URL || import.meta.env.REACT_APP_ANDROID_URL || "/apps";
 
 function scrollToSecurity(e) {
   const el = document.getElementById("hm-destinations");
@@ -336,9 +323,6 @@ function Home() {
               <ul className="hm-android__feats">
                 <li>Fingerprint unlock</li><li>One-tap copy</li><li>Autofill in other apps</li><li>Mobile dashboard</li>
               </ul>
-              <a className="btn btn--primary hm-cta" href={ANDROID_URL}>
-                Get the app <Arrow size={15} />
-              </a>
             </div>
             <PhoneMockup />
           </div>

@@ -232,7 +232,7 @@ function HubCard({ device, send, onChanged }) {
       </div>
       <p className="sh-dim">{smart
         ? "The tablet finds each device's own name where the device shares it (router, Bonjour, Windows), so a phone keeps its row and your label when its IP changes. It cannot read battery or storage of a phone; pair that phone with Stashr Hub for those."
-        : "This tablet runs the older hub app, which only sees IP addresses. Install Stashr Hub from /apps for device names, the camera, voice and speed tests."}</p>
+        : "This tablet runs the older hub app, which only sees IP addresses. Update the Stashr Hub app on the tablet for device names, the camera, voice and speed tests."}</p>
       <div className="sh-row">
         <button className="rd-btn rd-btn--quiet" onClick={() => send(device.id, "scan_now", {}, "Scanning the Wi-Fi…")}>Scan now</button>
         {smart ? <button className="rd-btn rd-btn--quiet" onClick={() => send(device.id, "check_update", {}, "Checking for a Stashr Hub update…")}>Check for update</button> : null}
@@ -512,7 +512,7 @@ export default function SmartHome() {
       {tab === "devices" ? (<CardBoundary key="devices"><>
         <PeopleCard people={people} />
         {devices === null ? <Skeleton lines={5} /> : list.length === 0 ? (
-          <Empty icon="📺" title="Nothing connected yet">Install Stashr Hub from /apps on the always-on tablet and type a code from “Link the home tablet or TV” below. Your TV joins by itself once its Stashr app is open.</Empty>
+          <Empty icon="📺" title="Nothing connected yet">Install Stashr Hub on the always-on tablet and type a code from “Link the home tablet or TV” below. Your TV joins by itself once its Stashr app is open.</Empty>
         ) : list.filter((d) => d.kind !== "phone").map((d) => d.kind === "tv"
           ? <TvCard key={d.id} device={d} send={send} onChanged={load} />
           : <HubCard key={d.id} device={d} send={send} onChanged={load} />)}

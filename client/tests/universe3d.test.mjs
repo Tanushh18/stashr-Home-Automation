@@ -23,7 +23,6 @@ test("every environment route maps to a known scene and accent", () => {
     "/media": ["gallery", "media"],
     "/smart-home": ["habitat", "home"],
     "/app-updates": ["universe", "admin"],
-    "/apps": ["universe", "ecosystem"],
   };
   for (const [path, [scene, env]] of Object.entries(cases)) {
     const e = environmentFor(path);
@@ -82,10 +81,10 @@ test("three.js is only loaded lazily and every canvas is cleaned up", async () =
   for (const s of [...SCENES, "vaultCore"]) assert.match(loaders, new RegExp(`${s}: \\(\\) => import\\(`));
 });
 
-test("home keeps every destination, the Android link logic and accessible district markers", async () => {
+test("home keeps every destination and accessible district markers", async () => {
   const home = await readFile(src("Pages/Home/Home.jsx"), "utf8");
-  for (const code of ["VLT", "GEN", "SEC", "PRJ", "CTL", "APP"]) assert.match(home, new RegExp(`code: "${code}"`));
-  assert.match(home, /import\.meta\.env\.VITE_ANDROID_URL \|\| import\.meta\.env\.REACT_APP_ANDROID_URL \|\| "\/apps"/);
+  for (const code of ["VLT", "GEN", "SEC", "PRJ", "CTL"]) assert.match(home, new RegExp(`code: "${code}"`));
+  assert.doesNotMatch(home, /"\/apps"/, "the apps download page is gone");
   assert.match(home, /aria-label="Stashr districts"/);
   assert.match(home, /<ServiceStatus \/>/);
   assert.match(home, /fallback=\{<WorldScene/);

@@ -14,7 +14,6 @@ export function buildEntries({ items = [], projects = [], profile = null, signed
     { label: "Control Center", to: "/render" },
     { label: "Cron", to: "/cron" },
     { label: "Settings", to: "/settings" },
-    { label: "Apps and extension", to: "/apps" },
     ...(features.photos ? [{ label: "Photo Cloud", to: "/photos" }] : []),
     ...(profile?.isAdmin ? [{ label: "Servers", to: "/servers" }, { label: "Stashr Server Manager", to: "/server-manager" }, { label: "ShineOne Estate Manager", to: "/media" }, { label: "Security", to: "/security" }] : []),
   ].map((p) => ({ ...p, kind: "Page", hint: p.to }));

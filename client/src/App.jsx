@@ -37,7 +37,6 @@ const RenderDashboard = lazy(() => import("./Pages/Render/RenderDashboard"));
 const SecurityCenter = lazy(() => import("./Pages/SecurityCenter/SecurityCenter"));
 const Generator = lazy(() => import("./Pages/Generator/Generator"));
 import Privacy from "./Pages/Privacy/Privacy";
-import Apps from "./Pages/Apps/Apps";
 import Logout from "./Pages/Logout/Logout";
 import PhotoCloud from "./Pages/PhotoCloud/PhotoCloud";
 import PhotoShare from "./Pages/PhotoCloud/PhotoShare";
@@ -169,7 +168,6 @@ export default function App() {
             <Route path="/cron" element={<Suspense fallback={<Splash />}><Cron /></Suspense>} />
             <Route path="/render" element={<Suspense fallback={<Splash />}><RenderDashboard /></Suspense>} />
           </Route>
-          <Route path="/apps" element={<Apps />} />
           <Route path="/privacy" element={<Privacy />} />
           <Route path="/logout" element={<Logout />} />
           <Route path="*" element={<Navigate to="/" replace />} />

@@ -187,7 +187,6 @@ export default function Dashboard() {
           <Link to="/generator" className="dash__qa"><NavIcon name="wand" /><span><strong>Generate a password</strong><small>Random password or passphrase</small></span></Link>
           <Link to="/passwords?import=1" className="dash__qa"><Upload size={18} /><span><strong>Import</strong><small>CSV from a browser or manager</small></span></Link>
           <Link to="/security-center" className="dash__qa"><NavIcon name="shield" /><span><strong>Security check-up</strong><small>2FA, devices and breaches</small></span></Link>
-          <Link to="/apps" className="dash__qa"><NavIcon name="apps" /><span><strong>Get the apps</strong><small>Android autofill and Chrome</small></span></Link>
         </section>
       </div>
     </main>
