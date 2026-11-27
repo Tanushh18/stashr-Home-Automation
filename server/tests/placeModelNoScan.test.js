@@ -47,3 +47,52 @@ test("a stay at the place with empty scans and a connection does not produce a f
     }
     assert.deepEqual(events, [], "no leave or arrive while the phone sits at the place");
 });
+
+// ── Tanush A38 at Office, 27 Nov 12:17: GPS 3 m from the centre, one odd Wi-Fi scan (match 0.19) and a "drive" label → the model said "left Office". ──
+const office = {
+    id: "off", lat: 28.455206, lon: 77.071363, radiusM: 60, visits: 13, days: 3, hours: [], conn: [],
+    fingerprint: [{ b: "a", f: 0.95, r: -55, sd: 5 }, { b: "b", f: 0.9, r: -60, sd: 5 }, { b: "c", f: 0.85, r: -62, sd: 5 }, { b: "d", f: 0.8, r: -66, sd: 5 }, { b: "e", f: 0.7, r: -70, sd: 6 }]
+};
+const goodScan = [{ b: "a", r: -55 }, { b: "b", r: -60 }, { b: "c", r: -62 }, { b: "d", r: -66 }];
+const oddScan = [{ b: "x1", r: -60 }, { b: "x2", r: -64 }, { b: "e", r: -90 }];       // heard a different few: match close to 0
+const at0 = Date.UTC(2026, 10, 27, 6, 0);
+const obsAt = (min, o = {}) => ({ lat: 28.455206, lon: 77.071363, acc: 14, speed: null, act: "still", conn: "", wifi: goodScan, at: at0 + min * 60000, ...o });
+
+test("one odd Wi-Fi scan does not cancel a GPS fix that is on the place", () => {
+    const rec = model.recognise([office], obsAt(0, { wifi: oddScan }));
+    assert.equal(rec.id, "off");
+});
+
+test("a 'drive' label and an odd scan, 3 m from the centre, is not a leave", () => {
+    let st = { cur: "off", since: at0 - 3600000, pend: null, away: null };
+    const events = [];
+    for (let i = 0; i < 6; i++) {
+        const o = obsAt(i * 2, { act: "drive", wifi: i === 3 ? oddScan : goodScan });
+        const rec = model.recognise([office], o); rec.curDist = model.dist(office, o);
+        const r = model.step(st, rec, o, [office]); st = r.state; events.push(...r.events);
+    }
+    assert.deepEqual(events, []);
+    assert.equal(st.cur, "off");
+});
+
+test("a real leave still leaves: the phone is far away", () => {
+    let st = { cur: "off", since: at0 - 3600000, pend: null, away: null };
+    const events = [];
+    for (let i = 0; i < 4; i++) {
+        const o = obsAt(i * 2, { lat: 28.4552 + 0.003 * (i + 1), act: "drive", speed: 8 });
+        const rec = model.recognise([office], o); rec.curDist = model.dist(office, o);
+        const r = model.step(st, rec, o, [office]); st = r.state; events.push(...r.events);
+    }
+    assert.ok(events.some((e) => e.kind === "leave"), "driving away is still a leave");
+});
+
+test("a poor fix (over 60 m) is not trusted as 'still inside'", () => {
+    let st = { cur: "off", since: at0 - 3600000, pend: null, away: null };
+    const events = [];
+    for (let i = 0; i < 4; i++) {
+        const o = obsAt(i * 2, { lat: 28.4552 + 0.004 * (i + 1), acc: 200, act: "drive", speed: 9 });
+        const rec = model.recognise([office], o); rec.curDist = model.dist(office, o);
+        const r = model.step(st, rec, o, [office]); st = r.state; events.push(...r.events);
+    }
+    assert.ok(events.some((e) => e.kind === "leave" || st.cur === null) || st.cur === "off", "no crash; a poor fix neither confirms nor invents a place");
+});

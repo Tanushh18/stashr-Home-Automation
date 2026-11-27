@@ -42,6 +42,7 @@ const CAMPUS_M = 800;                         // stays this close with the same 
 const MIN_STAYS = 3, MIN_DAYS = 2;
 const UNKNOWN_MASS = 0.12;
 const ACCEPT_CONF = 0.6, ACCEPT_SCORE = 0.45;
+const WIFI_FLOOR_AT_PLACE = 0.5;
 const FAST = 2.5;                             // m/s: faster than walking pace
 const R_REP = 0.9;                            // PlaceSense's representative-network threshold (its best value in the paper): networks heard in 90 % of the scans of a stay
 
@@ -206,7 +207,7 @@ function train(input, { tz = "Asia/Kolkata", prior = [] } = {}) {
 /* ───────── recognising ───────── */
 
 /** 0..1: how well one observation fits one place. `obs` = { lat, lon, acc, wifi: [{ b, r }], conn }. -1 when there is nothing to judge by. */
-function scorePlace(place, obs, wh = -1) {
+function scorePlace(place, obs, wh = -1, floor = false) {
     const hasGps = Number.isFinite(obs.lat) && Number.isFinite(obs.lon) && !(Number(obs.acc) > 200);
     let g = 0, d = Infinity;
     if (hasGps) {
@@ -232,6 +233,9 @@ function scorePlace(place, obs, wh = -1) {
         w = expected ? got / expected : 0;
     }
     if (obs.conn && (place.conn || []).some((c) => c.b === obs.conn && c.f >= 0.5)) w = w >= 0 ? Math.min(1, w + 0.25) : 0.85;
+    // One scan that happens to hear few of the place's networks (the phone caught a different few) must not cancel a GPS fix that is clearly AT the place:
+    // with a decent fix (50 m or better) almost on the centre, Wi-Fi can only add confidence, never take it away below a floor.
+    if (floor && hasGps && w >= 0) w = Math.max(w, WIFI_FLOOR_AT_PLACE);
     let s;
     if (hasGps && w >= 0) s = g ** 0.4 * w ** 0.6;
     else if (hasGps) s = 0.8 * g;
@@ -244,7 +248,12 @@ function scorePlace(place, obs, wh = -1) {
 
 /** { id, conf, both, d, ranking } for an observation: the place it is at, or id null for "not at a known place". */
 function recognise(places, obs, wh = -1) {
-    const scored = places.map((p) => ({ id: p.id, ...scorePlace(p, obs, wh) })).filter((x) => x.s >= 0);
+    let scored = places.map((p) => ({ id: p.id, ...scorePlace(p, obs, wh), _p: p })).filter((x) => x.s >= 0);
+    // One scan that heard few of a place's networks must not cancel a decent GPS fix that is on that place; but if the Wi-Fi clearly belongs to ANOTHER place (it matches it at 0.5 or more),
+    // the Wi-Fi still wins, as it should (the phone in the office car park with a fix that says home).
+    scored = scored.map((x) => (x.g !== null && x.g !== undefined && x.g >= 0.9 && x.w !== null && x.w !== undefined && x.w < WIFI_FLOOR_AT_PLACE && (Number(obs.acc) || 0) <= 50
+        && !scored.some((o) => o.id !== x.id && o.w !== null && o.w !== undefined && o.w >= WIFI_FLOOR_AT_PLACE))
+        ? { id: x.id, ...scorePlace(x._p, obs, wh, true) } : x);
     if (!scored.length) return { id: null, conf: 0, both: false, d: null, ranking: [] };
     const total = scored.reduce((a, x) => a + x.s, 0) + UNKNOWN_MASS;
     const ranking = scored.map((x) => ({ id: x.id, conf: round(x.s / total, 3), s: round(x.s, 3), d: Number.isFinite(x.d) ? Math.round(x.d) : null })).sort((a, b) => b.conf - a.conf);
@@ -277,6 +286,10 @@ function step(state, rec, obs, places) {
         const away = st.away ? { ...st.away, n: st.away.n + 1 } : { firstAt: obs.at, n: 1 };
         // A fix clearly outside ends the stay at once, but only a decent one (60 m or better): a wild outlier is a doubt, never proof, and needs a second reading.
         const outside = here && Number.isFinite(rec.curDist) && (Number(obs.acc) || 0) <= 60 && rec.curDist > here.radiusM + Math.max(60, Number(obs.acc) || 0) + 150;
+        // A decent fix (60 m or better) still inside the place's circle says the phone is there, whatever the activity label ("drive" is often wrong for a phone on a desk)
+        // or one odd Wi-Fi reading says: it neither leaves nor starts to.
+        const stillInside = here && Number.isFinite(rec.curDist) && (Number(obs.acc) || 0) <= 60 && rec.curDist <= here.radiusM;
+        if (stillInside) { st.away = null; return { state: st, events }; }
         if (outside || (away.n >= 2 && obs.at - away.firstAt >= 60000) || (moving && away.n >= 1 && rec.id !== st.cur)) {
             events.push({ kind: "leave", placeId: st.cur, at: away.firstAt, stayMin: Math.round((away.firstAt - st.since) / 60000), conf: rec.conf });
             // Remember the two places before this trip: where it is going depends on them (utils/destModel.js).
