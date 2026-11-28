@@ -15,6 +15,8 @@ const LiSettings = require("../models/liSettings");
 const LiJob = require("../models/liJob");
 const LiQuestion = require("../models/liQuestion");
 const WaSend = require("../models/waSend");
+const WaSettings = require("../models/waSettings");
+const Reminder = require("../models/reminder");
 const HomeDevice = require("../models/homeDevice");
 const automation = require("./homeAutomation");
 const home = require("./home");
@@ -23,7 +25,8 @@ const seed = require("./liSeed");
 
 const TABLET_TYPES = ["send_wa", "send_whatsapp", "li_search", "li_apply"];   // commands that drive the tablet's screen
 const APPLY_TIMEOUT_MS = 12 * 60 * 1000;
-const STUCK_WA_MS = 15 * 60 * 1000;      // a WhatsApp message "queued" this long is stuck, not being sent
+const STUCK_WA_MS = 15 * 60 * 1000;
+const DUE_SOON_MS = 5 * 60 * 1000;       // no form is started this close to a WhatsApp message or reminder      // a WhatsApp message "queued" this long is stuck, not being sent
 const SEARCH_TIMEOUT_MS = 6 * 60 * 1000;
 const SEARCH_EVERY_MS = 25 * 60 * 1000;    // a new search at most this often
 const MAX_ATTEMPTS = 3;
@@ -83,6 +86,19 @@ function tabletBusy(tablet, now = now0()) {
     return (tablet.commands || []).some((c) => TABLET_TYPES.includes(c.type) && (c.status === "pending" || c.status === "sent") && now - new Date(c.createdAt || 0).getTime() < APPLY_TIMEOUT_MS);
 }
 
+/** "a WhatsApp message is due soon" / "a reminder is due soon" when one goes out within DUE_SOON_MS, else null. */
+async function whatsappDueSoon(owner, now) {
+    const wa = await WaSettings.findOne({ owner }).select("enabled nextDueAt").lean();
+    if (wa && wa.enabled && wa.nextDueAt) {
+        const t = new Date(wa.nextDueAt).getTime();
+        if (t > now && t - now < DUE_SOON_MS) return "a WhatsApp message is due soon";      // a time already past means the sender is idle or sending now (covered above)
+    }
+    const { CONTACTS } = require("./reminders");
+    const tg = CONTACTS.filter((c) => c.channel === "telegram").map((c) => c.key);
+    if (await Reminder.exists({ owner, status: "scheduled", contact: { $nin: tg }, dueAt: { $gt: new Date(now - 60000), $lt: new Date(now + DUE_SOON_MS) } })) return "a reminder is due soon";
+    return null;
+}
+
 function inWindow(s, minutes) {
     const a = automation.toMinutes(s.from), b = automation.toMinutes(s.to);
     if (a === null || b === null) return true;
@@ -137,6 +153,11 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     // and the WhatsApp sender only clears those while it is on): it does not hold LinkedIn back for ever. A message the tablet is
     // really sending is still covered by tabletBusy (its send_wa command).
     if (await WaSend.exists({ owner, status: "queued", queuedAt: { $gt: new Date(now - STUCK_WA_MS) } })) return { idle: "a WhatsApp message is being sent" };
+
+    // A form takes a few minutes: none is started when a WhatsApp message or a WhatsApp reminder is due very soon, so they share the
+    // tablet instead of WhatsApp cutting a half-filled form off every time (it still always wins if it needs the screen).
+    const soon = await whatsappDueSoon(owner, now);
+    if (soon) return { idle: soon };
 
     const minScore = Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.25;
     const next = await LiJob.findOne({ owner, status: "queued" }).sort({ updatedAt: 1 }).lean()

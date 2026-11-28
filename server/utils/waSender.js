@@ -254,6 +254,9 @@ async function dispatch({ owner, tablet, sheet, recipient, phone, name, text, ki
 async function tickOwner(owner, now = Date.now(), random = Math.random) {
     const s = await settingsOf(owner);
     const local = automation.localParts(now, s.timezone);
+    // Messages the tablet never answered are closed whether or not sending is on: one left "queued" when sending was switched
+    // off would otherwise hold back every reminder and LinkedIn for good (they all wait for the WhatsApp line to be empty).
+    await expireQueued(owner, now);
     // The nightly report may go out even when sending was switched off in the evening.
     if (!(await WaSend.exists({ owner, status: "queued" }))) {
         const tab = await tabletOf(owner, now);
@@ -264,7 +267,6 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     }
     const note = async (status, extra = {}) => { await WaSettings.updateOne({ owner }, { $set: { status, lastTickAt: new Date(now), ...extra } }); return { did: "wait", status }; };
     if (!s.enabled) return note("Off");
-    await expireQueued(owner, now);
     if (await WaSend.exists({ owner, status: "queued" })) return note("Waiting for the tablet to finish a message");
     if (!s.testMode) {
         if (!inWindow(s, local.minutes)) return note(`Outside ${s.from} to ${s.to}`);

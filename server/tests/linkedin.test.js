@@ -293,3 +293,26 @@ describe("Try again", () => {
         assert.ok(r.applying, JSON.stringify(r));
     });
 });
+
+describe("sharing the tablet with WhatsApp", () => {
+    let mongod; const owner = new mongoose.Types.ObjectId();
+    const WaSettingsM = require("../models/waSettings"), ReminderM = require("../models/reminder");
+    beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
+    afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
+    beforeEach(async () => {
+        for (const m of [LiSettings, LiJob, HomeDevice, WaSend, WaSettingsM, ReminderM]) await m.deleteMany({});
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", lastSearchAt: new Date(NOW) });
+        await HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW), commands: [] });
+        await LiJob.create({ owner, key: "a|b", title: "AI Engineer", company: "B", status: "queued" });
+    });
+    test("no form starts right before a WhatsApp message or a reminder; it does once they are further away or past", async () => {
+        await WaSettingsM.create({ owner, enabled: true, nextDueAt: new Date(NOW + 3 * 60000) });
+        assert.equal((await li.tickOwner(owner, NOW)).idle, "a WhatsApp message is due soon");
+        await WaSettingsM.updateOne({ owner }, { $set: { nextDueAt: new Date(NOW - 30 * 60000) } });     // past: the sender has nothing to send
+        await ReminderM.create({ owner, status: "scheduled", contact: "mom", dueAt: new Date(NOW + 2 * 60000), text: "x" });
+        assert.equal((await li.tickOwner(owner, NOW)).idle, "a reminder is due soon");
+        await ReminderM.deleteMany({});
+        await WaSettingsM.updateOne({ owner }, { $set: { nextDueAt: new Date(NOW + 9 * 60000) } });
+        assert.ok((await li.tickOwner(owner, NOW)).applying);
+    });
+});

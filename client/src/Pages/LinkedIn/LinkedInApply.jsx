@@ -27,6 +27,8 @@ const STATUS_TEXT = {
     "tablet offline": "waiting: the tablet is offline",
     "tablet busy": "waiting: the tablet is busy (WhatsApp, a reminder or the last job)",
     "a WhatsApp message is being sent": "waiting: a WhatsApp message goes first",
+    "a WhatsApp message is due soon": "waiting: a WhatsApp message goes out in a few minutes",
+    "a reminder is due soon": "waiting: a reminder goes out in a few minutes",
     "the tablet's queue is full": "waiting: the tablet has other work queued",
     "applying": "applying",
     "no searches set": "no searches are set",

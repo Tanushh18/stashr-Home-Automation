@@ -205,6 +205,16 @@ describe("the sender", () => {
         expect((await WaRecipient.findOne({})).status).toBe("pending");
     });
 
+    test("a message left queued when sending is switched off is still closed (reminders and LinkedIn are not held back)", async () => {
+        const { o } = await setup({ people: 1 });
+        await sender.tickOwner(o, NOON, () => 0);                            // queued
+        await WaSettings.updateOne({ owner: o }, { $set: { enabled: false } }); // you switch sending off with it in line
+        await sender.tickOwner(o, NOON + 7 * 60000, () => 0);
+        expect((await WaSend.findOne({})).status).toBe("failed");
+        expect(await WaSend.exists({ status: "queued" })).toBeNull();
+        expect((await WaRecipient.findOne({})).status).toBe("pending");
+    });
+
     test("a message the tablet took but never answered is NOT retried, so nobody gets it twice", async () => {
         const { hub, o } = await setup({ people: 1 });
         await sender.tickOwner(o, NOON, () => 0);
