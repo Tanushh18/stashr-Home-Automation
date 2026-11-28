@@ -192,7 +192,7 @@ object LiScreen {
             // or a list of check boxes under one question); never the text of another row.
             val q = inner.map { desc(it) }.firstOrNull { it.isNotEmpty() } ?: run {
                 val r = bounds(row)
-                labels.filter { it !in inRows && !NOT_A_LABEL.matches(txt(it)) && bounds(it).bottom <= r.top + 6 && r.top - bounds(it).bottom < 140 }
+                labels.filter { it !in inRows && !NOT_A_LABEL.matches(txt(it)) && !txt(it).startsWith("Apply to ") && bounds(it).bottom <= r.top + 6 && r.top - bounds(it).bottom < 140 }
                     .maxByOrNull { bounds(it).bottom }?.let { txt(it) }
             } ?: continue
             if (inner.none { txt(it).isNotEmpty() }) continue          // the resume picker (file rows) is not a question
@@ -210,15 +210,29 @@ object LiScreen {
                 if (inner.any { it.viewIdResourceName?.contains("checkbox") == true }) box = true
             }
             val (label, req) = labelFor(q)
-            out.add(Field(label, if ((box || opts.keys.none { Regex("^(yes|no)$", RegexOption.IGNORE_CASE).matches(it) }) && opts.size == 1) "check" else "choice", opts.keys.toList(), req, value, rows.first(), opts))
+            val yesNo = opts.keys.any { Regex("^(yes|no)$", RegexOption.IGNORE_CASE).matches(it) }
+            // Radio rows hold a RadioButton; check-box rows (Agoda's "Which languages…") hold none and say nothing else about it.
+            if (!box && rows.size > 1 && rows.none { r -> all(r).any { it.className?.toString() == "android.widget.RadioButton" } } && !yesNo) box = true
+            val kind = when {
+                (box || !yesNo) && opts.size == 1 -> "check"
+                box && opts.size > 1 -> "multi"          // several check boxes under one question: any number can be ticked
+                else -> "choice"
+            }
+            out.add(Field(label, kind, opts.keys.toList(), req, value, rows.first(), opts))
         }
         // Dropdowns: "value. Label *" (the options are read when the dropdown is opened, see LinkedInRunner).
         for (sp in nodes.filter { it.className?.toString() == "android.widget.Spinner" }) {
-            val t = txt(sp).ifEmpty { desc(sp) }
-            val cut = t.lastIndexOf(". ")
-            val label = (if (cut >= 0) t.substring(cut + 2) else t).trim()
-            var value = if (cut >= 0) t.substring(0, cut).trim() else ""
-            if (value.equals("Select an option", true)) value = ""
+            // "India. In which country…? *" when chosen; "Select an option. Label" or "Label *. Select an option" when not. A chosen
+            // value is short and comes first, so the text is cut at the FIRST ". " (a long question has sentences of its own).
+            var t = txt(sp).ifEmpty { desc(sp) }.trim()
+            var value = ""
+            val label: String
+            if (t.endsWith(". Select an option", true)) label = t.dropLast(". Select an option".length).trim()
+            else if (t.startsWith("Select an option. ", true)) label = t.drop("Select an option. ".length).trim()
+            else {
+                val cut = t.indexOf(". ")
+                if (cut in 1..80) { value = t.substring(0, cut).trim(); label = t.substring(cut + 2).trim() } else label = t
+            }
             out.add(Field(label.removeSuffix("*").trim(), "select", emptyList(), label.endsWith("*"), value, sp))
         }
         return out.filter { it.label.isNotEmpty() }

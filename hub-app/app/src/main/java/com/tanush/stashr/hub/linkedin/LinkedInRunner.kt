@@ -179,7 +179,6 @@ object LinkedInRunner {
             if (!LiScreen.scrollDown()) break
             delay(900)
         }
-        LiScreen.scrollToTop()
         Log.i(TAG, "page read: " + map.values.joinToString(" | ") { "${it.kind}:${it.label.take(40)}=${it.value}${if (it.options.isNotEmpty()) it.options.toString() else ""}" })
         return map.values.toList()
     }
@@ -212,24 +211,39 @@ object LinkedInRunner {
             val answer = a.optString("answer")
             if (answer.isNotEmpty() && answer != f.value) want.add(Pair(f, answer))
         }
-        // Set each one, then read the page again and set again whatever did not stick (twice at most).
-        var todo: List<Pair<LiScreen.Field, String>> = want
-        for (round in 0 until 3) {
-            for ((f, answer) in todo) { checkYield(); setField(f, answer, page) }
+        // Like a person: from the top, answer each question as it comes into view, check it right there, then scroll on a little.
+        // One pass down the page (a second only for what did not stick), never back to the top for every question.
+        fun done(f: LiScreen.Field, answer: String, v: String) = v.equals(answer, true) || (f.kind == "select" && v.contains(answer, true)) ||
+            (f.kind == "multi" && answer.split(";").map { it.trim() }.filter { it.isNotEmpty() }.all { a -> v.split(",").any { it.trim().equals(a, true) } }) ||
+            (f.kind == "check" && v.isNotEmpty() && Regex("^(yes|true|agree)$", RegexOption.IGNORE_CASE).matches(answer))
+        var todo: MutableList<Pair<LiScreen.Field, String>> = want.toMutableList()
+        for (pass in 0 until 2) {
             if (todo.isEmpty()) break
-            val read = readPage()
-            val now = read.associateBy { it.label }
-            fun valueOf(l: String) = (now[l] ?: read.firstOrNull { LiScreen.sameLabel(it.label, l) })?.value
-            // A check box's value is its own text when ticked: ticked is what "Yes" asks for.
-            todo = want.filter { (f, answer) -> val v = valueOf(f.label).orEmpty(); !(v.equals(answer, true) || (f.kind == "select" && v.contains(answer, true)) || (f.kind == "check" && v.isNotEmpty() && Regex("^(yes|true|agree)$", RegexOption.IGNORE_CASE).matches(answer))) }
-            if (todo.isNotEmpty()) Log.w(TAG, "did not stick (round $round): " + todo.joinToString { "${it.first.label.take(40)}→${it.second} (now “${valueOf(it.first.label)}”)" })
+            LiScreen.scrollToTop()
+            for (screen in 0 until 14) {
+                checkYield()
+                val visible = LiScreen.fields()
+                for ((f, answer) in todo.toList()) {
+                    val here = visible.firstOrNull { it.label == f.label } ?: visible.firstOrNull { LiScreen.sameLabel(it.label, f.label) } ?: continue
+                    setField(f, answer, page, here)
+                    delay(humanPause())
+                    val now = LiScreen.fields().let { v -> v.firstOrNull { it.label == f.label } ?: v.firstOrNull { LiScreen.sameLabel(it.label, f.label) } }
+                    if (now == null || done(f, answer, now.value)) todo.remove(Pair(f, answer))
+                    else Log.w(TAG, "did not stick: ${f.label.take(40)}→$answer (now “${now.value}”)")
+                }
+                if (todo.isEmpty() || !LiScreen.scrollDown()) break
+                delay(humanPause())
+            }
         }
         if (todo.isNotEmpty()) throw Stop("failed: Could not fill ${todo.joinToString("; ") { "“${it.first.label.take(50)}”" }} on $page".take(190))
     }
 
+    /** A short, uneven pause between steps, the way a person moves through a form. */
+    private fun humanPause(): Long = 400L + (Math.random() * 800).toLong()
+
     /** Puts one answer into one question (found again on screen first). */
-    private suspend fun setField(f: LiScreen.Field, answer: String, page: String) {
-        val fresh = locate(f.label, if (f.kind == "choice") answer else null)
+    private suspend fun setField(f: LiScreen.Field, answer: String, page: String, onScreen: LiScreen.Field? = null) {
+        val fresh = onScreen ?: locate(f.label, if (f.kind == "choice") answer else null)
             ?: throw Stop("failed: Could not find “${f.label.take(60)}” on $page again")
         when (fresh.kind) {
             "text", "number" -> {
@@ -270,10 +284,37 @@ object LinkedInRunner {
                 Log.i(TAG, "chose “$answer” for “${f.label.take(50)}”: ${if (ok) "selected" else "NOT selected"}")
             }
             "select" -> {
+                // Long lists (countries) show a few options at a time: the open list is scrolled until the answer shows.
                 LiScreen.press(fresh.node); delay(1_200)
-                val opt = LiScreen.everything().firstOrNull { LiScreen.txt(it) == answer && it.isVisibleToUser }
+                fun find() = LiScreen.everything().firstOrNull { it.isVisibleToUser && (LiScreen.txt(it).equals(answer, true) || LiScreen.txt(it).startsWith("$answer (", true)) }
+                var opt = find()
+                var tries = 0
+                while (opt == null && tries++ < 25) {
+                    val list = LiScreen.everything().filter { it.isScrollable && it.isVisibleToUser }.maxByOrNull { LiScreen.bounds(it).height() } ?: break
+                    val before = LiScreen.screenSignature()
+                    if (!list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) { val r = LiScreen.bounds(list); LiScreen.svc()?.swipe(r.exactCenterX(), r.top + r.height() * 0.85f, r.exactCenterX(), r.top + r.height() * 0.2f, 300) }
+                    delay(500)
+                    if (LiScreen.screenSignature() == before) break
+                    opt = find()
+                }
                 if (opt != null) LiScreen.press(opt) else LiScreen.svc()?.back()
                 delay(800)
+            }
+            "multi" -> {
+                // A list of check boxes: every option named in the answer ("Python; SQL") is ticked, the others left alone.
+                val want = answer.split(";").map { it.trim() }.filter { it.isNotEmpty() }
+                for (w in want) {
+                    for (attempt in 0 until 3) {
+                        val g = LiScreen.fields().firstOrNull { it.label == f.label } ?: locate(f.label, null) ?: break
+                        val row = g.optionNodes.entries.firstOrNull { it.key.equals(w, true) }?.value ?: break
+                        if (row.isChecked) break
+                        row.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id); delay(400)
+                        val now = (LiScreen.fields().firstOrNull { it.label == f.label }?.optionNodes?.entries?.firstOrNull { it.key.equals(w, true) }?.value) ?: row
+                        if (attempt == 0) { if (!now.performAction(AccessibilityNodeInfo.ACTION_CLICK)) LiScreen.tap(now) } else LiScreen.tap(now)
+                        delay(600)
+                    }
+                }
+                Log.i(TAG, "ticked “$answer” for “${f.label.take(50)}”")
             }
         }
     }
