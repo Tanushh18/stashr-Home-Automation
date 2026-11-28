@@ -6,5 +6,7 @@ set -euo pipefail
 Q="$HOME/stashr-qwen"; SRV="$HOME/stashr/server"
 MIN=150; [ "$(date +%u)" = "7" ] && MIN=330                      # Sunday: the weekly long run
 cd "$Q"
-node "$SRV/ml/qwen/buildData.js" "$Q/data" --server "$HOME/stashr/li-train.json" >> "$Q/train.log" 2>&1
+# Your answers come from the 02:30 export; before the first export, the built-in questions alone.
+EXTRA=(); [ -f "$HOME/stashr/li-train.json" ] && EXTRA=(--server "$HOME/stashr/li-train.json")
+node "$SRV/ml/qwen/buildData.js" "$Q/data" "${EXTRA[@]}" >> "$Q/train.log" 2>&1
 exec nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$Q/data" --work "$Q" --minutes "$MIN" --threads 1
