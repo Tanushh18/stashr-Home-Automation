@@ -116,8 +116,11 @@ async function answerField(field, { profile, bank, complete } = {}) {
         if (a !== null) return { answer: a, source: hit.q.source === "llm" ? "learned" : "bank", questionId: hit.q._id };
     }
     if (s && s.answer !== null) {
-        const a = fit(s.answer, field);
-        if (a !== null) return { answer: a, source: "seed", rule: s.key };
+        // A rule may give a few acceptable wordings ("Bachelor's Degree", "B.Tech"...): the first one the field takes is used.
+        for (const v of Array.isArray(s.answer) ? s.answer : [s.answer]) {
+            const a = fit(v, field);
+            if (a !== null) return { answer: a, source: "seed", rule: s.key };
+        }
     }
     if (field.value && String(field.value).trim()) return { skip: true };        // LinkedIn filled it from the profile (email, phone, resume)
     if (s && s.fact) return { pending: true, fact: s.fact };                         // a profile fact we do not know: ask you
