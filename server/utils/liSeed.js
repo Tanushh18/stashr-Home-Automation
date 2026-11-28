@@ -157,6 +157,7 @@ const RULES = [
     { key: "last_name", re: /^(last|sur) ?name/, answer: (p) => p.lastName },
     { key: "full_name", re: /^(your )?(full )?name\b(?! of)/, answer: (p) => p.fullName },
     { key: "email", re: /^(your |primary |personal )?e-?mail\b(?! (as|to|the|me|us))|e-?mail (address|id)\b/, answer: (p) => p.email },
+    { key: "phone_code", re: /phone country code|country code|dial(l)?ing code/, answer: (p) => [p.phoneCountry || "India (+91)", "India (+91)", "+91", "India"] },
     { key: "phone", re: /(mobile|phone|contact) (phone )?number/, answer: (p) => p.phone },
     { key: "current_company", re: /(current|most recent|latest|present|last) (company|employer|organi[sz]ation)|name of (your )?(current |present )?(company|employer|organi[sz]ation)/, answer: (p) => p.currentCompany },
     { key: "experience_plain", re: /^(total )?experience( in years| \(years\))?$/, answer: (p) => num(p.totalExperienceYears) },
@@ -251,7 +252,9 @@ function seedAnswer(question, profile) {
 }
 
 function seedOne(text, profile) {
-    const q = String(text || "").toLowerCase().replace(/\s+/g, " ").replace(/\*+\s*$/, "").replace(/:\s*$/, "").trim();
+    // "1. Do you have…", "Q2) …", "(a) …": the numbering is not part of the question.
+    const q = String(text || "").toLowerCase().replace(/\s+/g, " ").replace(/\*+\s*$/, "").replace(/:\s*$/, "").trim()
+        .replace(/^(q(uestion)?\s*)?\(?\d{1,2}[.):]\s+|^\(?[a-h]\)\s+/i, "");
     for (const r of RULES) {
         const m = r.re.exec(q);
         if (!m) continue;

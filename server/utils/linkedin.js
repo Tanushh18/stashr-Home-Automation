@@ -42,14 +42,39 @@ async function settingsOf(owner) {
     return s;
 }
 /** Writes answered facts into the profile ({ fact: value }); answers "Yes"/"No" and numbers become booleans and numbers. */
+/** Each fact keeps its type: a number fact only takes a number, a yes/no fact only yes/no (a "No" to "at least 5 years in risk
+ *  management?" once became your total experience). The type comes from the resume profile's own value. -> the value, or undefined */
+function factValue(key, v) {
+    const base = seed.DEFAULT_PROFILE[key];
+    const s = typeof v === "string" ? v.trim() : v;
+    const isYes = (x) => x === true || /^yes$/i.test(x), isNo = (x) => x === false || /^no$/i.test(x);
+    const NUMERIC = /years|days|ctc|cgpa|percent|year$/i;
+    if (typeof base === "number" || (base === null && NUMERIC.test(key))) {
+        const n = typeof s === "number" ? s : Number(String(s).replace(/,/g, ""));
+        return s !== "" && s !== null && typeof s !== "boolean" && Number.isFinite(n) ? n : undefined;
+    }
+    if (typeof base === "boolean" || (base === null && /^(open|can|willing|needs|authori[sz]ed|is)/.test(key))) return isYes(s) ? true : isNo(s) ? false : undefined;
+    if (typeof s === "string" && s !== "") return s;
+    return undefined;
+}
+
 async function setFacts(owner, facts) {
-    const conv = (v) => (/^yes$/i.test(v) ? true : /^no$/i.test(v) ? false : (v !== "" && Number.isFinite(Number(v)) ? Number(v) : v));
-    const set = Object.fromEntries(Object.entries(facts).filter(([k]) => /^[a-zA-Z0-9]{1,40}$/.test(k)).map(([k, v]) => [`profile.${k}`, typeof v === "string" ? conv(v) : v]));
+    const set = {};
+    for (const [k, v] of Object.entries(facts)) {
+        if (!/^[a-zA-Z0-9]{1,40}$/.test(k)) continue;
+        const val = factValue(k, v);
+        if (val === undefined) { console.log(`[linkedin] fact ${k} ignored: ${JSON.stringify(v)} is not its kind of value`); continue; }
+        set[`profile.${k}`] = val;
+    }
     if (!Object.keys(set).length) return;
     await LiSettings.updateOne({ owner, profile: null }, { $set: { profile: {} } });
     await LiSettings.updateOne({ owner }, { $set: set });
 }
-const profileOf = (s) => ({ ...seed.DEFAULT_PROFILE, ...(s.profile || {}), skillYears: { ...seed.DEFAULT_PROFILE.skillYears, ...((s.profile || {}).skillYears || {}) } });
+/** The resume profile with your saved facts on top; a saved value of the wrong kind (left by an older bug) is ignored. */
+const profileOf = (s) => {
+    const saved = Object.fromEntries(Object.entries(s.profile || {}).filter(([k, v]) => k === "skillYears" || v === null || typeof v === "object" || factValue(k, v) !== undefined));
+    return { ...seed.DEFAULT_PROFILE, ...saved, skillYears: { ...seed.DEFAULT_PROFILE.skillYears, ...(saved.skillYears || {}) } };
+};
 
 /** How well a job title fits the resume: 0..1, and why. A title with a word from `avoid` (senior, lead...) scores 0. Pure. */
 function scoreJob(job, s) {
@@ -235,7 +260,7 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = 
     const answers = [], missing = [], waiting = [];
     for (let i = 0; i < Math.min(fields.length, 40); i++) {
         const f = fields[i] || {};
-        const field = { label: String(f.label || "").slice(0, 400), kind: ["text", "number", "choice", "select", "check"].includes(f.kind) ? f.kind : "text", options: Array.isArray(f.options) ? f.options.slice(0, 30).map(String) : [], required: f.required !== false, value: String(f.value || "").slice(0, 300) };
+        const field = { label: String(f.label || "").slice(0, 400), kind: ["text", "number", "choice", "select", "check", "multi"].includes(f.kind) ? f.kind : "text", options: Array.isArray(f.options) ? f.options.slice(0, 30).map(String) : [], required: f.required !== false, value: String(f.value || "").slice(0, 300) };
         const r = await brain.answerField(field, { profile, bank, complete });
         if (r.skip) continue;
         if (r.pending) {
@@ -452,4 +477,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { placeOf, exportTraining, setFacts, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { placeOf, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

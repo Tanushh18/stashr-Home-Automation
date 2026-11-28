@@ -132,6 +132,15 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
 async function answerField(field, { profile, bank, complete } = {}) {
     const n = norm(field.label);
     if (!n) return { skip: true };
+    // Several check boxes under one question ("Which tech stack…"): the options that are skills on the resume, if any are.
+    if (field.kind === "multi") {
+        const mine = bestMatch(bank, n, "multi");
+        if (mine && mine.q.answer) return { answer: mine.q.answer, source: "bank", questionId: mine.q._id };
+        const picks = (field.options || []).filter((o) => { const h = seed.skillsIn(profile, o); return h.length && h.some((x) => x.yrs > 0); });
+        if (picks.length) return { answer: picks.join("; "), source: "seed", rule: "multi_skills" };
+        if (field.value && String(field.value).trim()) return { skip: true };
+        return field.required ? { pending: true, fact: null } : { skip: true };
+    }
     // Your saved written answers count like the bank (matched the same way; any bank entry with the same words wins).
     const seeded = seed.SEED_QA.map((x) => ({ _id: null, norm: norm(x.text), kind: "text", status: "answered", answer: x.answer, source: "seed" }));
     const s = seed.seedAnswer(field.label, profile);
@@ -143,10 +152,15 @@ async function answerField(field, { profile, bank, complete } = {}) {
     }
     if (s && s.answer !== null) {
         // A rule may give a few acceptable wordings ("Bachelor's Degree", "B.Tech"...): the first one the field takes is used.
-        for (const v of Array.isArray(s.answer) ? s.answer : [s.answer]) {
+        const vals = Array.isArray(s.answer) ? s.answer : [s.answer];
+        for (const v of vals) {
             const a = fit(v, field);
             if (a !== null) return { answer: a, source: "seed", rule: s.key };
         }
+        // A long dropdown (countries, cities): the tablet reads only its first options, so the answer goes as it is and the
+        // tablet scrolls the open list to it.
+        if (field.kind === "select" && (field.options || []).length >= 8 && ["country", "phone_code", "city", "city_pref", "citizenship"].includes(s.key))
+            return { answer: String(vals[0]), source: "seed", rule: s.key };
     }
     if (field.value && String(field.value).trim()) return { skip: true };        // LinkedIn filled it from the profile (email, phone, resume)
     if (s && s.fact) return { pending: true, fact: s.fact };                         // a profile fact we do not know: ask you

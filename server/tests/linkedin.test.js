@@ -363,3 +363,14 @@ describe("training export", () => {
         fs.unlinkSync(file);
     });
 });
+
+describe("profile facts keep their kind", () => {
+    test("a Yes/No never becomes a number fact; a wrong value already saved is ignored", () => {
+        assert.equal(li.factValue("totalExperienceYears", "No"), undefined);
+        assert.equal(li.factValue("totalExperienceYears", "2"), 2);
+        assert.equal(li.factValue("openToOnsite", "Yes"), true);
+        assert.equal(li.profileOf({ profile: { totalExperienceYears: false, noticePeriodDays: 30 } }).totalExperienceYears, 1);
+        assert.equal(li.profileOf({ profile: { totalExperienceYears: false, noticePeriodDays: 30 } }).noticePeriodDays, 30);
+        assert.equal(require("../utils/liSeed").seedAnswer("1. Do you have at least 5 years of professional experience in business risk management?", li.profileOf({})).answer, "No");
+    });
+});
