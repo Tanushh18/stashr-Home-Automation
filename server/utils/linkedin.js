@@ -142,7 +142,8 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const next = await LiJob.findOne({ owner, status: "queued" }).sort({ updatedAt: 1 }).lean()
         || await LiJob.findOne({ owner, status: "found", score: { $gte: minScore } }).sort({ score: -1, createdAt: 1 }).lean();
     if (next) {
-        if (!await automation.claim(`li-apply:${next._id}:${next.attempts}`)) return { idle: "another server took it" };
+        // One server per minute takes it ("Try again" sets attempts back to 0, so attempts alone would match an old claim for ever).
+        if (!await automation.claim(`li-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
         const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: next.search || next.title, location: next.searchLocation || "", submit: s.submit === true });
         if (!entry) return { idle: "the tablet's queue is full" };
         await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", s.submit ? "Opening it on the tablet" : "Opening it on the tablet (dry run: it stops before Submit)")], $slice: -MAX_EVENTS } } });

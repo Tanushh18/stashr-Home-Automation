@@ -263,3 +263,20 @@ describe("skills the resume does not name", () => {
         assert.equal((await brainM.answerField({ label, kind: "number", required: true }, { profile: p, bank: mine })).answer, "0");
     });
 });
+
+describe("Try again", () => {
+    let mongod; const owner = new mongoose.Types.ObjectId();
+    beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
+    afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
+    test("a job tried before and put back in line (attempts back to 0) is sent to the tablet again", async () => {
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", lastSearchAt: new Date(NOW) });
+        await HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW), commands: [] });
+        const job = await LiJob.create({ owner, key: "ai|fin", title: "AI Engineer", company: "Fin", status: "queued", attempts: 0 });
+        assert.ok((await li.tickOwner(owner, NOW)).applying);
+        await HomeDevice.updateOne({ owner }, { $set: { "commands.$[].status": "done", lastSeen: new Date(NOW + 3600000) } });
+        await LiJob.updateOne({ _id: job._id }, { $set: { status: "queued", attempts: 0 } });          // what "Try again" does
+        await LiSettings.updateOne({ owner }, { $set: { nextAt: null } });
+        const r = await li.tickOwner(owner, NOW + 3600000);
+        assert.ok(r.applying, JSON.stringify(r));
+    });
+});
