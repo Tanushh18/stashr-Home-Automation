@@ -240,8 +240,17 @@ function skillYears(p, phrase) {
  * null when no rule knows this question.
  */
 function seedAnswer(question, profile) {
+    // The whole question first; a label of several lines ("WORK EXPERIENCE\n\nCompany Name:") is tried again as its last line.
     const lines = String(question || "").split(/\n+/).map((l) => l.trim()).filter(Boolean);
-    const q = String(lines.length > 1 ? lines[lines.length - 1] : lines[0] || "").toLowerCase().replace(/\s+/g, " ").replace(/\*+\s*$/, "").replace(/:\s*$/, "").trim();
+    if (lines.length < 2) return seedOne(lines[0] || "", profile);
+    const heading = /[A-Z]/.test(lines[0]) && lines[0] === lines[0].toUpperCase();        // "WORK EXPERIENCE" above the real question
+    const order = heading ? [lines[lines.length - 1], lines.join(" ")] : [lines.join(" "), lines[lines.length - 1]];
+    for (const t of order) { const r = seedOne(t, profile); if (r) return r; }
+    return null;
+}
+
+function seedOne(text, profile) {
+    const q = String(text || "").toLowerCase().replace(/\s+/g, " ").replace(/\*+\s*$/, "").replace(/:\s*$/, "").trim();
     for (const r of RULES) {
         const m = r.re.exec(q);
         if (!m) continue;

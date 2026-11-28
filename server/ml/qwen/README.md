@@ -21,6 +21,14 @@ The rules do the real work; the model helps with new questions.
 4. Merge: `python -m mlx_lm fuse --model mlx-community/Qwen2.5-1.5B-Instruct-4bit --adapter-path adapters --save-path fused-1.5b --dequantize`
 5. Copy `fused-1.5b/`, `Modelfile` and `setup-vm.sh` to the VM and run `bash setup-vm.sh` there (the VM's Ollama quantizes to q4_K_M).
 
+## Learns by itself
+- **Instantly:** every answer you give in Telegram or on the website goes into the answer bank (used directly next time) and is
+  shown to the model with each new question (the 8 most similar answers), so suggestions improve without retraining.
+- **Nightly:** the server writes your facts and all your answers to `~/stashr/li-train.json` (`exportTraining`).
+- **Weekly (Mac):** `retrain.sh` pulls that file, fine-tunes, scores on the held-out questions and replaces the VM's model only
+  when the new one scores at least as well (points = right - 2 x confidently wrong). Turn it on once:
+  `cp ml/qwen/com.stashr.qwen-retrain.plist ~/Library/LaunchAgents/ && launchctl load ~/Library/LaunchAgents/com.stashr.qwen-retrain.plist`
+
 ## Server
 `OLLAMA_URL` and `OLLAMA_MODEL` in `config.env`. The form reply never waits for it (a 1-core CPU is slow); the suggestion is made
 right after, before the Telegram question goes out.

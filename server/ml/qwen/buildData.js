@@ -1,6 +1,6 @@
 /*
  * Builds the fine-tuning data for the local Qwen model that answers LinkedIn form questions (see README.md here).
- *   node ml/qwen/buildData.js <outDir> [harvest.jsonl ...]
+ *   node ml/qwen/buildData.js <outDir> [--server li-train.json] [harvest.jsonl ...]
  * Writes train.jsonl / valid.jsonl / test.jsonl in the chat format mlx_lm.lora reads. Each example is the exact prompt the server
  * sends (liBrain.modelPrompt + SYSTEM) and the JSON it should answer: the answer when the facts say it, {"UNKNOWN", sure:false}
  * when they do not (personal questions, skills not on the resume), so those still come to you in Telegram.
@@ -12,9 +12,12 @@ const brain = require("../../utils/liBrain");
 const seed = require("../../utils/liSeed");
 const { CASES } = require("../../utils/liDataset");
 
-const out = process.argv[2] || path.join(__dirname, "data");
-const harvests = process.argv.slice(3);
-const P = seed.DEFAULT_PROFILE;
+const args = process.argv.slice(2);
+const si = args.indexOf("--server");
+const server = si >= 0 ? JSON.parse(fs.readFileSync(args.splice(si, 2)[1], "utf8")) : null;     // li-train.json from the server
+const out = args[0] || path.join(__dirname, "data");
+const harvests = args.slice(1);
+const P = server && server.profile ? { ...seed.DEFAULT_PROFILE, ...server.profile, skillYears: { ...seed.DEFAULT_PROFILE.skillYears, ...(server.profile.skillYears || {}) } } : seed.DEFAULT_PROFILE;
 let rnd = 7; const random = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);   // fixed seed: the same data every run
 const pick = (a, n) => [...a].sort(() => random() - 0.5).slice(0, n);
 
@@ -55,6 +58,9 @@ for (const h of harvests) {
         harvested.push({ q: r.q, kind: r.kind, options: r.options || [], g: r.label === "ASK" ? { answer: "UNKNOWN", sure: false } : { answer: r.label, sure: true } });
     }
 }
+
+// Your answers on the live server (Telegram, website, learned): the newest knowledge, trained like the rest.
+if (server) for (const r of server.rows || []) if (r.q && r.label && !brain.PERSONAL.test(r.q)) harvested.push({ q: r.q, kind: r.kind || "text", options: r.options || [], g: { answer: String(r.label), sure: true } });
 
 const answeredBank = trainCases.filter((c) => c.expect !== "ASK" && !String(c.expect).startsWith("NOT:"))
     .map((c) => { const g = gold(c); return { text: c.q, norm: brain.norm(c.q), answer: g.answer, status: "answered" }; });

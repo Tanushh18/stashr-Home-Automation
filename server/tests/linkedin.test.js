@@ -345,3 +345,21 @@ describe("the local model only suggests", () => {
         assert.equal((await LiJob.findById(job._id)).status, "queued");
     });
 });
+
+describe("training export", () => {
+    let mongod; const owner = new mongoose.Types.ObjectId();
+    beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
+    afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
+    test("the nightly run writes your facts and every answer you gave, for the weekly retrain", async () => {
+        const os = require("os"), fs = require("fs"), path = require("path");
+        const file = path.join(os.tmpdir(), `li-train-${Date.now()}.json`);
+        await LiQuestion.create([{ owner, norm: "a", kind: "number", text: "Years with Software Engineering Practices?", status: "answered", answer: "2", source: "telegram" },
+            { owner, norm: "b", kind: "number", text: "Current CTC?", status: "answered", answer: "300000", source: "seed" },
+            { owner, norm: "c", kind: "text", text: "Graduation year?", status: "pending", source: "telegram" }]);
+        assert.equal(await li.exportTraining(owner, { fullName: "T" }, file), 1);
+        const j = JSON.parse(fs.readFileSync(file, "utf8"));
+        assert.deepEqual(j.rows.map((r) => [r.q, r.label]), [["Years with Software Engineering Practices?", "2"]]);
+        assert.equal(j.profile.fullName, "T");
+        fs.unlinkSync(file);
+    });
+});

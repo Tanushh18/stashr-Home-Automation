@@ -384,6 +384,21 @@ async function answerFromTelegram(owner, { replyToId, text, questionId, optionIn
 
 /* ---------------- the nightly learning ---------------- */
 
+/**
+ * Writes what the local model should learn: your current facts and every question with a known answer (yours, the website's,
+ * learned ones), to LI_TRAIN_FILE (default ~/stashr/li-train.json on the server). The weekly retrain on the Mac
+ * (ml/qwen/retrain.sh) pulls it, fine-tunes the model and puts it back only when it scores better. -> rows written
+ */
+async function exportTraining(owner, profile, file = process.env.LI_TRAIN_FILE || require("path").join(require("os").homedir(), "stashr", "li-train.json")) {
+    const rows = (await LiQuestion.find({ owner, status: "answered", source: { $in: ["telegram", "web", "learned"] } }).lean())
+        .map((q) => ({ q: q.text, kind: q.kind, options: q.options || [], label: q.answer, source: q.source }));
+    const fs = require("fs");
+    fs.mkdirSync(require("path").dirname(file), { recursive: true });
+    fs.writeFileSync(file + ".tmp", JSON.stringify({ at: new Date().toISOString(), profile, rows }, null, 0));
+    fs.renameSync(file + ".tmp", file);
+    return rows.length;
+}
+
 async function learn(owner, { now = now0() } = {}) {
     const s = await settingsOf(owner);
     const bank = await LiQuestion.find({ owner }).lean();
@@ -408,6 +423,7 @@ async function learn(owner, { now = now0() } = {}) {
     }
     const local = automation.localParts(now, s.timezone);
     const stats = { titleWords: Object.keys(titles.weights).length, learnedAvoid: titles.avoid, rescored, at: new Date(now), questions: bank.length - plan.merged.length, answered: bank.filter((q) => q.status === "answered").length, pending: bank.filter((q) => q.status === "pending").length, merged: plan.merged.length, promoted: plan.promoted.length, facts: Object.keys(plan.facts) };
+    stats.trainingRows = await exportTraining(owner, profileOf({ ...s, profile: { ...(s.profile || {}), ...plan.facts } })).catch((e) => { console.log("[linkedin] training export failed:", e.message); return 0; });
     await LiSettings.updateOne({ owner }, { $set: { lastLearnDay: local.date, lastLearn: stats } });
     // Pending questions not asked for a day are asked again, so nothing waits forever unseen.
     for (const q of bank.filter((x) => x.status === "pending")) {
@@ -436,4 +452,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { placeOf, setFacts, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { placeOf, exportTraining, setFacts, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
