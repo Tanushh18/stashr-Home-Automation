@@ -192,10 +192,11 @@ object LiScreen {
             // or a list of check boxes under one question); never the text of another row.
             val q = inner.map { desc(it) }.firstOrNull { it.isNotEmpty() } ?: run {
                 val r = bounds(row)
-                labels.filter { it !in inRows && !NOT_A_LABEL.matches(txt(it)) && bounds(it).bottom <= r.top + 6 && r.top - bounds(it).bottom < 260 }
+                labels.filter { it !in inRows && !NOT_A_LABEL.matches(txt(it)) && bounds(it).bottom <= r.top + 6 && r.top - bounds(it).bottom < 140 }
                     .maxByOrNull { bounds(it).bottom }?.let { txt(it) }
             } ?: continue
             if (inner.none { txt(it).isNotEmpty() }) continue          // the resume picker (file rows) is not a question
+            if (inner.any { Regex("^Follow .+ to stay up to date", RegexOption.IGNORE_CASE).containsMatchIn(txt(it)) }) continue   // the review page's "Follow <company>" box: LinkedIn's default stays
             groups.getOrPut(q) { ArrayList() }.add(row)
         }
         for ((q, rows) in groups) {
