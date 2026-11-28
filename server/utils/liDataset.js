@@ -288,6 +288,8 @@ const CASES = [
     C("Please mention the most recent school you graduated from or currently pursuing an education from", "Others", "select", ["Indian Institute of Technology [any IIT campus]", "Indian Institute of Information Technology [any IIIT campus]", "Birla Institute of Technology", "Others"]),
     C("Which year did you graduate?", "ASK", "text"),
     C("Please mention the number of years of work experience", "1", "number"),
+    C("Notice Period (Months)", "0.5", "number"),
+    C("Notice period in weeks", "2.1", "number"),
 
     // ---- held out: worded differently, kept out of the tuning and scored blind first (56/60 before the fixes they showed) ----
   C("Please mention your total years of experience", "1", "number"),

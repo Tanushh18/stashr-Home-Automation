@@ -112,10 +112,11 @@ function modelPrompt(field, profile, bank = []) {
         (field.options && field.options.length ? `\nOptions: ${field.options.map((o) => JSON.stringify(o)).join(", ")}` : "");
 }
 
-async function askModel(field, profile, bank, { complete = ai.complete } = {}) {
+async function askModel(field, profile, bank, { complete = ai.complete, local = false } = {}) {
     if (PERSONAL.test(field.label)) return null;
     const prompt = modelPrompt(field, profile, bank);
-    const r = await complete(SYSTEM, prompt, { maxTokens: 150, prefer: "local" }).catch(() => null);
+    // The form waits for the cloud models only; the local model (slow on a 1-core server) runs later, for suggestions (see suggest).
+    const r = await complete(SYSTEM, prompt, local ? { maxTokens: 150, only: "local" } : { maxTokens: 150, exclude: "local" }).catch(() => null);
     if (!r || !r.text) return null;
     let j = null;
     try { j = JSON.parse((/\{[\s\S]*\}/.exec(r.text) || [""])[0]); } catch { return null; }
@@ -150,9 +151,17 @@ async function answerField(field, { profile, bank, complete } = {}) {
     if (field.value && String(field.value).trim()) return { skip: true };        // LinkedIn filled it from the profile (email, phone, resume)
     if (s && s.fact) return { pending: true, fact: s.fact };                         // a profile fact we do not know: ask you
     const m = await askModel(field, profile, bank, { complete });
-    if (m) return { answer: m.answer, source: "llm", provider: m.provider };
+    // A cloud model's sure answer is used. The small local model never fills a form by itself: its guess is offered to you in
+    // Telegram as a one-tap answer (see suggest; on held-out questions it is right about half the time).
+    if (m && m.provider !== "local") return { answer: m.answer, source: "llm", provider: m.provider };
     if (!field.required) return { skip: true };
     return { pending: true, fact: s ? s.fact : null };
+}
+
+/** The local model's guess for a question that waits for you, or null. Never personal questions; never filled in by itself. */
+async function suggest(field, profile, bank, { complete = ai.complete } = {}) {
+    const m = await askModel(field, profile, bank, { complete, local: true });
+    return m ? m.answer : null;
 }
 
 /** Saves (or finds) a question in the bank. -> the document. */
@@ -230,4 +239,4 @@ function learnTitles(jobs, protect = []) {
     return { weights, avoid, liked: Object.values(good).length ? jobs.filter((j) => j.status === "applied" || j.status === "ready").length : 0 };
 }
 
-module.exports = { learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };
+module.exports = { learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };

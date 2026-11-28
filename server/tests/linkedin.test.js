@@ -316,3 +316,32 @@ describe("sharing the tablet with WhatsApp", () => {
         assert.ok((await li.tickOwner(owner, NOW)).applying);
     });
 });
+
+describe("the local model only suggests", () => {
+    let mongod; const owner = new mongoose.Types.ObjectId();
+    beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
+    afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
+    test("its guess is not filled in; the question waits for you with the guess as a one-tap answer, which saves it", async () => {
+        const brainM = require("../utils/liBrain"), seedM = require("../utils/liSeed");
+        // A fake provider list: "local" answers only when asked for alone; the form itself never asks it.
+        const calls = [];
+        const local = async (sys, prompt, o) => { calls.push(o); return o.only === "local" ? { provider: "local", text: "{\"answer\":\"3\",\"sure\":true}" } : null; };
+        const cloud = async () => ({ provider: "gemini", text: "{\"answer\":\"3\",\"sure\":true}" });
+        const field = { label: "How many years of experience do you have leading customer workshops?", kind: "number", required: true, value: "" };
+        const r = await brainM.answerField(field, { profile: seedM.DEFAULT_PROFILE, bank: [], complete: local });
+        assert.equal(r.pending, true);
+        assert.equal(calls[0].exclude, "local");                                                 // the page reply never waits for the local model
+        assert.equal(await brainM.suggest(field, seedM.DEFAULT_PROFILE, [], { complete: local }), "3");
+        assert.equal((await brainM.answerField(field, { profile: seedM.DEFAULT_PROFILE, bank: [], complete: cloud })).answer, "3");     // a cloud model still answers
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28" });
+        const job = await LiJob.create({ owner, key: "w|s", title: "AI Engineer", company: "S", status: "applying" });
+        const p = await li.answerPage(owner, job._id, { page: "2/3", fields: [field] }, { complete: local, waitForAsks: true });
+        assert.deepEqual(p.missing, [field.label]);
+        const q = await LiQuestion.findOne({ owner, status: "pending" });
+        assert.equal(q.suggestion, "3");
+        const reply = await li.answerFromTelegram(owner, { questionId: String(q._id), useSuggestion: true });
+        assert.match(reply, /Saved/);
+        assert.equal((await LiQuestion.findById(q._id)).answer, "3");
+        assert.equal((await LiJob.findById(job._id)).status, "queued");
+    });
+});

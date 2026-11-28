@@ -225,7 +225,8 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [] } = {}
 }
 
 /** The answers for one page of a form. -> { answers: [{ i, answer }], missing: [label] } and, when something is missing, the job waits. */
-async function answerPage(owner, jobId, { page = "", fields = [] } = {}, { complete } = {}) {
+async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = {}) {
+    const { complete } = opts;
     const job = await LiJob.findOne({ _id: jobId, owner });
     if (!job) { const e = new Error("Unknown job"); e.status = 404; throw e; }
     const s = await settingsOf(owner);
@@ -270,7 +271,19 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, { compl
     }
     if (job.events.length > MAX_EVENTS) job.events = job.events.slice(-MAX_EVENTS);
     await job.save();
-    if (waiting.length) for (const q of waiting) await askInTelegram(owner, q, job).catch((e) => console.log("[linkedin] telegram ask failed:", e.message));
+    // The tablet gets its answers now; the local model's suggestions and the Telegram questions follow without holding it up.
+    const ask = waiting.length ? (async () => {
+        for (const q of waiting) {
+            try {
+                if (!q.suggestion) {
+                    const g = await brain.suggest({ label: q.text, kind: q.kind, options: q.options }, profile, bank, { complete });
+                    if (g) await LiQuestion.updateOne({ _id: q._id, status: "pending" }, { $set: { suggestion: String(g).slice(0, 300) } });
+                }
+                await askInTelegram(owner, q, job);
+            } catch (e) { console.log("[linkedin] telegram ask failed:", e.message); }
+        }
+    })() : Promise.resolve();
+    if (opts.waitForAsks) await ask;
     return { answers, missing };
 }
 
@@ -337,11 +350,17 @@ async function askInTelegram(owner, q, job) {
     const state = await tb.readState(user);
     if (!state || !state.chatId || !state.botToken) return false;
     const opts = fresh.options || [];
+    const sug = String(fresh.suggestion || "");
+    const sugIdx = opts.findIndex((o) => o.toLowerCase() === sug.toLowerCase());
+    // The suggested option first, starred; the rest two by two.
+    const order = sugIdx >= 0 ? [sugIdx, ...opts.map((o, i) => i).filter((i) => i !== sugIdx)] : opts.map((o, i) => i);
+    const buttons = order.slice(0, 12).map((i) => ({ text: (i === sugIdx ? "⭐ " : "") + opts[i].slice(0, 40), callback_data: `li:${fresh._id}:${i}` }));
     const rows = [];
-    for (let i = 0; i < Math.min(opts.length, 12); i += 2) rows.push(opts.slice(i, i + 2).map((o, k) => ({ text: o.slice(0, 40), callback_data: `li:${fresh._id}:${i + k}` })));
+    for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
+    if (!opts.length && sug) rows.push([{ text: `✅ Use: ${sug.slice(0, 40)}`, callback_data: `li:${fresh._id}:s` }]);
     const text = `💼 <b>LinkedIn needs your answer</b>\n${esc(job.title)} at ${esc(job.company)}\n\n❓ <b>${esc(fresh.text)}</b>` +
-        (fresh.kind === "number" ? "\n(a number)" : "") +
-        `\n\n${opts.length ? "Tap an answer" : "Reply to this message with the answer"}. It is saved and used for every job that asks this; the application waits (not sent) until then.`;
+        (fresh.kind === "number" ? "\n(a number)" : "") + (sug ? `\n\n🤖 Qwen suggests: <b>${esc(sug.slice(0, 200))}</b>` : "") +
+        `\n\n${opts.length ? "Tap an answer" : sug ? "Tap ✅ to use the suggestion, or reply to this message with your answer" : "Reply to this message with the answer"}. It is saved and used for every job that asks this; the application waits (not sent) until then.`;
     const r = await tb.send(state.botToken, state.chatId, text, rows.length ? { reply_markup: { inline_keyboard: rows } } : { reply_markup: { force_reply: true, input_field_placeholder: "Your answer" } });
     const mid = r && r.ok && r.result && r.result.message_id;
     await LiQuestion.updateOne({ _id: fresh._id }, { $set: { askedAt: new Date(), ...(mid ? { tgMessageId: mid } : {}) } });
@@ -349,12 +368,12 @@ async function askInTelegram(owner, q, job) {
 }
 
 /** You answered in Telegram (a reply to the question, or a button). -> the text to answer with, or null when it was not about LinkedIn. */
-async function answerFromTelegram(owner, { replyToId, text, questionId, optionIndex } = {}) {
+async function answerFromTelegram(owner, { replyToId, text, questionId, optionIndex, useSuggestion } = {}) {
     let q = null;
     if (questionId && mongoose.isValidObjectId(questionId)) q = await LiQuestion.findOne({ _id: questionId, owner });
     else if (replyToId) q = await LiQuestion.findOne({ owner, tgMessageId: Number(replyToId) });
     if (!q) return null;
-    const answer = optionIndex !== undefined ? q.options[Number(optionIndex)] : String(text || "").trim();
+    const answer = useSuggestion ? q.suggestion || undefined : optionIndex !== undefined ? q.options[Number(optionIndex)] : String(text || "").trim();
     if (answer === undefined) return "That option is gone.";
     const r = await brain.teach(owner, q._id, answer, "telegram");
     if (!r || r.error) return `❌ ${esc((r && r.error) || "Could not save that.")}`;

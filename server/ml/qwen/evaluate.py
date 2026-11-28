@@ -6,7 +6,8 @@ import json, re, sys, time
 from mlx_lm import load, generate
 
 model_id, data = sys.argv[1], sys.argv[2]
-adapter = sys.argv[3] if len(sys.argv) > 3 else None
+adapter = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] != "-" else None
+GATE = "--gate" in sys.argv
 model, tok = load(model_id, adapter_path=adapter)
 cases = [json.loads(l) for l in open(f"{data}/test-cases.jsonl")]
 
@@ -29,6 +30,12 @@ for c in cases:
     try: j = json.loads(m.group(0)) if m else {}
     except Exception: j = {}
     sure = j.get("sure") is True and str(j.get("answer", "")).strip().upper() not in ("", "UNKNOWN")
+    # The server's grounding check (liBrain.grounded): a typed answer must appear in the facts or earlier answers; a choice must be an option.
+    if sure and GATE:
+        a = str(j.get("answer", "")).strip()
+        if c["options"]: sure = any(a.lower() == o.lower() for o in c["options"])
+        elif c["kind"] == "number": sure = re.search(r"(?<![\d.])" + re.escape(a) + r"(?![\d.])", c["prompt"]) is not None
+        else: sure = len(a) > 40 or a.lower() in c["prompt"].lower()
     if c["expect"] == "ASK":
         ok = not sure
     else:
@@ -38,4 +45,4 @@ for c in cases:
     right += ok
     if not ok: print(f"MISS {c['q']!r}: expected {c['expect']!r}, got {out.strip()[:120]!r}")
 n = len(cases)
-print(f"\n{model_id}{' + ' + adapter if adapter else ''}: {right}/{n} right ({100*right/n:.1f}%), confidently wrong {wrong}, unsure where it should know {unsure_miss}, {(time.time()-t0)/n:.1f}s per question")
+print(f"\n{model_id}{' + ' + adapter if adapter else ''}{' (grounded)' if GATE else ''}: {right}/{n} right ({100*right/n:.1f}%), confidently wrong {wrong}, unsure where it should know {unsure_miss}, {(time.time()-t0)/n:.1f}s per question")

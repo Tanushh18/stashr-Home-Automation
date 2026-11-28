@@ -403,11 +403,11 @@ async function handleUpdate(hookId, secret, update) {
   if (update?.callback_query) {
     const data = String(update.callback_query.data || "");
     // A LinkedIn question's answer button ("li:<question>:<option>"): saved in the answer bank, waiting jobs go back in line.
-    const li = /^li:([a-f0-9]{24}):(\d{1,2})$/.exec(data);
+    const li = /^li:([a-f0-9]{24}):(\d{1,2}|s)$/.exec(data);
     if (li) {
       const q = update.callback_query;
       if (!state.chatId || String(q.message?.chat?.id) !== String(state.chatId)) return;
-      const reply = await require("./linkedin").answerFromTelegram(light._id, { questionId: li[1], optionIndex: Number(li[2]) }).catch(() => "❌ Could not save that.");
+      const reply = await require("./linkedin").answerFromTelegram(light._id, li[2] === "s" ? { questionId: li[1], useSuggestion: true } : { questionId: li[1], optionIndex: Number(li[2]) }).catch(() => "❌ Could not save that.");
       await tg(state.botToken, "answerCallbackQuery", { callback_query_id: q.id, text: "Saved" });
       return void (await send(state.botToken, state.chatId, reply || "That question is gone."));
     }

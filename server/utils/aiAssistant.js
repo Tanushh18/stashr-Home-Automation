@@ -83,8 +83,8 @@ async function web(query, { fetchImpl = fetch, count = 6 } = {}) {
  * One completion with a caller's own system prompt (used by the LinkedIn answer model). -> { provider, text }. The same providers and
  * keys as ask(); the first that answers wins. Never throws for a missing key: returns null so the caller can fall back.
  */
-async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch, prefer = null } = {}) {
-    const all = available();
+async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch, prefer = null, only = null, exclude = null } = {}) {
+    const all = available().filter((p) => (!only || p.id === only) && p.id !== exclude);
     const list = prefer ? [...all.filter((p) => p.id === prefer), ...all.filter((p) => p.id !== prefer)] : all;
     for (const p of list) {
         const def = PROVIDERS.find((x) => x.id === p.id);
