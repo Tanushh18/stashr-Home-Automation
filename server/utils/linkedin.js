@@ -284,6 +284,12 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         // Naukri says the experience it wants ("3-6 Yrs"): more than a year above yours is skipped.
         const expMin = naukri ? expMinOf(raw.experience) : null;
         if (expMin !== null && expMin > years + 1) sc = { score: 0, why: `asks for ${expMin}+ years (you have ${years})` };
+        // Naukri: companies in Gurgaon first (your choice). Other cities are not refused, they just wait behind.
+        if (naukri && sc.score > 0) {
+            const place = String(raw.location || "");
+            if (/gurgaon|gurugram/i.test(place)) sc = { score: Math.min(1, Math.round((sc.score + 0.3) * 100) / 100), why: `${sc.why}; in Gurgaon` };
+            else if (place) sc = { score: Math.max(0.01, Math.round((sc.score - 0.15) * 100) / 100), why: `${sc.why}; not in Gurgaon (${place.slice(0, 40)})` };
+        }
         const key = (naukri ? "nk|" : "") + keyOf(title, company);
         const r = await LiJob.updateOne({ owner, key }, {
             $setOnInsert: { owner, key, platform, expMin, title, company, location: placeOf(raw.location), posted: String(raw.posted || "").slice(0, 60), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), easyApply: raw.easyApply !== false, score: sc.score, scoreWhy: sc.why, status: sc.score >= minScore ? "found" : "skipped", events: [event("found", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] }

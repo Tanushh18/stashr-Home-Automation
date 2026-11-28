@@ -25,7 +25,8 @@ const nkSettingsSchema = new mongoose.Schema({
         { keywords: "data analyst", location: "Gurugram" },
         { keywords: "data scientist", location: "Gurugram" },
         { keywords: "backend developer", location: "Gurugram" },
-        { keywords: "AI engineer", location: "Delhi" }
+        { keywords: "AI engineer", location: "Gurugram" },
+        { keywords: "software engineer", location: "Gurugram" }
     ]) },
     nextAt: { type: Date, default: null },
     lastSearchAt: { type: Date, default: null },

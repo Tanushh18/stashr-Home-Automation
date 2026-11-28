@@ -436,3 +436,16 @@ describe("Naukri", () => {
         assert.equal((await li.tickOwner(owner, NOW + 1000)).idle, "tablet busy");          // one job at a time across both
     });
 });
+
+describe("Naukri prefers Gurgaon", () => {
+    let mongod; const owner = new mongoose.Types.ObjectId();
+    beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
+    afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
+    test("a Gurgaon job scores above the same job elsewhere", async () => {
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28" });
+        await li.saveFound(owner, { platform: "naukri", keywords: "data analyst", jobs: [{ title: "Data Analyst", company: "A", location: "Gurugram" }, { title: "Data Analyst", company: "B", location: "Bengaluru" }] });
+        const a = await LiJob.findOne({ owner, company: "A" }).lean(), b = await LiJob.findOne({ owner, company: "B" }).lean();
+        assert.ok(a.score > b.score, `${a.score} vs ${b.score}`);
+        assert.match(a.scoreWhy, /in Gurgaon/);
+    });
+});

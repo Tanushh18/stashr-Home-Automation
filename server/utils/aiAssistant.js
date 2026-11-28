@@ -28,7 +28,23 @@ async function ollamaChat(fetchImpl, system, prompt, { model, maxTokens = 300, j
     return (j.message && j.message.content) || "";
 }
 
-const available = () => PROVIDERS.filter((p) => process.env[p.key]).map((p) => ({ id: p.id, label: p.label, model: p.model() }));
+/**
+ * A provider's keys: NAME, NAME_2 ... NAME_5 and a comma list NAMES (e.g. GROQ_API_KEY, GROQ_API_KEY_2, GROQ_API_KEY_3 or
+ * GROQ_API_KEYS=a,b,c). Calls take them in turn (spreading the free limits) and move to the next key when one fails or is limited.
+ */
+function keysOf(def) {
+    const raw = [process.env[def.key], ...[2, 3, 4, 5].map((n) => process.env[`${def.key}_${n}`]), ...String(process.env[`${def.key}S`] || "").split(",")];
+    return [...new Set(raw.map((k) => String(k || "").trim()).filter(Boolean))];
+}
+const turn = new Map();
+function keyOrder(def) {
+    const ks = keysOf(def);
+    if (ks.length < 2) return ks;
+    const i = (turn.get(def.id) || 0) % ks.length;
+    turn.set(def.id, i + 1);
+    return [...ks.slice(i), ...ks.slice(0, i)];
+}
+const available = () => PROVIDERS.filter((p) => keysOf(p).length).map((p) => ({ id: p.id, label: p.label, model: p.model(), keys: keysOf(p).length }));
 const webReady = () => Boolean(process.env.GOOGLE_CSE_KEY && process.env.GOOGLE_CSE_CX);
 const clean = (q, n = 400) => String(q || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n);
 
@@ -59,11 +75,13 @@ async function ask(question, { want = "", fetchImpl = fetch } = {}) {
     const order = [...list.filter((p) => p.id === want), ...list.filter((p) => p.id !== want)];
     let last = null;
     for (const p of order) {
-        try {
-            const def = PROVIDERS.find((x) => x.id === p.id);
-            const text = await CALLS[p.id](fetchImpl, process.env[def.key], p.model, q);
-            if (typeof text === "string" && text.trim()) return { provider: p.id, label: p.label, answer: text.trim().slice(0, 2000) };
-        } catch (e) { last = e; }
+        const def = PROVIDERS.find((x) => x.id === p.id);
+        for (const key of keyOrder(def)) {
+            try {
+                const text = await CALLS[p.id](fetchImpl, key, p.model, q);
+                if (typeof text === "string" && text.trim()) return { provider: p.id, label: p.label, answer: text.trim().slice(0, 2000) };
+            } catch (e) { last = e; }       // a limited or failing key: the next one
+        }
     }
     throw Object.assign(new Error((last && last.message) || "The AI did not answer."), { status: 502 });
 }
@@ -88,7 +106,7 @@ async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch, pr
     const list = prefer ? [...all.filter((p) => p.id === prefer), ...all.filter((p) => p.id !== prefer)] : all;
     for (const p of list) {
         const def = PROVIDERS.find((x) => x.id === p.id);
-        const key = process.env[def.key];
+        for (const key of keyOrder(def)) {
         try {
             let text = "";
             if (p.id === "local") {
@@ -105,7 +123,8 @@ async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch, pr
                 text = j?.choices?.[0]?.message?.content || "";
             }
             if (text.trim()) return { provider: p.id, text: text.trim() };
-        } catch { /* next provider */ }
+        } catch { /* a limited or failing key: the next key, then the next provider */ }
+        }
     }
     return null;
 }
@@ -116,4 +135,4 @@ async function localChat(system, prompt, { model, maxTokens = 300, json = false,
     return ollamaChat(fetchImpl, system, prompt, { model: model || process.env.OLLAMA_MODEL || "stashr-qwen", maxTokens, json, timeoutMs });
 }
 
-module.exports = { ask, web, available, webReady, clean, complete, localChat };
+module.exports = { ask, web, available, webReady, clean, complete, localChat, keysOf };

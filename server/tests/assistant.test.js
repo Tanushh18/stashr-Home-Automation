@@ -47,3 +47,25 @@ describe("the local model (Ollama)", () => {
         } finally { process.env = saved; }
     });
 });
+
+describe("several keys for one provider", () => {
+    test("three Groq keys are taken in turn, and a limited key passes the call to the next", async () => {
+        const saved = { ...process.env };
+        for (const k of Object.keys(process.env)) if (/^(GROQ|ANTHROPIC|OPENAI|GEMINI)_API_KEY|^OLLAMA_URL/.test(k)) delete process.env[k];
+        process.env.GROQ_API_KEY = "k1"; process.env.GROQ_API_KEY_2 = "k2"; process.env.GROQ_API_KEY_3 = "k3";
+        const used = [];
+        const fetchImpl = async (url, opts) => {
+            const key = opts.headers.Authorization.replace("Bearer ", ""); used.push(key);
+            if (key === "k1") return { ok: false, status: 429, json: async () => ({ error: "rate limited" }) };
+            return { ok: true, json: async () => ({ choices: [{ message: { content: "hi from " + key } }] }) };
+        };
+        try {
+            expect(ai.available()).toEqual([{ id: "groq", label: "Groq", model: process.env.GROQ_MODEL || "openai/gpt-oss-120b", keys: 3 }]);
+            const a = await ai.complete("S", "Q", { fetchImpl });
+            expect(a.text).toBe("hi from k2");                 // k1 was limited
+            const b = await ai.complete("S", "Q", { fetchImpl });
+            expect(b.text).toMatch(/^hi from k[23]$/);
+            expect(used.length >= 3).toBe(true);
+        } finally { process.env = saved; }
+    });
+});
