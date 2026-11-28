@@ -83,6 +83,35 @@ class Api(ctx: Context) {
         } finally { c.disconnect() }
     }
 
+    /**
+     * One Jarvis talk turn as a stream of JSON lines (POST /home/agent/jarvis/talk): onLine gets {"t":"text","text":…} while the
+     * answer is written and {"t":"done",…} at the end. Returns the "done" line. 90 s: a long answer can take a while to finish.
+     */
+    fun jarvisTalk(text: String, onLine: (JSONObject) -> Unit): JSONObject? = failover {
+        val c = open("/home/agent/jarvis/talk", "POST", true, 90000)
+        try {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("Accept", "application/x-ndjson")
+            c.outputStream.use { it.write(JSONObject().put("text", text.take(500)).toString().toByteArray()) }
+            val code = c.responseCode
+            if (code !in 200..299) { read(c); null }
+            else {
+                var done: JSONObject? = null
+                c.inputStream.bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        val t = line.trim()
+                        if (t.isEmpty()) continue
+                        val o = try { JSONObject(t) } catch (e: Exception) { continue }
+                        if (o.optString("t") == "done") done = o
+                        onLine(o)
+                    }
+                }
+                done
+            }
+        } finally { c.disconnect() }
+    }
+
     /** Jarvis's answer in the owner's own voice (Piper on the server); null when it is not trained yet. */
     fun jarvisSpeak(text: String): ByteArray? = postBytes("/home/agent/jarvis/speak", JSONObject().put("text", text.take(600)))
 

@@ -397,9 +397,46 @@ async function askJarvis(owner, sentence, opts = {}) {
         const busy = target && (target.commands || []).some((c) => ["send_wa", "send_whatsapp", "li_apply", "li_search"].includes(c.type) && (c.status === "pending" || c.status === "sent") && Date.now() - new Date(c.createdAt).getTime() < 15 * 60 * 1000);
         if (target && !busy) await automation.queue(target, "announce", { text: out.reply.slice(0, 200), speak: true });
     };
-    const out = await jarvis.ask(owner, sentence, { deps, budgetMs: opts.fromHub ? (opts.hubWaitMs || 17000) : 0, late: opts.fromHub ? late : null });
+    const timed = opts.fromHub && !opts.onText;           // a streaming talk never needs the "answer later" path
+    const out = await jarvis.ask(owner, sentence, { deps, budgetMs: timed ? (opts.hubWaitMs || 17000) : 0, late: timed ? late : null, onText: opts.onText || null });
     return { sent: [], ...out };
 }
+
+/**
+ * A talk turn as a stream of JSON lines (the website's and the tablet's talk mode): {"t":"text","text":…} while the answer is
+ * being written, so the first sentence can be spoken at once, then {"t":"done", reply, sent, confirm, …}. "no-transform" keeps
+ * the gzip layer from holding the lines back.
+ */
+async function talkStream(res, owner, text, opts = {}) {
+    res.status(200).set({ "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
+    res.flushHeaders();
+    const send = (o) => { if (!res.writableEnded) { res.write(JSON.stringify(o) + "\n"); if (typeof res.flush === "function") res.flush(); } };
+    let streamed = false;
+    try {
+        const out = await runSentence(owner, String(text || "").slice(0, 500), { ...opts, onText: (piece) => { streamed = true; send({ t: "text", text: piece }); } });
+        send({ t: "done", ...(out.error ? { reply: out.error, error: true } : out), streamed });
+    } catch (e) {
+        send({ t: "done", reply: "Jarvis could not do that.", error: true, streamed });
+    }
+    res.end();
+}
+router.talkStream = talkStream;
+
+router.post("/home/jarvis/talk", authenticate, writeLimiter, (req, res) => talkStream(res, req.rootUser._id, req.body && req.body.text));
+
+// Memory: what Jarvis remembers about you (facts), and a fresh conversation.
+router.get("/home/jarvis/memory", authenticate, async (req, res) => {
+    try { res.set("Cache-Control", "no-store"); const m = await require("../utils/jarvisMemory").load(req.rootUser._id); return res.json({ facts: m.facts, turns: m.turns.length }); }
+    catch (e) { return fail(res, e, "Could not load the memory."); }
+});
+router.post("/home/jarvis/memory/forget", authenticate, writeLimiter, async (req, res) => {
+    try { return res.json({ forgotten: await require("../utils/jarvisMemory").forget(req.rootUser._id, String((req.body && req.body.what) || "")) }); }
+    catch (e) { return fail(res, e, "Could not forget that."); }
+});
+router.post("/home/jarvis/new", authenticate, writeLimiter, async (req, res) => {
+    try { await require("../utils/jarvisMemory").clearTalk(req.rootUser._id); return res.json({ ok: true }); }
+    catch (e) { return fail(res, e, "Could not start a new conversation."); }
+});
 
 /* ───────── a device ───────── */
 

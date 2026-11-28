@@ -13,7 +13,21 @@ function world(said, phones = [papa, mukta]) {
         log,
         deps: {
             context: async () => ({ settings: { timezone: "Asia/Kolkata" }, phones }),
-            llm: async (system, text) => { log.push(["llm", text, system]); return typeof said === "function" ? said(text) : said; },
+            // A fake brain: the first round answers with `said` (a tool pick or an answer, as JSON); after tools ran it reads their
+            // results back as its answer (what a real model does in its own words).
+            brain: async ({ messages, tools }) => {
+                const lastMsg = messages[messages.length - 1];
+                if (lastMsg.role === "tool") return { content: messages.filter((m) => m.role === "tool").map((m) => m.content).join(" "), toolCalls: [], provider: "fake" };
+                const user = lastMsg.content;
+                log.push(["llm", user, messages[0].content, tools.length]);
+                const raw = typeof said === "function" ? said(user) : said;
+                if (raw === null) throw new Error("down");
+                const pick = jarvis.parseReply(raw) || { answer: raw };
+                return pick.tool ? { content: "", toolCalls: [{ id: "c1", name: pick.tool, args: pick.args }], provider: "fake" } : { content: pick.answer, toolCalls: [], provider: "fake" };
+            },
+            web: async (q) => `web: ${q}`,
+            mail: async (q) => `mail: ${q || "unread"}`,
+            youtube: async (q) => ({ reply: `youtube: ${q}`, sent: [{ device: "TV", type: "open_url" }] }),
             whereIs: (s, p) => (p._id === "a1" ? { state: "away", distanceKm: 4.2 } : { state: "home" }),
             push: async (p, data) => { log.push(["push", p._id, data.type]); return true; },
             notice: async (p, text) => { log.push(["notice", p._id, text]); return { id: "n1" }; },
@@ -41,10 +55,14 @@ describe("jarvis: reading the model", () => {
         expect(jarvis.parseReply("Just words")).toEqual({ answer: "Just words" });
     });
 
-    test("the prompt names every tool and the ticked people", () => {
-        const s = jarvis.systemPrompt(["Papa", "Mukta"]);
-        for (const t of jarvis.TOOLS) expect(s).toContain(t.name + "(");
-        expect(s).toContain("Papa, Mukta");
+    test("the persona knows the time, the people, the family words and the remembered facts; every tool has a schema", () => {
+        const s = jarvis.persona({ people: ["Parveen", "Mukta"], aliases: { papa: "Parveen", mummy: "Mukta" }, facts: ["office is in Gurgaon"], home: "Gurugram", now: Date.UTC(2026, 10, 28, 12, 0) });
+        expect(s).toContain("Parveen, Mukta (papa = Parveen, mummy = Mukta)");
+        expect(s).toContain("office is in Gurgaon");
+        expect(s).toContain("Home is in Gurugram");
+        expect(s).toContain("28 November");
+        expect(jarvis.TOOL_SCHEMAS.map((t) => t.function.name)).toEqual(jarvis.TOOLS.map((t) => t.name));
+        expect(jarvis.cleanReply("**Sure!**\n- one\n- two")).toBe("Sure!\none\ntwo");
     });
 
     test("matching a spoken name to a ticked phone", () => {
@@ -130,9 +148,12 @@ describe("jarvis: doing things", () => {
         expect(w.log.find((l) => l[0] === "reminder")[3]).toBe("+30m");
     });
 
-    test("an invented tool gets a second, plain answer", async () => {
-        const w = world((text) => (w.log.filter((l) => l[0] === "llm").length === 1 ? '{"tool":"calculate","args":{"a":15}}' : '{"answer":"180"}'));
+    test("an invented tool is answered 'no such tool' and the model goes on", async () => {
+        const w = world("");
+        const seen = [];
+        w.deps.brain = async (o) => { seen.push(o.messages[o.messages.length - 1]); return o.messages[o.messages.length - 1].role === "tool" ? { content: "180", toolCalls: [] } : { content: "", toolCalls: [{ id: "x", name: "calculate", args: { a: 15 } }] }; };
         expect((await jarvis.think("o1", "what is 15 times 12", w.deps)).reply).toBe("180");
+        expect(seen[1].content).toBe("There is no such tool.");
     });
 
     test("an old question expires", async () => {
@@ -169,11 +190,11 @@ describe("jarvis: doing things", () => {
     test("a slow model: the tablet hears 'thinking' and gets the answer later", async () => {
         const w = world('{"answer":"Late answer"}');
         let release;
-        w.deps.llm = () => new Promise((r) => { release = r; });
+        w.deps.brain = () => new Promise((r) => { release = () => r({ content: "Late answer", toolCalls: [] }); });
         let later = null;
         const first = await jarvis.ask("o1", "kuch bhi", { deps: w.deps, budgetMs: 20, late: (out) => { later = out; } });
         expect(first.later).toBe(true);
-        release('{"answer":"Late answer"}');
+        release();
         await new Promise((r) => setTimeout(r, 10));
         expect(later.reply).toBe("Late answer");
     });
@@ -270,22 +291,17 @@ describe("jarvis: clear requests are decided by their words (the real test on th
         expect(t("TV ki awaaz kam karo")).toBeNull();
     });
 
-    test("plain talk is answered with the chat prompt; Devanagari is not used (the voice reads English letters)", async () => {
-        const w = world('{"answer":"x"}');
-        w.deps.chat = async () => "Main badhiya hoon! Aap batao, kya karna hai?";
-        expect((await jarvis.think("o1", "kaise ho", w.deps)).reply).toBe("Main badhiya hoon! Aap batao, kya karna hai?");
-        w.deps.chat = async () => "मैं ठीक हूँ";
-        expect((await jarvis.think("o1", "kaise ho", w.deps)).reply).toBe("x");
-        expect(jarvis.cleanChat("“Hello!”")).toBe("Hello!");
+    test("an answer only in Devanagari is not used (the voice reads English letters)", async () => {
+        expect((await jarvis.think("o1", "kaise ho", world("मैं ठीक हूँ").deps)).reply).toBe("Sorry, I don't have an answer for that.");
+        expect((await jarvis.think("o1", "kaise ho", world('{"answer":"Main badhiya hoon!"}').deps)).reply).toBe("Main badhiya hoon!");
     });
 
     test("a question about the laptop never becomes a TV command, even when the model picks the home tool", async () => {
         for (const q of ["mera laptop ka battery kitna hai", "laptop band karo", "what is the capital of France"]) {
             const w = world('{"tool":"home","args":{"command":"volume down"}}');
-            w.deps.chat = async () => "I can't see the laptop yet.";
             const out = await jarvis.think("o1", q, w.deps);
             expect(w.log.filter((l) => l[0] === "rules")).toHaveLength(0);
-            expect(out.reply).toBe("I can't see the laptop yet.");
+            expect(out.reply).toContain("Not done");          // handed back to the model, which answers in its own words
         }
         const w = world('{"tool":"home","args":{"command":"volume down"}}');
         await jarvis.think("o1", "tv ki awaaz thodi kam karo", w.deps);
@@ -295,6 +311,146 @@ describe("jarvis: clear requests are decided by their words (the real test on th
 
     test("a bare yes or no with nothing waiting", async () => {
         expect((await jarvis.think("o9", "nahi", world("{}").deps)).reply).toBe("Okay.");
+    });
+});
+
+describe("jarvis: the agent (any question, several tools, memory, streaming)", () => {
+    /** An in-memory stand-in for utils/jarvisMemory. */
+    const memStub = () => { const m = { turns: [], facts: [] }; return { m, load: async () => ({ turns: m.turns.slice(), facts: m.facts.slice() }), addTurns: async (o, list) => { m.turns.push(...list); }, remember: async (o, f) => (/password/i.test(f) ? { error: "no passwords" } : (m.facts.push(f), { ok: true })), forget: async (o, w) => { const b = m.facts.length; m.facts = m.facts.filter((f) => !f.includes(w)); return b - m.facts.length; } }; };
+
+    test("two tools in one turn, then one answer from both", async () => {
+        const w = world("");
+        let round = 0;
+        w.deps.brain = async ({ messages }) => {
+            round++;
+            if (round === 1) return { content: "", toolCalls: [{ id: "a", name: "where_is", args: { person: "Papa" } }, { id: "b", name: "weather", args: {} }] };
+            const results = messages.filter((m) => m.role === "tool").map((m) => m.content);
+            return { content: `Papa is out and it is ${/21°C/.test(results[1]) ? "21°C" : "?"}.`, toolCalls: [] };
+        };
+        const out = await jarvis.think("o1", "papa bahar hain to wahan ka haal batao", w.deps);
+        expect(out.reply).toBe("Papa is out and it is 21°C.");
+        expect(out.tools).toEqual(["where_is", "weather"]);
+    });
+
+    test("the conversation is remembered, so a follow-up reaches the model with the earlier turns", async () => {
+        const w = world('{"answer":"Mukta is at home."}');
+        const mem = memStub();
+        w.deps.memory = mem;
+        let seen = null;
+        const brain = w.deps.brain;
+        w.deps.brain = async (o) => { seen = o.messages; return brain(o); };
+        await jarvis.think("o1", "papa kahan hai", w.deps);                  // routed by its words, still remembered
+        await jarvis.think("o1", "aur mummy?", w.deps);
+        expect(seen.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+        expect(seen[1].content).toBe("papa kahan hai");
+        expect(mem.m.turns).toHaveLength(4);
+    });
+
+    test("remember, recall and forget; passwords are refused", async () => {
+        const w = world('{"tool":"remember","args":{"fact":"Tanush ka office Gurgaon mein hai"}}');
+        const mem = memStub();
+        w.deps.memory = mem;
+        expect((await jarvis.think("o1", "yaad rakhna mera office gurgaon mein hai", w.deps)).reply).toBe("Okay, I'll remember that.");
+        expect(mem.m.facts).toEqual(["Tanush ka office Gurgaon mein hai"]);
+        const r = world('{"tool":"recall","args":{}}'); r.deps.memory = mem;
+        expect((await jarvis.think("o1", "tumhe mere baare mein kya yaad hai", r.deps)).reply).toContain("Gurgaon");
+        const p = world('{"tool":"remember","args":{"fact":"my password is 1234"}}'); p.deps.memory = mem;
+        expect((await jarvis.think("o1", "remember my password is 1234", p.deps)).reply).toBe("no passwords");
+        const f = world('{"tool":"forget","args":{"what":"office"}}'); f.deps.memory = mem;
+        expect((await jarvis.think("o1", "office wali baat bhool jao", f.deps)).reply).toBe("Forgotten (1).");
+    });
+
+    test("web, mail, music, YouTube and media go to their tools", async () => {
+        const one = async (said, q) => (await jarvis.think("o1", q, world(said).deps));
+        expect((await one('{"tool":"web_search","args":{"query":"india vs australia score"}}', "india australia match ka score kya hai")).reply).toBe("web: india vs australia score");
+        expect((await one('{"tool":"read_mail","args":{}}', "koi naya mail aaya?")).reply).toBe("mail: unread");
+        const yt = await one('{"tool":"play_youtube","args":{"query":"Sandeep Maheshwari"}}', "tv par sandeep maheshwari ka video chalao");
+        expect(yt.reply).toBe("youtube: Sandeep Maheshwari");
+        expect(yt.sent).toHaveLength(1);
+        const w = world('{"tool":"play_music","args":{"query":"arijit singh","where":"tv"}}');
+        await jarvis.think("o1", "tv pe arijit ke gaane", w.deps);
+        expect(w.log.find((l) => l[0] === "rules")).toEqual(["rules", "play arijit singh songs on tv"]);
+        const m = world('{"tool":"media","args":{"action":"next"}}');
+        await jarvis.think("o1", "agla gaana", m.deps);
+        expect(m.log.find((l) => l[0] === "rules")).toEqual(["rules", "next"]);
+    });
+
+    test("mail keeps the rest of the turn on the private model", async () => {
+        const w = world("");
+        const seen = [];
+        w.deps.brain = async (o) => { seen.push(o.privateOnly); return seen.length === 1 ? { content: "", toolCalls: [{ id: "m", name: "read_mail", args: {} }] } : { content: "Two mails.", toolCalls: [] }; };
+        await jarvis.think("o1", "mails padho", w.deps);
+        expect(seen).toEqual([false, true]);
+    });
+
+    test("the answer streams as it is written; a routed answer is sent once", async () => {
+        const w = world("");
+        w.deps.brain = async ({ onText }) => { onText("Hello "); onText("there."); return { content: "Hello there.", toolCalls: [] }; };
+        const pieces = [];
+        const out = await jarvis.think("o1", "kuch bolo", w.deps, { onText: (p) => pieces.push(p) });
+        expect(pieces).toEqual(["Hello ", "there."]);
+        expect(out.reply).toBe("Hello there.");
+        const r = [];
+        await jarvis.think("o1", "koi bill due hai", world("").deps, { onText: (p) => r.push(p) });
+        expect(r).toEqual(["bills summary"]);
+    });
+
+    test("weather for a named city goes to that city", () => {
+        const ctx = { phones: [], aliases: {} };
+        expect(jarvis.intentOf("weather in mumbai today", ctx)).toEqual({ tool: "weather", args: { city: "mumbai" } });
+        expect(jarvis.intentOf("delhi ka mausam kaisa hai", ctx)).toEqual({ tool: "weather", args: { city: "delhi" } });
+        expect(jarvis.intentOf("aaj mausam kaisa hai", ctx)).toEqual({ tool: "weather", args: { city: "" } });
+    });
+});
+
+describe("jarvis: the web search reader", () => {
+    const web = require("../utils/jarvisWeb");
+    test("DuckDuckGo's HTML becomes title, link and snippet; ads are skipped", () => {
+        const html = `<div class="result"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.espncricinfo.com%2Fscore&amp;rut=x">India vs <b>Australia</b> live</a></div><a class="result__snippet" href="x">India 245/3 in 40 overs &amp; going</a></div></div>
+            <a class="result__a" href="https://duckduckgo.com/y.js?ad=1">Buy now</a><a class="result__snippet" href="y">ad</a>`;
+        const r = web.parseDuck(html);
+        expect(r).toHaveLength(1);
+        expect(r[0]).toEqual({ title: "India vs Australia live", link: "https://www.espncricinfo.com/score", snippet: "India 245/3 in 40 overs & going" });
+        expect(web.asText(r)).toContain("[1] India vs Australia live: India 245/3");
+    });
+});
+
+describe("jarvis: the brain connection", () => {
+    const llm = require("../utils/jarvisLLM");
+    test("tool calls with string or object arguments; bad JSON becomes {}", () => {
+        expect(llm.toolCallsOf({ tool_calls: [{ id: "x", function: { name: "where_is", arguments: "{\"person\":\"Papa\"}" } }, { function: { name: "weather", arguments: { city: "Delhi" } } }, { function: { name: "recall", arguments: "{bad" } }] }))
+            .toEqual([{ id: "x", name: "where_is", args: { person: "Papa" } }, { id: "call_1", name: "weather", args: { city: "Delhi" } }, { id: "call_2", name: "recall", args: {} }]);
+    });
+
+    test("a Groq stream: text pieces in order, tool-call pieces joined", async () => {
+        const lines = [
+            { choices: [{ delta: { content: "Namaste" } }] }, { choices: [{ delta: { content: " Tanush!" } }] },
+            { choices: [{ delta: { tool_calls: [{ index: 0, id: "t1", function: { name: "where", arguments: "{\"per" } }] } }] },
+            { choices: [{ delta: { tool_calls: [{ index: 0, function: { name: "_is", arguments: "son\":\"Papa\"}" } }] } }] }
+        ].map((j) => `data: ${JSON.stringify(j)}\n\n`).join("") + "data: [DONE]\n\n";
+        const body = (async function* () { const b = Buffer.from(lines); yield b.subarray(0, 37); yield b.subarray(37); })();
+        const got = [];
+        const r = await llm.readStream(body, (t) => got.push(t));
+        expect(got).toEqual(["Namaste", " Tanush!"]);
+        expect(r.content).toBe("Namaste Tanush!");
+        expect(r.toolCalls).toEqual([{ id: "t1", name: "where_is", args: { person: "Papa" } }]);
+    });
+
+    test("Groq first with its keys in turn, the local model when every key fails", async () => {
+        const env = { ...process.env };
+        process.env.GROQ_API_KEY = "k1"; process.env.GROQ_API_KEY_2 = "k2"; process.env.OLLAMA_URL = "http://ollama";
+        const calls = [];
+        const fetchImpl = async (url, o) => {
+            calls.push(url.includes("groq") ? o.headers.Authorization : url);
+            if (url.includes("groq")) return { ok: false, status: 429 };
+            return { ok: true, json: async () => ({ message: { content: "local answer" } }) };
+        };
+        try {
+            const r = await llm.chat({ messages: [{ role: "user", content: "hi" }], fetchImpl });
+            expect(r).toMatchObject({ provider: "local", content: "local answer" });
+            expect(calls.slice(0, 2).sort()).toEqual(["Bearer k1", "Bearer k2"]);
+            expect(llm.brains({ privateOnly: true }).map((b) => b.id)).toEqual(["local"]);
+        } finally { process.env = env; }
     });
 });
 

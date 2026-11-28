@@ -1,0 +1,120 @@
+/**
+ * Jarvis's brain connection (docs/JARVIS_PLAN.md, phase 1). One OpenAI-compatible chat call with native tool calling, for:
+ *   - Groq (GROQ_API_KEY, _2, _3 …: taken in turn, the next key when one is limited or fails): fast and strong, used first.
+ *   - Ollama on this server (OLLAMA_URL, model JARVIS_MODEL or "stashr-jarvis"): private, and the fallback.
+ * `privateOnly` keeps a turn on the local model (mail bodies, SMS) unless the owner allowed the cloud for private data.
+ *
+ * chat({ messages, tools, privateOnly, onText }) -> { content, toolCalls: [{ id, name, args }], provider, model }
+ * `onText(delta)` receives the answer text as it is written (Groq streams; the local model sends it in one piece).
+ */
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+const TIMEOUT = 25000;
+const LOCAL_TIMEOUT = 60000;
+
+function groqKeys() {
+    const raw = [process.env.GROQ_API_KEY, ...[2, 3, 4, 5].map((n) => process.env[`GROQ_API_KEY_${n}`]), ...String(process.env.GROQ_API_KEYS || "").split(",")];
+    return [...new Set(raw.map((k) => String(k || "").trim()).filter(Boolean))];
+}
+let turnAt = 0;
+function keyOrder() {
+    const ks = groqKeys();
+    if (ks.length < 2) return ks;
+    const i = turnAt++ % ks.length;
+    return [...ks.slice(i), ...ks.slice(0, i)];
+}
+
+const localModel = () => process.env.JARVIS_MODEL || "stashr-jarvis";
+const groqModel = () => process.env.JARVIS_GROQ_MODEL || process.env.GROQ_MODEL || "openai/gpt-oss-120b";
+
+/** Which brains are there, in the order they are tried. */
+function brains({ privateOnly = false } = {}) {
+    const out = [];
+    if (!privateOnly && groqKeys().length) out.push({ id: "groq", model: groqModel(), keys: groqKeys().length });
+    if (process.env.OLLAMA_URL) out.push({ id: "local", model: localModel() });
+    return out;
+}
+
+/** Tool calls from an OpenAI-style message, with their JSON arguments parsed (bad JSON -> {}). Pure. */
+function toolCallsOf(message) {
+    return ((message && message.tool_calls) || []).map((c, i) => {
+        let args = {};
+        const raw = c.function && c.function.arguments;
+        if (raw && typeof raw === "object") args = raw;
+        else { try { args = JSON.parse(raw || "{}"); } catch { args = {}; } }
+        return { id: c.id || `call_${i}`, name: c.function && c.function.name, args: args && typeof args === "object" ? args : {} };
+    }).filter((c) => c.name);
+}
+
+/** Reads an OpenAI-style SSE stream: text deltas go to onText; tool-call pieces are put together. Pure apart from the stream. */
+async function readStream(body, onText) {
+    const dec = new TextDecoder();
+    let buf = "", content = "";
+    const calls = [];
+    for await (const chunk of body) {
+        buf += dec.decode(chunk, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (!line.startsWith("data:")) continue;
+            const data = line.slice(5).trim();
+            if (data === "[DONE]") continue;
+            let j; try { j = JSON.parse(data); } catch { continue; }
+            const d = j.choices && j.choices[0] && j.choices[0].delta;
+            if (!d) continue;
+            if (d.content) { content += d.content; if (onText) onText(d.content); }
+            for (const tc of d.tool_calls || []) {
+                const k = tc.index ?? 0;
+                calls[k] = calls[k] || { id: tc.id, function: { name: "", arguments: "" } };
+                if (tc.id) calls[k].id = tc.id;
+                if (tc.function && tc.function.name) calls[k].function.name += tc.function.name;
+                if (tc.function && tc.function.arguments) calls[k].function.arguments += tc.function.arguments;
+            }
+        }
+    }
+    return { content, toolCalls: toolCallsOf({ tool_calls: calls.filter(Boolean) }) };
+}
+
+async function callGroq(key, { messages, tools, onText, maxTokens, fetchImpl }) {
+    const body = { model: groqModel(), messages, temperature: 0.4, max_tokens: maxTokens, stream: Boolean(onText), ...(tools && tools.length ? { tools, tool_choice: "auto" } : {}) };
+    const r = await fetchImpl(GROQ_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT) });
+    if (!r.ok) throw Object.assign(new Error(`Groq answered HTTP ${r.status}`), { status: r.status });
+    if (onText) return readStream(r.body, onText);
+    const j = await r.json();
+    const m = j.choices && j.choices[0] && j.choices[0].message;
+    return { content: (m && m.content) || "", toolCalls: toolCallsOf(m) };
+}
+
+async function callLocal({ messages, tools, onText, maxTokens, fetchImpl }) {
+    const url = String(process.env.OLLAMA_URL || "").replace(/\/+$/, "") + "/api/chat";
+    const threads = Number(process.env.JARVIS_THREADS) || 4;          // the plan is sized for 4 cores (Always Free)
+    // Ollama's own API wants tool-call arguments as objects (OpenAI sends JSON strings).
+    const msgs = messages.map((m) => (m.tool_calls ? { ...m, tool_calls: m.tool_calls.map((c) => ({ function: { name: c.function.name, arguments: (() => { try { return JSON.parse(c.function.arguments || "{}"); } catch { return {}; } })() } })) } : m));
+    const body = { model: localModel(), messages: msgs, stream: false, keep_alive: "30m", options: { temperature: 0.3, num_predict: maxTokens, num_thread: threads }, ...(tools && tools.length ? { tools } : {}) };
+    const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(LOCAL_TIMEOUT) });
+    if (!r.ok) throw Object.assign(new Error(`Local model answered HTTP ${r.status}`), { status: r.status });
+    const j = await r.json();
+    const m = j.message || {};
+    const content = m.content || "";
+    if (content && onText) onText(content);
+    return { content, toolCalls: toolCallsOf(m) };
+}
+
+/** One model turn, trying the brains in order. Throws only when none answered. */
+async function chat({ messages, tools = [], privateOnly = false, onText = null, maxTokens = 400, fetchImpl = fetch } = {}) {
+    let last = null;
+    for (const b of brains({ privateOnly })) {
+        if (b.id === "groq") {
+            for (const key of keyOrder()) {
+                try { return { ...(await callGroq(key, { messages, tools, onText, maxTokens, fetchImpl })), provider: "groq", model: b.model }; }
+                catch (e) { last = e; }      // limited (429) or down: the next key, then the local model
+            }
+        } else {
+            try { return { ...(await callLocal({ messages, tools, onText, maxTokens, fetchImpl })), provider: "local", model: b.model }; }
+            catch (e) { last = e; }
+        }
+    }
+    throw Object.assign(new Error((last && last.message) || "No AI brain is set up (GROQ_API_KEY or OLLAMA_URL)."), { status: 503 });
+}
+
+module.exports = { chat, brains, groqKeys, toolCallsOf, readStream, localModel, groqModel };

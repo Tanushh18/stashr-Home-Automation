@@ -49,8 +49,14 @@ class JarvisActivity : Activity() {
     private lateinit var confirmRow: LinearLayout
     private lateinit var handsPill: TextView
     private var recognizer: SpeechRecognizer? = null
-    private var handsFree = false
+    // Talk mode, like a voice chat: after "conversation" starts, Jarvis listens, answers out loud and listens again until ended.
+    private var conversation = false
     private var busy = false
+    private var turn = 0                                   // answers of an interrupted turn are ignored
+    private val speakQueue = java.util.ArrayDeque<String>()
+    private var speakingNow = false
+    private var replyDone = true
+    private var emptyListens = 0
     private var listenerWasOn = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,15 +70,15 @@ class JarvisActivity : Activity() {
 
         val top = ui.row(12).apply { gravity = Gravity.CENTER_VERTICAL }
         top.addView(ui.fill(ui.text("Jarvis", 30f, Color.WHITE, bold = true)))
-        handsPill = ui.pill("Hands-free", "mic") { toggleHands() }
+        handsPill = ui.pill("Start talking", "mic") { toggleConversation() }
         top.addView(handsPill)
         top.addView(ui.pill("Close", null) { finish() })
         col.addView(top)
 
         // The orb and what Jarvis is doing
-        orb = Orb(this).apply { setOnClickListener { if (recognizer == null) listen() else stopListening() } }
+        orb = Orb(this).apply { setOnClickListener { tapOrb() } }
         col.addView(FrameLayout(this).apply { addView(orb, FrameLayout.LayoutParams(ui.dp(190), ui.dp(190), Gravity.CENTER)) }, LinearLayout.LayoutParams(-1, ui.dp(200)))
-        state = ui.text("Tap the orb and speak", 18f, Color.parseColor("#BFD8FF")).apply { gravity = Gravity.CENTER }
+        state = ui.text("Tap the orb and talk", 18f, Color.parseColor("#BFD8FF")).apply { gravity = Gravity.CENTER }
         col.addView(state)
 
         // The conversation
@@ -104,7 +110,7 @@ class JarvisActivity : Activity() {
 
         bubble("Namaste! Main Jarvis hoon. Poochiye: “Papa kahan hai?”, “TV band karo”, “Is mahine kitna kharch hua?”", mine = false)
         intent?.getStringExtra(EXTRA_ASK)?.let { if (it.isNotBlank()) ask(it) }
-        if (intent?.getBooleanExtra(EXTRA_LISTEN, false) == true) main.postDelayed({ listen() }, 400)
+        if (intent?.getBooleanExtra(EXTRA_LISTEN, false) == true) main.postDelayed({ startConversation() }, 400)
     }
 
     override fun onResume() {
@@ -115,6 +121,9 @@ class JarvisActivity : Activity() {
     }
 
     override fun onPause() {
+        // Leaving the screen ends the conversation: the microphone is never left listening in the background.
+        if (conversation) endConversation()
+        turn++
         stopListening()
         JarvisVoice.stop()
         if (listenerWasOn) VoiceListener.start(this)
@@ -123,11 +132,59 @@ class JarvisActivity : Activity() {
 
     override fun onDestroy() { main.removeCallbacksAndMessages(null); orb.stop(); super.onDestroy() }
 
-    private fun toggleHands() {
-        handsFree = !handsFree
-        handsPill.alpha = if (handsFree) 1f else 0.6f
-        handsPill.text = if (handsFree) "Hands-free on" else "Hands-free"
-        if (handsFree && recognizer == null && !busy) listen()
+    private fun toggleConversation() { if (conversation) endConversation() else startConversation() }
+
+    private fun startConversation() {
+        conversation = true
+        emptyListens = 0
+        handsPill.text = "End"
+        handsPill.alpha = 1f
+        if (!busy && !speakingNow) listen()
+    }
+
+    private fun endConversation(note: String = "Tap the orb and talk") {
+        conversation = false
+        handsPill.text = "Start talking"
+        handsPill.alpha = 0.8f
+        stopListening()
+        interruptSpeech()
+        setState(note, Orb.IDLE)
+    }
+
+    /** The orb: start talking; while Jarvis thinks or speaks, interrupt it and listen; while listening, stop. */
+    private fun tapOrb() {
+        when {
+            speakingNow || busy -> { turn++; busy = false; replyDone = true; interruptSpeech(); if (conversation) listen() else setState("Tap the orb and talk", Orb.IDLE) }
+            recognizer != null -> endConversation()
+            else -> startConversation()
+        }
+    }
+
+    private fun interruptSpeech() {
+        speakQueue.clear()
+        speakingNow = false
+        JarvisVoice.stop()
+    }
+
+    /** One finished sentence of the answer: spoken now, or after the one being spoken. */
+    private fun enqueue(sentence: String) {
+        speakQueue.add(sentence)
+        if (!speakingNow) speakNext()
+    }
+
+    private fun speakNext() {
+        val s = speakQueue.poll()
+        if (s == null) { speakingNow = false; if (replyDone) afterAnswer(); return }
+        speakingNow = true
+        setState("Speaking… (tap to interrupt)", Orb.SPEAKING)
+        val myTurn = turn
+        JarvisVoice.say(this, s) { if (myTurn == turn && !isFinishing) speakNext() }
+    }
+
+    private fun afterAnswer() {
+        if (isFinishing) return
+        if (conversation) main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 250)
+        else setState("Tap the orb and talk", Orb.IDLE)
     }
 
     private fun setState(s: String, mode: Int) { state.text = s; orb.mode = mode }
@@ -149,40 +206,61 @@ class JarvisActivity : Activity() {
 
     private fun ask(raw: String) {
         val t = raw.trim()
-        if (t.isEmpty() || busy) return
+        if (t.isEmpty()) return
+        turn++
+        val myTurn = turn
         busy = true
+        replyDone = false
         stopListening()
-        JarvisVoice.stop()
+        interruptSpeech()
         confirmRow.visibility = View.GONE
         bubble(t, mine = true)
+        val live = liveBubble()
         setState("Thinking…", Orb.THINKING)
+        val split = com.tanush.stashr.hub.voice.Sentences { s -> main.post { if (myTurn == turn) enqueue(s) } }
         thread {
-            var confirm = false
-            var by = ""
-            val reply = try {
-                val r: JSONObject = Api(this).assistant(t)
-                confirm = r.has("confirm")
-                by = r.optString("by")
-                if (r.optString("open") == "today") main.post { startActivity(Intent(this, TodayActivity::class.java)) }
-                r.optString("reply", "Done.")
-            } catch (e: com.tanush.stashr.hub.core.ApiError) {
-                // 502-504 (or a standby server's 503): Stashr is restarting, e.g. for an update; it is back within a minute or two.
-                if (e.status in 502..504) "Stashr's server is restarting. Ask me again in a minute." else e.message ?: "Could not reach Stashr."
-            } catch (e: java.io.IOException) { "I can't reach Stashr right now. Check the Wi-Fi, or ask again in a minute." }
-            catch (e: Exception) { e.message ?: "Could not reach Stashr." }
-            main.post {
-                busy = false
-                if (isFinishing) return@post
-                bubble(reply, mine = false, note = if (by == "jarvis") "Jarvis model" else null)
-                confirmRow.visibility = if (confirm) View.VISIBLE else View.GONE
-                setState("Speaking…", Orb.SPEAKING)
-                JarvisVoice.say(this, reply) {
-                    if (isFinishing) return@say
-                    setState(if (handsFree) "Listening again…" else "Tap the orb and speak", Orb.IDLE)
-                    if (handsFree) main.postDelayed({ if (!busy && !isFinishing) listen() }, 300)
+            var streamed = false
+            val done = try {
+                Api(this).jarvisTalk(t) { line ->
+                    if (line.optString("t") == "text") {
+                        val piece = line.optString("text")
+                        streamed = true
+                        main.post { if (myTurn == turn) { live.text = live.text.toString() + piece; scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } } }
+                        split.push(piece)
+                    }
                 }
+            } catch (e: com.tanush.stashr.hub.core.ApiError) {
+                JSONObject().put("reply", if (e.status in 502..504) "Stashr's server is restarting. Ask me again in a minute." else e.message ?: "Could not reach Stashr.")
+            } catch (e: java.io.IOException) { JSONObject().put("reply", "I can't reach Stashr right now. Check the Wi-Fi, or ask again in a minute.") }
+            catch (e: Exception) { JSONObject().put("reply", e.message ?: "Could not reach Stashr.") }
+            val reply = done?.optString("reply").orEmpty().ifEmpty { "Done." }
+            if (!streamed) split.push(reply)
+            split.flush()
+            main.post {
+                if (myTurn != turn || isFinishing) return@post
+                busy = false
+                replyDone = true
+                if (!streamed) live.text = reply
+                if (done?.optString("open") == "today") startActivity(Intent(this, TodayActivity::class.java))
+                confirmRow.visibility = if (done?.has("confirm") == true) View.VISIBLE else View.GONE
+                if (!speakingNow && speakQueue.isEmpty()) afterAnswer()
             }
         }
+    }
+
+    /** Jarvis's bubble that fills in while the answer is written. */
+    private fun liveBubble(): TextView {
+        val tv = ui.text("", 19f, Color.WHITE)
+        val b = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ui.rounded(Color.parseColor("#1A2A40"), null, 18)
+            setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
+            addView(tv)
+        }
+        b.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.START }
+        log.addView(b)
+        while (log.childCount > 40) log.removeViewAt(0)
+        return tv
     }
 
     private fun listen() {
@@ -205,14 +283,17 @@ class JarvisActivity : Activity() {
             }
             override fun onError(error: Int) {
                 stopListening()
-                setState(if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "I did not hear anything. Tap the orb to try again." else "Tap the orb and speak", Orb.IDLE)
-                if (handsFree && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) main.postDelayed({ if (handsFree && !busy && !isFinishing) listen() }, 1500)
+                val silent = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                // Two quiet listens in a row end the conversation, so the tablet never keeps listening to the room.
+                if (conversation && silent && ++emptyListens < 2) { main.postDelayed({ if (conversation && !busy && !isFinishing) listen() }, 300); return }
+                if (conversation) endConversation(if (silent) "I didn't hear anything. Tap the orb to talk again." else "Tap the orb and talk")
+                else setState("Tap the orb and talk", Orb.IDLE)
             }
             override fun onResults(results: Bundle?) {
                 stopListening()
                 val said = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 val cmd = VoiceListener.afterWake(said)?.ifEmpty { null } ?: said
-                if (cmd.isNotBlank()) ask(cmd) else setState("Tap the orb and speak", Orb.IDLE)
+                if (cmd.isNotBlank()) { emptyListens = 0; ask(cmd) } else if (conversation) listen() else setState("Tap the orb and talk", Orb.IDLE)
             }
         })
         rec.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {

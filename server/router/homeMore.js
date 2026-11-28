@@ -556,6 +556,12 @@ router.post("/home/agent/scene/:id", agentLimiter, agentAuth, async (req, res) =
     } catch (e) { return fail(res, e, "Could not run the scene."); }
 });
 
+// The tablet's talk mode: the same stream of JSON lines as the website's (router/home.js talkStream).
+router.post("/home/agent/jarvis/talk", agentLimiter, agentAuth, (req, res) => {
+    if (req.device.kind !== "hub") return res.status(403).json({ error: "Only the tablet can do that." });
+    return homeRouter.talkStream(res, req.device.owner, req.body && req.body.text, { fromHub: true });
+});
+
 router.post("/home/agent/assistant", agentLimiter, agentAuth, async (req, res) => {
     try {
         if (req.device.kind !== "hub") return res.status(403).json({ error: "Only the tablet can do that." });

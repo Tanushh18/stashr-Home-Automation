@@ -465,6 +465,42 @@ export const askHomeAssistant = (text) => instance.post("/home/assistant", { tex
 export const getJarvis = () => instance.get("/home/jarvis").then((r) => r.data);
 export const saveJarvisPhones = (ids) => instance.put("/home/jarvis/phones", { ids }).then((r) => r.data);
 export const askJarvis = (text) => instance.post("/home/jarvis/ask", { text }, { timeout: 90000 }).then((r) => r.data);
+/**
+ * One Jarvis talk turn as a stream (POST /home/jarvis/talk, JSON lines): onLine({ t: "text", text }) while the answer is written,
+ * then { t: "done", reply, … }. fetch, not axios, because the browser's axios cannot read a response while it is still arriving.
+ */
+export async function streamJarvisTalk(text, onLine, signal) {
+    const headers = { "Content-Type": "application/json", "Accept": "application/x-ndjson", "X-Client-Id": CLIENT_ID };
+    const bearer = getBearer();
+    if (bearer) headers.Authorization = "Bearer " + bearer;
+    const base = SERVERS[active] || SERVERS[0];
+    const r = await fetch(base + "/home/jarvis/talk", { method: "POST", headers, body: JSON.stringify({ text }), credentials: "include", signal });
+    if (!r.ok || !r.body) {
+        let msg = "";
+        try { msg = (await r.json()).error || ""; } catch (e) { /* not JSON */ }
+        throw Object.assign(new Error(msg || `Jarvis answered HTTP ${r.status}`), { status: r.status });
+    }
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "", done = null;
+    for (;;) {
+        const { value, done: end } = await reader.read();
+        if (end) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, i).trim();
+            buf = buf.slice(i + 1);
+            if (!line) continue;
+            let o; try { o = JSON.parse(line); } catch (e) { continue; }
+            if (o.t === "done") done = o;
+            onLine(o);
+        }
+    }
+    return done;
+}
+export const getJarvisMemory = () => instance.get("/home/jarvis/memory").then((r) => r.data);
+export const forgetJarvisMemory = (what) => instance.post("/home/jarvis/memory/forget", { what }).then((r) => r.data);
+export const newJarvisTalk = () => instance.post("/home/jarvis/new", {}).then((r) => r.data);
 export const getJarvisVoice = () => instance.get("/home/jarvis/voice").then((r) => r.data);
 export const saveJarvisClip = (id, wav) => instance.put(`/home/jarvis/voice/clips/${id}`, wav, { headers: { "Content-Type": "audio/wav" }, timeout: 60000 }).then((r) => r.data);
 export const getJarvisClip = (id) => instance.get(`/home/jarvis/voice/clips/${id}`, { responseType: "blob" }).then((r) => r.data);

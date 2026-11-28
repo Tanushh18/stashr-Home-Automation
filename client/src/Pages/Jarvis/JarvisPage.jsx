@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  askJarvis, getJarvis, saveJarvisPhones, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
+  getJarvis, saveJarvisPhones, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
   uploadJarvisVoice, uploadJarvisVoiceConfig, deleteJarvisVoiceModel, deleteJarvisVoiceAll
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
 import { ago } from "../../lib/smartHome";
 import { toVoiceWav } from "../../lib/voiceWav";
-import { Recognition, canSpeak, sayReply, hush, listenOnce } from "./jarvisSpeech";
+import { Recognition, canSpeak, sayReply, hush } from "./jarvisSpeech";
+import { createTalk } from "./talkEngine";
+import TalkOrb from "./TalkOrb";
 import "../Render/RenderDashboard.css";
 import "../SmartHome/SmartHome.css";
 import "./Jarvis.css";
@@ -18,121 +20,98 @@ const read = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { re
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch { /* only for now */ } };
 
 const SUGGEST = [
-  ["Family", ["Papa kahan hai?", "Sab log kahan hain?", "Mukta ka phone bajao", "Papa ki location refresh karo"]],
-  ["Home", ["TV ki awaaz kam karo", "Arijit ke gaane chalao", "Kaun ghar par hai?", "Aaj mausam kaisa hai?"]],
+  ["Family", ["Papa kahan hai?", "Sab log kahan hain?", "Ghar ka poora haal batao", "Kiska battery kam hai?"]],
+  ["Anything", ["Aaj ki badi khabar kya hai?", "Delhi ka mausam kaisa hai?", "Ek joke sunao", "Mere naye mails?"]],
+  ["Home", ["TV ki awaaz kam karo", "Arijit ke gaane chalao", "TV par Sandeep Maheshwari ka video chalao", "Kaun ghar par hai?"]],
   ["Money", ["Is mahine kitna kharch hua?", "Koi bill due hai?", "Mere reminders batao"]],
   ["Work", ["LinkedIn ka status?", "Aaj WhatsApp par kitne message gaye?", "Servers theek chal rahe hain?"]]
 ];
 
-/* ───────── Talk ───────── */
+/* ───────── Talk (the core: a voice conversation, like a voice chat) ───────── */
+
+const STATE_TEXT = { idle: "Tap the orb and talk", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking… (talk or tap to interrupt)" };
 
 function Talk({ info }) {
-  const [text, setText] = useState("");
+  const [state, setState] = useState("idle");
   const [chat, setChat] = useState(() => { try { return JSON.parse(sessionStorage.getItem("jarvis-chat") || "[]"); } catch { return []; } });
-  const [busy, setBusy] = useState(false);
-  const [listening, setListening] = useState(false);
+  const [heard, setHeard] = useState("");
+  const [text, setText] = useState("");
   const [lang, setLang] = useState(() => read("sh-voice-lang", "hi-IN"));
   const [voiceOn, setVoiceOn] = useState(() => read("jarvis-voice", "on") === "on");
-  const [handsFree, setHandsFree] = useState(false);
+  const [last, setLast] = useState(null);
+  const levelRef = useRef(0);
   const logRef = useRef(null);
-  const handsRef = useRef(false);
-  handsRef.current = handsFree;
+  const engine = useRef(null);
 
-  useEffect(() => { try { sessionStorage.setItem("jarvis-chat", JSON.stringify(chat.slice(-40))); } catch { /* fine */ } if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [chat]);
-  useEffect(() => () => hush(), []);
+  if (!engine.current) {
+    engine.current = createTalk({
+      onState: setState,
+      onLevel: (l) => { levelRef.current = l; },
+      onHeard: (t, final) => { if (final) { setHeard(""); setChat((c) => [...c.slice(-60), { who: "me", text: t }, { who: "jarvis", text: "", live: true }]); } else setHeard(t); },
+      onPiece: (p) => setChat((c) => { const n = c.slice(); const i = n.length - 1; if (n[i] && n[i].live) n[i] = { ...n[i], text: n[i].text + p }; else n.push({ who: "jarvis", text: p, live: true }); return n; }),
+      onDone: (d) => { setLast(d); setChat((c) => { const n = c.slice(); const i = n.length - 1; if (n[i] && n[i].live) n[i] = { who: "jarvis", text: n[i].text || d.reply || "Done.", by: d.by, routed: d.routed, tools: d.tools, bad: d.error }; return n; }); },
+      onError: (m) => toast.error(m)
+    });
+  }
+  const eng = engine.current;
 
-  const listenRef = useRef(null);
-  const listen = async () => {
-    if (!Recognition || listening) return;
-    hush();
-    setListening(true);
-    const said = await listenOnce(lang, setText, (err) => { if (err === "not-allowed") toast.error("Allow the microphone for this site to talk to Jarvis."); });
-    setListening(false);
-    if (said) askRef.current(said);
+  useEffect(() => { eng.setLang(lang); }, [eng, lang]);
+  useEffect(() => { eng.setMuted(!voiceOn); }, [eng, voiceOn]);
+  useEffect(() => () => eng.stop(), [eng]);
+  useEffect(() => { try { sessionStorage.setItem("jarvis-chat", JSON.stringify(chat.filter((m) => !m.live).slice(-40))); } catch { /* fine */ } if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [chat]);
+
+  const tapOrb = () => {
+    if (state === "idle") eng.start();
+    else if (state === "speaking" || state === "thinking") eng.interrupt();
+    else eng.stop();
   };
-  listenRef.current = listen;
-  const askRef = useRef(null);
-
-  const queueRef = useRef([]);
-  const busyRef = useRef(false);
-  const ask = async (sentence) => {
-    const t = (sentence ?? text).trim();
-    if (!t) return;
+  const typed = (t) => {
+    const q = (t ?? text).trim();
+    if (!q) return;
     setText("");
-    // Typed while Jarvis is still answering: it waits its turn (never merged with or lost behind the previous one).
-    if (busyRef.current) { queueRef.current.push(t); setChat((c) => [...c.slice(-40), { who: "me", text: t, at: Date.now(), queued: true }]); return; }
-    busyRef.current = true;
-    setBusy(true);
-    // A queued question is already in the chat (marked "waiting…"): it is un-marked instead of added twice.
-    setChat((c) => (c.some((m) => m.queued && m.text === t) ? c.map((m) => (m.queued && m.text === t ? { ...m, queued: false } : m)) : [...c.slice(-40), { who: "me", text: t, at: Date.now() }]));
-    let reply = "";
-    try {
-      const r = await askJarvis(t);
-      reply = r.reply || "Done.";
-      setChat((c) => [...c, { who: "jarvis", text: reply, by: r.by, routed: r.routed, confirm: r.confirm, sent: (r.sent || []).length, at: Date.now() }]);
-    } catch (e) {
-      const st = e && e.response ? e.response.status : 0;
-      // No answer or a gateway error: the Stashr server is restarting (a deploy takes about a minute).
-      reply = !st || (st >= 502 && st <= 504) ? "Stashr's server is restarting. Ask me again in a minute." : errorMessage(e, "Jarvis could not do that.");
-      setChat((c) => [...c, { who: "jarvis", text: reply, bad: true, at: Date.now() }]);
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-      const next = queueRef.current.shift();
-      if (next) setTimeout(() => askRef.current(next), 0);
-    }
-    if (voiceOn) {
-      const how = await sayReply(reply, { lang });
-      if (handsRef.current && Recognition) {
-        // Hands-free: listen again once Jarvis has finished speaking (a rough wait for the browser voice).
-        setTimeout(() => { if (handsRef.current) listenRef.current(); }, how === "own" ? 600 + reply.length * 55 : 400 + reply.length * 60);
-      }
-    } else if (handsRef.current) setTimeout(() => listenRef.current(), 300);
+    setChat((c) => [...c.slice(-60), { who: "me", text: q }, { who: "jarvis", text: "", live: true }]);
+    eng.send(q);
   };
-  askRef.current = ask;
+  const fresh = async () => { eng.stop(); setChat([]); setLast(null); try { await newJarvisTalk(); } catch { /* the next turn starts fresh anyway after 30 min */ } };
 
-  const last = chat[chat.length - 1];
   return (
     <div className="jv-talk">
-      <Section title="Talk to Jarvis" subtitle="Hindi, English or Hinglish. Jarvis knows your home, family phones, money, bills, reminders, LinkedIn, WhatsApp and servers."
+      <Section title="Talk to Jarvis" subtitle="Tap the orb once and just talk: Jarvis listens, answers out loud and listens again. Talk over it to interrupt. Hindi, English or Hinglish."
         actions={<>
-          {canSpeak ? <button type="button" className="rd-btn rd-btn--quiet" aria-pressed={voiceOn} onClick={() => { keep("jarvis-voice", voiceOn ? "off" : "on"); setVoiceOn(!voiceOn); hush(); }}>{voiceOn ? "🔊 Speaks" : "🔇 Silent"}</button> : null}
-          {Recognition ? <button type="button" className={"rd-btn rd-btn--quiet" + (handsFree ? " is-on" : "")} aria-pressed={handsFree} onClick={() => { setHandsFree(!handsFree); if (!handsFree) listen(); }}>{handsFree ? "🎙 Hands-free on" : "🎙 Hands-free"}</button> : null}
-          {chat.length ? <button type="button" className="rd-btn rd-btn--quiet" onClick={() => { setChat([]); hush(); }}>Clear</button> : null}
+          {canSpeak ? <button type="button" className="rd-btn rd-btn--quiet" aria-pressed={voiceOn} onClick={() => { keep("jarvis-voice", voiceOn ? "off" : "on"); setVoiceOn(!voiceOn); }}>{voiceOn ? "🔊 Speaks" : "🔇 Silent"}</button> : null}
+          <select value={lang} onChange={(e) => { setLang(e.target.value); keep("sh-voice-lang", e.target.value); }} aria-label="Language you speak"><option value="hi-IN">हिंदी / Hinglish</option><option value="en-IN">English</option></select>
+          <button type="button" className="rd-btn rd-btn--quiet" onClick={fresh}>New conversation</button>
         </>}>
-        {info?.model && !info.model.ready ? <p className="sh-bad" role="status">Jarvis's model is not ready ({info.model.why}). Simple commands still work.</p> : null}
+        {info?.model && !info.model.ready ? <p className="sh-bad" role="status">Jarvis's brain is not ready ({info.model.why}). Simple commands still work.</p> : null}
+        <div className="jv-stage">
+          <TalkOrb state={state} levelRef={levelRef} size={240} onClick={tapOrb} label={state === "idle" ? "Start talking to Jarvis" : state === "listening" ? "Stop talking" : "Interrupt Jarvis"} />
+          <p className={"jv-state is-" + state} aria-live="polite">{heard ? `“${heard}”` : STATE_TEXT[state]}</p>
+          {state !== "idle" ? <button type="button" className="rd-btn" onClick={() => eng.stop()}>End conversation</button> : null}
+          {!Recognition ? <p className="sh-dim">This browser cannot listen; type below. Chrome or Edge can.</p> : null}
+        </div>
         <ol className="jv-log" ref={logRef} aria-live="polite">
-          {!chat.length ? <li className="jv-empty">
-            <div className="jv-orb" aria-hidden="true" />
-            <p>Namaste! Tap the mic or pick a question below.</p>
-          </li> : null}
           {chat.map((m, i) => (
-            <li key={i} className={"jv-msg is-" + m.who + (m.bad ? " is-bad" : "")}>
-              <span>{m.text}</span>
-              {m.who === "jarvis" ? <small>{m.by === "jarvis" ? (m.routed ? "Jarvis" : "Jarvis model") : "quick command"}{m.sent ? ` · ${m.sent} sent` : ""}</small> : null}
-              {m.queued ? <small>waiting…</small> : null}
+            <li key={i} className={"jv-msg is-" + m.who + (m.bad ? " is-bad" : "") + (m.live ? " is-live" : "")}>
+              <span>{m.text || (m.live ? <span className="jv-dots" aria-label="Jarvis is thinking"><i /><i /><i /></span> : "")}</span>
+              {m.who === "jarvis" && !m.live && m.by ? <small>{m.by === "jarvis" ? (m.routed ? "Jarvis" : `Jarvis${m.tools && m.tools.length ? " · used " + [...new Set(m.tools)].join(", ") : ""}`) : "quick command"}</small> : null}
             </li>
           ))}
-          {busy ? <li className="jv-msg is-jarvis is-thinking"><span className="jv-dots" aria-label="Jarvis is thinking"><i /><i /><i /></span></li> : null}
         </ol>
-        {last && last.confirm && !busy ? (
+        {last && last.confirm ? (
           <div className="sh-row jv-confirm">
-            <button type="button" className="rd-btn rd-btn--primary" onClick={() => ask("yes")}>Yes, do it</button>
-            <button type="button" className="rd-btn" onClick={() => ask("no")}>No</button>
+            <button type="button" className="rd-btn rd-btn--primary" onClick={() => { setLast(null); typed("yes"); }}>Yes, do it</button>
+            <button type="button" className="rd-btn" onClick={() => { setLast(null); typed("no"); }}>No</button>
           </div>
         ) : null}
-        <form className="jv-input" onSubmit={(e) => { e.preventDefault(); ask(); }}>
-          {Recognition ? <button type="button" className={"jv-mic" + (listening ? " is-live" : "")} onClick={listen} aria-label={listening ? "Listening" : "Speak to Jarvis"} aria-pressed={listening}>{listening ? "●" : "🎤"}</button> : null}
-          <input value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? "Listening…" : "Ask Jarvis anything…"} maxLength={300} aria-label="Ask Jarvis" />
-          {Recognition ? <select value={lang} onChange={(e) => { setLang(e.target.value); keep("sh-voice-lang", e.target.value); }} aria-label="Voice language"><option value="hi-IN">हिंदी</option><option value="en-IN">English</option></select> : null}
+        <form className="jv-input" onSubmit={(e) => { e.preventDefault(); typed(); }}>
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Or type to Jarvis…" maxLength={500} aria-label="Type to Jarvis" />
           <button className="rd-btn rd-btn--primary" type="submit" disabled={!text.trim()}>Send</button>
         </form>
-        {!Recognition ? <p className="sh-dim">This browser cannot listen. Chrome or Edge can.</p> : null}
       </Section>
       <Section title="Try" subtitle="Tap one to ask it">
         <div className="jv-suggest">
           {SUGGEST.map(([group, list]) => (
-            <div key={group}><b>{group}</b><div>{list.map((s) => <button key={s} type="button" className="sh-tab" onClick={() => ask(s)}>{s}</button>)}</div></div>
+            <div key={group}><b>{group}</b><div>{list.map((s) => <button key={s} type="button" className="sh-tab" onClick={() => typed(s)}>{s}</button>)}</div></div>
           ))}
         </div>
       </Section>
