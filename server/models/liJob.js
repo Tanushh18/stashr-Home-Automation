@@ -3,6 +3,8 @@ const mongoose = require("mongoose");
 // One LinkedIn job the tablet found, and everything that happened to it (the website shows `events` as its timeline).
 const liJobSchema = new mongoose.Schema({
     owner: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
+    platform: { type: String, enum: ["linkedin", "naukri"], default: "linkedin", index: true },
+    expMin: { type: Number, default: null },              // Naukri's "0-2 Yrs": the least experience the job asks for
     key: { type: String, required: true },                // title + company, lower-cased: the same posting found twice is one job
     title: { type: String, default: "" },
     company: { type: String, default: "" },

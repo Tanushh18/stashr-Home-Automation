@@ -44,7 +44,9 @@ function startHomeSweep() {
         automation.tickAll().catch((e) => console.log("[home] automations failed:", e.message));
         require("./waSender").tickAll().catch((e) => console.log("[wa] sender failed:", e.message));
         require("./reminders").tickAll().catch((e) => console.log("[reminders] tick failed:", e.message));
-        require("./linkedin").tickAll().catch((e) => console.log("[linkedin] tick failed:", e.message));
+        // LinkedIn, then Naukri: one after the other, so they never both start a job on the tablet in the same minute.
+        require("./linkedin").tickAll().catch((e) => console.log("[linkedin] tick failed:", e.message))
+            .then(() => require("./naukri").tickAll()).catch((e) => console.log("[naukri] tick failed:", e.message));
         require("./bills").dailyNote({ send: automation.sendTelegram }).catch((e) => console.log("[bills] note failed:", e.message));
         require("./billsWhatsapp").groupTick().catch((e) => console.log("[bills] whatsapp note failed:", e.message));
         require("../router/expensesGmail").autoTick().catch((e) => console.log("[gmail] auto check failed:", e.message));

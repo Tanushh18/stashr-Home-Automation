@@ -413,3 +413,26 @@ describe("the tablet's answer is taken once", () => {
         assert.equal(j.events.filter((e) => e.step === "applied").length, 1);
     });
 });
+
+describe("Naukri", () => {
+    let mongod; const owner = new mongoose.Types.ObjectId();
+    const nk = require("../utils/naukri"), NkSettings = require("../models/nkSettings");
+    beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
+    afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
+    test("its jobs are kept apart from LinkedIn's, experience above yours is skipped, and it shares the tablet", async () => {
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", lastSearchAt: new Date(NOW) });
+        await NkSettings.create({ owner, enabled: true, lastSearchAt: new Date(NOW) });
+        await HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW), commands: [] });
+        await li.saveFound(owner, { platform: "naukri", keywords: "python developer", location: "Gurugram", jobs: [{ title: "Python Developer", company: "Legistify", experience: "0-2 Yrs" }, { title: "Python Developer", company: "Bigco", experience: "4-8 Yrs" }] });
+        const jobs = await LiJob.find({ owner, platform: "naukri" }).lean();
+        assert.equal(jobs.find((j) => j.company === "Legistify").status, "found");
+        assert.equal(jobs.find((j) => j.company === "Bigco").status, "skipped");
+        assert.equal((await li.tickOwner(owner, NOW)).idle, "searched recently");        // LinkedIn has nothing of its own in line
+        const r = await nk.tickOwner(owner, NOW);
+        assert.ok(r.applying, JSON.stringify(r));
+        const dev = await HomeDevice.findOne({ owner }).lean();
+        assert.equal(dev.commands[0].type, "nk_apply");
+        assert.equal(dev.commands[0].args.submit, false);
+        assert.equal((await li.tickOwner(owner, NOW + 1000)).idle, "tablet busy");          // one job at a time across both
+    });
+});

@@ -46,8 +46,8 @@ object LinkedInRunner {
     /** Where the runner reports. The app's own server normally; the adb test receiver can point it at a test server. */
     interface Backend { fun post(path: String, body: JSONObject): JSONObject }
 
-    private class Yield : Exception("yield")
-    private class Stop(val result: String) : Exception(result)
+    internal class Yield : Exception("yield")
+    internal class Stop(val result: String) : Exception(result)
 
     suspend fun search(ctx: Context, args: JSONObject, backend: Backend): String = run(ctx) {
         val keywords = args.optString("keywords").trim()
@@ -366,9 +366,9 @@ object LinkedInRunner {
         }
     }
 
-    private fun checkYield() { if (TabletLock.whatsappWants()) throw Yield() }
+    internal fun checkYield() { if (TabletLock.whatsappWants()) throw Yield() }
 
-    private suspend fun waitFor(ms: Long, ok: () -> Boolean): Boolean {
+    internal suspend fun waitFor(ms: Long, ok: () -> Boolean): Boolean {
         val until = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < until) { if (ok()) return true; checkYield(); delay(500) }
         return ok()
@@ -398,7 +398,7 @@ object LinkedInRunner {
 
     /** Takes the screen (WhatsApp first), keeps it awake, gives it back. Any Yield ends the run with "yield:". */
     @Volatile var keepScreen = false
-    private suspend fun run(ctx: Context, block: suspend () -> String): String {
+    internal suspend fun run(ctx: Context, block: suspend () -> String): String {
         if (!AccessibilityHeal.ensure(ctx)) throw IllegalStateException("Turn on Stashr Hub in Accessibility settings")
         try { ctx.packageManager.getPackageInfo(LiScreen.PKG, 0) } catch (e: Exception) { throw IllegalStateException("LinkedIn is not installed") }
         val waBusy = WaLeadSender.isBusy() || WhatsAppSender.job?.done == false

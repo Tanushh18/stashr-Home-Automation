@@ -1,0 +1,210 @@
+package com.tanush.stashr.hub.linkedin
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Naukri auto-apply on the home tablet (commands nk_search / nk_apply from Stashr, utils/naukri.js). It shares LinkedIn's
+ * tablet lock, hard stop, own thread and run log (LinkedInRunner.run), and the answer model on the server.
+ *
+ *  - search: opens Naukri's search link, reads the job cards over a few screens and sends them to Stashr.
+ *  - apply: finds the job's card, opens it, reads it. A dry run stops there (Naukri has no review page: Apply sends). With real
+ *    applying on, it presses Apply and handles what follows: applied, the recruiter questions chat (answered through Stashr like
+ *    a LinkedIn page), or "apply on company site".
+ *
+ * Naukri is a classic Android app with stable view ids (tvDesignation, tvCompanyName, btnApply, tvApply...), shown letterboxed in
+ * the middle of the tablet: everything is pressed with click actions, never by screen position.
+ */
+object NaukriRunner {
+    private const val TAG = "StashrNaukri"
+    const val PKG = "naukriApp.appModules.login"
+
+    private val lines = java.util.Collections.synchronizedList(ArrayList<JSONObject>())
+    private var step = ""
+    private fun line(level: String, msg: String) { if (lines.size < 400) lines.add(JSONObject().put("at", System.currentTimeMillis()).put("level", level).put("step", step).put("msg", msg.take(1500))) }
+    private fun li(msg: String) { Log.i(TAG, msg); line("info", msg) }
+    private fun lw(msg: String) { Log.w(TAG, msg); line("warn", msg) }
+
+    /* ---------------- the Naukri screen ---------------- */
+    private fun roots(): List<AccessibilityNodeInfo> = LiScreen.svc()?.allRoots()?.filter { it.packageName?.toString() == PKG }.orEmpty()
+    private fun nodes(): List<AccessibilityNodeInfo> = roots().flatMap { LiScreen.all(it) }
+    private fun id(n: AccessibilityNodeInfo) = n.viewIdResourceName?.substringAfter(":id/").orEmpty()
+    private fun byId(name: String, from: List<AccessibilityNodeInfo> = nodes()) = from.filter { id(it) == name }
+    private fun text(n: AccessibilityNodeInfo?) = LiScreen.txt(n)
+    private fun summary() = nodes().map { text(it).ifEmpty { LiScreen.desc(it) } }.filter { it.isNotEmpty() }.distinct().take(25).joinToString(" | ").take(400)
+    private fun click(n: AccessibilityNodeInfo?): Boolean {
+        var cur = n; var hops = 0
+        while (cur != null && hops < 6) { if (cur.isClickable && cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true; cur = cur.parent; hops++ }
+        return false
+    }
+    /** The Naukri window on the screen (the app runs letterboxed in the middle of the tablet). */
+    private fun windowRect(): android.graphics.Rect? = try {
+        LiScreen.svc()?.windows?.firstOrNull { it.root?.packageName?.toString() == PKG }?.let { w -> android.graphics.Rect().also { w.getBoundsInScreen(it) } }
+    } catch (e: Exception) { null }
+
+    /** One screen further down: the list's scroll action, else a finger swipe inside Naukri's window. -> false at the end. */
+    private suspend fun scrollDown(): Boolean {
+        val before = nodes().filter { id(it) == "tvDesignation" }.joinToString("|") { text(it) }
+        val list = nodes().filter { it.isScrollable && it.isVisibleToUser }.maxByOrNull { LiScreen.bounds(it).height() }
+        if (list != null && list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+            delay(1_000 + (Math.random() * 600).toLong())
+            if (nodes().filter { id(it) == "tvDesignation" }.joinToString("|") { text(it) } != before) return true
+        }
+        val w = windowRect() ?: return false
+        LiScreen.svc()?.swipe(w.exactCenterX(), w.top + w.height() * 0.78f, w.exactCenterX(), w.top + w.height() * 0.28f, 450)
+        delay(1_300 + (Math.random() * 600).toLong())
+        return nodes().filter { id(it) == "tvDesignation" }.joinToString("|") { text(it) } != before
+    }
+
+    class Card(val title: String, val company: String, val location: String, val experience: String, val node: AccessibilityNodeInfo)
+    private val EXP = Regex("^\\d+\\s*-\\s*\\d+\\s*Yrs?$|^\\d+\\+?\\s*Yrs?$", RegexOption.IGNORE_CASE)
+    private fun cards(): List<Card> = byId("parent_jobs_tuple").mapNotNull { c ->
+        val inner = LiScreen.all(c)
+        val title = inner.firstOrNull { id(it) == "tvDesignation" }?.let { text(it) }.orEmpty()
+        val company = inner.firstOrNull { id(it) == "tvCompanyName" }?.let { text(it) }.orEmpty()
+        if (title.isEmpty() || company.isEmpty()) return@mapNotNull null
+        val labels = inner.filter { id(it) == "tvPlaceholderLabel" }.map { text(it) }
+        Card(title, company, labels.firstOrNull { !EXP.matches(it) && !it.contains("disclosed", true) && !Regex("lacs|lpa|₹|\\d+(\\.\\d+)?\\s*-\\s*\\d", RegexOption.IGNORE_CASE).containsMatchIn(it) }.orEmpty(),
+            labels.firstOrNull { EXP.matches(it) }.orEmpty(), c)
+    }
+
+    private fun searchUrl(keywords: String, location: String): String {
+        val slug = { s: String -> s.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-') }
+        return "https://www.naukri.com/${slug(keywords)}-jobs" + if (location.isNotBlank()) "-in-${slug(location)}" else ""
+    }
+    private suspend fun openSearch(ctx: Context, keywords: String, location: String) {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl(keywords, location))).setPackage(PKG).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        if (!LinkedInRunner.waitFor(20_000) { cards().isNotEmpty() || nodes().any { id(it) == "textViewHelperText" } })
+            throw LinkedInRunner.Stop("failed: Naukri's search did not open (screen: ${summary()}). Is Naukri signed in?")
+        delay(1_200)
+    }
+
+    /* ---------------- search ---------------- */
+    suspend fun search(ctx: Context, args: JSONObject, backend: LinkedInRunner.Backend): String = LinkedInRunner.run(ctx) {
+        val kw = args.optString("keywords"); val loc = args.optString("location")
+        openSearch(ctx, kw, loc)
+        val seen = LinkedHashMap<String, Card>()
+        for (screen in 0 until 6) {
+            LinkedInRunner.checkYield()
+            for (c in cards()) seen.putIfAbsent(c.title + "|" + c.company, c)
+            if (seen.size >= 40 || !scrollDown()) break
+        }
+        val arr = JSONArray()
+        for (c in seen.values) arr.put(JSONObject().put("title", c.title).put("company", c.company).put("location", c.location).put("experience", c.experience))
+        val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/jobs", JSONObject().put("platform", "naukri").put("keywords", kw).put("location", loc).put("jobs", arr)) }
+        "Found ${seen.size} Naukri jobs for “$kw”, ${r.optInt("added")} new"
+    }
+
+    /* ---------------- apply ---------------- */
+    private val APPLIED = Regex("applied successfully|successfully applied|application (sent|submitted)|you have applied|already applied|^applied$", RegexOption.IGNORE_CASE)
+
+    suspend fun apply(ctx: Context, args: JSONObject, backend: LinkedInRunner.Backend): String {
+        lines.clear(); step = "start"
+        val jobId = args.optString("jobId")
+        val result = try { applyRun(ctx, args, backend) } catch (e: Exception) { "failed: ${e.message}" }
+        line(if (result.startsWith("applied") || result.startsWith("ready")) "info" else "warn", "RESULT: $result")
+        val arr = JSONArray(); synchronized(lines) { lines.forEach { arr.put(it) } }
+        try { withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/log", JSONObject().put("jobId", jobId).put("lines", arr)) } } catch (e: Exception) { Log.w(TAG, "log not sent: ${e.message}") }
+        lines.clear()
+        return result
+    }
+
+    private suspend fun applyRun(ctx: Context, args: JSONObject, backend: LinkedInRunner.Backend): String = LinkedInRunner.run(ctx) {
+        val jobId = args.optString("jobId"); val title = args.optString("title"); val company = args.optString("company")
+        val submit = args.optBoolean("submit", false)
+        suspend fun ev(s: String, note: String) { step = s; line("info", "$s: $note"); try { withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/event", JSONObject().put("jobId", jobId).put("step", s).put("note", note)) } } catch (e: Exception) { lw("event failed: ${e.message}") } }
+
+        // 1. The job: search its title, then its title + company; its card is the one with this company.
+        var card: Card? = null
+        for (q in listOf(args.optString("search").ifBlank { title }, "$title $company")) {
+            openSearch(ctx, q, args.optString("location"))
+            for (screen in 0 until 6) {
+                LinkedInRunner.checkYield()
+                card = cards().firstOrNull { it.company.equals(company, true) && it.title.equals(title, true) } ?: cards().firstOrNull { it.company.equals(company, true) && it.title.startsWith(title.take(20), true) }
+                if (card != null || !scrollDown()) break
+            }
+            if (card != null) break
+        }
+        val c = card ?: throw LinkedInRunner.Stop("not_found: The job was not in Naukri's search any more")
+        click(c.node) || click(LiScreen.all(c.node).firstOrNull { id(it) == "tvDesignation" })
+        if (!LinkedInRunner.waitFor(15_000) { nodes().any { id(it) == "tv_title" || id(it) == "tvApply" } }) throw LinkedInRunner.Stop("failed: The job did not open (screen: ${summary()})")
+        delay(1_500)
+        val years = byId("tv_years").firstOrNull()?.let { text(it) }.orEmpty()
+        ev("opened", "Opened “$title” at $company${if (years.isNotEmpty()) " ($years)" else ""}")
+        // The cards do not say the experience a job wants; its page does ("4-8 Yrs"). More than a year above yours: not applied.
+        val least = Regex("(\\d+)\\s*-\\s*\\d+\\s*Yrs|(\\d+)\\+?\\s*Yrs", RegexOption.IGNORE_CASE).find(years)?.let { (it.groupValues[1].ifEmpty { it.groupValues[2] }).toIntOrNull() }
+        val mine = args.optDouble("myYears", 1.0)
+        if (least != null && least > mine + 1) throw LinkedInRunner.Stop("skipped: Asks for $least+ years ($years)")
+
+        // 2. Applied before? Then the button says so.
+        var apply = byId("tvApply").firstOrNull()
+        if (apply == null) { for (i in 0 until 3) { scrollDown(); apply = byId("tvApply").firstOrNull(); if (apply != null) break } }
+        val label = text(apply)
+        if (APPLIED.containsMatchIn(label)) throw LinkedInRunner.Stop("applied_before: Naukri says you already applied")
+        if (Regex("company site|company website", RegexOption.IGNORE_CASE).containsMatchIn(label)) throw LinkedInRunner.Stop("external: Applying is on the company's website")
+        if (apply == null) throw LinkedInRunner.Stop("failed: No Apply button (screen: ${summary()})")
+        if (!submit) { ev("ready", "Job read; Apply not pressed (dry run)"); throw LinkedInRunner.Stop("ready: Read “$title” at $company; Apply not pressed (dry run)") }
+
+        // 3. Apply, then whatever Naukri asks.
+        ev("applying", "Pressing $label")
+        click(apply); delay(4_000)
+        for (round in 0 until 20) {
+            LinkedInRunner.checkYield()
+            val all = nodes()
+            if (all.any { APPLIED.containsMatchIn(text(it)) } && all.none { it.className?.toString() == "android.widget.EditText" && it.isVisibleToUser }) return@run "applied: Application sent on Naukri"
+            if (all.any { Regex("company site|company website|redirect", RegexOption.IGNORE_CASE).containsMatchIn(text(it)) }) throw LinkedInRunner.Stop("external: Naukri sends this one to the company's website")
+            if (!chatRound(jobId, backend, round)) { delay(2_500); if (round > 3 && nodes().none { APPLIED.containsMatchIn(text(it)) }) break }
+        }
+        val after = nodes()
+        if (after.any { APPLIED.containsMatchIn(text(it)) } || byId("tvApply").any { APPLIED.containsMatchIn(text(it)) }) return@run "applied: Application sent on Naukri"
+        throw LinkedInRunner.Stop("failed: Pressed Apply but Naukri did not confirm (screen: ${summary()})")
+    }
+
+    /**
+     * One recruiter question in Naukri's apply chat: the newest question text, and its answer box or its option buttons. The answer
+     * comes from Stashr (the same model as LinkedIn); nothing known -> the job waits for you in Telegram. -> true when a question
+     * was answered.
+     */
+    private suspend fun chatRound(jobId: String, backend: LinkedInRunner.Backend, round: Int): Boolean {
+        val all = nodes().filter { it.isVisibleToUser }
+        val box = all.firstOrNull { it.className?.toString() == "android.widget.EditText" }
+        val buttons = all.filter { (it.isClickable || it.isCheckable) && text(it).isNotEmpty() && text(it).length < 60 && !Regex("^(back|skip|close|cancel|send|save|submit|next)$", RegexOption.IGNORE_CASE).matches(text(it)) }
+            .filter { b -> box == null || LiScreen.bounds(b).top > LiScreen.bounds(all.first()).top }
+        val bottom = (box ?: buttons.firstOrNull())?.let { LiScreen.bounds(it).top } ?: return false
+        val question = all.filter { it.className?.toString() == "android.widget.TextView" && text(it).length > 8 && text(it).endsWith("?") || (text(it).length > 15 && LiScreen.bounds(it).bottom <= bottom) }
+            .filter { LiScreen.bounds(it).bottom <= bottom && it !in buttons }.maxByOrNull { LiScreen.bounds(it).bottom }?.let { text(it) }.orEmpty()
+        if (question.isEmpty()) return false
+        val kind = if (box != null) (if (Regex("year|month|days|ctc|salary|lpa|lakh|percent|cgpa|number", RegexOption.IGNORE_CASE).containsMatchIn(question)) "number" else "text") else "choice"
+        val options = if (box == null) buttons.map { text(it) }.distinct().take(12) else emptyList()
+        if (box == null && options.isEmpty()) return false
+        val field = JSONObject().put("label", question).put("kind", kind).put("options", JSONArray(options)).put("required", true).put("value", "")
+        li("question ${round + 1}: $question ${if (options.isNotEmpty()) options.toString() else "($kind)"}")
+        val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/answers", JSONObject().put("jobId", jobId).put("page", "chat ${round + 1}").put("fields", JSONArray().put(field))) }
+        val missing = r.optJSONArray("missing")
+        if (missing != null && missing.length() > 0) throw LinkedInRunner.Stop("needs_answer: ${missing.optString(0).take(160)}")
+        val answer = r.optJSONArray("answers")?.optJSONObject(0)?.optString("answer").orEmpty()
+        if (answer.isEmpty()) return false
+        if (box != null) {
+            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, answer) }
+            box.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args); delay(700)
+            val send = nodes().firstOrNull { it.isVisibleToUser && (Regex("^(send|save|submit|next)$", RegexOption.IGNORE_CASE).matches(text(it)) || Regex("send", RegexOption.IGNORE_CASE).containsMatchIn(LiScreen.desc(it))) }
+            if (send == null || !click(send)) { lw("no send button after typing"); return false }
+        } else {
+            val b = buttons.firstOrNull { text(it).equals(answer, true) } ?: buttons.firstOrNull { text(it).startsWith(answer, true) } ?: run { lw("option “$answer” not on screen"); return false }
+            click(b)
+        }
+        li("answered: $answer")
+        delay(2_200 + (Math.random() * 900).toLong())
+        return true
+    }
+}

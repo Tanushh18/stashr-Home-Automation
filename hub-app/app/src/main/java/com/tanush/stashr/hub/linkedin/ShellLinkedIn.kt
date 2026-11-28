@@ -30,7 +30,12 @@ class ShellLinkedIn : BroadcastReceiver() {
         // accessibility service keeps this process alive while it runs.
         CoroutineScope(Dispatchers.Main).launch {
             try {
-                val r = if (i.getStringExtra("action") == "apply") LinkedInRunner.apply(app, args, backend) else LinkedInRunner.search(app, args, backend)
+                val r = when (i.getStringExtra("action")) {
+                    "apply" -> LinkedInRunner.apply(app, args, backend)
+                    "nk_search" -> NaukriRunner.search(app, args, backend)
+                    "nk_apply" -> NaukriRunner.apply(app, args, backend)
+                    else -> LinkedInRunner.search(app, args, backend)
+                }
                 Log.i("StashrShellLinkedIn", "RESULT: $r")
             } catch (e: Exception) { Log.i("StashrShellLinkedIn", "FAILED: " + (e.message ?: e.toString())) }
         }

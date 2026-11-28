@@ -34,7 +34,7 @@ const fail = (res, e, fallback) => { if (!Number.isInteger(e.status)) console.lo
 const clampNum = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 const okTime = (t) => automation.okTime(t);
 
-const jobOut = (j) => ({ id: String(j._id), title: j.title, company: j.company, location: j.location, posted: j.posted, search: j.search, score: j.score, scoreWhy: j.scoreWhy, status: j.status, result: j.result, attempts: j.attempts, answers: j.answers || [], events: j.events || [], day: j.day, appliedAt: j.appliedAt || null, createdAt: j.createdAt, updatedAt: j.updatedAt });
+const jobOut = (j) => ({ id: String(j._id), platform: j.platform || "linkedin", expMin: j.expMin ?? null, title: j.title, company: j.company, location: j.location, posted: j.posted, search: j.search, score: j.score, scoreWhy: j.scoreWhy, status: j.status, result: j.result, attempts: j.attempts, answers: j.answers || [], events: j.events || [], day: j.day, appliedAt: j.appliedAt || null, createdAt: j.createdAt, updatedAt: j.updatedAt });
 const qOut = (q) => ({ id: String(q._id), text: q.text, kind: q.kind, options: q.options || [], answer: q.answer, source: q.source, confidence: q.confidence, status: q.status, fact: q.fact, uses: q.uses || 0, sentUses: q.sentUses || 0, askedAt: q.askedAt || null, answeredAt: q.answeredAt || null, jobs: (q.jobs || []).length });
 
 router.get("/linkedin", authenticate, async (req, res) => {
@@ -42,19 +42,38 @@ router.get("/linkedin", authenticate, async (req, res) => {
         const owner = req.rootUser._id;
         const s = await li.settingsOf(owner);
         const local = automation.localParts(Date.now(), s.timezone);
-        const [jobs, questions, counts, today] = await Promise.all([
-            LiJob.find({ owner }).sort({ updatedAt: -1 }).limit(200).lean(),
+        const nk = await require("../utils/naukri").settingsOf(owner);
+        const [jobs, questions, counts, today, nkToday] = await Promise.all([
+            LiJob.find({ owner }).sort({ updatedAt: -1 }).limit(300).lean(),
             LiQuestion.find({ owner }).sort({ status: -1, updatedAt: -1 }).limit(500).lean(),
             LiJob.aggregate([{ $match: { owner } }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
-            LiJob.countDocuments({ owner, day: local.date, status: { $in: ["applied", "ready"] } })
+            LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } }),
+            LiJob.countDocuments({ owner, platform: "naukri", day: local.date, status: { $in: nk.submit ? ["applied"] : ["applied", "ready"] } })
         ]);
         res.json({
             settings: { enabled: s.enabled, submit: s.submit, dailyLimit: s.dailyLimit, gapMin: s.gapMin, gapMax: s.gapMax, from: s.from, to: s.to, learnAt: s.learnAt, minScore: s.minScore, searches: s.searches, avoid: s.avoid, nextAt: s.nextAt, lastLearn: s.lastLearn, lastSearchAt: s.lastSearchAt || null, lastStatus: s.lastStatus || "", lastStatusAt: s.lastStatusAt || null },
+            naukri: { enabled: nk.enabled, submit: nk.submit, dailyLimit: nk.dailyLimit, gapMin: nk.gapMin, gapMax: nk.gapMax, from: nk.from, to: nk.to, minScore: nk.minScore, searches: nk.searches, nextAt: nk.nextAt, lastSearchAt: nk.lastSearchAt || null, lastStatus: nk.lastStatus || "", lastStatusAt: nk.lastStatusAt || null, today: nkToday },
             profile: li.profileOf(s),
             today, counts: Object.fromEntries(counts.map((c) => [c._id, c.n])),
             jobs: jobs.map(jobOut), questions: questions.map(qOut)
         });
     } catch (e) { fail(res, e, "Could not load LinkedIn."); }
+});
+
+// Naukri's own settings (answers, profile and learning are LinkedIn's).
+router.put("/naukri/settings", authenticate, async (req, res) => {
+    try {
+        const b = req.body || {}, set = {};
+        for (const k of ["enabled", "submit"]) if (typeof b[k] === "boolean") set[k] = b[k];
+        for (const [k, lo, hi] of [["dailyLimit", 0, 40], ["gapMin", 0, 120], ["gapMax", 0, 240], ["minScore", 0, 1]]) if (b[k] !== undefined && Number.isFinite(Number(b[k]))) set[k] = Math.min(hi, Math.max(lo, Number(b[k])));
+        for (const k of ["from", "to"]) if (typeof b[k] === "string" && /^\d{1,2}:\d{2}$/.test(b[k])) set[k] = b[k];
+        if (Array.isArray(b.searches)) set.searches = b.searches.slice(0, 20).filter((x) => x && typeof x.keywords === "string" && x.keywords.trim()).map((x) => ({ keywords: x.keywords.trim().slice(0, 120), location: String(x.location || "").trim().slice(0, 80), on: x.on !== false }));
+        const NkSettings = require("../models/nkSettings");
+        const before = await require("../utils/naukri").settingsOf(req.rootUser._id);
+        await NkSettings.updateOne({ owner: req.rootUser._id }, { $set: set });
+        if (set.submit === true && !before.submit) await LiJob.updateMany({ owner: req.rootUser._id, platform: "naukri", status: "ready" }, { $set: { status: "queued", attempts: 0 }, $push: { events: { at: new Date(), step: "requeued", note: "Really apply switched on: back in line to be applied for real" } } });
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, "Could not save the Naukri settings."); }
 });
 
 // The run log: one job's lines (both sides, in order), or what happened over the last days.

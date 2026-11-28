@@ -1,0 +1,78 @@
+/*
+ * Naukri auto-apply: the dispatcher for the Naukri app on the home tablet. It shares everything else with LinkedIn
+ * (utils/linkedin.js): the jobs list (platform "naukri"), the answer model and your answers, Telegram questions, the run log,
+ * and the tablet rules (one job at a time, WhatsApp and reminders first, nothing started right before one is due).
+ * Naukri has no review page: a dry run (submit off) opens and reads each job and never presses Apply.
+ */
+const LiJob = require("../models/liJob");
+const NkSettings = require("../models/nkSettings");
+const automation = require("./homeAutomation");
+const li = require("./linkedin");
+
+const SEARCH_EVERY_MS = 25 * 60 * 1000;
+const APPLY_TIMEOUT_MS = 12 * 60 * 1000;
+const MAX_ATTEMPTS = 3;
+const NK = { platform: "naukri" };
+
+async function settingsOf(owner) {
+    return (await NkSettings.findOne({ owner }).lean()) || (await NkSettings.findOneAndUpdate({ owner }, { $setOnInsert: { owner } }, { upsert: true, returnDocument: "after" }).lean());
+}
+
+/** One dispatcher step for one account. -> { idle } | { applying } | { searching } */
+async function tickOwner(owner, now = Date.now(), random = Math.random) {
+    const s = await settingsOf(owner);
+    for (const j of await LiJob.find({ owner, ...NK, status: "applying" }).lean()) {
+        if (now - new Date(j.updatedAt).getTime() > APPLY_TIMEOUT_MS) {
+            await LiJob.updateOne({ _id: j._id }, { $set: { status: j.attempts >= MAX_ATTEMPTS ? "failed" : "queued", result: "No answer from the tablet" }, $push: { events: { at: new Date(now), step: "timeout", note: "The tablet did not finish this one" } } });
+        }
+    }
+    if (!s.enabled) return { idle: "off" };
+    const local = automation.localParts(now, s.timezone);
+    if (!li.inWindow(s, local.minutes)) return { idle: "outside the time window" };
+    const done = await LiJob.countDocuments({ owner, ...NK, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
+    if (done >= (Number(s.dailyLimit) || 15)) return { idle: "daily limit reached" };
+    if (s.nextAt && new Date(s.nextAt).getTime() > now) return { idle: "waiting for the gap" };
+    const tablet = await li.tabletOf(owner, now);
+    if (!tablet) return { idle: "tablet offline" };
+    if (li.tabletBusy(tablet, now)) return { idle: "tablet busy" };
+    const soon = await li.whatsappDueSoon(owner, now);
+    if (soon) return { idle: soon };
+
+    const minScore = Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.25;
+    const next = await LiJob.findOne({ owner, ...NK, status: "queued" }).sort({ updatedAt: 1 }).lean()
+        || await LiJob.findOne({ owner, ...NK, status: "found", score: { $gte: minScore } }).sort({ score: -1, createdAt: 1 }).lean();
+    if (next) {
+        if (!await automation.claim(`nk-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
+        const myYears = Number(li.profileOf(await li.settingsOf(owner)).totalExperienceYears) || 0;
+        const entry = await automation.queue(tablet, "nk_apply", { jobId: String(next._id), title: next.title, company: next.company, search: next.search || next.title, location: next.searchLocation || "", submit: s.submit === true, myYears });
+        if (!entry) return { idle: "the tablet's queue is full" };
+        await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { at: new Date(now), step: "sent_to_tablet", note: s.submit ? "Opening it in Naukri" : "Opening it in Naukri (dry run: Apply is not pressed)" } } });
+        await NkSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + li.gapMs(s, random)) } });
+        return { applying: String(next._id) };
+    }
+    const searches = (s.searches || []).filter((x) => x.on !== false && x.keywords);
+    if (!searches.length) return { idle: "no searches set" };
+    if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < SEARCH_EVERY_MS) return { idle: "searched recently" };
+    const pick = searches[(Number(s.searchIndex) || 0) % searches.length];
+    if (!await automation.claim(`nk-search:${owner}:${Math.floor(now / SEARCH_EVERY_MS)}`)) return { idle: "another server searches" };
+    const entry = await automation.queue(tablet, "nk_search", { keywords: pick.keywords, location: pick.location || "" });
+    if (!entry) return { idle: "the tablet's queue is full" };
+    await NkSettings.updateOne({ owner }, { $set: { searchIndex: ((Number(s.searchIndex) || 0) + 1) % searches.length, lastSearchAt: new Date(now) } });
+    return { searching: pick.keywords };
+}
+
+const lastStatus = new Map();
+async function tickAll(now = Date.now()) {
+    for (const owner of await NkSettings.distinct("owner", { enabled: true })) {
+        try {
+            const r = await tickOwner(owner, now);
+            const text = r.idle ? r.idle : r.applying ? "applying" : r.searching ? `searching “${r.searching}”` : "";
+            if (text && !/another server/.test(text) && lastStatus.get(String(owner)) !== text) {
+                lastStatus.set(String(owner), text);
+                await NkSettings.updateOne({ owner }, { $set: { lastStatus: text, lastStatusAt: new Date(now) } });
+            }
+        } catch (e) { console.log("[naukri] tick failed:", e.message); }
+    }
+}
+
+module.exports = { settingsOf, tickOwner, tickAll };

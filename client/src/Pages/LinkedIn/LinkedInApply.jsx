@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { getLinkedIn, saveLinkedInSettings, answerLinkedInQuestion, deleteLinkedInQuestion, linkedInJobAction, runLinkedInLearning } from "../../api/client";
+import { getLinkedIn, saveLinkedInSettings, saveNaukriSettings, answerLinkedInQuestion, deleteLinkedInQuestion, linkedInJobAction, runLinkedInLearning } from "../../api/client";
 import { Section, Skeleton } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
@@ -79,7 +79,7 @@ function JobRow({ j, onChanged }) {
   return (
     <>
       <tr onClick={() => setOpen(!open)} style={{ cursor: "pointer" }}>
-        <td><b>{j.title}</b><div className="wa-muted">{j.company}{j.location ? ` · ${j.location}` : ""}</div></td>
+        <td><span className={`wa-pill${j.platform === "naukri" ? " is-naukri" : ""}`} style={{ marginRight: 6 }}>{j.platform === "naukri" ? "Naukri" : "LinkedIn"}</span><b>{j.title}</b><div className="wa-muted">{j.company}{j.location ? ` · ${j.location}` : ""}</div></td>
         <td><span className={`wa-pill${["needs_answer", "failed"].includes(j.status) ? " is-warn" : ""}`}>{STATUS[j.status] || j.status}</span>{j.result ? <div className="wa-muted">{j.result.slice(0, 120)}</div> : null}</td>
         <td>{Math.round((j.score || 0) * 100)}%<div className="wa-muted">{j.scoreWhy}</div></td>
         <td>{ago(j.updatedAt)}</td>
@@ -137,6 +137,51 @@ function SettingsCard({ s, onSaved }) {
   );
 }
 
+/** Naukri: its own on/off, real applying, limit, gaps and searches. The answers and the learning are LinkedIn's. */
+function NaukriCard({ n, counts, onSaved }) {
+  const [f, setF] = useState(() => ({ ...n, searchesText: (n.searches || []).map((x) => `${x.keywords} | ${x.location}`).join("\n") }));
+  const [busy, setBusy] = useState(false);
+  const set = (k, v) => setF((c) => ({ ...c, [k]: v }));
+  const put = async (body, ok) => { setBusy(true); try { await saveNaukriSettings(body); if (ok) toast.success(ok); await onSaved(); } catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); } };
+  const toggle = (k) => {
+    if (k === "submit" && !n.submit && !window.confirm("Really apply on Naukri? Naukri has no review page: pressing Apply sends the application. Until now each job was only opened and read (dry run).")) return;
+    put({ [k]: !n[k] });
+  };
+  const save = () => put({
+    dailyLimit: Number(f.dailyLimit), gapMin: Number(f.gapMin), gapMax: Number(f.gapMax), from: f.from, to: f.to, minScore: Number(f.minScore),
+    searches: f.searchesText.split("\n").map((l) => l.split("|")).filter((p) => p[0] && p[0].trim()).map((p) => ({ keywords: p[0].trim(), location: (p[1] || "").trim() }))
+  }, "Naukri settings saved.");
+  return (
+    <Section title={`Naukri: ${!n.enabled ? "off" : n.submit ? "on, applying" : "on, dry run (reads jobs, never presses Apply)"}`}
+      subtitle={`${n.from}–${n.to} · at most ${n.dailyLimit} a day · ${n.gapMin}–${n.gapMax} minutes apart${n.enabled && n.lastStatus ? ` · now: ${STATUS_TEXT[n.lastStatus] || n.lastStatus}` : ""}. Same answers, Telegram questions and tablet rules as LinkedIn; one of them runs at a time.`}
+      actions={<span className="wa-row" style={{ margin: 0 }}>
+        <label className="wa-check"><input type="checkbox" checked={!!n.enabled} disabled={busy} onChange={() => toggle("enabled")} /> On</label>
+        <label className="wa-check"><input type="checkbox" checked={!!n.submit} disabled={busy} onChange={() => toggle("submit")} /> Really apply</label>
+      </span>}>
+      <div className="wa-stats">
+        <span><b>{n.today}</b> today of {n.dailyLimit}</span>
+        <span><b>{counts.applied}</b> applied</span>
+        <span><b>{counts.inLine}</b> in line</span>
+        <span><b>{counts.ready}</b> read (dry run)</span>
+      </div>
+      <details><summary>Naukri settings</summary>
+        <div className="wa-row">
+          <label className="wa-label">Applications a day <input className="wa-input is-short" type="number" min="0" max="40" value={f.dailyLimit} onChange={(e) => set("dailyLimit", e.target.value)} /></label>
+          <label className="wa-label">Gap from (minutes) <input className="wa-input is-short" type="number" min="0" value={f.gapMin} onChange={(e) => set("gapMin", e.target.value)} /></label>
+          <label className="wa-label">to <input className="wa-input is-short" type="number" min="0" value={f.gapMax} onChange={(e) => set("gapMax", e.target.value)} /></label>
+          <label className="wa-label">Apply from <input className="wa-input is-short" type="time" value={f.from} onChange={(e) => set("from", e.target.value)} /></label>
+          <label className="wa-label">to <input className="wa-input is-short" type="time" value={f.to} onChange={(e) => set("to", e.target.value)} /></label>
+          <label className="wa-label">Minimum match <input className="wa-input is-short" type="number" step="0.05" min="0" max="1" value={f.minScore} onChange={(e) => set("minScore", e.target.value)} /></label>
+        </div>
+        <label className="wa-label">Naukri searches (one per line: keywords | location)
+          <textarea className="wa-input" rows={5} value={f.searchesText} onChange={(e) => set("searchesText", e.target.value)} />
+        </label>
+        <div className="wa-row"><button className="rd-btn is-primary" disabled={busy} onClick={save}>Save Naukri settings</button></div>
+      </details>
+    </Section>
+  );
+}
+
 export default function LinkedInApply() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -168,7 +213,7 @@ export default function LinkedInApply() {
 
   return (
     <div className="rd-page wa-page">
-      <header className="rd-pagehead"><h1>LinkedIn auto-apply</h1><p>The tablet searches LinkedIn for jobs that fit your resume and fills their Easy Apply forms. Questions it cannot answer come to you in Telegram; the job waits, not sent, until you answer, and is then filled again. It learns every night.</p></header>
+      <header className="rd-pagehead"><h1>Job auto-apply: LinkedIn and Naukri</h1><p>The tablet searches LinkedIn (and Naukri) for jobs that fit your resume and fills their Easy Apply forms. Questions it cannot answer come to you in Telegram; the job waits, not sent, until you answer, and is then filled again. It learns every night.</p></header>
       {error ? <p className="wa-error">{error}</p> : null}
 
       <Section title={!s.enabled ? "Off" : s.submit ? "On: applying" : "On: dry run (fills forms, never submits)"}
@@ -185,6 +230,11 @@ export default function LinkedInApply() {
           <span><b>{pending.length}</b> questions to answer</span>
         </div>
       </Section>
+
+      {data.naukri ? <NaukriCard n={data.naukri} onSaved={load} counts={{
+        applied: data.jobs.filter((j) => j.platform === "naukri" && j.status === "applied").length,
+        inLine: data.jobs.filter((j) => j.platform === "naukri" && ["found", "queued"].includes(j.status)).length,
+        ready: data.jobs.filter((j) => j.platform === "naukri" && j.status === "ready").length }} /> : null}
 
       {pending.length ? (
         <Section title="Questions waiting for you" subtitle="Answer here or in Telegram. Each answer is kept and used for every job that asks it.">

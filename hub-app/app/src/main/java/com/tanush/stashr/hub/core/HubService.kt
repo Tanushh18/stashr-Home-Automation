@@ -262,6 +262,8 @@ class HubService : LifecycleService() {
                     "send_whatsapp" -> com.tanush.stashr.hub.whatsapp.WhatsAppSender.send(this@HubService, args.optString("group"), args.optString("text"))
                     "li_search" -> linkedInGuarded { com.tanush.stashr.hub.linkedin.LinkedInRunner.search(this@HubService, args, com.tanush.stashr.hub.linkedin.ApiBackend(Api(this@HubService))) }
                     "li_apply" -> linkedInGuarded { com.tanush.stashr.hub.linkedin.LinkedInRunner.apply(this@HubService, args, com.tanush.stashr.hub.linkedin.ApiBackend(Api(this@HubService))) }
+                    "nk_search" -> linkedInGuarded { com.tanush.stashr.hub.linkedin.NaukriRunner.search(this@HubService, args, com.tanush.stashr.hub.linkedin.ApiBackend(Api(this@HubService))) }
+                    "nk_apply" -> linkedInGuarded { com.tanush.stashr.hub.linkedin.NaukriRunner.apply(this@HubService, args, com.tanush.stashr.hub.linkedin.ApiBackend(Api(this@HubService))) }
                     "announce" -> {
                         val text = args.optString("text").trim().take(200)
                         if (text.isEmpty()) throw IllegalArgumentException("Nothing to show")

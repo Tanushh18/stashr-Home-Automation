@@ -641,6 +641,7 @@ export const saveWaSettings = (body) => instance.put("/wa/settings", body).then(
 /* SMS sender: Shine One's SMS to the We Three sheets, sent by the SMS Service phones and managed here. */
 export const getLinkedIn = () => instance.get("/linkedin", { timeout: 30000 }).then((r) => r.data);
 export const saveLinkedInSettings = (body) => instance.put("/linkedin/settings", body).then((r) => r.data);
+export const saveNaukriSettings = (body) => instance.put("/naukri/settings", body).then((r) => r.data);
 export const answerLinkedInQuestion = (id, answer) => instance.post(`/linkedin/questions/${id}`, { answer }).then((r) => r.data);
 export const deleteLinkedInQuestion = (id) => instance.delete(`/linkedin/questions/${id}`).then((r) => r.data);
 export const linkedInJobAction = (id, action) => instance.post(`/linkedin/jobs/${id}/${action}`).then((r) => r.data);

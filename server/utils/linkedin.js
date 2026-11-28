@@ -24,7 +24,7 @@ const home = require("./home");
 const brain = require("./liBrain");
 const seed = require("./liSeed");
 
-const TABLET_TYPES = ["send_wa", "send_whatsapp", "li_search", "li_apply"];   // commands that drive the tablet's screen
+const TABLET_TYPES = ["send_wa", "send_whatsapp", "li_search", "li_apply", "nk_search", "nk_apply"];   // commands that drive the tablet's screen
 const APPLY_TIMEOUT_MS = 12 * 60 * 1000;
 const STUCK_WA_MS = 15 * 60 * 1000;
 const DUE_SOON_MS = 5 * 60 * 1000;       // no form is started this close to a WhatsApp message or reminder      // a WhatsApp message "queued" this long is stuck, not being sent
@@ -169,7 +169,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     if (!inWindow(s, local.minutes)) return { idle: "outside the time window" };
 
     // Real sending counts only applications really sent today; a dry run counts its filled forms (so it never runs all day).
-    const done = await LiJob.countDocuments({ owner, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
+    const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
     if (done >= (Number(s.dailyLimit) || 15)) return { idle: "daily limit reached" };
     if (s.nextAt && new Date(s.nextAt).getTime() > now) return { idle: "waiting for the gap" };
 
@@ -187,8 +187,9 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     if (soon) return { idle: soon };
 
     const minScore = Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.25;
-    const next = await LiJob.findOne({ owner, status: "queued" }).sort({ updatedAt: 1 }).lean()
-        || await LiJob.findOne({ owner, status: "found", score: { $gte: minScore } }).sort({ score: -1, createdAt: 1 }).lean();
+    const LI = { platform: { $ne: "naukri" } };
+    const next = await LiJob.findOne({ owner, ...LI, status: "queued" }).sort({ updatedAt: 1 }).lean()
+        || await LiJob.findOne({ owner, ...LI, status: "found", score: { $gte: minScore } }).sort({ score: -1, createdAt: 1 }).lean();
     if (next) {
         // One server per minute takes it ("Try again" sets attempts back to 0, so attempts alone would match an old claim for ever).
         if (!await automation.claim(`li-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
@@ -267,16 +268,25 @@ async function logSummary(owner, days = 7, now = now0()) {
 }
 
 /** The jobs a search found. -> { added, kept } */
-async function saveFound(owner, { keywords = "", location = "", jobs = [] } = {}) {
+/** "0-2 Yrs", "3-6 years" -> the lower bound, or null. Pure. */
+function expMinOf(v) { const m = /(\d+)\s*(?:-|to|–)\s*\d+\s*y|(\d+)\+?\s*y/i.exec(String(v || "")); return m ? Number(m[1] || m[2]) : null; }
+
+async function saveFound(owner, { keywords = "", location = "", jobs = [], platform = "linkedin" } = {}) {
     const s = await settingsOf(owner);
+    const naukri = platform === "naukri";
+    const minScore = naukri ? Number((await require("./naukri").settingsOf(owner)).minScore ?? 0.25) : (Number(s.minScore) || 0.25);
+    const years = Number(profileOf(s).totalExperienceYears) || 0;
     let added = 0;
     for (const raw of (Array.isArray(jobs) ? jobs : []).slice(0, 60)) {
         const title = String(raw.title || "").trim().slice(0, 200), company = String(raw.company || "").trim().slice(0, 200);
         if (!title || !company) continue;
-        const sc = scoreJob({ title, easyApply: raw.easyApply !== false }, s);
-        const key = keyOf(title, company);
+        let sc = scoreJob({ title, easyApply: raw.easyApply !== false }, s);
+        // Naukri says the experience it wants ("3-6 Yrs"): more than a year above yours is skipped.
+        const expMin = naukri ? expMinOf(raw.experience) : null;
+        if (expMin !== null && expMin > years + 1) sc = { score: 0, why: `asks for ${expMin}+ years (you have ${years})` };
+        const key = (naukri ? "nk|" : "") + keyOf(title, company);
         const r = await LiJob.updateOne({ owner, key }, {
-            $setOnInsert: { owner, key, title, company, location: placeOf(raw.location), posted: String(raw.posted || "").slice(0, 60), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), easyApply: raw.easyApply !== false, score: sc.score, scoreWhy: sc.why, status: sc.score >= (Number(s.minScore) || 0.25) ? "found" : "skipped", events: [event("found", `Search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] }
+            $setOnInsert: { owner, key, platform, expMin, title, company, location: placeOf(raw.location), posted: String(raw.posted || "").slice(0, 60), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), easyApply: raw.easyApply !== false, score: sc.score, scoreWhy: sc.why, status: sc.score >= minScore ? "found" : "skipped", events: [event("found", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] }
         }, { upsert: true });
         if (r.upsertedCount) added++;
     }
@@ -362,10 +372,10 @@ async function tabletEvent(owner, jobId, { step, note } = {}) {
  *   "external: ..." (no Easy Apply)  "not_found: ..."  anything else is a failure.
  */
 async function onAck(device, ack, now = now0()) {
-    const cmd = (device.commands || []).find((c) => c.id === ack.id && (c.type === "li_apply" || c.type === "li_search"));
+    const cmd = (device.commands || []).find((c) => c.id === ack.id && ["li_apply", "li_search", "nk_apply", "nk_search"].includes(c.type));
     if (!cmd) return null;
     const msg = String(ack.message || "");
-    if (cmd.type === "li_search") return { search: msg };
+    if (cmd.type === "li_search" || cmd.type === "nk_search") return { search: msg };
     // Once per command: the tablet repeats its recent answers with every report, and each repeat had sent "Applied" to
     // Telegram again (every minute). Only the job still applying under this command takes the answer, and it takes it atomically.
     const job = await LiJob.findOneAndUpdate({ commandId: ack.id, owner: device.owner, status: "applying" }, { $set: { status: "acked" } }, { returnDocument: "before" }).lean();
@@ -379,7 +389,7 @@ async function onAck(device, ack, now = now0()) {
         await addEvent(job._id, "applied", note || "Application sent", { status: "applied", day: local.date, appliedAt: new Date(now), result: note });
         // The answers that went out count for the nightly learning.
         for (const a of job.answers || []) await LiQuestion.updateOne({ owner: device.owner, norm: brain.norm(a.q) }, { $inc: { sentUses: 1 } });
-        await notify(device.owner, `✅ <b>Applied on LinkedIn</b>\n${esc(job.title)} at ${esc(job.company)}`);
+        await notify(device.owner, `✅ <b>Applied on ${job.platform === "naukri" ? "Naukri" : "LinkedIn"}</b>\n${esc(job.title)} at ${esc(job.company)}`);
     } else if (kind === "ready") {
         await addEvent(job._id, "ready", note || "Every page filled; stopped before Submit (dry run)", { status: "ready", day: local.date, result: note });
     } else if (kind === "needs_answer") {
@@ -387,6 +397,8 @@ async function onAck(device, ack, now = now0()) {
     } else if (kind === "yield") {
         await addEvent(job._id, "paused", note || "WhatsApp needed the tablet; it will be tried again", { status: "queued" });
         await LiJob.updateOne({ _id: job._id }, { $inc: { attempts: -1 } });
+    } else if (kind === "skipped") {
+        await addEvent(job._id, "skipped", note || "Not a fit", { status: "skipped", result: note });
     } else if (kind === "external" || kind === "not_found" || kind === "applied_before") {
         await addEvent(job._id, kind, note, { status: kind === "applied_before" ? "applied" : kind === "external" ? "external" : "failed", result: note });
     } else {
@@ -517,4 +529,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { placeOf, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

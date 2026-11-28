@@ -70,6 +70,14 @@ const COMMANDS = {
             if (!okText(a.title, 200) || !okText(a.company, 200)) return null;
             const search = typeof a.search === "string" ? a.search.trim().slice(0, 120) : "";
             return { jobId: a.jobId, title: a.title.trim(), company: a.company.trim(), search, location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "", submit: a.submit === true };
+        },
+        // Naukri (utils/naukri.js): the same two steps in the Naukri app; its recruiter questions use the same answer model.
+        nk_search: (a) => (okText(a.keywords, 120) ? { keywords: a.keywords.trim(), location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "" } : null),
+        nk_apply: (a) => {
+            if (!/^[a-f0-9]{24}$/.test(String(a.jobId || ""))) return null;
+            if (!okText(a.title, 200) || !okText(a.company, 200)) return null;
+            const search = typeof a.search === "string" ? a.search.trim().slice(0, 120) : "";
+            return { jobId: a.jobId, title: a.title.trim(), company: a.company.trim(), search, location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "", submit: a.submit === true, ...(Number.isFinite(Number(a.myYears)) ? { myYears: Number(a.myYears) } : {}) };
         }
     },
     phone: {
