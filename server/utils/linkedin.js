@@ -366,7 +366,9 @@ async function onAck(device, ack, now = now0()) {
     if (!cmd) return null;
     const msg = String(ack.message || "");
     if (cmd.type === "li_search") return { search: msg };
-    const job = await LiJob.findOne({ commandId: ack.id, owner: device.owner }).lean();
+    // Once per command: the tablet repeats its recent answers with every report, and each repeat had sent "Applied" to
+    // Telegram again (every minute). Only the job still applying under this command takes the answer, and it takes it atomically.
+    const job = await LiJob.findOneAndUpdate({ commandId: ack.id, owner: device.owner, status: "applying" }, { $set: { status: "acked" } }, { returnDocument: "before" }).lean();
     if (!job) return null;
     await runLog(device.owner, job._id, "result", msg.slice(0, 600), { ok: Boolean(ack.ok), submit: Boolean(cmd.args && cmd.args.submit), attempts: job.attempts }, ack.ok && /^(applied|ready)/.test(msg) ? "info" : "warn");
     const s = await settingsOf(device.owner);

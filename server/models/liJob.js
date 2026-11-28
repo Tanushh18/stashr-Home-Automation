@@ -13,7 +13,7 @@ const liJobSchema = new mongoose.Schema({
     easyApply: { type: Boolean, default: true },
     score: { type: Number, default: 0 },
     scoreWhy: { type: String, default: "" },
-    status: { type: String, enum: ["found", "skipped", "queued", "applying", "needs_answer", "applied", "ready", "external", "failed"], default: "found", index: true },
+    status: { type: String, enum: ["found", "skipped", "queued", "applying", "acked", "needs_answer", "applied", "ready", "external", "failed"], default: "found", index: true },
     result: { type: String, default: "" },
     attempts: { type: Number, default: 0 },
     commandId: { type: String, default: "", index: true },

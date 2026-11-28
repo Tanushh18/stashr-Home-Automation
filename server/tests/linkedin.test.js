@@ -394,3 +394,22 @@ describe("run log", () => {
         assert.match(sum.failures[0].why, /Could not fill “…” on N\/M pages/);
     });
 });
+
+describe("the tablet's answer is taken once", () => {
+    let mongod; const owner = new mongoose.Types.ObjectId();
+    beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
+    afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
+    test("the same 'applied' answer repeated in every report marks the job once (no repeated Telegram)", async () => {
+        await LiSettings.create({ owner, enabled: true, submit: true, lastLearnDay: "2026-11-28" });
+        const job = await LiJob.create({ owner, key: "w|d", title: "Data Scientist", company: "Weekday AI", status: "applying", commandId: "c1" });
+        const device = { owner, commands: [{ id: "c1", type: "li_apply", args: { submit: true }, status: "done" }] };
+        const ack = { id: "c1", ok: true, message: "applied: Application sent (4/4 pages)" };
+        const first = await li.onAck(device, ack, NOW);
+        assert.equal(first.kind, "applied");
+        assert.equal(await li.onAck(device, ack, NOW + 60000), null);
+        assert.equal(await li.onAck(device, ack, NOW + 120000), null);
+        const j = await LiJob.findById(job._id).lean();
+        assert.equal(j.status, "applied");
+        assert.equal(j.events.filter((e) => e.step === "applied").length, 1);
+    });
+});
