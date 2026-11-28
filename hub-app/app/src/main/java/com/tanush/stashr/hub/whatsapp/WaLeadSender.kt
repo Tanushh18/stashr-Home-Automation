@@ -53,8 +53,10 @@ object WaLeadSender {
     private fun installed(ctx: Context, pkg: String): Boolean = try { ctx.packageManager.getPackageInfo(pkg, 0); true } catch (e: PackageManager.NameNotFoundException) { false }
 
     /** Returns "Sent to <number>" or throws with a message Stashr can show ("That number is not on WhatsApp", ...). */
+    suspend fun send(ctx: Context, args: JSONObject): String = com.tanush.stashr.hub.core.TabletLock.forWhatsApp { sendNow(ctx, args) }
+
     @Suppress("DEPRECATION")
-    suspend fun send(ctx: Context, args: JSONObject): String {
+    private suspend fun sendNow(ctx: Context, args: JSONObject): String {
         // A group (the family's "We Three" group): the group sender opens it by name and sends the text from normal WhatsApp.
         val group = args.optString("group").trim()
         if (group.isNotEmpty()) return WhatsAppSender.send(ctx, group, args.optString("text").trim())

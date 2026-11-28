@@ -402,6 +402,15 @@ async function handleUpdate(hookId, secret, update) {
   if (!state || !state.hookSecret || typeof secret !== "string" || secret.length !== state.hookSecret.length || !crypto.timingSafeEqual(Buffer.from(secret), Buffer.from(state.hookSecret))) return;
   if (update?.callback_query) {
     const data = String(update.callback_query.data || "");
+    // A LinkedIn question's answer button ("li:<question>:<option>"): saved in the answer bank, waiting jobs go back in line.
+    const li = /^li:([a-f0-9]{24}):(\d{1,2})$/.exec(data);
+    if (li) {
+      const q = update.callback_query;
+      if (!state.chatId || String(q.message?.chat?.id) !== String(state.chatId)) return;
+      const reply = await require("./linkedin").answerFromTelegram(light._id, { questionId: li[1], optionIndex: Number(li[2]) }).catch(() => "❌ Could not save that.");
+      await tg(state.botToken, "answerCallbackQuery", { callback_query_id: q.id, text: "Saved" });
+      return void (await send(state.botToken, state.chatId, reply || "That question is gone."));
+    }
     return void (await handleButton(/^(rm:|mn:|fm:(r|from):)/.test(data) ? light : await User.findById(light._id), state, update.callback_query));
   }
   const msg = update?.message;
@@ -425,6 +434,12 @@ async function handleUpdate(hookId, secret, update) {
     if (cmd === "models") { const s = await overviews.modelStatus(light._id); return void (await send(token, chatId, overviews.statusText(s))); }
     if (cmd === "more") { const view = menu.mainView(); return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup })); }
     if (cmd === "commands") return void (await send(token, chatId, T.HELP));
+    // A reply to a LinkedIn question: the answer goes into the bank and the jobs that waited for it are filled again.
+    if (!cmd && msg.reply_to_message?.message_id) {
+      const reply = await require("./linkedin").answerFromTelegram(light._id, { replyToId: msg.reply_to_message.message_id, text: msg.text }).catch(() => null);
+      if (reply) return void (await send(token, chatId, reply));
+    }
+    if (cmd === "linkedin") return void (await send(token, chatId, await require("./linkedin").statusText(light._id)));
     if (!cmd && !pendingOf(state)) {
       const view = await reminders.textInput(light, msg.text.trim()).catch(() => null);
       if (view) return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup }));

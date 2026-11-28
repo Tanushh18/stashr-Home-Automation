@@ -1,0 +1,171 @@
+package com.tanush.stashr.hub.linkedin
+
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+import com.tanush.stashr.hub.whatsapp.WhatsAppAccessibility
+
+/**
+ * Reading LinkedIn's screen through the Accessibility service. LinkedIn's app is Jetpack Compose: a form question is a label
+ * (a TextView ending in "*" when it is required) followed by a View whose content description is the question, holding an
+ * EditText, radio rows (checkable rows with the option's text) or a Spinner ("value. Label *"). Read on the tablet on 28 Nov 2026
+ * (LinkedIn 4.1.1276); if LinkedIn changes its screens, the ids/texts seen are reported back so this can be tuned.
+ */
+object LiScreen {
+    const val PKG = "com.linkedin.android"
+
+    fun svc(): WhatsAppAccessibility? = WhatsAppAccessibility.instance
+    fun root(): AccessibilityNodeInfo? = svc()?.rootOf(PKG)
+    /** Every LinkedIn window (a dropdown or a dialog is a window of its own), topmost last. */
+    fun roots(): List<AccessibilityNodeInfo> = svc()?.allRoots()?.filter { it.packageName?.toString() == PKG }.orEmpty()
+
+    fun all(n: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo> = ArrayList(), depth: Int = 0): List<AccessibilityNodeInfo> {
+        if (n == null || depth > 60 || out.size > 3000) return out
+        out.add(n)
+        for (i in 0 until n.childCount) all(n.getChild(i), out, depth + 1)
+        return out
+    }
+    fun everything(): List<AccessibilityNodeInfo> = roots().flatMap { all(it) }
+
+    fun txt(n: AccessibilityNodeInfo?) = n?.text?.toString()?.trim().orEmpty()
+    fun desc(n: AccessibilityNodeInfo?) = n?.contentDescription?.toString()?.trim().orEmpty()
+    fun bounds(n: AccessibilityNodeInfo): Rect = Rect().also { n.getBoundsInScreen(it) }
+
+    fun byText(re: Regex, nodes: List<AccessibilityNodeInfo> = everything()) = nodes.firstOrNull { re.matches(txt(it)) }
+    fun byDesc(re: Regex, nodes: List<AccessibilityNodeInfo> = everything()) = nodes.firstOrNull { re.matches(desc(it)) }
+    fun anyText(re: Regex, nodes: List<AccessibilityNodeInfo> = everything()) = nodes.any { re.containsMatchIn(txt(it)) || re.containsMatchIn(desc(it)) }
+
+    fun press(n: AccessibilityNodeInfo?): Boolean = n != null && (svc()?.press(n) ?: false)
+
+    /** Short description of the screen (texts only, never what is typed in a field) for a failure report. */
+    fun summary(max: Int = 12): String = everything().filter { !it.isEditable }.map { txt(it).ifEmpty { desc(it) } }.filter { it.length in 2..60 }.distinct().take(max).joinToString(" | ")
+
+    /* ------------------------------ job search results ------------------------------ */
+
+    class Card(val title: String, val company: String, val location: String, val posted: String, val easyApply: Boolean, val titleNode: AccessibilityNodeInfo)
+
+    /** The job cards on screen. A card is found by its "Dismiss <title> job" button; its texts are the title, company, place. */
+    fun cards(): List<Card> {
+        val nodes = everything().filter { it.isVisibleToUser }
+        // Each card starts at its "Dismiss <title> job" button and ends where the next card starts (cards are stacked).
+        val starts = nodes.mapNotNull { d -> DISMISS.matchEntire(desc(d))?.let { Pair(it.groupValues[1], bounds(d).top) } }.sortedBy { it.second }
+        val out = ArrayList<Card>()
+        for ((k, s) in starts.withIndex()) {
+            val (title, top) = s
+            val end = starts.getOrNull(k + 1)?.second ?: Int.MAX_VALUE
+            val inside = nodes.filter { val b = bounds(it); b.top >= top - 8 && b.top < end - 8 && b.height() < 400 }.sortedWith(compareBy({ bounds(it).top }, { bounds(it).left }))
+            val texts = inside.map { txt(it) }.filter { it.isNotEmpty() && it != " · " && it != "·" }
+            val ti = texts.indexOfFirst { it == title }
+            val titleNode = inside.firstOrNull { txt(it) == title } ?: inside.firstOrNull { desc(it).startsWith(title) && !desc(it).startsWith("Dismiss") } ?: continue
+            val after = if (ti >= 0) texts.drop(ti + 1) else texts
+            val company = after.firstOrNull() ?: continue
+            val location = after.getOrNull(1)?.takeIf { !it.startsWith("Posted") && it != "Easy Apply" && !Regex("ago$|alumni|applicant|reviewing|Viewed|Promoted", RegexOption.IGNORE_CASE).containsMatchIn(it) }.orEmpty()
+            val posted = inside.map { desc(it) }.firstOrNull { it.startsWith("Posted ") }?.removePrefix("Posted ").orEmpty()
+            out.add(Card(title, company, location, posted, texts.any { it == "Easy Apply" }, titleNode))
+        }
+        return out.distinctBy { it.title + "|" + it.company }
+    }
+
+    /** Scrolls the results (or a form) one screen down. */
+    fun scrollDown(): Boolean {
+        // The tallest scrollable view: the results or the form (the filter chips above the results scroll sideways and are short).
+        val list = everything().filter { it.isScrollable && it.isVisibleToUser }.maxByOrNull { bounds(it).height() }
+        if (list != null && list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return true
+        val r = (list ?: root())?.let { bounds(it) } ?: return false
+        return svc()?.swipe(r.exactCenterX(), r.top + r.height() * 0.8f, r.exactCenterX(), r.top + r.height() * 0.25f) ?: false
+    }
+
+    /** Scrolls the tallest list back to its top. */
+    fun scrollToTop() {
+        for (i in 0 until 10) {
+            val list = everything().filter { it.isScrollable && it.isVisibleToUser }.maxByOrNull { bounds(it).height() } ?: return
+            if (!list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) return
+            Thread.sleep(350)
+        }
+    }
+
+    /* ------------------------------ Easy Apply form ------------------------------ */
+
+    class Field(val label: String, val kind: String, val options: List<String>, val required: Boolean, val value: String, val node: AccessibilityNodeInfo, val optionNodes: Map<String, AccessibilityNodeInfo> = emptyMap())
+
+    /** "2/4 pages", "Review your application" or "" when no form is open. */
+    fun formPage(nodes: List<AccessibilityNodeInfo> = everything()): String =
+        nodes.map { txt(it) }.firstOrNull { PAGES.matches(it) } ?: if (anyText(REVIEW, nodes)) "Review" else ""
+
+    fun formOpen(nodes: List<AccessibilityNodeInfo> = everything()) = nodes.any { txt(it).startsWith("Apply to ") } || formPage(nodes).isNotEmpty()
+
+    /** The questions on the visible part of the current page. */
+    fun fields(): List<Field> {
+        val nodes = everything()
+        val out = ArrayList<Field>()
+        val labels = nodes.filter { it.className?.toString() == "android.widget.TextView" && txt(it).length > 1 }
+        fun labelFor(question: String): Pair<String, Boolean> {
+            val l = labels.firstOrNull { txt(it).removeSuffix("*").trim() == question || txt(it).startsWith(question) }
+            val t = l?.let { txt(it) } ?: question
+            return Pair(t.removeSuffix("*").trim(), t.endsWith("*"))
+        }
+        // Text boxes: the EditText inside the View described by the question.
+        for (e in nodes.filter { it.className?.toString() == "android.widget.EditText" }) {
+            var p = e.parent; var q = ""; var hops = 0
+            while (p != null && hops < 3 && q.isEmpty()) { q = desc(p); p = p.parent; hops++ }
+            if (q.isEmpty()) {   // a plain field ("Mobile phone number*"): the label just above it
+                val r = bounds(e)
+                q = labels.filter { val b = bounds(it); b.bottom <= r.top + 4 && r.top - b.bottom < 90 }.maxByOrNull { bounds(it).bottom }?.let { txt(it) }.orEmpty()
+            }
+            if (q.isEmpty()) continue
+            val (label, req) = labelFor(q.removeSuffix("*").trim())
+            out.add(Field(label, if (NUMERIC.containsMatchIn(label)) "number" else "text", emptyList(), req || q.endsWith("*"), txt(e), e))
+        }
+        // Radio rows and check boxes: checkable rows grouped by the question in their content description.
+        val groups = LinkedHashMap<String, MutableList<AccessibilityNodeInfo>>()
+        for (row in nodes.filter { it.isCheckable }) {          // a row LinkedIn already selected is not clickable any more, so clickable is not required
+            val inner = all(row)
+            val q = inner.map { desc(it) }.firstOrNull { it.isNotEmpty() } ?: continue
+            if (inner.none { txt(it).isNotEmpty() }) continue          // the resume picker (file rows) is not a question
+            groups.getOrPut(q) { ArrayList() }.add(row)
+        }
+        for ((q, rows) in groups) {
+            val opts = LinkedHashMap<String, AccessibilityNodeInfo>()
+            var value = ""; var box = false
+            for (r in rows) {
+                val inner = all(r)
+                val o = inner.map { txt(it) }.firstOrNull { it.isNotEmpty() } ?: continue
+                opts[o] = r
+                if (r.isChecked || inner.any { it.viewIdResourceName?.contains("checked") == true && it.viewIdResourceName?.contains("unchecked") == false }) value = if (value.isEmpty()) o else "$value, $o"
+                if (inner.any { it.viewIdResourceName?.contains("checkbox") == true }) box = true
+            }
+            val (label, req) = labelFor(q)
+            out.add(Field(label, if (box && opts.size == 1) "check" else "choice", opts.keys.toList(), req, value, rows.first(), opts))
+        }
+        // Dropdowns: "value. Label *" (the options are read when the dropdown is opened, see LinkedInRunner).
+        for (sp in nodes.filter { it.className?.toString() == "android.widget.Spinner" }) {
+            val t = txt(sp).ifEmpty { desc(sp) }
+            val cut = t.lastIndexOf(". ")
+            val label = (if (cut >= 0) t.substring(cut + 2) else t).trim()
+            var value = if (cut >= 0) t.substring(0, cut).trim() else ""
+            if (value.equals("Select an option", true)) value = ""
+            out.add(Field(label.removeSuffix("*").trim(), "select", emptyList(), label.endsWith("*"), value, sp))
+        }
+        return out.filter { it.label.isNotEmpty() }
+    }
+
+    /** The form's main button: Submit, Review or Next (in that order). */
+    fun primaryButton(): Pair<String, AccessibilityNodeInfo>? {
+        val nodes = everything()
+        for (re in listOf(SUBMIT, Regex("Review"), Regex("Next"), Regex("Continue"))) {
+            val n = nodes.firstOrNull { re.matches(txt(it)) || re.matches(desc(it)) } ?: continue
+            return Pair(txt(n).ifEmpty { desc(n) }, n)
+        }
+        return null
+    }
+
+    /** What the form says is wrong after a press ("Enter a whole number between 0 and 99"...), or "". */
+    fun formError(): String = everything().map { txt(it) }.firstOrNull { ERROR.containsMatchIn(it) }.orEmpty()
+
+    private val DISMISS = Regex("Dismiss (.+) job")
+    val PAGES = Regex("\\d+/\\d+ pages")
+    val REVIEW = Regex("Review your application", RegexOption.IGNORE_CASE)
+    val SUBMIT = Regex("Submit( application)?", RegexOption.IGNORE_CASE)
+    val SENT = Regex("application (was )?sent|your application was sent|applied \\d|you applied|application submitted", RegexOption.IGNORE_CASE)
+    private val NUMERIC = Regex("how many|years|number of|ctc|salary|notice period|in days|percentage|cgpa|gpa|lpa|lakh|rating|scale of", RegexOption.IGNORE_CASE)
+    private val ERROR = Regex("enter a (valid|whole|decimal)|please (enter|make|select)|is required|required field|must be|invalid", RegexOption.IGNORE_CASE)
+}

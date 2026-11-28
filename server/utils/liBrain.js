@@ -1,0 +1,178 @@
+/*
+ * The LinkedIn answer model. For each field of an Easy Apply form it decides the answer, in this order:
+ *   1. the learned bank: a question you (or a sent application) already answered, matched by meaning-ish similarity of the words;
+ *   2. the prebuilt rules (liSeed.js) over your profile facts;
+ *   3. the AI model (the server's Claude / OpenAI / Groq / Gemini key), given the resume and the bank, which must say UNKNOWN when it
+ *      is not sure and is never allowed to guess personal things (money, notice period, relocation, visa, gender...);
+ *   4. otherwise the question is "pending": it goes to Telegram, and the job waits for your answer.
+ * Every night learn() tidies the bank: merges near-duplicate questions, promotes the model's answers that went out in sent
+ * applications, and writes the facts you answered back into the profile.
+ */
+const LiQuestion = require("../models/liQuestion");
+const seed = require("./liSeed");
+const ai = require("./aiAssistant");
+
+const STOP = new Set("a an the of to in on for and or with your you do are is be have has what how many much please enter this that at as by from our we can will would any if which".split(" "));
+const MATCH = 0.72;                        // how close two questions must be to share an answer
+const PERSONAL = /salary|ctc|compensation|stipend|notice|relocat|sponsor|visa|gender|disabilit|veteran|race|ethnic|religion|caste|date of birth|age\b|marital|address|aadhaar|pan\b|passport|reference|referr/i;
+
+function norm(text) {
+    return String(text || "").toLowerCase().replace(/\*/g, " ").replace(/[^a-z0-9+#. ]/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+}
+function tokens(n) { return n.split(" ").filter((t) => t && !STOP.has(t)); }
+
+/** Similarity of two normalised questions: word overlap (Jaccard) with a bonus for the same numbers/skills order. 0..1. */
+function similarity(a, b) {
+    if (a === b) return 1;
+    const A = new Set(tokens(a)), B = new Set(tokens(b));
+    if (!A.size || !B.size) return 0;
+    let inter = 0;
+    for (const t of A) if (B.has(t)) inter++;
+    return inter / (A.size + B.size - inter);
+}
+
+/** The option of a choice/select field that an answer means, or null. "yes" matches "Yes", "3" matches "3+ years"... */
+function pickOption(answer, options) {
+    if (!options || !options.length) return answer;
+    const a = String(answer || "").trim().toLowerCase();
+    if (!a) return null;
+    const opts = options.map((o) => String(o));
+    const exact = opts.find((o) => o.trim().toLowerCase() === a);
+    if (exact) return exact;
+    const starts = opts.find((o) => o.trim().toLowerCase().startsWith(a) || a.startsWith(o.trim().toLowerCase()));
+    if (starts) return starts;
+    // A number answer and options like "0-1 years", "1-3", "3+": the option whose range holds it.
+    const n = Number(a);
+    if (Number.isFinite(n)) {
+        for (const o of opts) {
+            const m = /(\d+(?:\.\d+)?)\s*(?:-|to|–)\s*(\d+(?:\.\d+)?)/.exec(o);
+            if (m && n >= Number(m[1]) && n <= Number(m[2])) return o;
+            const plus = /(\d+(?:\.\d+)?)\s*\+/.exec(o);
+            if (plus && n >= Number(plus[1])) return o;
+        }
+    }
+    const contains = opts.find((o) => o.toLowerCase().includes(a));
+    return contains || null;
+}
+
+/** Fits an answer to the field: a number field keeps digits only, a choice must be one of its options. null when it cannot fit. */
+function fit(answer, field) {
+    if (answer === null || answer === undefined) return null;
+    const s = String(answer).trim();
+    if (!s) return null;
+    if (field.kind === "number") { const m = /-?\d+(?:\.\d+)?/.exec(s.replace(/,/g, "")); return m ? m[0] : null; }
+    if (field.kind === "choice" || field.kind === "select") return pickOption(s, field.options);
+    if (field.kind === "check") return /^(yes|true|1|checked|agree)$/i.test(s) ? "Yes" : null;
+    return s.slice(0, field.maxLength || 1000);
+}
+
+/** The best answered question in the bank for this one (same kind first). -> { q, score } or null. */
+function bestMatch(bank, n, kind) {
+    let best = null;
+    for (const q of bank) {
+        if (q.status !== "answered" || q.answer === null) continue;
+        let s = similarity(n, q.norm);
+        if (q.kind !== kind) s -= 0.05;
+        if (!best || s > best.score) best = { q, score: s };
+    }
+    return best && best.score >= MATCH ? best : null;
+}
+
+const SYSTEM = "You fill in job application forms for one candidate. Answer ONLY from the candidate profile and resume given. " +
+    "Reply with JSON only: {\"answer\": string, \"sure\": true|false}. For a choice question the answer must be exactly one of the options. " +
+    "For a number question answer with digits only. If the profile does not say, or the question is about salary, notice period, relocation, " +
+    "visa/sponsorship, personal identity, references or anything you would have to guess, reply {\"answer\": \"UNKNOWN\", \"sure\": false}. Never invent experience.";
+
+/** Asks the AI model. -> { answer, provider } or null (no key, not sure, or no fitting answer). */
+async function askModel(field, profile, bank, { complete = ai.complete } = {}) {
+    if (PERSONAL.test(field.label)) return null;
+    const known = bank.filter((q) => q.status === "answered" && q.answer).slice(-40).map((q) => `- ${q.text} => ${q.answer}`).join("\n");
+    const prompt = `Candidate profile:\n${JSON.stringify({ ...profile, resumeSummary: undefined }, null, 0).slice(0, 3000)}\n\nResume summary: ${profile.resumeSummary || ""}\n\n` +
+        `Questions this candidate already answered:\n${known || "(none)"}\n\nQuestion: ${field.label}\nType: ${field.kind}` +
+        (field.options && field.options.length ? `\nOptions: ${field.options.map((o) => JSON.stringify(o)).join(", ")}` : "");
+    const r = await complete(SYSTEM, prompt, { maxTokens: 150 }).catch(() => null);
+    if (!r || !r.text) return null;
+    let j = null;
+    try { j = JSON.parse((/\{[\s\S]*\}/.exec(r.text) || [""])[0]); } catch { return null; }
+    if (!j || j.sure !== true || !j.answer || /^unknown$/i.test(String(j.answer).trim())) return null;
+    const a = fit(j.answer, field);
+    return a === null ? null : { answer: a, provider: r.provider };
+}
+
+/**
+ * Answers one form field. -> { answer, source } when known, { pending: true, fact } when it must be asked.
+ * `field`: { label, kind, options, required, value }. A field that already has a value and is not a question we know is left as it is.
+ */
+async function answerField(field, { profile, bank, complete } = {}) {
+    const n = norm(field.label);
+    if (!n) return { skip: true };
+    const hit = bestMatch(bank, n, field.kind);
+    if (hit) {
+        const a = fit(hit.q.answer, field);
+        if (a !== null) return { answer: a, source: hit.q.source === "llm" ? "learned" : "bank", questionId: hit.q._id };
+    }
+    const s = seed.seedAnswer(field.label, profile);
+    if (s && s.answer !== null) {
+        const a = fit(s.answer, field);
+        if (a !== null) return { answer: a, source: "seed", rule: s.key };
+    }
+    if (field.value && String(field.value).trim()) return { skip: true };        // LinkedIn filled it from the profile (email, phone, resume)
+    if (s && s.fact) return { pending: true, fact: s.fact };                         // a profile fact we do not know: ask you
+    const m = await askModel(field, profile, bank, { complete });
+    if (m) return { answer: m.answer, source: "llm", provider: m.provider };
+    if (!field.required) return { skip: true };
+    return { pending: true, fact: s ? s.fact : null };
+}
+
+/** Saves (or finds) a question in the bank. -> the document. */
+async function remember(owner, field, patch = {}) {
+    const n = norm(field.label);
+    const kind = field.kind || "text";
+    const set = { text: String(field.label).replace(/\*+\s*$/, "").trim().slice(0, 400), options: (field.options || []).slice(0, 30).map((o) => String(o).slice(0, 120)) };
+    return LiQuestion.findOneAndUpdate({ owner, norm: n, kind }, { $setOnInsert: { owner, norm: n, kind }, $set: { ...set, ...patch } }, { upsert: true, returnDocument: "after" });
+}
+
+/** Writes your answer to a question: it becomes a known answer (and, for a profile fact, the fact). */
+async function teach(owner, questionId, answer, source = "telegram") {
+    const q = await LiQuestion.findOne({ _id: questionId, owner });
+    if (!q) return null;
+    const a = fit(answer, { kind: q.kind, options: q.options });
+    if (a === null) return { error: q.options.length ? `Pick one of: ${q.options.join(", ")}` : (q.kind === "number" ? "That needs a number." : "Empty answer.") };
+    q.answer = a; q.status = "answered"; q.source = source; q.confidence = 1; q.answeredAt = new Date();
+    await q.save();
+    return { question: q };
+}
+
+/**
+ * The nightly learning run. Pure over the bank list it is given (the caller saves). Returns what changed:
+ *  - near-duplicates (similarity >= 0.9, same kind) are merged into the one with the most trusted answer;
+ *  - a model answer that went out in 2+ sent applications becomes "learned" (trusted like yours);
+ *  - answers you gave for a profile fact are written into the profile.
+ */
+function learnPlan(bank, profile) {
+    const trust = (q) => (q.source === "telegram" || q.source === "web" ? 3 : q.source === "learned" ? 2 : q.source === "seed" || q.source === "profile" ? 1.5 : 1) + (q.confidence || 0);
+    const merged = [], promoted = [], facts = {};
+    const live = bank.filter((q) => q.status === "answered");
+    const gone = new Set();
+    for (let i = 0; i < live.length; i++) {
+        if (gone.has(String(live[i]._id))) continue;
+        for (let j = i + 1; j < live.length; j++) {
+            const a = live[i], b = live[j];
+            if (gone.has(String(b._id)) || a.kind !== b.kind) continue;
+            if (similarity(a.norm, b.norm) >= 0.9) {
+                const [keep, drop] = trust(a) >= trust(b) ? [a, b] : [b, a];
+                merged.push({ keep: keep._id, drop: drop._id, uses: drop.uses || 0 });
+                gone.add(String(drop._id));
+            }
+        }
+    }
+    for (const q of live) if (!gone.has(String(q._id)) && q.source === "llm" && (q.sentUses || 0) >= 2) promoted.push(q._id);
+    for (const q of live) if (q.fact && (q.source === "telegram" || q.source === "web") && q.answer !== null) {
+        const v = q.answer;
+        facts[q.fact] = /^yes$/i.test(v) ? true : /^no$/i.test(v) ? false : (Number.isFinite(Number(v)) && v !== "" ? Number(v) : v);
+    }
+    const changedFacts = Object.fromEntries(Object.entries(facts).filter(([k, v]) => profile[k] !== v));
+    return { merged, promoted, facts: changedFacts };
+}
+
+module.exports = { norm, similarity, pickOption, fit, bestMatch, answerField, askModel, remember, teach, learnPlan, PERSONAL, MATCH };

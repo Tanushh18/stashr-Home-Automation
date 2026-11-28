@@ -1,0 +1,355 @@
+/*
+ * LinkedIn auto-apply. Stashr decides what and when; the tablet (Stashr Hub, through its Accessibility service) searches LinkedIn,
+ * opens a job and fills its Easy Apply form, asking Stashr for each page's answers (liBrain.js).
+ *
+ *  - The minute sweep calls tickAll(). One application at a time, at most `dailyLimit` a day, a random gap of gapMin..gapMax minutes
+ *    between them, only inside the from..to window.
+ *  - The tablet is shared with the WhatsApp sender and the reminders: nothing LinkedIn is queued while any WhatsApp command is waiting
+ *    on the tablet or a WhatsApp message is being sent, and the tablet itself gives WhatsApp the screen first (TabletLock in the app).
+ *  - A question nobody knows the answer to goes to Telegram; the job is "needs_answer" (not sent) until you answer, and is then opened
+ *    and filled again from the start.
+ *  - Every step is an event on the job, so the website shows exactly what happened.
+ */
+const mongoose = require("mongoose");
+const LiSettings = require("../models/liSettings");
+const LiJob = require("../models/liJob");
+const LiQuestion = require("../models/liQuestion");
+const WaSend = require("../models/waSend");
+const HomeDevice = require("../models/homeDevice");
+const automation = require("./homeAutomation");
+const home = require("./home");
+const brain = require("./liBrain");
+const seed = require("./liSeed");
+
+const TABLET_TYPES = ["send_wa", "send_whatsapp", "li_search", "li_apply"];   // commands that drive the tablet's screen
+const APPLY_TIMEOUT_MS = 12 * 60 * 1000;
+const SEARCH_TIMEOUT_MS = 6 * 60 * 1000;
+const SEARCH_EVERY_MS = 25 * 60 * 1000;    // a new search at most this often
+const MAX_ATTEMPTS = 3;
+const MAX_EVENTS = 80;
+const TARGET = ["machine", "learning", "ml", "ai", "artificial", "intelligence", "data", "analyst", "analytics", "scientist", "science", "backend", "back-end", "developer", "engineer", "python", "node", "node.js", "genai", "llm", "nlp", "software", "associate", "junior", "intern", "graduate", "trainee", "fresher", "bi", "sql", "api", "mlops", "rag"];
+
+const now0 = () => Date.now();
+const keyOf = (title, company) => `${String(title).toLowerCase().replace(/\s+/g, " ").trim()}|${String(company).toLowerCase().replace(/\s+/g, " ").trim()}`.slice(0, 300);
+
+async function settingsOf(owner) {
+    let s = await LiSettings.findOne({ owner }).lean();
+    if (!s) { try { s = (await LiSettings.create({ owner })).toObject(); } catch { s = await LiSettings.findOne({ owner }).lean(); } }
+    return s;
+}
+/** Writes answered facts into the profile ({ fact: value }); answers "Yes"/"No" and numbers become booleans and numbers. */
+async function setFacts(owner, facts) {
+    const conv = (v) => (/^yes$/i.test(v) ? true : /^no$/i.test(v) ? false : (v !== "" && Number.isFinite(Number(v)) ? Number(v) : v));
+    const set = Object.fromEntries(Object.entries(facts).filter(([k]) => /^[a-zA-Z0-9]{1,40}$/.test(k)).map(([k, v]) => [`profile.${k}`, typeof v === "string" ? conv(v) : v]));
+    if (!Object.keys(set).length) return;
+    await LiSettings.updateOne({ owner, profile: null }, { $set: { profile: {} } });
+    await LiSettings.updateOne({ owner }, { $set: set });
+}
+const profileOf = (s) => ({ ...seed.DEFAULT_PROFILE, ...(s.profile || {}), skillYears: { ...seed.DEFAULT_PROFILE.skillYears, ...((s.profile || {}).skillYears || {}) } });
+
+/** How well a job title fits the resume: 0..1, and why. A title with a word from `avoid` (senior, lead...) scores 0. Pure. */
+function scoreJob(job, s) {
+    const t = String(job.title || "").toLowerCase();
+    // "sr." also matches "Sr.Data Analyst"; levels III/IV and "3/4" are senior grades.
+    const bad = (s.avoid || []).find((w) => w && new RegExp(`(^|[^a-z])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${w.endsWith(".") ? "" : "([^a-z]|$)"}`).test(t))
+        || (/\b(iii|iv|v)\b|\b[3-9]\/[3-9]\b|\b(sde|engineer|analyst|developer)[ -]?(3|4|5)\b/.test(t) ? "a senior level" : null);
+    if (bad) return { score: 0, why: `title says “${bad}”` };
+    if (job.easyApply === false) return { score: 0, why: "not Easy Apply" };
+    const words = t.split(/[^a-z0-9.+#-]+/).filter(Boolean);
+    if (!words.length) return { score: 0, why: "no title" };
+    const hits = words.filter((w) => TARGET.includes(w));
+    const score = Math.min(1, hits.length / Math.max(2, Math.min(words.length, 4)));
+    return { score: Math.round(score * 100) / 100, why: hits.length ? `matches ${[...new Set(hits)].join(", ")}` : "no resume words in the title" };
+}
+
+function event(step, note = "") { return { at: new Date(), step: String(step).slice(0, 40), note: String(note).slice(0, 300) }; }
+async function addEvent(jobId, step, note, set = {}) {
+    await LiJob.updateOne({ _id: jobId }, { $push: { events: { $each: [event(step, note)], $slice: -MAX_EVENTS } }, ...(Object.keys(set).length ? { $set: set } : {}) });
+}
+
+async function tabletOf(owner, now = now0()) {
+    const hubs = await HomeDevice.find({ owner, kind: "hub", online: true }).lean();
+    return hubs.find((d) => (d.status || {}).agent === "stashr-hub" && home.isOnline(d, now)) || null;
+}
+
+/** True while something else (or LinkedIn itself) is using the tablet's screen: WhatsApp sends, reminders, a LinkedIn run. Pure. */
+function tabletBusy(tablet, now = now0()) {
+    return (tablet.commands || []).some((c) => TABLET_TYPES.includes(c.type) && (c.status === "pending" || c.status === "sent") && now - new Date(c.createdAt || 0).getTime() < APPLY_TIMEOUT_MS);
+}
+
+function inWindow(s, minutes) {
+    const a = automation.toMinutes(s.from), b = automation.toMinutes(s.to);
+    if (a === null || b === null) return true;
+    return a <= b ? minutes >= a && minutes < b : minutes >= a || minutes < b;
+}
+function gapMs(s, random = Math.random) {
+    const lo = Math.max(1, Number(s.gapMin) || 2), hi = Math.max(lo, Number(s.gapMax) || lo);
+    return Math.round((lo + random() * (hi - lo)) * 60000);
+}
+
+/** Jobs that waited for answers and now have them all go back in line. Returns how many. */
+async function releaseAnswered(owner) {
+    const waiting = await LiJob.find({ owner, status: "needs_answer" }).lean();
+    let n = 0;
+    for (const j of waiting) {
+        const open = await LiQuestion.countDocuments({ _id: { $in: j.waitingFor || [] }, status: "pending" });
+        if (open) continue;
+        await addEvent(j._id, "answered", "All its questions are answered: it will be opened and filled again", { status: "queued", waitingFor: [] });
+        n++;
+    }
+    return n;
+}
+
+/** One minute of LinkedIn for one account. Returns what it did (for tests and logs). */
+async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
+    const s = await settingsOf(owner);
+    const local = automation.localParts(now, s.timezone);
+
+    // The nightly learning run (once a day, after learnAt; one server only).
+    const learnAt = automation.toMinutes(s.learnAt) ?? 150;
+    if (local.minutes >= learnAt && s.lastLearnDay !== local.date && await automation.claim(`li-learn:${owner}:${local.date}`)) {
+        try { await learn(owner, { now }); } catch (e) { console.log("[linkedin] learning failed:", e.message); }
+    }
+
+    // A run the tablet never answered is closed so the line does not stall.
+    for (const j of await LiJob.find({ owner, status: "applying" }).lean()) {
+        if (now - new Date(j.updatedAt).getTime() > APPLY_TIMEOUT_MS) await addEvent(j._id, "timeout", "The tablet did not finish this one", { status: j.attempts >= MAX_ATTEMPTS ? "failed" : "queued", result: "No answer from the tablet" });
+    }
+    await releaseAnswered(owner);
+    if (!s.enabled) return { idle: "off" };
+    if (!inWindow(s, local.minutes)) return { idle: "outside the time window" };
+
+    const done = await LiJob.countDocuments({ owner, day: local.date, status: { $in: ["applied", "ready"] } });
+    if (done >= (Number(s.dailyLimit) || 15)) return { idle: "daily limit reached" };
+    if (s.nextAt && new Date(s.nextAt).getTime() > now) return { idle: "waiting for the gap" };
+
+    const tablet = await tabletOf(owner, now);
+    if (!tablet) return { idle: "tablet offline" };
+    if (tabletBusy(tablet, now)) return { idle: "tablet busy" };
+    if (await WaSend.exists({ owner, status: "queued" })) return { idle: "a WhatsApp message is being sent" };
+
+    const minScore = Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.25;
+    const next = await LiJob.findOne({ owner, status: "queued" }).sort({ updatedAt: 1 }).lean()
+        || await LiJob.findOne({ owner, status: "found", score: { $gte: minScore } }).sort({ score: -1, createdAt: 1 }).lean();
+    if (next) {
+        if (!await automation.claim(`li-apply:${next._id}:${next.attempts}`)) return { idle: "another server took it" };
+        const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: next.search || next.title, location: next.searchLocation || "", submit: s.submit === true });
+        if (!entry) return { idle: "the tablet's queue is full" };
+        await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", s.submit ? "Opening it on the tablet" : "Opening it on the tablet (dry run: it stops before Submit)")], $slice: -MAX_EVENTS } } });
+        await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + gapMs(s, random)) } });
+        return { applying: String(next._id) };
+    }
+
+    // Nothing to apply to: search (the searches take turns), not more often than every 25 minutes.
+    const searches = (s.searches || []).filter((x) => x.on !== false && x.keywords);
+    if (!searches.length) return { idle: "no searches set" };
+    if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < SEARCH_EVERY_MS) return { idle: "searched recently" };
+    const pick = searches[(Number(s.searchIndex) || 0) % searches.length];
+    if (!await automation.claim(`li-search:${owner}:${Math.floor(now / SEARCH_EVERY_MS)}`)) return { idle: "another server searches" };
+    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "" });
+    if (!entry) return { idle: "the tablet's queue is full" };
+    await LiSettings.updateOne({ owner }, { $set: { searchIndex: ((Number(s.searchIndex) || 0) + 1) % searches.length, lastSearchAt: new Date(now) } });
+    return { searching: pick.keywords };
+}
+
+async function tickAll(now = now0()) {
+    for (const owner of await LiSettings.distinct("owner")) {
+        try { await tickOwner(owner, now); } catch (e) { console.log("[linkedin] tick failed:", e.message); }
+    }
+}
+
+/* ---------------- what the tablet sends while it works ---------------- */
+
+/** The jobs a search found. -> { added, kept } */
+async function saveFound(owner, { keywords = "", location = "", jobs = [] } = {}) {
+    const s = await settingsOf(owner);
+    let added = 0;
+    for (const raw of (Array.isArray(jobs) ? jobs : []).slice(0, 60)) {
+        const title = String(raw.title || "").trim().slice(0, 200), company = String(raw.company || "").trim().slice(0, 200);
+        if (!title || !company) continue;
+        const sc = scoreJob({ title, easyApply: raw.easyApply !== false }, s);
+        const key = keyOf(title, company);
+        const r = await LiJob.updateOne({ owner, key }, {
+            $setOnInsert: { owner, key, title, company, location: String(raw.location || "").slice(0, 120), posted: String(raw.posted || "").slice(0, 60), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), easyApply: raw.easyApply !== false, score: sc.score, scoreWhy: sc.why, status: sc.score >= (Number(s.minScore) || 0.25) ? "found" : "skipped", events: [event("found", `Search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] }
+        }, { upsert: true });
+        if (r.upsertedCount) added++;
+    }
+    return { added, seen: jobs.length };
+}
+
+/** The answers for one page of a form. -> { answers: [{ i, answer }], missing: [label] } and, when something is missing, the job waits. */
+async function answerPage(owner, jobId, { page = "", fields = [] } = {}, { complete } = {}) {
+    const job = await LiJob.findOne({ _id: jobId, owner });
+    if (!job) { const e = new Error("Unknown job"); e.status = 404; throw e; }
+    const s = await settingsOf(owner);
+    const profile = profileOf(s);
+    const bank = await LiQuestion.find({ owner }).lean();
+    const answers = [], missing = [], waiting = [];
+    for (let i = 0; i < Math.min(fields.length, 40); i++) {
+        const f = fields[i] || {};
+        const field = { label: String(f.label || "").slice(0, 400), kind: ["text", "number", "choice", "select", "check"].includes(f.kind) ? f.kind : "text", options: Array.isArray(f.options) ? f.options.slice(0, 30).map(String) : [], required: f.required !== false, value: String(f.value || "").slice(0, 300) };
+        const r = await brain.answerField(field, { profile, bank, complete });
+        if (r.skip) continue;
+        if (r.pending) {
+            const q = await brain.remember(owner, field, { fact: r.fact || null });
+            if (q.status === "pending") {
+                await LiQuestion.updateOne({ _id: q._id }, { $addToSet: { jobs: job._id } });
+                waiting.push(q);
+            }
+            missing.push(field.label);
+            continue;
+        }
+        answers.push({ i, answer: r.answer, source: r.source });
+        job.answers.push({ q: field.label.slice(0, 200), a: String(r.answer).slice(0, 200), source: r.source });
+        // The model's answers and the prebuilt ones go into the bank too, so the nightly run can learn from those that went out.
+        if (r.source === "llm" || r.source === "seed") {
+            const q = await brain.remember(owner, field, {});
+            if (q.status !== "answered") await LiQuestion.updateOne({ _id: q._id }, { $set: { answer: String(r.answer), status: "answered", source: r.source, confidence: r.source === "seed" ? 0.8 : 0.6, answeredAt: new Date() } });
+        }
+        await LiQuestion.updateOne({ owner, norm: brain.norm(field.label), kind: field.kind }, { $inc: { uses: 1 }, $set: { lastUsedAt: new Date() } });
+    }
+    if (job.answers.length > 120) job.answers = job.answers.slice(-120);
+    job.events.push(event("page", `${page || "A page"}: ${answers.length} answered${missing.length ? `, ${missing.length} unknown` : ""}`));
+    if (missing.length) {
+        job.status = "needs_answer";
+        job.waitingFor = [...new Set([...(job.waitingFor || []).map(String), ...waiting.map((q) => String(q._id))])].map((x) => new mongoose.Types.ObjectId(x));
+        job.events.push(event("needs_answer", `Not sent: waiting for your answer to ${missing.map((m) => `“${m.slice(0, 80)}”`).join(", ")}`));
+    }
+    if (job.events.length > MAX_EVENTS) job.events = job.events.slice(-MAX_EVENTS);
+    await job.save();
+    if (waiting.length) for (const q of waiting) await askInTelegram(owner, q, job).catch((e) => console.log("[linkedin] telegram ask failed:", e.message));
+    return { answers, missing };
+}
+
+/** A step the tablet reports (opened, page 2/4, pressed Next, submitted...). */
+async function tabletEvent(owner, jobId, { step, note } = {}) {
+    if (!mongoose.isValidObjectId(jobId)) return false;
+    const r = await LiJob.updateOne({ _id: jobId, owner }, { $push: { events: { $each: [event(step || "step", note || "")], $slice: -MAX_EVENTS } } });
+    return r.matchedCount > 0;
+}
+
+/**
+ * The tablet's answer for a LinkedIn command. The message starts with what happened:
+ *   "applied: ..."  "ready: ..." (dry run, stopped before Submit)  "needs_answer: ..."  "yield: ..." (WhatsApp needed the tablet)
+ *   "external: ..." (no Easy Apply)  "not_found: ..."  anything else is a failure.
+ */
+async function onAck(device, ack, now = now0()) {
+    const cmd = (device.commands || []).find((c) => c.id === ack.id && (c.type === "li_apply" || c.type === "li_search"));
+    if (!cmd) return null;
+    const msg = String(ack.message || "");
+    if (cmd.type === "li_search") return { search: msg };
+    const job = await LiJob.findOne({ commandId: ack.id, owner: device.owner }).lean();
+    if (!job) return null;
+    const s = await settingsOf(device.owner);
+    const local = automation.localParts(now, s.timezone);
+    const kind = ack.ok ? (/^(\w+):/.exec(msg) || [])[1] || "applied" : (/^(\w+):/.exec(msg) || [])[1] || "failed";
+    const note = msg.replace(/^\w+:\s*/, "");
+    if (kind === "applied") {
+        await addEvent(job._id, "applied", note || "Application sent", { status: "applied", day: local.date, appliedAt: new Date(now), result: note });
+        // The answers that went out count for the nightly learning.
+        for (const a of job.answers || []) await LiQuestion.updateOne({ owner: device.owner, norm: brain.norm(a.q) }, { $inc: { sentUses: 1 } });
+        await notify(device.owner, `✅ <b>Applied on LinkedIn</b>\n${esc(job.title)} at ${esc(job.company)}`);
+    } else if (kind === "ready") {
+        await addEvent(job._id, "ready", note || "Every page filled; stopped before Submit (dry run)", { status: "ready", day: local.date, result: note });
+    } else if (kind === "needs_answer") {
+        if (job.status !== "needs_answer") await addEvent(job._id, "needs_answer", note || "Waiting for an answer", { status: "needs_answer" });
+    } else if (kind === "yield") {
+        await addEvent(job._id, "paused", note || "WhatsApp needed the tablet; it will be tried again", { status: "queued" });
+        await LiJob.updateOne({ _id: job._id }, { $inc: { attempts: -1 } });
+    } else if (kind === "external" || kind === "not_found" || kind === "applied_before") {
+        await addEvent(job._id, kind, note, { status: kind === "applied_before" ? "applied" : kind === "external" ? "external" : "failed", result: note });
+    } else {
+        await addEvent(job._id, "failed", note || "The tablet could not finish", { status: job.attempts >= MAX_ATTEMPTS ? "failed" : "queued", result: note });
+    }
+    return { job: String(job._id), kind };
+}
+
+/* ---------------- Telegram ---------------- */
+
+const esc = (t) => String(t || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+async function notify(owner, html) {
+    try { const User = require("../models/schema"); const u = await User.findById(owner); if (u) await require("./telegramBot").notifyUser(u, html, { category: "home" }); } catch { /* Telegram is optional */ }
+}
+
+/** Sends one question to Telegram (once; again only if it was asked more than a day ago). */
+async function askInTelegram(owner, q, job) {
+    const fresh = await LiQuestion.findById(q._id).lean();
+    if (!fresh || fresh.status !== "pending") return false;
+    if (fresh.askedAt && Date.now() - new Date(fresh.askedAt).getTime() < 24 * 3600 * 1000) return false;
+    const User = require("../models/schema");
+    const tb = require("./telegramBot");
+    const user = await User.findById(owner).select("telegram telegramHookId dataKey name");
+    if (!user) return false;
+    const state = await tb.readState(user);
+    if (!state || !state.chatId || !state.botToken) return false;
+    const opts = fresh.options || [];
+    const rows = [];
+    for (let i = 0; i < Math.min(opts.length, 12); i += 2) rows.push(opts.slice(i, i + 2).map((o, k) => ({ text: o.slice(0, 40), callback_data: `li:${fresh._id}:${i + k}` })));
+    const text = `💼 <b>LinkedIn needs your answer</b>\n${esc(job.title)} at ${esc(job.company)}\n\n❓ <b>${esc(fresh.text)}</b>` +
+        (fresh.kind === "number" ? "\n(a number)" : "") +
+        `\n\n${opts.length ? "Tap an answer" : "Reply to this message with the answer"}. It is saved and used for every job that asks this; the application waits (not sent) until then.`;
+    const r = await tb.send(state.botToken, state.chatId, text, rows.length ? { reply_markup: { inline_keyboard: rows } } : { reply_markup: { force_reply: true, input_field_placeholder: "Your answer" } });
+    const mid = r && r.ok && r.result && r.result.message_id;
+    await LiQuestion.updateOne({ _id: fresh._id }, { $set: { askedAt: new Date(), ...(mid ? { tgMessageId: mid } : {}) } });
+    return Boolean(mid);
+}
+
+/** You answered in Telegram (a reply to the question, or a button). -> the text to answer with, or null when it was not about LinkedIn. */
+async function answerFromTelegram(owner, { replyToId, text, questionId, optionIndex } = {}) {
+    let q = null;
+    if (questionId && mongoose.isValidObjectId(questionId)) q = await LiQuestion.findOne({ _id: questionId, owner });
+    else if (replyToId) q = await LiQuestion.findOne({ owner, tgMessageId: Number(replyToId) });
+    if (!q) return null;
+    const answer = optionIndex !== undefined ? q.options[Number(optionIndex)] : String(text || "").trim();
+    if (answer === undefined) return "That option is gone.";
+    const r = await brain.teach(owner, q._id, answer, "telegram");
+    if (!r || r.error) return `❌ ${esc((r && r.error) || "Could not save that.")}`;
+    if (q.fact) await setFacts(owner, { [q.fact]: r.question.answer });
+    const released = await releaseAnswered(owner);
+    return `✅ Saved: “${esc(q.text.slice(0, 80))}” → <b>${esc(r.question.answer)}</b>.` + (released ? ` ${released} job${released > 1 ? "s" : ""} will be opened and filled again.` : "");
+}
+
+/* ---------------- the nightly learning ---------------- */
+
+async function learn(owner, { now = now0() } = {}) {
+    const s = await settingsOf(owner);
+    const bank = await LiQuestion.find({ owner }).lean();
+    const plan = brain.learnPlan(bank, profileOf(s));
+    for (const m of plan.merged) {
+        await LiQuestion.updateOne({ _id: m.keep }, { $inc: { uses: m.uses } });
+        await LiQuestion.deleteOne({ _id: m.drop, owner });
+    }
+    if (plan.promoted.length) await LiQuestion.updateMany({ _id: { $in: plan.promoted }, owner }, { $set: { source: "learned", confidence: 0.9 } });
+    await setFacts(owner, plan.facts);
+    const local = automation.localParts(now, s.timezone);
+    const stats = { at: new Date(now), questions: bank.length - plan.merged.length, answered: bank.filter((q) => q.status === "answered").length, pending: bank.filter((q) => q.status === "pending").length, merged: plan.merged.length, promoted: plan.promoted.length, facts: Object.keys(plan.facts) };
+    await LiSettings.updateOne({ owner }, { $set: { lastLearnDay: local.date, lastLearn: stats } });
+    // Pending questions not asked for a day are asked again, so nothing waits forever unseen.
+    for (const q of bank.filter((x) => x.status === "pending")) {
+        const job = await LiJob.findOne({ _id: { $in: q.jobs || [] } }).lean();
+        if (job) await askInTelegram(owner, q, job).catch(() => {});
+    }
+    if (stats.merged || stats.promoted || stats.facts.length) await notify(owner, `🧠 <b>LinkedIn model learned tonight</b>\n${stats.answered} answers known, ${stats.pending} waiting for you. Merged ${stats.merged} duplicate questions, trusted ${stats.promoted} of its own answers that went out${stats.facts.length ? `, profile: ${stats.facts.join(", ")}` : ""}.`);
+    return stats;
+}
+
+/** "/linkedin" in Telegram: today's count and the questions waiting for an answer. */
+async function statusText(owner) {
+    const s = await settingsOf(owner);
+    const local = automation.localParts(now0(), s.timezone);
+    const [today, waiting, found, pending] = await Promise.all([
+        LiJob.find({ owner, day: local.date, status: { $in: ["applied", "ready"] } }).lean(),
+        LiJob.countDocuments({ owner, status: "needs_answer" }),
+        LiJob.countDocuments({ owner, status: { $in: ["found", "queued"] } }),
+        LiQuestion.find({ owner, status: "pending" }).limit(10).lean()
+    ]);
+    const lines = [`💼 <b>LinkedIn auto-apply</b> — ${s.enabled ? (s.submit ? "on" : "on (dry run: stops before Submit)") : "off"}`,
+        `Today: ${today.filter((j) => j.status === "applied").length} applied${today.some((j) => j.status === "ready") ? `, ${today.filter((j) => j.status === "ready").length} filled (dry run)` : ""} of ${s.dailyLimit}.`,
+        `In line: ${found}. Waiting for your answers: ${waiting}.`];
+    for (const j of today.slice(-5)) lines.push(`• ${esc(j.title)} — ${esc(j.company)}`);
+    if (pending.length) { lines.push("", "<b>Questions waiting</b> (reply to the question message to answer):"); for (const q of pending) lines.push(`❓ ${esc(q.text.slice(0, 100))}`); }
+    return lines.join("\n");
+}
+
+module.exports = { setFacts, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

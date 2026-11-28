@@ -64,4 +64,32 @@ async function web(query, { fetchImpl = fetch, count = 6 } = {}) {
     return (j.items || []).map((i) => ({ title: String(i.title || "").slice(0, 160), link: String(i.link || ""), snippet: String(i.snippet || "").replace(/\s+/g, " ").slice(0, 240), host: String(i.displayLink || "") })).filter((i) => /^https:\/\//.test(i.link));
 }
 
-module.exports = { ask, web, available, webReady, clean };
+/**
+ * One completion with a caller's own system prompt (used by the LinkedIn answer model). -> { provider, text }. The same providers and
+ * keys as ask(); the first that answers wins. Never throws for a missing key: returns null so the caller can fall back.
+ */
+async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch } = {}) {
+    const list = available();
+    for (const p of list) {
+        const def = PROVIDERS.find((x) => x.id === p.id);
+        const key = process.env[def.key];
+        try {
+            let text = "";
+            if (p.id === "claude") {
+                const j = await postJson(fetchImpl, "https://api.anthropic.com/v1/messages", { "x-api-key": key, "anthropic-version": "2023-06-01" }, { model: p.model, max_tokens: maxTokens, system, messages: [{ role: "user", content: prompt }] });
+                text = (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
+            } else if (p.id === "gemini") {
+                const j = await postJson(fetchImpl, `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(p.model)}:generateContent`, { "x-goog-api-key": key }, { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: prompt }] }] });
+                text = j?.candidates?.[0]?.content?.parts?.map((x) => x.text).join("\n") || "";
+            } else {
+                const url = p.id === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
+                const j = await postJson(fetchImpl, url, { Authorization: `Bearer ${key}` }, { model: p.model, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] });
+                text = j?.choices?.[0]?.message?.content || "";
+            }
+            if (text.trim()) return { provider: p.id, text: text.trim() };
+        } catch { /* next provider */ }
+    }
+    return null;
+}
+
+module.exports = { ask, web, available, webReady, clean, complete };

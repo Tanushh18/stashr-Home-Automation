@@ -240,6 +240,8 @@ class HubService : LifecycleService() {
                     "screen_off" -> ScreenGuard.lockNow()
                     "send_wa" -> com.tanush.stashr.hub.whatsapp.WaLeadSender.send(this@HubService, args)
                     "send_whatsapp" -> com.tanush.stashr.hub.whatsapp.WhatsAppSender.send(this@HubService, args.optString("group"), args.optString("text"))
+                    "li_search" -> com.tanush.stashr.hub.linkedin.LinkedInRunner.search(this@HubService, args, com.tanush.stashr.hub.linkedin.ApiBackend(Api(this@HubService)))
+                    "li_apply" -> com.tanush.stashr.hub.linkedin.LinkedInRunner.apply(this@HubService, args, com.tanush.stashr.hub.linkedin.ApiBackend(Api(this@HubService)))
                     "announce" -> {
                         val text = args.optString("text").trim().take(200)
                         if (text.isEmpty()) throw IllegalArgumentException("Nothing to show")

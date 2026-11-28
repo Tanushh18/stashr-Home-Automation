@@ -235,6 +235,23 @@ class WhatsAppAccessibility : AccessibilityService() {
         return null
     }
 
+    /* ---- used by the LinkedIn runner (com.tanush.stashr.hub.linkedin), which drives LinkedIn through this same service ---- */
+
+    /** The root of the first on-screen window of this package, or null. */
+    fun rootOf(pkg: String): AccessibilityNodeInfo? = windowRoot(pkg)
+    /** Every on-screen window root (LinkedIn shows dropdowns and dialogs as windows of their own). */
+    fun allRoots(): List<AccessibilityNodeInfo> = try { windows.mapNotNull { it.root } } catch (e: Exception) { emptyList() }
+    /** Presses a node (its nearest clickable parent, else a tap on its middle). */
+    fun press(n: AccessibilityNodeInfo): Boolean = clickUp(n)
+    /** Taps the middle of a node, whatever it says it supports. */
+    fun tapNode(n: AccessibilityNodeInfo): Boolean = tap(n)
+    /** A finger drag on the screen (scrolling a list that does not expose a scroll action). */
+    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long = 450): Boolean {
+        val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
+        return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build(), null, null)
+    }
+    fun back(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
+
     /** Presses the nearest clickable parent; when none is exposed (WhatsApp's newer lists), taps the middle of the view itself. */
     private fun clickUp(n: AccessibilityNodeInfo): Boolean {
         var cur: AccessibilityNodeInfo? = n

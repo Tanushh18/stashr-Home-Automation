@@ -16,6 +16,8 @@ android {
         targetSdk = 35
         versionCode = hubVersionCode
         versionName = hubVersionName
+        // A side-by-side test copy (e.g. -PhubIdSuffix=.litest) that can be installed next to the real, release-signed app.
+        (project.findProperty("hubIdSuffix") as String?)?.let { applicationIdSuffix = it }
                 buildConfigField("String", "DEFAULT_SERVER", "\"https://password-manager-server-xxdr.onrender.com\"")
                 buildConfigField("String", "DEFAULT_SERVER2", "\"https://password-manager-server-g305.onrender.com\"")
         buildConfigField("String", "DEFAULT_SERVERS", "\"https://api.130-210-11-74.sslip.io,https://password-manager-server-xxdr.onrender.com,https://password-manager-server-g305.onrender.com,https://password-manager-server-10od.onrender.com,https://stashr-home-automation.onrender.com,https://stashr-home-automation-gk9p.onrender.com\"")

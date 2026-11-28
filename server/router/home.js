@@ -455,6 +455,7 @@ async function ingest(d, body, seenAt = new Date()) {
         }
         // A WhatsApp send: the tablet's answer decides whether the message counts as sent.
         if (d.kind === "hub") await waSender.onAck(d, a).catch((e) => console.log("[wa] ack failed:", e.message));
+        if (d.kind === "hub") await require("../utils/linkedin").onAck(d, a).catch((e) => console.log("[linkedin] ack failed:", e.message));
     }
 
     // New commands go out once: pending becomes sent.

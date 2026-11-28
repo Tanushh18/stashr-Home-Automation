@@ -29,6 +29,7 @@ const SmartHome = lazy(() => import("./Pages/SmartHome/SmartHome"));
 const PlacesPage = lazy(() => import("./Pages/SmartHome/PlacesPage"));
 const WhatsAppSender = lazy(() => import("./Pages/WhatsApp/WhatsAppSender"));
 const SmsSender = lazy(() => import("./Pages/Sms/SmsSender"));
+const LinkedInApply = lazy(() => import("./Pages/LinkedIn/LinkedInApply"));
 const GgnAdmin = lazy(() => import("./Pages/GgnAdmin/GgnAdmin"));
 const Bills = lazy(() => import("./Pages/Bills/Bills"));
 const Money = lazy(() => import("./Pages/Money/Money"));
@@ -157,6 +158,7 @@ export default function App() {
           <Route path="/whatsapp" element={<RequireVault><Suspense fallback={<Splash />}><WhatsAppSender /></Suspense></RequireVault>} />
           <Route path="/ggnhome-admin" element={<RequireVault><Suspense fallback={<Splash />}><GgnAdmin /></Suspense></RequireVault>} />
           <Route path="/sms" element={<RequireVault><Suspense fallback={<Splash />}><SmsSender /></Suspense></RequireVault>} />
+          <Route path="/linkedin" element={<RequireVault><Suspense fallback={<Splash />}><LinkedInApply /></Suspense></RequireVault>} />
           <Route path="/security-center" element={<RequireVault><Suspense fallback={<Splash />}><SecurityCenter /></Suspense></RequireVault>} />
           <Route path="/app-updates" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><AppUpdates /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/servers" element={<RequireVault><RequireAdmin><Servers /></RequireAdmin></RequireVault>} />

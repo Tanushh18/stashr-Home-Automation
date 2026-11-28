@@ -1,0 +1,174 @@
+const { describe, test, before: beforeAll, after: afterAll, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { MongoMemoryServer } = require("mongodb-memory-server");
+const mongoose = require("mongoose");
+
+process.env.SECRET_KEY = "test-secret";
+process.env.CRYPTO_SECRET_KEY = "test-crypto-secret";
+
+const LiSettings = require("../models/liSettings");
+const LiJob = require("../models/liJob");
+const LiQuestion = require("../models/liQuestion");
+const HomeDevice = require("../models/homeDevice");
+const WaSend = require("../models/waSend");
+const seed = require("../utils/liSeed");
+const brain = require("../utils/liBrain");
+const li = require("../utils/linkedin");
+
+const P = seed.DEFAULT_PROFILE;
+const NOW = Date.parse("2026-11-28T06:00:00Z");   // 11:30 in India
+const noModel = async () => null;
+
+describe("prebuilt answers (liSeed)", () => {
+    test("years with a skill on the resume is 1, a skill it lacks is 0, an unknown skill is left to the model", () => {
+        assert.equal(seed.seedAnswer("How many years of work experience do you have with Python?*", P).answer, "1");
+        assert.equal(seed.seedAnswer("How many years of work experience do you have with Kubernetes?", P).answer, "0");
+        assert.notEqual((seed.seedAnswer("How many years of work experience do you have with Zorblax?", P) || {}).key, "years_skill");
+    });
+    test("have you worked with X: Yes for a resume skill, No for one it lacks", () => {
+        assert.equal(seed.seedAnswer("Have you worked with AWS services such as EC2, S3, RDS, CloudWatch, or IAM?", P).answer, "No");
+        assert.equal(seed.seedAnswer("Have you worked with MongoDB?", P).answer, "Yes");
+        assert.equal(seed.seedAnswer("Do you have experience with generative Ai?", P).answer, "Yes");
+        assert.equal(seed.seedAnswer("Experience with Agile methodologies (Scrum)?", P).answer, "Yes");
+    });
+    test("total experience and current CTC come from the resume", () => {
+        assert.equal(seed.seedAnswer("What is your total experience?*", P).answer, "1");
+        assert.equal(seed.seedAnswer("What is your current annual CTC?*", P).answer, "300000");
+    });
+    test("personal facts the resume does not give are never guessed", () => {
+        const blank = { ...P, expectedCtcAnnual: null, noticePeriodDays: null, willingToRelocate: null };
+        for (const q of ["What is your expected CTC?", "What is your notice period?", "Are you willing to relocate?", "Will you require visa sponsorship?"]) {
+            const r = seed.seedAnswer(q, blank);
+            assert.ok(r && r.answer === null && r.fact, q);
+        }
+    });
+});
+
+describe("the answer model (liBrain)", () => {
+    test("options: yes/no, numbers into ranges", () => {
+        assert.equal(brain.pickOption("yes", ["Yes", "No"]), "Yes");
+        assert.equal(brain.pickOption("2", ["0-1 years", "1-3 years", "3+ years"]), "1-3 years");
+        assert.equal(brain.pickOption("7", ["0-1 years", "1-3 years", "3+ years"]), "3+ years");
+        assert.equal(brain.pickOption("maybe", ["Yes", "No"]), null);
+    });
+    test("a number field keeps only the number", () => {
+        assert.equal(brain.fit("about 3 years", { kind: "number" }), "3");
+        assert.equal(brain.fit("3,00,000", { kind: "number" }), "300000");
+    });
+    test("a question you answered before is matched even when worded a little differently", async () => {
+        const bank = [{ _id: 1, norm: brain.norm("What is your notice period in days?"), kind: "number", status: "answered", answer: "30", source: "telegram" }];
+        const r = await brain.answerField({ label: "Notice period in days?*", kind: "number", required: true }, { profile: P, bank, complete: noModel });
+        assert.equal(r.answer, "30");
+    });
+    test("an unknown personal question is pending (asked in Telegram), never sent to the model", async () => {
+        let called = false;
+        const r = await brain.answerField({ label: "What is your expected CTC?", kind: "number", required: true }, { profile: { ...P, expectedCtcAnnual: null }, bank: [], complete: async () => { called = true; return { provider: "x", text: '{"answer":"900000","sure":true}' }; } });
+        assert.equal(r.pending, true);
+        assert.equal(called, false);
+    });
+    test("the model answers what the rules do not know, only when it is sure and the answer fits", async () => {
+        const field = { label: "Have you mentored junior developers?", kind: "choice", options: ["Yes", "No"], required: true };
+        const sure = await brain.answerField(field, { profile: P, bank: [], complete: async () => ({ provider: "claude", text: '{"answer":"Yes","sure":true}' }) });
+        assert.deepEqual([sure.answer, sure.source], ["Yes", "llm"]);
+        const unsure = await brain.answerField(field, { profile: P, bank: [], complete: async () => ({ provider: "claude", text: '{"answer":"UNKNOWN","sure":false}' }) });
+        assert.equal(unsure.pending, true);
+    });
+    test("nightly plan: merges duplicates (keeps your answer), trusts model answers that went out twice, fills facts", () => {
+        const bank = [
+            { _id: "a", norm: brain.norm("What is your notice period?"), kind: "number", status: "answered", answer: "30", source: "telegram", fact: "noticePeriodDays" },
+            { _id: "b", norm: brain.norm("what is your notice period"), kind: "number", status: "answered", answer: "60", source: "llm", uses: 2 },
+            { _id: "c", norm: brain.norm("Have you used Azure OpenAI?"), kind: "choice", status: "answered", answer: "Yes", source: "llm", sentUses: 2 }
+        ];
+        const plan = brain.learnPlan(bank, P);
+        assert.deepEqual(plan.merged.map((m) => [m.keep, m.drop]), [["a", "b"]]);
+        assert.deepEqual(plan.promoted, ["c"]);
+        assert.deepEqual(plan.facts, { noticePeriodDays: 30 });
+    });
+});
+
+describe("job scoring", () => {
+    const s = { avoid: ["senior", "lead", "manager"] };
+    test("titles that fit the resume score high, senior roles score 0", () => {
+        assert.ok(li.scoreJob({ title: "Machine Learning Engineer" }, s).score >= 0.5);
+        assert.ok(li.scoreJob({ title: "Data Analyst" }, s).score >= 0.5);
+        assert.equal(li.scoreJob({ title: "Senior Data Scientist" }, s).score, 0);
+        assert.equal(li.scoreJob({ title: "Sales Executive" }, s).score, 0);
+        assert.equal(li.scoreJob({ title: "Sr.Data Analyst" }, { avoid: ["sr."] }).score, 0);
+        assert.equal(li.scoreJob({ title: "Analyst III" }, s).score, 0);
+        assert.equal(li.scoreJob({ title: "Software Development Engineer - 3/4" }, s).score, 0);
+    });
+});
+
+describe("the dispatcher shares the tablet", () => {
+    let mongod; const owner = new mongoose.Types.ObjectId();
+    beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
+    afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
+    beforeEach(async () => { for (const m of [LiSettings, LiJob, LiQuestion, HomeDevice, WaSend]) await m.deleteMany({}); await mongoose.connection.db.collection("homeclaims").deleteMany({}).catch(() => {}); });
+
+    const tablet = (commands = []) => HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW), commands });
+    const setup = async () => { await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28" }); };
+
+    test("it searches when nothing is in line, then applies to the best found job", async () => {
+        await setup(); await tablet();
+        const a = await li.tickOwner(owner, NOW);
+        assert.ok(a.searching);
+        await li.saveFound(owner, { keywords: "ml engineer", location: "Gurugram", jobs: [{ title: "Machine Learning Engineer", company: "Acme" }, { title: "Senior Manager", company: "Big" }] });
+        assert.equal(await LiJob.countDocuments({ owner, status: "found" }), 1);
+        const b = await li.tickOwner(owner, NOW + 1000);
+        assert.ok(b.applying);
+        const dev = await HomeDevice.findOne({ owner }).lean();
+        const cmd = dev.commands.find((c) => c.type === "li_apply");
+        assert.equal(cmd.args.title, "Machine Learning Engineer");
+        assert.equal(cmd.args.submit, false);                      // a dry run until it is switched to really submit
+    });
+
+    test("nothing LinkedIn starts while a WhatsApp or reminder message is waiting on the tablet", async () => {
+        await setup();
+        await tablet([{ id: "x1", type: "send_wa", args: {}, status: "sent", createdAt: new Date(NOW - 60000) }]);
+        assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "tablet busy" });
+        await HomeDevice.deleteMany({}); await tablet();
+        await WaSend.create({ owner, status: "queued" });
+        assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "a WhatsApp message is being sent" });
+    });
+
+    test("the daily limit and the gap hold", async () => {
+        await setup(); await tablet();
+        await LiSettings.updateOne({ owner }, { $set: { dailyLimit: 1 } });
+        await LiJob.create({ owner, key: "x|y", title: "x", company: "y", status: "applied", day: "2026-11-28" });
+        assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "daily limit reached" });
+        await LiSettings.updateOne({ owner }, { $set: { dailyLimit: 15, nextAt: new Date(NOW + 60000) } });
+        assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "waiting for the gap" });
+    });
+
+    test("an unknown question: job waits (not sent); your answer releases it and it is opened again", async () => {
+        await setup();
+        await LiSettings.updateOne({ owner }, { $set: { profile: { expectedCtcAnnual: null } } });
+        const job = await LiJob.create({ owner, key: "ml|acme", title: "ML Engineer", company: "Acme", status: "applying" });
+        const r = await li.answerPage(owner, job._id, { page: "3/4", fields: [
+            { label: "How many years of work experience do you have with Python?", kind: "number" },
+            { label: "What is your expected CTC?", kind: "number" }
+        ] }, { complete: noModel });
+        assert.deepEqual(r.answers.map((a) => a.answer), ["1"]);
+        assert.deepEqual(r.missing, ["What is your expected CTC?"]);
+        assert.equal((await LiJob.findById(job._id)).status, "needs_answer");
+        const q = await LiQuestion.findOne({ owner, status: "pending" });
+        assert.equal(q.fact, "expectedCtcAnnual");
+        const reply = await li.answerFromTelegram(owner, { questionId: String(q._id), text: "900000" });
+        assert.match(reply, /Saved/);
+        assert.equal((await LiJob.findById(job._id)).status, "queued");
+        assert.equal((await LiSettings.findOne({ owner }).lean()).profile.expectedCtcAnnual, 900000);
+    });
+
+    test("the tablet's answer: applied counts for the day; yield puts it back without using a try", async () => {
+        await setup();
+        const job = await LiJob.create({ owner, key: "a|b", title: "AI Engineer", company: "B", status: "applying", commandId: "c1", attempts: 1 });
+        const dev = { owner, commands: [{ id: "c1", type: "li_apply" }] };
+        await li.onAck(dev, { id: "c1", ok: false, message: "yield: WhatsApp needed the tablet" }, NOW);
+        let j = await LiJob.findById(job._id).lean();
+        assert.deepEqual([j.status, j.attempts], ["queued", 0]);
+        await LiJob.updateOne({ _id: job._id }, { $set: { status: "applying", commandId: "c2" } });
+        await li.onAck({ owner, commands: [{ id: "c2", type: "li_apply" }] }, { id: "c2", ok: true, message: "applied: Application sent" }, NOW);
+        j = await LiJob.findById(job._id).lean();
+        assert.deepEqual([j.status, j.day], ["applied", "2026-11-28"]);
+    });
+});

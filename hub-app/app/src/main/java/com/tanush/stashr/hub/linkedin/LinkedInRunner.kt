@@ -1,0 +1,333 @@
+package com.tanush.stashr.hub.linkedin
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.PowerManager
+import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
+import com.tanush.stashr.hub.core.ScreenGuard
+import com.tanush.stashr.hub.core.TabletLock
+import com.tanush.stashr.hub.whatsapp.AccessibilityHeal
+import com.tanush.stashr.hub.whatsapp.WaLeadSender
+import com.tanush.stashr.hub.whatsapp.WhatsAppSender
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * LinkedIn on the tablet, for Stashr (server: utils/linkedin.js). Two commands:
+ *  - search: opens LinkedIn's job search (Easy Apply only, newest first), reads the job cards and sends them to Stashr;
+ *  - apply: finds one job again, opens Easy Apply and fills it page by page with the answers Stashr gives. A question Stashr cannot
+ *    answer closes the form (Discard, nothing sent) and Stashr asks you in Telegram. With submit = false it stops before Submit.
+ * WhatsApp has priority (TabletLock): when a message wants the screen, the form is discarded and the job goes back in line.
+ * The answer to the command starts with what happened: applied / ready / needs_answer / yield / external / not_found / applied_before.
+ */
+object LinkedInRunner {
+    private const val TAG = "StashrLinkedIn"
+    private const val RUN_MS = 9 * 60_000L
+
+    /** Where the runner reports. The app's own server normally; the adb test receiver can point it at a test server. */
+    interface Backend { fun post(path: String, body: JSONObject): JSONObject }
+
+    private class Yield : Exception("yield")
+    private class Stop(val result: String) : Exception(result)
+
+    suspend fun search(ctx: Context, args: JSONObject, backend: Backend): String = run(ctx) {
+        val keywords = args.optString("keywords").trim()
+        val location = args.optString("location").trim()
+        openSearch(ctx, keywords, location)
+        val found = LinkedHashMap<String, LiScreen.Card>()
+        for (round in 0 until 5) {
+            checkYield()
+            LiScreen.cards().forEach { found.putIfAbsent(it.title + "|" + it.company, it) }
+            if (found.size >= 25) break
+            LiScreen.scrollDown(); delay(1_600)
+        }
+        val list = JSONArray()
+        for (c in found.values) list.put(JSONObject().put("title", c.title).put("company", c.company).put("location", c.location).put("posted", c.posted).put("easyApply", c.easyApply))
+        val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/jobs", JSONObject().put("keywords", keywords).put("location", location).put("jobs", list)) }
+        "Found ${found.size} jobs for “$keywords”, ${r.optInt("added")} new"
+    }
+
+    suspend fun apply(ctx: Context, args: JSONObject, backend: Backend): String = run(ctx) {
+        val jobId = args.optString("jobId")
+        val title = args.optString("title"); val company = args.optString("company")
+        val submit = args.optBoolean("submit", false)
+        suspend fun ev(step: String, note: String) { try { withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/event", JSONObject().put("jobId", jobId).put("step", step).put("note", note)) } } catch (e: Exception) { Log.w(TAG, "event failed: ${e.message}") } }
+        try {
+            // 1. Find the job again: search its title (and then title + company), then the card with this company.
+            var card: LiScreen.Card? = null
+            for (q in listOf(args.optString("search").ifEmpty { title }, "$title $company")) {
+                openSearch(ctx, q, args.optString("location"))
+                for (round in 0 until 6) {
+                    checkYield()
+                    card = LiScreen.cards().firstOrNull { it.title.equals(title, true) && it.company.equals(company, true) }
+                    if (card != null) break
+                    LiScreen.scrollDown(); delay(1_500)
+                }
+                if (card != null) break
+            }
+            if (card == null) throw Stop("not_found: The job was not in LinkedIn's search any more")
+            LiScreen.press(card.titleNode); delay(3_000)
+            ev("opened", "Opened “$title” at $company")
+
+            // 2. The job's sheet: Easy Apply, already applied, or the company's own website.
+            val start = System.currentTimeMillis()
+            var easy: AccessibilityNodeInfo? = null
+            while (System.currentTimeMillis() - start < 15_000) {
+                checkYield()
+                val nodes = LiScreen.everything()
+                easy = LiScreen.byDesc(Regex("Easy Apply to this job"), nodes)
+                if (easy != null) break
+                if (LiScreen.byDesc(Regex("Apply on company website"), nodes) != null) throw Stop("external: Applying is on the company's website (not Easy Apply)")
+                // No apply button at all: the sheet says "Applied 3 days ago" / "Application submitted" when you applied before.
+                if (System.currentTimeMillis() - start > 5_000 && nodes.any { APPLIED_BEFORE.matches(LiScreen.txt(it)) || APPLIED_BEFORE.matches(LiScreen.desc(it)) }) throw Stop("applied_before: LinkedIn says you already applied")
+                delay(700)
+            }
+            if (easy == null) throw Stop("failed: No Easy Apply button (screen: ${LiScreen.summary()})")
+            LiScreen.press(easy); delay(3_000)
+            ev("easy_apply", "Easy Apply form opened")
+
+            // 3. Page by page.
+            var lastPage = ""; var samePage = 0
+            for (step in 0 until 14) {
+                checkYield()
+                if (!waitFor(10_000) { LiScreen.formOpen() || LiScreen.anyText(LiScreen.SENT) }) throw Stop("failed: The form closed by itself (screen: ${LiScreen.summary()})")
+                if (LiScreen.anyText(LiScreen.SENT) && !LiScreen.formOpen()) return@run "applied: Application sent"
+                val page = LiScreen.formPage().ifEmpty { "page ${step + 1}" }
+                if (page == lastPage) { if (++samePage >= 2) throw Stop("failed: Stuck on $page: ${LiScreen.formError().ifEmpty { LiScreen.summary() }}") } else samePage = 0
+                lastPage = page
+
+                // Every question on the page: read top to bottom first, then one request to Stashr, then fill each one.
+                val all = readPage()
+                if (all.isNotEmpty()) fillFields(all, jobId, page, backend)
+
+                val (label, button) = LiScreen.primaryButton() ?: throw Stop("failed: No Next button on $page")
+                if (LiScreen.SUBMIT.matches(label)) {
+                    if (!submit) { ev("ready", "Every page filled; stopped before Submit (dry run)"); throw Stop("ready: Filled every page of “$title”; not submitted (dry run)") }
+                    // Follow the company is ticked by default on the review page; leave LinkedIn's default.
+                    ev("submitting", "Pressing Submit application")
+                    LiScreen.press(button)
+                    if (waitFor(15_000) { LiScreen.anyText(LiScreen.SENT) || !LiScreen.formOpen() }) {
+                        delay(1_500)
+                        LiScreen.everything().firstOrNull { LiScreen.txt(it).equals("Done", true) || LiScreen.desc(it).equals("Dismiss", true) }?.let { LiScreen.press(it) }
+                        return@run "applied: Application sent ($page)"
+                    }
+                    throw Stop("failed: Pressed Submit but LinkedIn did not confirm")
+                }
+                ev("next", "$page filled, pressing $label")
+                LiScreen.press(button); delay(2_200)
+                val err = LiScreen.formError()
+                if (err.isNotEmpty() && LiScreen.formPage() == page) {
+                    val state = LiScreen.fields().joinToString("; ") { "${it.label.take(40)}=${it.value.ifEmpty { "∅" }}" }
+                    Log.w(TAG, "form error on $page: $err | $state")
+                    throw Stop("failed: The form says “$err” on $page ($state)".take(190))
+                }
+            }
+            throw Stop("failed: Too many pages")
+        } catch (e: NeedsAnswer) {
+            if (!args.optBoolean("keepOpen", false)) discardForm()
+            ev("needs_answer", e.message ?: ""); "needs_answer: ${e.message}"
+        } catch (e: Stop) {
+            if (!e.result.startsWith("applied") && !args.optBoolean("keepOpen", false)) discardForm()   // keepOpen: adb debugging only
+            e.result
+        }
+    }
+
+    private class NeedsAnswer(msg: String) : Exception(msg)
+    private val APPLIED_BEFORE = Regex("Applied (\\d+ \\w+ ago|on .+|today|yesterday|just now)|Application (submitted|sent)( .*)?", RegexOption.IGNORE_CASE)
+
+    /** Every question of the current page, scrolling down (a long page is a lazy list) and back to the top. Options seen on different scrolls are merged. */
+    private suspend fun readPage(): List<LiScreen.Field> {
+        LiScreen.scrollToTop()
+        val map = LinkedHashMap<String, LiScreen.Field>()
+        for (pass in 0 until 8) {
+            checkYield()
+            var grew = false
+            for (f in LiScreen.fields()) {
+                val old = map[f.label]
+                if (old == null) {
+                    map[f.label] = if (f.kind == "select" && f.options.isEmpty()) LiScreen.Field(f.label, f.kind, readDropdown(f.node), f.required, f.value, f.node) else f
+                    grew = true
+                } else if (f.options.any { it !in old.options }) {
+                    map[f.label] = LiScreen.Field(old.label, old.kind, (old.options + f.options).distinct(), old.required, old.value.ifEmpty { f.value }, old.node)
+                    grew = true
+                }
+            }
+            if (!grew && pass > 0) break
+            if (!LiScreen.scrollDown()) break
+            delay(900)
+        }
+        LiScreen.scrollToTop()
+        Log.i(TAG, "page read: " + map.values.joinToString(" | ") { "${it.kind}:${it.label.take(40)}=${it.value}${if (it.options.isNotEmpty()) it.options.toString() else ""}" })
+        return map.values.toList()
+    }
+
+    /** Finds a question on screen again (scrolling down from the top), with the option it needs visible. */
+    private suspend fun locate(label: String, option: String?): LiScreen.Field? {
+        LiScreen.scrollToTop()
+        for (i in 0 until 8) {
+            val f = LiScreen.fields().firstOrNull { it.label == label }
+            if (f != null && (option == null || f.optionNodes.keys.any { it.equals(option, true) })) return f
+            if (!LiScreen.scrollDown()) break
+            delay(800)
+        }
+        return null
+    }
+
+    /** Asks Stashr for this page's answers and puts them in. Throws NeedsAnswer when Stashr does not know one. */
+    private suspend fun fillFields(fields: List<LiScreen.Field>, jobId: String, page: String, backend: Backend) {
+        val arr = JSONArray()
+        for (f in fields) arr.put(JSONObject().put("label", f.label).put("kind", f.kind).put("options", JSONArray(f.options)).put("required", f.required).put("value", f.value))
+        val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/answers", JSONObject().put("jobId", jobId).put("page", page).put("fields", arr)) }
+        val missing = r.optJSONArray("missing")
+        if (missing != null && missing.length() > 0) throw NeedsAnswer((0 until missing.length()).joinToString("; ") { missing.getString(it) }.take(180))
+        val answers = r.optJSONArray("answers") ?: JSONArray()
+        val want = ArrayList<Pair<LiScreen.Field, String>>()
+        for (k in 0 until answers.length()) {
+            val a = answers.getJSONObject(k)
+            val f = fields.getOrNull(a.optInt("i", -1)) ?: continue
+            val answer = a.optString("answer")
+            if (answer.isNotEmpty() && answer != f.value) want.add(Pair(f, answer))
+        }
+        // Set each one, then read the page again and set again whatever did not stick (twice at most).
+        var todo: List<Pair<LiScreen.Field, String>> = want
+        for (round in 0 until 3) {
+            for ((f, answer) in todo) { checkYield(); setField(f, answer, page) }
+            if (todo.isEmpty()) break
+            val now = readPage().associateBy { it.label }
+            todo = want.filter { (f, answer) -> val v = now[f.label]?.value.orEmpty(); !(v.equals(answer, true) || (f.kind == "select" && v.contains(answer, true))) }
+            if (todo.isNotEmpty()) Log.w(TAG, "did not stick (round $round): " + todo.joinToString { "${it.first.label.take(40)}→${it.second} (now “${now[it.first.label]?.value}”)" })
+        }
+        if (todo.isNotEmpty()) throw Stop("failed: Could not fill ${todo.joinToString("; ") { "“${it.first.label.take(50)}”" }} on $page".take(190))
+    }
+
+    /** Puts one answer into one question (found again on screen first). */
+    private suspend fun setField(f: LiScreen.Field, answer: String, page: String) {
+        val fresh = locate(f.label, if (f.kind == "choice" || f.kind == "check") answer else null)
+            ?: throw Stop("failed: Could not find “${f.label.take(60)}” on $page again")
+        when (fresh.kind) {
+            "text", "number" -> {
+                // Never a screen tap here: the keyboard could be where the field was. The keyboard is hidden for the whole run.
+                val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, answer) }
+                fresh.node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
+                delay(400)
+                val node = LiScreen.fields().firstOrNull { it.label == f.label }?.node ?: fresh.node
+                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                delay(300)
+                if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) { delay(500); node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
+                delay(900)
+                node.refresh()
+                Log.i(TAG, "set “${f.label.take(50)}” to “$answer”: now “${LiScreen.txt(node)}”")
+                pickSuggestion(answer)
+            }
+            "choice", "check" -> {
+                val row = fresh.optionNodes.entries.firstOrNull { it.key.equals(answer, true) }?.value
+                if (row != null && !row.isChecked) {
+                    row.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
+                    delay(300)
+                    if (!row.performAction(AccessibilityNodeInfo.ACTION_CLICK)) LiScreen.press(row)
+                }
+                Log.i(TAG, "chose “$answer” for “${f.label.take(50)}”")
+                delay(500)
+            }
+            "select" -> {
+                LiScreen.press(fresh.node); delay(1_200)
+                val opt = LiScreen.everything().firstOrNull { LiScreen.txt(it) == answer && it.isVisibleToUser }
+                if (opt != null) LiScreen.press(opt) else LiScreen.svc()?.back()
+                delay(800)
+            }
+        }
+    }
+
+    /** Opens a dropdown, reads its options, closes it. */
+    private suspend fun readDropdown(node: AccessibilityNodeInfo): List<String> {
+        val before = LiScreen.everything().map { LiScreen.txt(it) }.toSet()
+        LiScreen.press(node); delay(1_200)
+        val opts = LiScreen.everything().filter { it.isVisibleToUser }.map { LiScreen.txt(it) }.filter { it.isNotEmpty() && it !in before && !it.equals("Select an option", true) }.distinct().take(30)
+        LiScreen.svc()?.back(); delay(700)
+        return opts
+    }
+
+    /** A place box ("Location (city)") shows suggestions under it: the first one that holds what was typed is chosen. */
+    private suspend fun pickSuggestion(typed: String) {
+        val hit = LiScreen.everything().filter { it.isVisibleToUser && !it.isEditable && LiScreen.txt(it).startsWith(typed, true) && LiScreen.txt(it).length > typed.length }.firstOrNull()
+        if (hit != null) { LiScreen.press(hit); delay(600) }
+    }
+
+    /** Closes an open Easy Apply form without sending it (Back, then Discard), and the job sheet. */
+    private suspend fun discardForm() {
+        for (i in 0 until 4) {
+            val nodes = LiScreen.everything()
+            val discard = nodes.firstOrNull { LiScreen.txt(it) == "Discard" }
+            if (discard != null) { LiScreen.press(discard); delay(1_200); continue }
+            if (!LiScreen.formOpen(nodes)) break
+            (LiScreen.byDesc(Regex("Go back"), nodes))?.let { LiScreen.press(it) } ?: LiScreen.svc()?.back()
+            delay(1_200)
+        }
+    }
+
+    private fun checkYield() { if (TabletLock.whatsappWants()) throw Yield() }
+
+    private suspend fun waitFor(ms: Long, ok: () -> Boolean): Boolean {
+        val until = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < until) { if (ok()) return true; checkYield(); delay(500) }
+        return ok()
+    }
+
+    /** Opens LinkedIn's job search, Easy Apply only, newest first; turns the Easy Apply filter on when the link did not. */
+    private suspend fun openSearch(ctx: Context, keywords: String, location: String) {
+        val url = "https://www.linkedin.com/jobs/search/?keywords=" + Uri.encode(keywords) + (if (location.isNotEmpty()) "&location=" + Uri.encode(location) else "") + "&f_AL=true&sortBy=DD"
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(LiScreen.PKG).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        if (!waitFor(20_000) { LiScreen.byDesc(Regex("Filter by Easy Apply")) != null || LiScreen.cards().isNotEmpty() }) {
+            throw Stop("failed: LinkedIn's job search did not open (screen: ${LiScreen.summary()}). Is LinkedIn signed in?")
+        }
+        waitFor(10_000) { LiScreen.cards().isNotEmpty() }
+        delay(1_000)
+        // The app does not always honour the link's Easy Apply filter: the "Easy Apply" chip says whether it is on (its row is checked).
+        if (!easyApplyOn()) {
+            LiScreen.byDesc(Regex("Filter by Easy Apply"))?.let { LiScreen.press(it); waitFor(12_000) { easyApplyOn() }; delay(2_000) }
+        }
+    }
+
+    /** True when the "Easy Apply" filter chip is switched on (the checkable row around it is checked). */
+    private fun easyApplyOn(): Boolean {
+        var n = LiScreen.byDesc(Regex("Filter by Easy Apply")) ?: return false
+        for (i in 0 until 3) { if (n.isCheckable) return n.isChecked; n = n.parent ?: return false }
+        return false
+    }
+
+    /** Takes the screen (WhatsApp first), keeps it awake, gives it back. Any Yield ends the run with "yield:". */
+    @Volatile var keepScreen = false
+    private suspend fun run(ctx: Context, block: suspend () -> String): String {
+        if (!AccessibilityHeal.ensure(ctx)) throw IllegalStateException("Turn on Stashr Hub in Accessibility settings")
+        try { ctx.packageManager.getPackageInfo(LiScreen.PKG, 0) } catch (e: Exception) { throw IllegalStateException("LinkedIn is not installed") }
+        val waBusy = WaLeadSender.isBusy() || WhatsAppSender.job?.done == false
+        if (!TabletLock.tryLinkedIn(waBusy)) return "yield: The tablet is sending a WhatsApp message"
+        val wasOff = ScreenGuard.wasOff(ctx)
+        @Suppress("DEPRECATION")
+        val wl = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "stashr:linkedin")
+        return try {
+            wl.acquire(RUN_MS + 30_000)
+            LiScreen.svc()?.hideKeyboard(true)
+            kotlinx.coroutines.withTimeout(RUN_MS) { block() }
+        } catch (e: Yield) {
+            discardForm(); "yield: WhatsApp needed the tablet; this job goes back in line"
+        } catch (e: Stop) {
+            e.result
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            discardForm(); "failed: Took too long (screen: ${LiScreen.summary()})"
+        } finally {
+            LiScreen.svc()?.hideKeyboard(false)
+            try { if (wl.isHeld) wl.release() } catch (e: Exception) { }
+            if (!keepScreen) try { ctx.startActivity(Intent(ctx, com.tanush.stashr.hub.ui.DashboardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
+            TabletLock.releaseLinkedIn()
+            ScreenGuard.restore(ctx, wasOff)
+        }
+    }
+}

@@ -1,0 +1,28 @@
+const mongoose = require("mongoose");
+
+// One LinkedIn job the tablet found, and everything that happened to it (the website shows `events` as its timeline).
+const liJobSchema = new mongoose.Schema({
+    owner: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
+    key: { type: String, required: true },                // title + company, lower-cased: the same posting found twice is one job
+    title: { type: String, default: "" },
+    company: { type: String, default: "" },
+    location: { type: String, default: "" },
+    posted: { type: String, default: "" },
+    search: { type: String, default: "" },                // the keywords that found it (used again to open it)
+    searchLocation: { type: String, default: "" },
+    easyApply: { type: Boolean, default: true },
+    score: { type: Number, default: 0 },
+    scoreWhy: { type: String, default: "" },
+    status: { type: String, enum: ["found", "skipped", "queued", "applying", "needs_answer", "applied", "ready", "external", "failed"], default: "found", index: true },
+    result: { type: String, default: "" },
+    attempts: { type: Number, default: 0 },
+    commandId: { type: String, default: "", index: true },
+    waitingFor: { type: [mongoose.Schema.Types.ObjectId], default: [] },   // questions it needs answered before it is opened again
+    answers: { type: [{ q: String, a: String, source: String, _id: false }], default: [] },
+    events: { type: [{ at: Date, step: String, note: String, _id: false }], default: [] },
+    day: { type: String, default: "", index: true },      // local date it was applied (or the dry run finished)
+    appliedAt: Date
+}, { timestamps: true });
+liJobSchema.index({ owner: 1, key: 1 }, { unique: true });
+
+module.exports = mongoose.models.LiJob || mongoose.model("LiJob", liJobSchema);

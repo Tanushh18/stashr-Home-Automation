@@ -7,4 +7,4 @@
     android:canPerformGestures="true"
     android:description="@string/wa_service_desc"
     android:notificationTimeout="200"
-    android:packageNames="com.whatsapp,com.whatsapp.w4b" />
+    android:packageNames="com.whatsapp,com.whatsapp.w4b,com.linkedin.android" />

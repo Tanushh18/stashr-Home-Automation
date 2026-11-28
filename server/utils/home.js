@@ -62,6 +62,14 @@ const COMMANDS = {
             const text = typeof a.text === "string" ? a.text.trim().slice(0, 900) : "";
             if (!text && a.image !== true) return null;
             return { phone, ...(group ? { group } : {}), text, sendId, image: a.image === true, account: a.account === "normal" ? "normal" : "business", ...(a.archive === false ? { archive: false } : {}) };
+        },
+        // LinkedIn (utils/linkedin.js): search jobs in the LinkedIn app, or open one job and fill its Easy Apply form.
+        li_search: (a) => (okText(a.keywords, 120) ? { keywords: a.keywords.trim(), location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "" } : null),
+        li_apply: (a) => {
+            if (!/^[a-f0-9]{24}$/.test(String(a.jobId || ""))) return null;
+            if (!okText(a.title, 200) || !okText(a.company, 200)) return null;
+            const search = typeof a.search === "string" ? a.search.trim().slice(0, 120) : "";
+            return { jobId: a.jobId, title: a.title.trim(), company: a.company.trim(), search, location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "", submit: a.submit === true };
         }
     },
     phone: {

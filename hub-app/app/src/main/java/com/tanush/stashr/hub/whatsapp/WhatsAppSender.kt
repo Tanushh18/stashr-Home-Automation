@@ -35,8 +35,10 @@ object WhatsAppSender {
         try { ctx.packageManager.getPackageInfo(PACKAGE, 0); PACKAGE } catch (e: PackageManager.NameNotFoundException) { null }
 
     /** Returns "Sent to <group>" or throws with a message you can show. */
+    suspend fun send(ctx: Context, group: String, text: String): String = com.tanush.stashr.hub.core.TabletLock.forWhatsApp { sendNow(ctx, group, text) }
+
     @Suppress("DEPRECATION")
-    suspend fun send(ctx: Context, group: String, text: String): String {
+    private suspend fun sendNow(ctx: Context, group: String, text: String): String {
         val g = group.trim(); val t = text.trim()
         if (g.isEmpty() || t.isEmpty()) throw IllegalArgumentException("Group name and message are needed")
         if (!AccessibilityHeal.ensure(ctx)) throw IllegalStateException("Turn on Stashr Hub in Accessibility settings")

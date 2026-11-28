@@ -1,0 +1,138 @@
+/**
+ * LinkedIn auto-apply (utils/linkedin.js).
+ *
+ * The website (signed-in owner):
+ *   GET    /linkedin                    settings, today's numbers, jobs with their timelines, the answer bank
+ *   PUT    /linkedin/settings           { enabled, submit, dailyLimit, gapMin, gapMax, from, to, learnAt, minScore, searches, avoid, profile }
+ *   POST   /linkedin/questions/:id      { answer }      answer (or change) a question in the bank
+ *   DELETE /linkedin/questions/:id      forget a question
+ *   POST   /linkedin/jobs/:id/retry     put a job back in line          POST /linkedin/jobs/:id/skip   never apply to it
+ *   POST   /linkedin/learn              run the nightly learning now
+ *
+ * The tablet (device token), while it works:
+ *   POST   /home/agent/linkedin/jobs    { keywords, location, jobs: [{ title, company, location, posted, easyApply }] }
+ *   POST   /home/agent/linkedin/answers { jobId, page, fields: [{ label, kind, options, required, value }] }  -> { answers, missing }
+ *   POST   /home/agent/linkedin/event   { jobId, step, note }
+ */
+const express = require("express");
+const router = express.Router();
+const authenticate = require("../middlewares/authenticate");
+const rateLimit = require("../middlewares/rateLimit");
+const LiSettings = require("../models/liSettings");
+const LiJob = require("../models/liJob");
+const LiQuestion = require("../models/liQuestion");
+const li = require("../utils/linkedin");
+const brain = require("../utils/liBrain");
+const automation = require("../utils/homeAutomation");
+const homeRouter = require("./home");
+
+const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, message: "Too many changes. Slow down." });
+const agentLimiter = rateLimit({ windowMs: 60 * 1000, max: 120, message: "Too many requests." });
+const agentAuth = (req, res, next) => homeRouter.agentAuth(req, res, next);
+const validId = (id) => /^[a-f0-9]{24}$/.test(String(id || ""));
+const fail = (res, e, fallback) => { if (!Number.isInteger(e.status)) console.log("[linkedin] request failed:", e && e.message); return res.status(Number.isInteger(e.status) ? e.status : 500).json({ error: Number.isInteger(e.status) ? e.message : fallback }); };
+const clampNum = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+const okTime = (t) => automation.okTime(t);
+
+const jobOut = (j) => ({ id: String(j._id), title: j.title, company: j.company, location: j.location, posted: j.posted, search: j.search, score: j.score, scoreWhy: j.scoreWhy, status: j.status, result: j.result, attempts: j.attempts, answers: j.answers || [], events: j.events || [], day: j.day, appliedAt: j.appliedAt || null, createdAt: j.createdAt, updatedAt: j.updatedAt });
+const qOut = (q) => ({ id: String(q._id), text: q.text, kind: q.kind, options: q.options || [], answer: q.answer, source: q.source, confidence: q.confidence, status: q.status, fact: q.fact, uses: q.uses || 0, sentUses: q.sentUses || 0, askedAt: q.askedAt || null, answeredAt: q.answeredAt || null, jobs: (q.jobs || []).length });
+
+router.get("/linkedin", authenticate, async (req, res) => {
+    try {
+        const owner = req.rootUser._id;
+        const s = await li.settingsOf(owner);
+        const local = automation.localParts(Date.now(), s.timezone);
+        const [jobs, questions, counts, today] = await Promise.all([
+            LiJob.find({ owner }).sort({ updatedAt: -1 }).limit(200).lean(),
+            LiQuestion.find({ owner }).sort({ status: -1, updatedAt: -1 }).limit(500).lean(),
+            LiJob.aggregate([{ $match: { owner } }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
+            LiJob.countDocuments({ owner, day: local.date, status: { $in: ["applied", "ready"] } })
+        ]);
+        res.json({
+            settings: { enabled: s.enabled, submit: s.submit, dailyLimit: s.dailyLimit, gapMin: s.gapMin, gapMax: s.gapMax, from: s.from, to: s.to, learnAt: s.learnAt, minScore: s.minScore, searches: s.searches, avoid: s.avoid, nextAt: s.nextAt, lastLearn: s.lastLearn, lastSearchAt: s.lastSearchAt || null },
+            profile: li.profileOf(s),
+            today, counts: Object.fromEntries(counts.map((c) => [c._id, c.n])),
+            jobs: jobs.map(jobOut), questions: questions.map(qOut)
+        });
+    } catch (e) { fail(res, e, "Could not load LinkedIn."); }
+});
+
+router.put("/linkedin/settings", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const b = req.body || {}, set = {};
+        for (const k of ["enabled", "submit"]) if (typeof b[k] === "boolean") set[k] = b[k];
+        if (b.dailyLimit !== undefined) set.dailyLimit = clampNum(b.dailyLimit, 1, 50, 15);
+        if (b.gapMin !== undefined) set.gapMin = clampNum(b.gapMin, 1, 120, 2);
+        if (b.gapMax !== undefined) set.gapMax = clampNum(b.gapMax, 1, 240, 6);
+        if (set.gapMin !== undefined && set.gapMax !== undefined && set.gapMax < set.gapMin) set.gapMax = set.gapMin;
+        if (b.minScore !== undefined) set.minScore = clampNum(b.minScore, 0, 1, 0.25);
+        for (const k of ["from", "to", "learnAt"]) if (b[k] !== undefined) { if (!okTime(b[k])) return res.status(400).json({ error: `${k} must be a time like 09:30.` }); set[k] = b[k]; }
+        if (Array.isArray(b.searches)) set.searches = b.searches.slice(0, 20).map((x) => ({ keywords: String(x.keywords || "").trim().slice(0, 120), location: String(x.location || "").trim().slice(0, 80), on: x.on !== false })).filter((x) => x.keywords);
+        if (Array.isArray(b.avoid)) set.avoid = b.avoid.slice(0, 40).map((w) => String(w).trim().toLowerCase().slice(0, 40)).filter(Boolean);
+        if (b.profile && typeof b.profile === "object" && !Array.isArray(b.profile)) {
+            for (const [k, v] of Object.entries(b.profile)) {
+                if (!/^[a-zA-Z0-9]{1,40}$/.test(k) || k === "skillYears") continue;
+                if (v === null || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.length <= 1500)) set[`profile.${k}`] = v;
+            }
+            if (b.profile.skillYears && typeof b.profile.skillYears === "object") for (const [k, v] of Object.entries(b.profile.skillYears)) if (/^[a-z0-9 +#-]{1,40}$/.test(k) && Number.isFinite(Number(v))) set[`profile.skillYears.${k}`] = Number(v);
+        }
+        await li.settingsOf(req.rootUser._id);
+        await LiSettings.updateOne({ owner: req.rootUser._id, profile: null }, { $set: { profile: {} } });
+        await LiSettings.updateOne({ owner: req.rootUser._id }, { $set: set });
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, "Could not save the settings."); }
+});
+
+router.post("/linkedin/questions/:id", authenticate, writeLimiter, async (req, res) => {
+    try {
+        if (!validId(req.params.id)) return res.status(400).json({ error: "Bad id." });
+        const r = await brain.teach(req.rootUser._id, req.params.id, (req.body || {}).answer, "web");
+        if (!r) return res.status(404).json({ error: "No such question." });
+        if (r.error) return res.status(400).json({ error: r.error });
+        if (r.question.fact) await li.setFacts(req.rootUser._id, { [r.question.fact]: r.question.answer });
+        const released = await li.releaseAnswered(req.rootUser._id);
+        res.json({ ok: true, released });
+    } catch (e) { fail(res, e, "Could not save the answer."); }
+});
+
+router.delete("/linkedin/questions/:id", authenticate, writeLimiter, async (req, res) => {
+    try {
+        if (!validId(req.params.id)) return res.status(400).json({ error: "Bad id." });
+        await LiQuestion.deleteOne({ _id: req.params.id, owner: req.rootUser._id });
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, "Could not delete it."); }
+});
+
+for (const [path, status, step, note] of [["retry", "queued", "retry", "Put back in line from the website"], ["skip", "skipped", "skipped", "Skipped from the website"]]) {
+    router.post(`/linkedin/jobs/:id/${path}`, authenticate, writeLimiter, async (req, res) => {
+        try {
+            if (!validId(req.params.id)) return res.status(400).json({ error: "Bad id." });
+            const r = await LiJob.updateOne({ _id: req.params.id, owner: req.rootUser._id, status: { $ne: "applying" } }, { $set: { status, ...(status === "queued" ? { attempts: 0, waitingFor: [] } : {}) }, $push: { events: { $each: [{ at: new Date(), step, note }], $slice: -80 } } });
+            if (!r.matchedCount) return res.status(409).json({ error: "It is being applied to right now, or it does not exist." });
+            res.json({ ok: true });
+        } catch (e) { fail(res, e, "Could not change the job."); }
+    });
+}
+
+router.post("/linkedin/learn", authenticate, writeLimiter, async (req, res) => {
+    try { res.json({ ok: true, learned: await li.learn(req.rootUser._id) }); } catch (e) { fail(res, e, "Could not run the learning."); }
+});
+
+/* ---------------- the tablet ---------------- */
+
+router.post("/home/agent/linkedin/jobs", agentLimiter, agentAuth, async (req, res) => {
+    try { res.json(await li.saveFound(req.device.owner, req.body || {})); } catch (e) { fail(res, e, "Could not save the jobs."); }
+});
+router.post("/home/agent/linkedin/answers", agentLimiter, agentAuth, async (req, res) => {
+    try {
+        const b = req.body || {};
+        if (!validId(b.jobId)) return res.status(400).json({ error: "Bad job id." });
+        res.json(await li.answerPage(req.device.owner, b.jobId, { page: String(b.page || "").slice(0, 60), fields: Array.isArray(b.fields) ? b.fields : [] }));
+    } catch (e) { fail(res, e, "Could not answer the form."); }
+});
+router.post("/home/agent/linkedin/event", agentLimiter, agentAuth, async (req, res) => {
+    try { const b = req.body || {}; res.json({ ok: await li.tabletEvent(req.device.owner, b.jobId, { step: String(b.step || "").slice(0, 40), note: String(b.note || "").slice(0, 300) }) }); }
+    catch (e) { fail(res, e, "Could not save the step."); }
+});
+
+module.exports = router;
