@@ -23,6 +23,7 @@ const seed = require("./liSeed");
 
 const TABLET_TYPES = ["send_wa", "send_whatsapp", "li_search", "li_apply"];   // commands that drive the tablet's screen
 const APPLY_TIMEOUT_MS = 12 * 60 * 1000;
+const STUCK_WA_MS = 15 * 60 * 1000;      // a WhatsApp message "queued" this long is stuck, not being sent
 const SEARCH_TIMEOUT_MS = 6 * 60 * 1000;
 const SEARCH_EVERY_MS = 25 * 60 * 1000;    // a new search at most this often
 const MAX_ATTEMPTS = 3;
@@ -132,7 +133,10 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const tablet = await tabletOf(owner, now);
     if (!tablet) return { idle: "tablet offline" };
     if (tabletBusy(tablet, now)) return { idle: "tablet busy" };
-    if (await WaSend.exists({ owner, status: "queued" })) return { idle: "a WhatsApp message is being sent" };
+    // A WhatsApp message in line goes first. One "queued" for over 15 minutes is stuck (sending was switched off with it in line,
+    // and the WhatsApp sender only clears those while it is on): it does not hold LinkedIn back for ever. A message the tablet is
+    // really sending is still covered by tabletBusy (its send_wa command).
+    if (await WaSend.exists({ owner, status: "queued", queuedAt: { $gt: new Date(now - STUCK_WA_MS) } })) return { idle: "a WhatsApp message is being sent" };
 
     const minScore = Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.25;
     const next = await LiJob.findOne({ owner, status: "queued" }).sort({ updatedAt: 1 }).lean()

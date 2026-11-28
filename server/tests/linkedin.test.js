@@ -154,8 +154,16 @@ describe("the dispatcher shares the tablet", () => {
         await tablet([{ id: "x1", type: "send_wa", args: {}, status: "sent", createdAt: new Date(NOW - 60000) }]);
         assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "tablet busy" });
         await HomeDevice.deleteMany({}); await tablet();
-        await WaSend.create({ owner, status: "queued" });
+        await WaSend.create({ owner, status: "queued", queuedAt: new Date(NOW - 60000) });
         assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "a WhatsApp message is being sent" });
+    });
+
+    test("a WhatsApp message stuck in line (sending switched off with it queued) does not hold LinkedIn for ever", async () => {
+        await setup(); await tablet();
+        await WaSend.create({ owner, status: "queued", queuedAt: new Date(NOW - 40 * 60000) });
+        const r = await li.tickOwner(owner, NOW);
+        assert.notEqual(r.idle, "a WhatsApp message is being sent");
+        assert.ok(r.searching || r.applying, JSON.stringify(r));
     });
 
     test("the daily limit and the gap hold", async () => {
