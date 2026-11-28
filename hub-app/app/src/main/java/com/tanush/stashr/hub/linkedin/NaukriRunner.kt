@@ -105,6 +105,7 @@ object NaukriRunner {
     }
 
     /* ---------------- apply ---------------- */
+    private val EXTERNAL = Regex("company.{0,3}s? (site|website)|taken to the company|redirect", RegexOption.IGNORE_CASE)
     private val APPLIED = Regex("applied successfully|successfully applied|application (sent|submitted)|you have applied|already applied|^applied$", RegexOption.IGNORE_CASE)
 
     suspend fun apply(ctx: Context, args: JSONObject, backend: LinkedInRunner.Backend): String {
@@ -146,11 +147,12 @@ object NaukriRunner {
         if (least != null && least > mine + 1) throw LinkedInRunner.Stop("skipped: Asks for $least+ years ($years)")
 
         // 2. Applied before? Then the button says so.
+        fun appliedShown() = nodes().any { it.isVisibleToUser && text(it).equals("Applied", true) }
         var apply = byId("tvApply").firstOrNull()
-        if (apply == null) { for (i in 0 until 3) { scrollDown(); apply = byId("tvApply").firstOrNull(); if (apply != null) break } }
+        if (apply == null && !appliedShown()) { for (i in 0 until 3) { scrollDown(); apply = byId("tvApply").firstOrNull(); if (apply != null || appliedShown()) break } }
         val label = text(apply)
-        if (APPLIED.containsMatchIn(label)) throw LinkedInRunner.Stop("applied_before: Naukri says you already applied")
-        if (Regex("company site|company website", RegexOption.IGNORE_CASE).containsMatchIn(label)) throw LinkedInRunner.Stop("external: Applying is on the company's website")
+        if (APPLIED.containsMatchIn(label) || (apply == null && appliedShown())) throw LinkedInRunner.Stop("applied_before: Naukri says you already applied")
+        if (EXTERNAL.containsMatchIn(label)) throw LinkedInRunner.Stop("external: Applying is on the company's website")
         if (apply == null) throw LinkedInRunner.Stop("failed: No Apply button (screen: ${summary()})")
         if (!submit) { ev("ready", "Job read; Apply not pressed (dry run)"); throw LinkedInRunner.Stop("ready: Read “$title” at $company; Apply not pressed (dry run)") }
 
@@ -161,7 +163,16 @@ object NaukriRunner {
             LinkedInRunner.checkYield()
             val all = nodes()
             if (all.any { APPLIED.containsMatchIn(text(it)) } && all.none { it.className?.toString() == "android.widget.EditText" && it.isVisibleToUser }) return@run "applied: Application sent on Naukri"
-            if (all.any { Regex("company site|company website|redirect", RegexOption.IGNORE_CASE).containsMatchIn(text(it)) }) throw LinkedInRunner.Stop("external: Naukri sends this one to the company's website")
+            // "You will be taken to the company’s website": not an Easy-style apply; leave without pressing Proceed.
+            if (all.any { EXTERNAL.containsMatchIn(text(it)) }) { LiScreen.svc()?.back(); throw LinkedInRunner.Stop("external: Naukri sends this one to the company's website") }
+            // "Please upload your resume | Upload Resume | I'll do it later": Naukri's nudge after applying.
+            val later = all.firstOrNull { it.isVisibleToUser && Regex("^i.ll do it later$|^later$|^skip$|^not now$|^maybe later$", RegexOption.IGNORE_CASE).matches(text(it)) }
+            if (later != null) {
+                li("after-apply prompt: ${all.map { text(it) }.filter { it.length > 20 }.take(2).joinToString(" | ").take(200)}")
+                click(later); delay(2_000)
+                if (appliedShown() || nodes().any { APPLIED.containsMatchIn(text(it)) }) return@run "applied: Application sent on Naukri"
+                continue
+            }
             if (!chatRound(jobId, backend, round)) { delay(2_500); if (round > 3 && nodes().none { APPLIED.containsMatchIn(text(it)) }) break }
         }
         val after = nodes()
@@ -201,7 +212,10 @@ object NaukriRunner {
             if (send == null || !click(send)) { lw("no send button after typing"); return false }
         } else {
             val b = buttons.firstOrNull { text(it).equals(answer, true) } ?: buttons.firstOrNull { text(it).startsWith(answer, true) } ?: run { lw("option “$answer” not on screen"); return false }
-            click(b)
+            if (!click(b)) LiScreen.tap(b)
+            delay(800)
+            // The chat keeps a choice until it is saved: "Save" / "Submit" / "Next" / "Send".
+            nodes().firstOrNull { it.isVisibleToUser && Regex("^(save|submit|next|send|done|continue)$", RegexOption.IGNORE_CASE).matches(text(it)) }?.let { click(it) }
         }
         li("answered: $answer")
         delay(2_200 + (Math.random() * 900).toLong())
