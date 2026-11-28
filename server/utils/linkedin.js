@@ -167,6 +167,13 @@ async function tickAll(now = now0()) {
 /* ---------------- what the tablet sends while it works ---------------- */
 
 /** The jobs a search found. -> { added, kept } */
+/** A card's place line, or "" when LinkedIn's banner or other text was read in its place ("You’re now using AI-powered job search…"). */
+function placeOf(v) {
+    const t = String(v || "").trim();
+    if (!t || t.length > 80 || /AI-powered|job search|filters|Learn more|You[’']re now/i.test(t)) return "";
+    return t;
+}
+
 async function saveFound(owner, { keywords = "", location = "", jobs = [] } = {}) {
     const s = await settingsOf(owner);
     let added = 0;
@@ -176,7 +183,7 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [] } = {}
         const sc = scoreJob({ title, easyApply: raw.easyApply !== false }, s);
         const key = keyOf(title, company);
         const r = await LiJob.updateOne({ owner, key }, {
-            $setOnInsert: { owner, key, title, company, location: String(raw.location || "").slice(0, 120), posted: String(raw.posted || "").slice(0, 60), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), easyApply: raw.easyApply !== false, score: sc.score, scoreWhy: sc.why, status: sc.score >= (Number(s.minScore) || 0.25) ? "found" : "skipped", events: [event("found", `Search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] }
+            $setOnInsert: { owner, key, title, company, location: placeOf(raw.location), posted: String(raw.posted || "").slice(0, 60), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), easyApply: raw.easyApply !== false, score: sc.score, scoreWhy: sc.why, status: sc.score >= (Number(s.minScore) || 0.25) ? "found" : "skipped", events: [event("found", `Search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] }
         }, { upsert: true });
         if (r.upsertedCount) added++;
     }
@@ -370,4 +377,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { setFacts, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { placeOf, setFacts, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

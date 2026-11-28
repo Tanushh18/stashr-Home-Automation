@@ -231,3 +231,11 @@ describe("salary units and the gap", () => {
     });
 });
 function DEFAULT_PROFILE_FOR_UNITS() { return { ...require("../utils/liSeed").DEFAULT_PROFILE }; }
+
+describe("job cards", () => {
+    test("LinkedIn's search banner is never kept as a job's place", () => {
+        assert.equal(li.placeOf("Gurugram (Hybrid)"), "Gurugram (Hybrid)");
+        assert.equal(li.placeOf("You’re now using AI-powered job search. Some filters may no longer be available, but you can type them into search to re"), "");
+        assert.equal(li.placeOf(""), "");
+    });
+});
