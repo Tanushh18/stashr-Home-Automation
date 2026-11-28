@@ -28,6 +28,19 @@ import org.json.JSONObject
  */
 object LinkedInRunner {
     private const val TAG = "StashrLinkedIn"
+
+    /* The run's own log: every line goes to logcat and to Stashr at the end of the run (kept 60 days for improving the runner). */
+    private val runLines = java.util.Collections.synchronizedList(ArrayList<JSONObject>())
+    private var runStep = ""
+    private fun line(level: String, msg: String) { if (runLines.size < 400) runLines.add(JSONObject().put("at", System.currentTimeMillis()).put("level", level).put("step", runStep).put("msg", msg.take(1500))) }
+    private fun li(msg: String) { Log.i(TAG, msg); line("info", msg) }
+    private fun lw(msg: String) { Log.w(TAG, msg); line("warn", msg) }
+    private suspend fun sendLog(backend: Backend, jobId: String, result: String) {
+        line(if (result.startsWith("applied") || result.startsWith("ready")) "info" else "warn", "RESULT: $result")
+        val arr = JSONArray(); synchronized(runLines) { runLines.forEach { arr.put(it) } }
+        try { withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/log", JSONObject().put("jobId", jobId).put("lines", arr)) } } catch (e: Exception) { Log.w(TAG, "log not sent: ${e.message}") }
+        runLines.clear()
+    }
     private const val RUN_MS = 9 * 60_000L
 
     /** Where the runner reports. The app's own server normally; the adb test receiver can point it at a test server. */
@@ -53,12 +66,19 @@ object LinkedInRunner {
         "Found ${found.size} jobs for “$keywords”, ${r.optInt("added")} new"
     }
 
-    suspend fun apply(ctx: Context, args: JSONObject, backend: Backend): String = run(ctx) {
+    suspend fun apply(ctx: Context, args: JSONObject, backend: Backend): String {
+        runLines.clear(); runStep = "start"
+        val result = applyRun(ctx, args, backend)
+        sendLog(backend, args.optString("jobId"), result)
+        return result
+    }
+
+    private suspend fun applyRun(ctx: Context, args: JSONObject, backend: Backend): String = run(ctx) {
         val jobId = args.optString("jobId")
         val title = args.optString("title"); val company = args.optString("company")
         val submit = args.optBoolean("submit", false)
         forceRequired.clear()
-        suspend fun ev(step: String, note: String) { try { withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/event", JSONObject().put("jobId", jobId).put("step", step).put("note", note)) } } catch (e: Exception) { Log.w(TAG, "event failed: ${e.message}") } }
+        suspend fun ev(step: String, note: String) { runStep = step; line("info", "$step: $note"); try { withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/event", JSONObject().put("jobId", jobId).put("step", step).put("note", note)) } } catch (e: Exception) { lw("event failed: ${e.message}") } }
         try {
             // 1. Find the job again: search its title (and then title + company), then the card with this company.
             var card: LiScreen.Card? = null
@@ -134,12 +154,12 @@ object LinkedInRunner {
                         retriedOn = page
                         val empty = readPage().filter { it.value.isEmpty() }
                         forceRequired.addAll(empty.map { it.label })
-                        Log.w(TAG, "required on $page: asking again for ${empty.joinToString { it.label.take(40) }}")
+                        lw("required on $page: asking again for ${empty.joinToString { it.label.take(40) }}")
                         samePage = 0; lastPage = ""
                         continue
                     }
                     val state = LiScreen.fields().joinToString("; ") { "${it.label.take(40)}=${it.value.ifEmpty { "∅" }}" }
-                    Log.w(TAG, "form error on $page: $err | $state")
+                    lw("form error on $page: $err | $state")
                     throw Stop("failed: The form says “$err” on $page ($state)".take(190))
                 }
             }
@@ -179,7 +199,7 @@ object LinkedInRunner {
             if (!LiScreen.scrollDown()) break
             delay(900)
         }
-        Log.i(TAG, "page read: " + map.values.joinToString(" | ") { "${it.kind}:${it.label.take(40)}=${it.value}${if (it.options.isNotEmpty()) it.options.toString() else ""}" })
+        li("page read: " + map.values.joinToString(" | ") { "${it.kind}:${it.label.take(40)}=${it.value}${if (it.options.isNotEmpty()) it.options.toString() else ""}" })
         return map.values.toList()
     }
 
@@ -229,7 +249,7 @@ object LinkedInRunner {
                     delay(humanPause())
                     val now = LiScreen.fields().let { v -> v.firstOrNull { it.label == f.label } ?: v.firstOrNull { LiScreen.sameLabel(it.label, f.label) } }
                     if (now == null || done(f, answer, now.value)) todo.remove(Pair(f, answer))
-                    else Log.w(TAG, "did not stick: ${f.label.take(40)}→$answer (now “${now.value}”)")
+                    else lw("did not stick: ${f.label.take(40)}→$answer (now “${now.value}”)")
                 }
                 if (todo.isEmpty() || !LiScreen.scrollDown()) break
                 delay(humanPause())
@@ -259,7 +279,7 @@ object LinkedInRunner {
                 if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) { delay(500); node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
                 delay(900)
                 node.refresh()
-                Log.i(TAG, "set “${f.label.take(50)}” to “$answer”: now “${LiScreen.txt(node)}”")
+                li("set “${f.label.take(50)}” to “$answer”: now “${LiScreen.txt(node)}”")
                 pickSuggestion(answer)
             }
             "choice", "check" -> {
@@ -281,7 +301,7 @@ object LinkedInRunner {
                     g = LiScreen.fields().firstOrNull { it.label == f.label } ?: locate(f.label, answer)
                     if (rowOf(g)?.isChecked == true) { ok = true; break }
                 }
-                Log.i(TAG, "chose “$answer” for “${f.label.take(50)}”: ${if (ok) "selected" else "NOT selected"}")
+                li("chose “$answer” for “${f.label.take(50)}”: ${if (ok) "selected" else "NOT selected"}")
             }
             "select" -> {
                 // Long lists (countries) show a few options at a time: the open list is scrolled until the answer shows.
@@ -314,7 +334,7 @@ object LinkedInRunner {
                         delay(600)
                     }
                 }
-                Log.i(TAG, "ticked “$answer” for “${f.label.take(50)}”")
+                li("ticked “$answer” for “${f.label.take(50)}”")
             }
         }
     }
@@ -393,8 +413,10 @@ object LinkedInRunner {
         } catch (e: Yield) {
             discardForm(); "yield: WhatsApp needed the tablet; this job goes back in line"
         } catch (e: Stop) {
+            if (!e.result.startsWith("applied") && !e.result.startsWith("ready")) line("error", "screen: ${LiScreen.summary()}")
             e.result
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            line("error", "timeout, screen: ${LiScreen.summary()}")
             discardForm(); "failed: Took too long (screen: ${LiScreen.summary()})"
         } finally {
             LiScreen.svc()?.hideKeyboard(false)
