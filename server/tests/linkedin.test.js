@@ -20,8 +20,9 @@ const NOW = Date.parse("2026-11-28T06:00:00Z");   // 11:30 in India
 const noModel = async () => null;
 
 describe("prebuilt answers (liSeed)", () => {
-    test("years with a skill on the resume is 1, a skill it lacks is 0, an unknown skill is left to the model", () => {
-        assert.equal(seed.seedAnswer("How many years of work experience do you have with Python?*", P).answer, "1");
+    test("years with a skill: your stated years (Python 2), a skill it lacks is 0, an unknown skill is left to the model", () => {
+        assert.equal(seed.seedAnswer("How many years of work experience do you have with Python?*", P).answer, "2");
+        assert.equal(seed.seedAnswer("How many years of work experience do you have with MongoDB?*", P).answer, "1");
         assert.equal(seed.seedAnswer("How many years of work experience do you have with Kubernetes?", P).answer, "0");
         assert.notEqual((seed.seedAnswer("How many years of work experience do you have with Zorblax?", P) || {}).key, "years_skill");
     });
@@ -36,7 +37,7 @@ describe("prebuilt answers (liSeed)", () => {
         assert.equal(seed.seedAnswer("What is your current annual CTC?*", P).answer, "300000");
     });
     test("personal facts the resume does not give are never guessed", () => {
-        const blank = { ...P, expectedCtcAnnual: null, noticePeriodDays: null, willingToRelocate: null };
+        const blank = { ...P, expectedCtcAnnual: null, noticePeriodDays: null, willingToRelocate: null, needsSponsorship: null };
         for (const q of ["What is your expected CTC?", "What is your notice period?", "Are you willing to relocate?", "Will you require visa sponsorship?"]) {
             const r = seed.seedAnswer(q, blank);
             assert.ok(r && r.answer === null && r.fact, q);
@@ -103,6 +104,13 @@ describe("learning from job outcomes", () => {
     });
 });
 
+describe("your saved written answers", () => {
+    test("an essay question close to one you answered before gets your answer", async () => {
+        const r = await brain.answerField({ label: "Why do you want to join us?", kind: "text", required: true }, { profile: P, bank: [], complete: noModel });
+        assert.equal(r.answer, seed.SEED_QA.find((x) => x.text === "why do you want to join").answer);
+    });
+});
+
 describe("job scoring", () => {
     const s = { avoid: ["senior", "lead", "manager"] };
     test("titles that fit the resume score high, senior roles score 0", () => {
@@ -165,7 +173,7 @@ describe("the dispatcher shares the tablet", () => {
             { label: "How many years of work experience do you have with Python?", kind: "number" },
             { label: "What is your expected CTC?", kind: "number" }
         ] }, { complete: noModel });
-        assert.deepEqual(r.answers.map((a) => a.answer), ["1"]);
+        assert.deepEqual(r.answers.map((a) => a.answer), ["2"]);
         assert.deepEqual(r.missing, ["What is your expected CTC?"]);
         assert.equal((await LiJob.findById(job._id)).status, "needs_answer");
         const q = await LiQuestion.findOne({ owner, status: "pending" });

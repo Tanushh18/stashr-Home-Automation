@@ -31,21 +31,21 @@ const DEFAULT_PROFILE = {
     openToOnsite: null,
     openToHybrid: null,
     openToRemote: true,
-    needsSponsorship: null,
-    authorisedToWorkInIndia: null,
+    needsSponsorship: false,           // your answers file (linkedin-apply/answers.json)
+    authorisedToWorkInIndia: true,
     degree: "B.Tech in Computer Science and Engineering (AI & Machine Learning)",
     university: "VIT Bhopal University",
     cgpa: 8.59,
     graduationYear: null,
     class12Percent: 90,
     class10Percent: 90,
-    linkedin: null,
-    github: null,
-    portfolio: null,
+    linkedin: "https://www.linkedin.com/in/tanush-chawla-57478728a/",
+    github: "https://github.com/Tanushh18",
+    portfolio: "https://ggnhome.onrender.com/",
     gender: null,
     // Years of hands-on use per skill. A skill on the resume counts as 1 year (the resume's work and projects); one that is not is 0.
     skillYears: {
-        python: 1, sql: 1, "machine learning": 1, ml: 1, ai: 1, "artificial intelligence": 1, "data analysis": 1, "data analytics": 1, eda: 1,
+        python: 2, sql: 1, "machine learning": 2, ml: 2, ai: 1, "artificial intelligence": 1, "data analysis": 1, "data analytics": 1, eda: 1,
         "scikit-learn": 1, sklearn: 1, pandas: 1, numpy: 1, matplotlib: 1, "power bi": 1, excel: 1, "node.js": 1, nodejs: 1, node: 1,
         "express.js": 1, express: 1, "react.js": 1, react: 1, "rest api": 1, "rest apis": 1, api: 1, mongodb: 1, mysql: 1, postgresql: 1,
         postgres: 1, git: 1, docker: 1, azure: 1, "microsoft azure": 1, jupyter: 1, langchain: 1, rag: 1, llm: 1, llms: 1, "generative ai": 1,
@@ -56,6 +56,13 @@ const DEFAULT_PROFILE = {
     certifications: ["Microsoft Azure AI Apps and Agents Developer Associate (AI-102)", "Microsoft Azure AI Fundamentals (AI-900)", "Microsoft Azure Fundamentals (AZ-900)", "Google IT Support Professional Certificate"],
     resumeSummary: "AI/ML and data analytics practitioner with production backend experience (REST APIs, Node.js, Python, SQL, MongoDB). B.Tech CSE (AI & ML), VIT Bhopal, CGPA 8.59. Backend Developer at CashKaro (Jul 2026-now), IT Intern at Konverge Technologies (ML ticket categorisation), SDE Intern at Bluestock Fintech. Projects: AI real-estate platform with recommendation engine, network intrusion detection (scikit-learn, Flask, Docker), RAG research agent (LangChain, vector DBs). Microsoft AI-102, AI-900, AZ-900 certified."
 };
+
+/** Written answers you saved for the older apply script (linkedin-apply/answers.json): matched to similar questions like the bank. */
+const SEED_QA = [
+    { text: "tell us about one ai feature or system you built", answer: "I built a chatbot using python and openai api. I used the openai api to generate responses to user questions. I used the python to build the chatbot and the openai api to generate the responses." },
+    { text: "if you had access to behavioral data", answer: "I had access to behavioral data. I used the data to build the chatbot. I used the data to generate the responses." },
+    { text: "why do you want to join", answer: "I want to join because I want to learn and grow. I want to work on challenging projects and I want to work with a team of experts." },
+];
 
 const yn = (v) => (v === true ? "Yes" : v === false ? "No" : null);
 
@@ -136,4 +143,4 @@ function seedAnswer(question, profile) {
     return null;
 }
 
-module.exports = { DEFAULT_PROFILE, RULES, seedAnswer, skillYears };
+module.exports = { SEED_QA, DEFAULT_PROFILE, RULES, seedAnswer, skillYears };

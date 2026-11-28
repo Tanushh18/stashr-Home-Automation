@@ -106,7 +106,9 @@ async function askModel(field, profile, bank, { complete = ai.complete } = {}) {
 async function answerField(field, { profile, bank, complete } = {}) {
     const n = norm(field.label);
     if (!n) return { skip: true };
-    const hit = bestMatch(bank, n, field.kind);
+    // Your saved written answers count like the bank (matched the same way; any bank entry with the same words wins).
+    const seeded = seed.SEED_QA.map((x) => ({ _id: null, norm: norm(x.text), kind: "text", status: "answered", answer: x.answer, source: "seed" }));
+    const hit = bestMatch([...seeded, ...bank], n, field.kind);
     if (hit) {
         const a = fit(hit.q.answer, field);
         if (a !== null) return { answer: a, source: hit.q.source === "llm" ? "learned" : "bank", questionId: hit.q._id };
