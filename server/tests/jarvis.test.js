@@ -202,8 +202,8 @@ describe("jarvis: all of Stashr", () => {
 
     test("spoken lines for money and bills", () => {
         expect(data.moneyLine("2026-11", { debit: 12345.6, credit: 50000, flagged: 0, byCategory: [{ category: "Food", amount: 4000 }, { category: "Reversed", amount: 10 }, { category: "Fuel", amount: 2000 }] }, 2))
-            .toBe("In 2026-11 you spent ₹12,346 and received ₹50,000. Most went on Food ₹4,000, Fuel ₹2,000. 2 have no category yet.");
-        expect(data.moneyLine("2026-11", { debit: 0, credit: 0 })).toBe("No spending is recorded for 2026-11 yet.");
+            .toBe("In November 2026 you spent ₹12,346 and received ₹50,000. Most went on Food ₹4,000, Fuel ₹2,000. 2 have no category yet.");
+        expect(data.moneyLine("2026-11", { debit: 0, credit: 0 })).toBe("No spending is recorded for November 2026 yet.");
         expect(data.billsLine([{ name: "Airtel", amount: 499, status: "unpaid", daysLeft: 0 }, { name: "Rent", status: "paid", daysLeft: 3 }, { name: "Card", amount: 1200, status: "unpaid", daysLeft: -2 }]))
             .toBe("2 bills to pay: Airtel ₹499, due today; Card ₹1,200, 2 days overdue.");
         expect(data.plain("💼 <b>LinkedIn</b> — on &amp; ok")).toBe("LinkedIn — on & ok");

@@ -234,7 +234,8 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
             return { reply: `Sent to ${labelOf(phone)}'s phone: “${text}”.`, sent: [{ device: phone.name, id: entry.id, type: "notice" }] };
         }
         case "home": {
-            const command = String(args.command || args.text || "").trim().slice(0, 200);
+            // The model sometimes names the tool but leaves the command out: the person's own words go to the rules then.
+            const command = String(args.command || args.text || ctx.text || "").trim().slice(0, 200);
             if (!command) return { reply: "What should I do on the TV or the tablet?" };
             return deps.rules(command);
         }

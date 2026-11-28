@@ -17,7 +17,10 @@ const plain = (s) => String(s || "").replace(/<[^>]+>/g, "").replace(/&lt;/g, "<
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, "").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
 
 /** Sentences from a month's money summary (expenses.summarize). Pure, for the tests. */
-function moneyLine(month, totals, uncategorized = 0) {
+const monthName = (m) => { const [y, mo] = String(m).split("-").map(Number); return mo ? new Date(Date.UTC(y, mo - 1, 15)).toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }) : String(m); };
+
+function moneyLine(rawMonth, totals, uncategorized = 0) {
+    const month = monthName(rawMonth);
     if (!totals || (!totals.debit && !totals.credit)) return `No spending is recorded for ${month} yet.`;
     const top = (totals.byCategory || []).filter((c) => c.category !== "Reversed").slice(0, 3).map((c) => `${c.category} ${rupees(c.amount)}`);
     return [`In ${month} you spent ${rupees(totals.debit)} and received ${rupees(totals.credit)}.`,
