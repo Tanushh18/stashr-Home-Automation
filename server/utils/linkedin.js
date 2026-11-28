@@ -88,7 +88,8 @@ function inWindow(s, minutes) {
     return a <= b ? minutes >= a && minutes < b : minutes >= a || minutes < b;
 }
 function gapMs(s, random = Math.random) {
-    const lo = Math.max(1, Number(s.gapMin) || 2), hi = Math.max(lo, Number(s.gapMax) || lo);
+    const n = (v, d) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? d : Math.max(0, Number(v)));
+    const lo = n(s.gapMin, 2), hi = Math.max(lo, n(s.gapMax, lo));
     return Math.round((lo + random() * (hi - lo)) * 60000);
 }
 

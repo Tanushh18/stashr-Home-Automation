@@ -76,9 +76,9 @@ const RULES = [
     { key: "years_total", re: /(total|overall|relevant|professional|work) (years of )?experience|years of (work |professional |total )?experience\??$|how (many|much) (years of )?experience do you have\??$/, fact: "totalExperienceYears", answer: (p) => num(p.totalExperienceYears) },
     { key: "notice", re: /notice period|how soon can you (join|start)|when can you (join|start)|earliest (joining|start) date|days.*notice/, fact: "noticePeriodDays", answer: (p) => num(p.noticePeriodDays) },
     { key: "join_now", re: /(join|start) immediately|immediate joiner|available to (join|start) (immediately|now)/, fact: "canJoinImmediately", answer: (p) => yn(p.canJoinImmediately) },
-    { key: "current_ctc_month", re: /current.*(monthly|per month).*(ctc|salary|stipend|compensation)|current (stipend)/, fact: "currentCtcMonthly", answer: (p) => num(p.currentCtcMonthly) },
-    { key: "current_ctc", re: /current.*(ctc|salary|compensation|package|pay)|present (ctc|salary)|cctc/, fact: "currentCtcAnnual", answer: (p) => num(p.currentCtcAnnual) },
-    { key: "expected_ctc", re: /expect.*(ctc|salary|compensation|package|pay)|ectc|salary expectation|desired (salary|pay|compensation)/, fact: "expectedCtcAnnual", answer: (p) => num(p.expectedCtcAnnual) },
+    { key: "current_ctc_month", re: /current.*(monthly|per month).*(ctc|salary|stipend|compensation)|current (stipend)/, fact: "currentCtcMonthly", answer: (p, q) => money(p.currentCtcMonthly, q) },
+    { key: "current_ctc", re: /current.*(ctc|salary|compensation|package|pay)|present (ctc|salary)|cctc/, fact: "currentCtcAnnual", answer: (p, q) => money(p.currentCtcAnnual, q) },
+    { key: "expected_ctc", re: /expect.*(ctc|salary|compensation|package|pay)|ectc|salary expectation|desired (salary|pay|compensation)/, fact: "expectedCtcAnnual", answer: (p, q) => money(p.expectedCtcAnnual, q) },
     { key: "relocate", re: /relocat/, fact: "willingToRelocate", answer: (p) => yn(p.willingToRelocate) },
     { key: "onsite", re: /(on-?site|in office|work from (the )?office|commut).*\?|comfortable (working|to work) (from|in|at) (the )?office/, fact: "openToOnsite", answer: (p) => yn(p.openToOnsite) },
     { key: "hybrid", re: /hybrid/, fact: "openToHybrid", answer: (p) => yn(p.openToHybrid) },
@@ -115,6 +115,17 @@ const RULES = [
 
 function num(v) { return v === null || v === undefined || v === "" ? null : String(v); }
 
+/** A rupee amount in the unit the question asks for: "in lakhs" / "LPA" -> 3, "in thousands" / "in k" -> 300, else rupees. */
+function money(v, q) {
+    const n = Number(v);
+    if (v === null || v === undefined || v === "" || !Number.isFinite(n)) return null;
+    const s = String(q || "").toLowerCase();
+    const round = (x) => String(Math.round(x * 100) / 100);
+    if (/lakh|lakhs|\blacs?\b|\blpa\b|\bl\.p\.a|\bin l\b/.test(s)) return round(n / 100000);
+    if (/in thousands|\(in k\)|\bin k\b|\bk\/month/.test(s)) return round(n / 1000);
+    return String(n);
+}
+
 /** Years with a skill: the longest skill name of the profile found in the question; 0 for a skill the resume does not have. */
 function skillYears(p, phrase) {
     const s = String(phrase || "").toLowerCase().replace(/[?*:]/g, " ").trim();
@@ -143,4 +154,4 @@ function seedAnswer(question, profile) {
     return null;
 }
 
-module.exports = { SEED_QA, DEFAULT_PROFILE, RULES, seedAnswer, skillYears };
+module.exports = { SEED_QA, DEFAULT_PROFILE, RULES, seedAnswer, skillYears, money };

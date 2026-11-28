@@ -139,6 +139,8 @@ describe("the dispatcher shares the tablet", () => {
         assert.ok(a.searching);
         await li.saveFound(owner, { keywords: "ml engineer", location: "Gurugram", jobs: [{ title: "Machine Learning Engineer", company: "Acme" }, { title: "Senior Manager", company: "Big" }] });
         assert.equal(await LiJob.countDocuments({ owner, status: "found" }), 1);
+        assert.equal((await li.tickOwner(owner, NOW + 500)).idle, "tablet busy");   // the search is still running on the tablet
+        await HomeDevice.updateOne({ owner }, { $set: { "commands.$[].status": "done" } });
         const b = await li.tickOwner(owner, NOW + 1000);
         assert.ok(b.applying);
         const dev = await HomeDevice.findOne({ owner }).lean();
@@ -210,3 +212,22 @@ describe("the dispatcher shares the tablet", () => {
         assert.deepEqual([j.status, j.day], ["applied", "2026-11-28"]);
     });
 });
+
+describe("salary units and the gap", () => {
+    test("a question in lakhs or thousands gets that unit; a rule answer saved earlier is worked out again", async () => {
+        const p = DEFAULT_PROFILE_FOR_UNITS();
+        assert.equal(require("../utils/liSeed").seedAnswer("What’s your current salary? (in lakhs per annum)", p).answer, "3");
+        assert.equal(require("../utils/liSeed").seedAnswer("Expected CTC (LPA)", p).answer, "8");
+        assert.equal(require("../utils/liSeed").seedAnswer("What is your current annual CTC?", p).answer, "300000");
+        const old = [{ _id: "x", norm: require("../utils/liBrain").norm("What’s your current salary? (in lakhs per annum)"), kind: "number", status: "answered", answer: "300000", source: "seed" }];
+        const r = await require("../utils/liBrain").answerField({ label: "What’s your current salary? (in lakhs per annum)", kind: "number", required: true }, { profile: p, bank: old });
+        assert.equal(r.answer, "3");
+        const mine = [{ ...old[0], answer: "3.5", source: "telegram" }];
+        assert.equal((await require("../utils/liBrain").answerField({ label: "What’s your current salary? (in lakhs per annum)", kind: "number", required: true }, { profile: p, bank: mine })).answer, "3.5");
+    });
+    test("a gap of 0 minutes is allowed", () => {
+        assert.equal(li.gapMs({ gapMin: 0, gapMax: 0 }), 0);
+        assert.equal(li.gapMs({}, () => 0), 120000);
+    });
+});
+function DEFAULT_PROFILE_FOR_UNITS() { return { ...require("../utils/liSeed").DEFAULT_PROFILE }; }
