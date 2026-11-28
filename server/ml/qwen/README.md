@@ -1,34 +1,39 @@
-# Local Qwen model for LinkedIn answers
+# Local Qwen model for LinkedIn answers (trained on the server)
 
-`stashr-qwen` is Qwen2.5-1.5B-Instruct fine-tuned with LoRA on Stashr's LinkedIn form questions. It runs on the Oracle VM through
-Ollama and **only suggests**: when a form asks something the rules and your answer bank do not know, its guess is shown in the
-Telegram question as a one-tap answer. It never fills a form by itself.
+`stashr-qwen` is **Qwen2.5-0.5B-Instruct** with a LoRA adapter trained on Stashr's LinkedIn form questions and **your answers**.
+It runs on the Oracle VM (1 CPU core, 6 GB) through Ollama and **only suggests**: when a form asks something the rules and your
+answer bank do not know, its guess is shown in the Telegram question as a one-tap answer. It never fills a form by itself.
 
-## Scores (held-out questions, never trained on)
+## How it learns (all on the server)
+- **Instantly:** every answer you give (Telegram or website) goes into the answer bank and is used directly the next time; the
+  model also sees the 8 most similar answers with each question, so suggestions improve at once.
+- **Every night, 02:30 India time:** the learning run writes your facts and all your answers to `~/stashr/li-train.json`.
+- **Every night, 03:00:** `stashr-qwen-train.timer` runs `nightly.sh`: about 2.5 h of training (Sundays about 5.5 h), lowest CPU
+  priority, resuming where the last night stopped, **your newest answers first**, then the older examples again. Afterwards it
+  scores itself on the held-out questions and replaces the live model **only when it scores at least as well**
+  (points = right - 2 x confidently wrong). Log: `~/stashr-qwen/train.log`.
+
+Why 0.5B: the 1.5B model does not fit in 6 GB for training. 0.5B trains in about 3 GB and answers about 3x faster on one core.
+One training step takes roughly 40-70 s on one core, so a night trains about 120-200 examples and a Sunday about 400.
+
+## Set up once (on the VM)
+```
+bash ~/stashr/server/ml/qwen/setup-vm.sh
+```
+Installs Ollama (starts with the plain 0.5B model so suggestions work from day one), CPU PyTorch + PEFT, the base model, the
+`OLLAMA_URL` / `OLLAMA_MODEL` lines in `config.env`, and the nightly timer. Train once now: `sudo systemctl start stashr-qwen-train.service`.
+
+## Files
+- `buildData.js`: training / validation / held-out data in the server's exact prompt format (`--server li-train.json` adds your answers).
+- `train_server.py`: the trainer (CPU, LoRA, time budget, resume, score, promote).
+- `nightly.sh`, `setup-vm.sh`, `Modelfile` (Stashr's chat format for Ollama).
+- `evaluate.py`: scores a model with MLX (for experiments on a Mac; not used by the server).
+
+## Scores so far (held-out questions)
 | | right | confidently wrong |
 |---|---|---|
 | Qwen2.5-1.5B base | 31% | 2 |
-| fine-tuned, 250 steps | 56% | 11 |
-| fine-tuned + grounding check | 54% | 7 |
-| rules + answer bank (utils/liSeed.js) | 100% of 306 | 0 |
+| 1.5B fine-tuned (250 steps) | 56% | 11 |
+| rules + answer bank (`utils/liSeed.js`) | 100% of 308 | 0 |
 
-The rules do the real work; the model helps with new questions.
-
-## Retrain
-1. `node ml/qwen/buildData.js ~/qwen-lab/data [harvest.jsonl ...]`: train / valid / test in the server's exact prompt format.
-2. On a Mac (MLX): `python -m mlx_lm lora --model mlx-community/Qwen2.5-1.5B-Instruct-4bit --train --data data --adapter-path adapters --iters 250 --batch-size 1 --num-layers 16 --learning-rate 1e-4 --max-seq-length 1536 --mask-prompt --grad-checkpoint`
-3. Score: `python ml/qwen/evaluate.py mlx-community/Qwen2.5-1.5B-Instruct-4bit data adapters [--gate]`
-4. Merge: `python -m mlx_lm fuse --model mlx-community/Qwen2.5-1.5B-Instruct-4bit --adapter-path adapters --save-path fused-1.5b --dequantize`
-5. Copy `fused-1.5b/`, `Modelfile` and `setup-vm.sh` to the VM and run `bash setup-vm.sh` there (the VM's Ollama quantizes to q4_K_M).
-
-## Learns by itself
-- **Instantly:** every answer you give in Telegram or on the website goes into the answer bank (used directly next time) and is
-  shown to the model with each new question (the 8 most similar answers), so suggestions improve without retraining.
-- **Nightly:** the server writes your facts and all your answers to `~/stashr/li-train.json` (`exportTraining`).
-- **Weekly (Mac):** `retrain.sh` pulls that file, fine-tunes, scores on the held-out questions and replaces the VM's model only
-  when the new one scores at least as well (points = right - 2 x confidently wrong). Turn it on once:
-  `cp ml/qwen/com.stashr.qwen-retrain.plist ~/Library/LaunchAgents/ && launchctl load ~/Library/LaunchAgents/com.stashr.qwen-retrain.plist`
-
-## Server
-`OLLAMA_URL` and `OLLAMA_MODEL` in `config.env`. The form reply never waits for it (a 1-core CPU is slow); the suggestion is made
-right after, before the Telegram question goes out.
+The rules and your answers do the real work; the model helps with questions nobody has seen yet.
