@@ -217,7 +217,12 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, { compl
         const r = await brain.answerField(field, { profile, bank, complete });
         if (r.skip) continue;
         if (r.pending) {
-            const q = await brain.remember(owner, field, { fact: r.fact || null });
+            let q = await brain.remember(owner, field, { fact: r.fact || null });
+            // An answer the resume rules saved earlier that the model no longer trusts (a fixed rule): the question is open again,
+            // or the job would be released at once and ask the same thing for ever.
+            if (q.status === "answered" && (q.source === "seed" || q.source === "profile")) {
+                q = await LiQuestion.findOneAndUpdate({ _id: q._id }, { $set: { status: "pending", answer: "", source: "telegram", confidence: 0 }, $unset: { answeredAt: 1 } }, { returnDocument: "after" });
+            }
             if (q.status === "pending") {
                 await LiQuestion.updateOne({ _id: q._id }, { $addToSet: { jobs: job._id } });
                 waiting.push(q);
@@ -230,7 +235,8 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, { compl
         // The model's answers and the prebuilt ones go into the bank too, so the nightly run can learn from those that went out.
         if (r.source === "llm" || r.source === "seed") {
             const q = await brain.remember(owner, field, {});
-            if (q.status !== "answered") await LiQuestion.updateOne({ _id: q._id }, { $set: { answer: String(r.answer), status: "answered", source: r.source, confidence: r.source === "seed" ? 0.8 : 0.6, answeredAt: new Date() } });
+            const stale = q.status === "answered" && q.source === "seed" && r.source === "seed" && q.answer !== String(r.answer);   // a rule answer that changed
+            if (q.status !== "answered" || stale) await LiQuestion.updateOne({ _id: q._id }, { $set: { answer: String(r.answer), status: "answered", source: r.source, confidence: r.source === "seed" ? 0.8 : 0.6, answeredAt: new Date() } });
         }
         await LiQuestion.updateOne({ owner, norm: brain.norm(field.label), kind: field.kind }, { $inc: { uses: 1 }, $set: { lastUsedAt: new Date() } });
     }
