@@ -109,8 +109,8 @@ async function answerField(field, { profile, bank, complete } = {}) {
     // Your saved written answers count like the bank (matched the same way; any bank entry with the same words wins).
     const seeded = seed.SEED_QA.map((x) => ({ _id: null, norm: norm(x.text), kind: "text", status: "answered", answer: x.answer, source: "seed" }));
     const s = seed.seedAnswer(field.label, profile);
-    // A bank entry the resume rules wrote earlier is worked out again (so a fixed rule or a changed fact never leaves an old answer behind); your own answers always win.
-    const hit = bestMatch([...seeded, ...bank.filter((q) => !((q.source === "seed" || q.source === "profile") && s && s.answer !== null))], n, field.kind);
+    // Answers the resume rules wrote earlier are always worked out again (a fixed rule or a changed fact never leaves an old answer behind); your own and learned answers stay.
+    const hit = bestMatch([...seeded, ...bank.filter((q) => q.source !== "seed" && q.source !== "profile")], n, field.kind);
     if (hit) {
         const a = fit(hit.q.answer, field);
         if (a !== null) return { answer: a, source: hit.q.source === "llm" ? "learned" : "bank", questionId: hit.q._id };

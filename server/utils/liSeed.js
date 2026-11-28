@@ -148,7 +148,8 @@ function seedAnswer(question, profile) {
         const m = r.re.exec(q);
         if (!m) continue;
         const a = r.answer(profile, q, m);
-        if ((r.key === "years_skill" || r.key === "used_skill") && a === null) continue;      // unknown skill: let the next rules / the model look at it
+        if (r.key === "years_skill" && a === null) return null;                              // a skill the resume does not name: the model or you decide (never "total experience")
+        if (r.key === "used_skill" && a === null) continue;                                  // unknown skill: let the next rules / the model look at it
         return { key: r.key, fact: r.fact || null, answer: a === undefined ? null : a };
     }
     return null;

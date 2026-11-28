@@ -239,3 +239,19 @@ describe("job cards", () => {
         assert.equal(li.placeOf(""), "");
     });
 });
+
+describe("skills the resume does not name", () => {
+    test("years with an unknown skill is not answered with total experience; an old rule answer is not reused", async () => {
+        const seedM = require("../utils/liSeed"), brainM = require("../utils/liBrain");
+        const p = { ...seedM.DEFAULT_PROFILE };
+        assert.equal(seedM.seedAnswer("How many years of work experience do you have with Machine Tools?", p), null);
+        assert.equal(seedM.seedAnswer("How many years of work experience do you have with Python (Programming Language)?", p).answer, "2");
+        assert.equal(seedM.seedAnswer("What is your total experience?", p).answer, "1");
+        const label = "How many years of work experience do you have with Machine Tools?";
+        const old = [{ _id: "x", norm: brainM.norm(label), kind: "number", status: "answered", answer: "1", source: "seed" }];
+        const r = await brainM.answerField({ label, kind: "number", required: true }, { profile: p, bank: old, complete: async () => null });
+        assert.ok(r.pending, JSON.stringify(r));
+        const mine = [{ ...old[0], answer: "0", source: "telegram" }];
+        assert.equal((await brainM.answerField({ label, kind: "number", required: true }, { profile: p, bank: mine })).answer, "0");
+    });
+});
