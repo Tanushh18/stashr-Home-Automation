@@ -194,7 +194,7 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
     }
     let phone = null;
     if (def.phone) {
-        if (!ctx.phones.length) return { reply: "No family phone is ticked for Jarvis yet. On the Stashr website open Home → Jarvis and tick the phones Jarvis may use." };
+        if (!ctx.phones.length) return { reply: "No family phone is ticked for Jarvis yet. On the Stashr website open Jarvis → Phones and tick the phones Jarvis may use." };
         const name = String(args.person || args.name || "");
         if (call.tool === "where_is" && !name.trim()) {
             return { reply: ctx.phones.map((p) => phoneLine(p, deps.whereIs(ctx.settings, p, now), now)).join(" "), data: { phones: ctx.phones.map((p) => String(p._id)) } };

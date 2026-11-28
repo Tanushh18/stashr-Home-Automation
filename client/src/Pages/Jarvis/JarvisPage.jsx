@@ -53,20 +53,34 @@ function Talk({ info }) {
   listenRef.current = listen;
   const askRef = useRef(null);
 
+  const queueRef = useRef([]);
+  const busyRef = useRef(false);
   const ask = async (sentence) => {
     const t = (sentence ?? text).trim();
-    if (!t || busy) return;
-    setBusy(true); setText("");
-    setChat((c) => [...c.slice(-40), { who: "me", text: t, at: Date.now() }]);
+    if (!t) return;
+    setText("");
+    // Typed while Jarvis is still answering: it waits its turn (never merged with or lost behind the previous one).
+    if (busyRef.current) { queueRef.current.push(t); setChat((c) => [...c.slice(-40), { who: "me", text: t, at: Date.now(), queued: true }]); return; }
+    busyRef.current = true;
+    setBusy(true);
+    // A queued question is already in the chat (marked "waiting…"): it is un-marked instead of added twice.
+    setChat((c) => (c.some((m) => m.queued && m.text === t) ? c.map((m) => (m.queued && m.text === t ? { ...m, queued: false } : m)) : [...c.slice(-40), { who: "me", text: t, at: Date.now() }]));
     let reply = "";
     try {
       const r = await askJarvis(t);
       reply = r.reply || "Done.";
-      setChat((c) => [...c, { who: "jarvis", text: reply, by: r.by, confirm: r.confirm, sent: (r.sent || []).length, at: Date.now() }]);
+      setChat((c) => [...c, { who: "jarvis", text: reply, by: r.by, routed: r.routed, confirm: r.confirm, sent: (r.sent || []).length, at: Date.now() }]);
     } catch (e) {
-      reply = errorMessage(e, "Jarvis could not do that.");
+      const st = e && e.response ? e.response.status : 0;
+      // No answer or a gateway error: the Stashr server is restarting (a deploy takes about a minute).
+      reply = !st || (st >= 502 && st <= 504) ? "Stashr's server is restarting. Ask me again in a minute." : errorMessage(e, "Jarvis could not do that.");
       setChat((c) => [...c, { who: "jarvis", text: reply, bad: true, at: Date.now() }]);
-    } finally { setBusy(false); }
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      const next = queueRef.current.shift();
+      if (next) setTimeout(() => askRef.current(next), 0);
+    }
     if (voiceOn) {
       const how = await sayReply(reply, { lang });
       if (handsRef.current && Recognition) {
@@ -95,7 +109,8 @@ function Talk({ info }) {
           {chat.map((m, i) => (
             <li key={i} className={"jv-msg is-" + m.who + (m.bad ? " is-bad" : "")}>
               <span>{m.text}</span>
-              {m.who === "jarvis" ? <small>{m.by === "jarvis" ? "Jarvis model" : "quick command"}{m.sent ? ` · ${m.sent} sent` : ""}</small> : null}
+              {m.who === "jarvis" ? <small>{m.by === "jarvis" ? (m.routed ? "Jarvis" : "Jarvis model") : "quick command"}{m.sent ? ` · ${m.sent} sent` : ""}</small> : null}
+              {m.queued ? <small>waiting…</small> : null}
             </li>
           ))}
           {busy ? <li className="jv-msg is-jarvis is-thinking"><span className="jv-dots" aria-label="Jarvis is thinking"><i /><i /><i /></span></li> : null}
@@ -110,14 +125,14 @@ function Talk({ info }) {
           {Recognition ? <button type="button" className={"jv-mic" + (listening ? " is-live" : "")} onClick={listen} aria-label={listening ? "Listening" : "Speak to Jarvis"} aria-pressed={listening}>{listening ? "●" : "🎤"}</button> : null}
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? "Listening…" : "Ask Jarvis anything…"} maxLength={300} aria-label="Ask Jarvis" />
           {Recognition ? <select value={lang} onChange={(e) => { setLang(e.target.value); keep("sh-voice-lang", e.target.value); }} aria-label="Voice language"><option value="hi-IN">हिंदी</option><option value="en-IN">English</option></select> : null}
-          <button className="rd-btn rd-btn--primary" type="submit" disabled={busy || !text.trim()}>Send</button>
+          <button className="rd-btn rd-btn--primary" type="submit" disabled={!text.trim()}>Send</button>
         </form>
         {!Recognition ? <p className="sh-dim">This browser cannot listen. Chrome or Edge can.</p> : null}
       </Section>
       <Section title="Try" subtitle="Tap one to ask it">
         <div className="jv-suggest">
           {SUGGEST.map(([group, list]) => (
-            <div key={group}><b>{group}</b><div>{list.map((s) => <button key={s} type="button" className="sh-tab" onClick={() => ask(s)} disabled={busy}>{s}</button>)}</div></div>
+            <div key={group}><b>{group}</b><div>{list.map((s) => <button key={s} type="button" className="sh-tab" onClick={() => ask(s)}>{s}</button>)}</div></div>
           ))}
         </div>
       </Section>
