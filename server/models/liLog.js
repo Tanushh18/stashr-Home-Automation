@@ -11,7 +11,7 @@ const liLogSchema = new mongoose.Schema({
     step: { type: String, default: "" },
     msg: { type: String, default: "" },
     data: { type: mongoose.Schema.Types.Mixed, default: null },
-    at: { type: Date, default: Date.now, index: true }
+    at: { type: Date, default: Date.now }
 });
 liLogSchema.index({ at: 1 }, { expireAfterSeconds: 60 * 24 * 3600 });
 
