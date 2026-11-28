@@ -227,14 +227,23 @@ object LinkedInRunner {
                 pickSuggestion(answer)
             }
             "choice", "check" -> {
-                val row = fresh.optionNodes.entries.firstOrNull { it.key.equals(answer, true) }?.value
-                if (row != null && !row.isChecked) {
+                // Find the row, bring it on screen, find it again (the list moved, the old node can be stale), click, and make sure it is
+                // selected; the second and third tries are a real finger tap on where the row is now.
+                fun rowOf(g: LiScreen.Field?) = g?.optionNodes?.entries?.firstOrNull { it.key.equals(answer, true) }?.value
+                var ok = false
+                var g: LiScreen.Field? = fresh
+                for (attempt in 0 until 3) {
+                    val row = rowOf(g) ?: break
+                    if (row.isChecked) { ok = true; break }
                     row.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
-                    delay(300)
-                    if (!row.performAction(AccessibilityNodeInfo.ACTION_CLICK)) LiScreen.press(row)
+                    delay(400)
+                    val now = rowOf(LiScreen.fields().firstOrNull { it.label == f.label }) ?: row
+                    if (attempt == 0) { if (!now.performAction(AccessibilityNodeInfo.ACTION_CLICK)) LiScreen.tap(now) } else LiScreen.tap(now)
+                    delay(700)
+                    g = LiScreen.fields().firstOrNull { it.label == f.label } ?: locate(f.label, answer)
+                    if (rowOf(g)?.isChecked == true) { ok = true; break }
                 }
-                Log.i(TAG, "chose “$answer” for “${f.label.take(50)}”")
-                delay(500)
+                Log.i(TAG, "chose “$answer” for “${f.label.take(50)}”: ${if (ok) "selected" else "NOT selected"}")
             }
             "select" -> {
                 LiScreen.press(fresh.node); delay(1_200)

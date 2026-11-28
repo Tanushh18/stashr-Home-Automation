@@ -26,13 +26,13 @@ class ShellLinkedIn : BroadcastReceiver() {
         val server = i.getStringExtra("server"); val token = i.getStringExtra("token")
         val backend = if (server != null && token != null) TestBackend(server, token) else ApiBackend(Api(app))
         LinkedInRunner.keepScreen = args.optBoolean("keepOpen", false)
-        val pending = goAsync()
+        // Not held with goAsync(): Android kills a receiver that runs over 60 seconds, and a form takes longer. The bound
+        // accessibility service keeps this process alive while it runs.
         CoroutineScope(Dispatchers.Main).launch {
             try {
                 val r = if (i.getStringExtra("action") == "apply") LinkedInRunner.apply(app, args, backend) else LinkedInRunner.search(app, args, backend)
                 Log.i("StashrShellLinkedIn", "RESULT: $r")
             } catch (e: Exception) { Log.i("StashrShellLinkedIn", "FAILED: " + (e.message ?: e.toString())) }
-            finally { pending.finish() }
         }
     }
 }

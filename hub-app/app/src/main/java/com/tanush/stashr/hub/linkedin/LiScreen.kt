@@ -74,14 +74,31 @@ object LiScreen {
         return svc()?.swipe(r.exactCenterX(), r.top + r.height() * 0.8f, r.exactCenterX(), r.top + r.height() * 0.25f) ?: false
     }
 
-    /** Scrolls the tallest list back to its top. */
-    fun scrollToTop() {
-        for (i in 0 until 10) {
+    /** Scrolls the tallest list back to its top. Some Easy Apply pages ignore the scroll action (it fails or does nothing):
+     *  then the list is dragged down with a finger until nothing on screen moves any more. Only used inside a form. */
+    suspend fun scrollToTop() {
+        for (i in 0 until 15) {
             val list = everything().filter { it.isScrollable && it.isVisibleToUser }.maxByOrNull { bounds(it).height() } ?: return
-            if (!list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) return
-            Thread.sleep(350)
+            val before = screenSignature()
+            val acted = list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+            if (acted) {
+                kotlinx.coroutines.delay(400)
+                if (screenSignature() != before) continue
+            }
+            val r = bounds(list)
+            if (r.height() < 100) return
+            svc()?.swipe(r.exactCenterX(), r.top + r.height() * 0.2f, r.exactCenterX(), r.top + r.height() * 0.85f, 350) ?: return
+            kotlinx.coroutines.delay(700)
+            val moved = screenSignature() != before
+            if (!moved) return
         }
     }
+
+    /** What is on screen and where: changes whenever a list moves. */
+    fun screenSignature(): String = everything().filter { it.isVisibleToUser }.joinToString("|") { txt(it) + "/" + desc(it) + "@" + bounds(it).top }
+
+    /** A real finger tap on the middle of a node (where it is now). */
+    fun tap(n: AccessibilityNodeInfo?): Boolean = n != null && (svc()?.tapNode(n) ?: false)
 
     /* ------------------------------ Easy Apply form ------------------------------ */
 
