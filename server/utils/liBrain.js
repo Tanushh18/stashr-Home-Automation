@@ -51,8 +51,14 @@ function pickOption(answer, options) {
             if (plus && n >= Number(plus[1])) return o;
         }
     }
-    const contains = opts.find((o) => o.toLowerCase().includes(a));
-    return contains || null;
+    // A whole-word match inside an option ("15" in "15 days or less"), never a few letters inside a word ("no" in "Technology").
+    const esc = a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const word = new RegExp(`(^|[^a-z0-9])${esc}([^a-z0-9]|$)`, "i");
+    const contains = a.length >= 2 ? opts.find((o) => word.test(o)) : null;
+    if (contains) return contains;
+    // Nothing fits: an "Other"/"Others" option takes a real answer (a school not in the list), never a yes/no.
+    if (!/^(yes|no)$/.test(a)) { const other = opts.find((o) => /^others?\b/i.test(o.trim())); if (other) return other; }
+    return null;
 }
 
 /** Fits an answer to the field: a number field keeps digits only, a choice must be one of its options. null when it cannot fit. */
@@ -84,13 +90,32 @@ const SYSTEM = "You fill in job application forms for one candidate. Answer ONLY
     "visa/sponsorship, personal identity, references or anything you would have to guess, reply {\"answer\": \"UNKNOWN\", \"sure\": false}. Never invent experience.";
 
 /** Asks the AI model. -> { answer, provider } or null (no key, not sure, or no fitting answer). */
+/** The compact facts the model sees (a small local model answers faster with a short prompt; the bank adds what you told it). */
+function factsOf(p) {
+    const skills = Object.entries(p.skillYears || {}).filter(([, y]) => Number(y) > 0).map(([k, y]) => `${k} ${y}y`).join(", ");
+    const no = Object.entries(p.skillYears || {}).filter(([, y]) => Number(y) === 0).map(([k]) => k).join(", ");
+    const line = (k, v) => (v === null || v === undefined || v === "" ? "" : `${k}: ${Array.isArray(v) ? v[0] : v}\n`);
+    return line("Name", p.fullName) + line("Location", [p.city, p.state, p.country].filter(Boolean).join(", ")) + line("Total experience (years)", p.totalExperienceYears) +
+        line("Current company", p.currentCompany) + line("Current title", p.currentTitle) + line("Highest education", p.highestEducation) + line("Degree", p.degree) +
+        line("University", p.university) + line("CGPA", p.cgpa) + line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
+        line("Open to remote", p.openToRemote === true ? "yes" : "") + line("Languages", "English (professional), Hindi (native)") +
+        line("Certifications", (p.certifications || []).join("; ")) + line("Skills with years", skills) + line("Skills NOT on the resume", no) + line("Summary", p.resumeSummary);
+}
+
+/** The prompt for one question: facts, the answers you gave to the most similar questions, the question. Also builds the training data. */
+function modelPrompt(field, profile, bank = []) {
+    const n = norm(field.label);
+    const known = bank.filter((q) => q.status === "answered" && q.answer && q.norm !== n)
+        .map((q) => ({ q, s: similarity(q.norm || norm(q.text), n) })).sort((a, b) => b.s - a.s).slice(0, 8)
+        .map(({ q }) => `- ${q.text} => ${q.answer}`).join("\n");
+    return `Candidate facts:\n${factsOf(profile)}\nSimilar questions already answered:\n${known || "(none)"}\n\nQuestion: ${field.label}\nType: ${field.kind}` +
+        (field.options && field.options.length ? `\nOptions: ${field.options.map((o) => JSON.stringify(o)).join(", ")}` : "");
+}
+
 async function askModel(field, profile, bank, { complete = ai.complete } = {}) {
     if (PERSONAL.test(field.label)) return null;
-    const known = bank.filter((q) => q.status === "answered" && q.answer).slice(-40).map((q) => `- ${q.text} => ${q.answer}`).join("\n");
-    const prompt = `Candidate profile:\n${JSON.stringify({ ...profile, resumeSummary: undefined }, null, 0).slice(0, 3000)}\n\nResume summary: ${profile.resumeSummary || ""}\n\n` +
-        `Questions this candidate already answered:\n${known || "(none)"}\n\nQuestion: ${field.label}\nType: ${field.kind}` +
-        (field.options && field.options.length ? `\nOptions: ${field.options.map((o) => JSON.stringify(o)).join(", ")}` : "");
-    const r = await complete(SYSTEM, prompt, { maxTokens: 150 }).catch(() => null);
+    const prompt = modelPrompt(field, profile, bank);
+    const r = await complete(SYSTEM, prompt, { maxTokens: 150, prefer: "local" }).catch(() => null);
     if (!r || !r.text) return null;
     let j = null;
     try { j = JSON.parse((/\{[\s\S]*\}/.exec(r.text) || [""])[0]); } catch { return null; }
@@ -205,4 +230,4 @@ function learnTitles(jobs, protect = []) {
     return { weights, avoid, liked: Object.values(good).length ? jobs.filter((j) => j.status === "applied" || j.status === "ready").length : 0 };
 }
 
-module.exports = { learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, remember, teach, learnPlan, PERSONAL, MATCH };
+module.exports = { learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };

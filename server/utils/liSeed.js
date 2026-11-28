@@ -20,6 +20,7 @@ const DEFAULT_PROFILE = {
     state: "Haryana",
     country: "India",
     totalExperienceYears: 1,           // internships (Apr-Aug 2025) + CashKaro since July 2026
+    fullTimeExperienceYears: null,     // full-time only, without internships (CashKaro since July 2026): asked once
     currentCompany: "CashKaro",
     currentTitle: "Backend Developer",
     currentCtcAnnual: 300000,          // stipend INR 25,000 a month (resume)
@@ -63,9 +64,13 @@ const DEFAULT_PROFILE = {
         "recommendation systems": 1, "html": 1, "css": 1, "typescript": 0, "golang": 0, "go": 0, "rust": 0, "kotlin": 0, "swift": 0,
         "php": 0, "ruby": 0, "scala": 0, "c#": 0, ".net": 0, "angular": 0, "vue": 0, "redis": 0, "kafka": 0, "airflow": 0,
         "snowflake": 0, "databricks": 0, "terraform": 0, "jenkins": 0, "linux": 1, "keras": 0, "opencv": 0, "hugging face": 0,
-        "mlops": 0, "big data": 0, "jira": 1, "agile": 1, "scrum": 1, "ci/cd": 1, "github": 1
+        "mlops": 0, "big data": 0, "jira": 1, "data structures and algorithms": 1, "data structures": 1, "algorithms": 1, "dsa": 1,
+        "asp.net": 0, "asp.net core": 0, "blazor": 0, "nestjs": 0, "prisma": 0, "entra id": 0, "azure ad": 0, "sql server": 0, "microsoft sql server": 0, "stored procedures": 0,
+        "celery": 0, "rabbitmq": 0, "sqs": 0, "lambda": 0, "aws lambda": 0, "ec2": 0, "s3": 0, "langgraph": 0, "fastapi": 0, "postman": 1, "agile": 1, "scrum": 1, "ci/cd": 1, "github": 1
     },
     certifications: ["Microsoft Azure AI Apps and Agents Developer Associate (AI-102)", "Microsoft Azure AI Fundamentals (AI-900)", "Microsoft Azure Fundamentals (AZ-900)", "Google IT Support Professional Certificate"],
+    employers: ["CashKaro", "Konverge Technologies", "Bluestock Fintech"],
+    keySkills: "Python, SQL, Machine Learning (scikit-learn, pandas, NumPy), Node.js, Express, React, MongoDB, MySQL, REST APIs, Docker, Microsoft Azure, LangChain, RAG, LLMs, Power BI, Git",
     resumeSummary: "AI/ML and data analytics practitioner with production backend experience (REST APIs, Node.js, Python, SQL, MongoDB). B.Tech CSE (AI & ML), VIT Bhopal, CGPA 8.59. Backend Developer at CashKaro (Jul 2026-now), IT Intern at Konverge Technologies (ML ticket categorisation), SDE Intern at Bluestock Fintech. Projects: AI real-estate platform with recommendation engine, network intrusion detection (scikit-learn, Flask, Docker), RAG research agent (LangChain, vector DBs). Microsoft AI-102, AI-900, AZ-900 certified."
 };
 
@@ -94,16 +99,32 @@ const NOT_INDIA = (q) => FOREIGN.test(q) && !/\bindia\b/.test(q);
 const RULES = [
     // "Rate yourself 1-10": from the years with the skill (2+ -> 8, 1 -> 7); a skill the resume does not have is asked.
     { key: "rate_skill", re: /scale of (1|one)|\b1 ?(-|to) ?10\b|out of 10|rate (yourself|your)/, answer: (p, q) => { const y = skillYears(p, q); return y === null || Number(y) === 0 ? null : Number(y) >= 2 ? "8" : "7"; } },
-    { key: "years_skill2", re: /^(?:years of experience|years) (?:in|with|using) (.+?)\??$|^experience (?:in|with|using) (.+?) (?:\(years\)|in years)\??$/, answer: (p, q, m) => skillYears(p, m[1] || m[2]) },
+    // "Do you have 3+ years of ... (Python)?": the years with the skill named (or in total) against the number asked.
+    { key: "years_atleast", re: /^(do|have) you (have )?(at least |minimum |min\.? )?(\d+)\+? (or more )?years?\b/, answer: (p, q, m) => {
+        const hits = skillsIn(p, q);
+        const have = hits.length ? Math.min(...hits.map((h) => h.yrs)) : Number(p.totalExperienceYears);
+        return Number.isFinite(have) ? (have >= Number(m[4]) ? "Yes" : "No") : null; } },
+    // Full-time only / without internships: its own fact (asked once).
+    { key: "years_fulltime", re: /(excluding|without|not including) internships?|full[- ]time (professional )?(software )?(engineering )?experience/, fact: "fullTimeExperienceYears", answer: (p) => num(p.fullTimeExperienceYears) },
+    // A salary the job states: Yes when it is at least what you expect.
+    { key: "offer_ok", re: /(salary|ctc|compensation|package|stipend).*(offered|is|of) .*?(₹|rs\.?|inr)?\s*([\d,.]+)\s*(lpa|lakhs?|l\b)?.*(align|okay|ok|fine|acceptable|comfortable|agree)/, answer: (p, q, m) => {
+        if (!p.expectedCtcAnnual) return null;
+        let v = Number(String(m[4]).replace(/,/g, ""));
+        if (m[5] || v < 1000) v *= 100000;
+        return Number.isFinite(v) && v > 0 ? (v >= Number(p.expectedCtcAnnual) ? "Yes" : "No") : null; } },
+    // "Relevant years of experience in Pharma": a domain the resume does not name is not total experience.
+    { key: "years_domain", re: /years of (relevant |professional |work )?experience (in|with|on) (the )?(.+?)( space| domain| industry| sector)\??$/, answer: (p, q, m) => skillYears(p, m[4]) },
+    { key: "years_skill3", re: /how many years of (.+?) (dev |development |programming |engineering )?experience (do )?you have/, answer: (p, q, m) => (/^(total|relevant|work|professional|overall)$/.test(m[1]) ? null : skillYears(p, m[1])) },
+    { key: "years_skill2", re: /^(?:years of experience|years|relevant years of experience|total years of experience) (?:in|with|using|on) (.+?)\??$|^experience (?:in|with|using|on) (.+?) (?:\(years\)|in years)\??$/, answer: (p, q, m) => skillYears(p, m[1] || m[2]) },
     { key: "years_skill", re: /how many years.*(experience|work).*(with|in|using|of)\s+(.+?)\??$/, answer: (p, q, m) => skillYears(p, m[3]) },
-    { key: "used_skill", re: /^((have|do|did) you (ever )?(have )?(any )?(worked|work|used|use|developed|built|deployed|maintained|hands-on|experience|know|familiar)\b|are you (familiar|experienced|proficient|skilled) (with|in)\b|(have|do) you have (any )?(working |hands-on |prior |practical )?(knowledge|exposure|experience) (of|with|in)\b|(prior |previous |hands-on )?experience (with|in|using)\b).*/, answer: (p, q) => { const hits = skillsIn(p, q); if (!hits.length) return null; return hits.filter((h) => h.yrs > 0).length * 2 >= hits.length ? "Yes" : "No"; } },
-    { key: "years_total", re: /(total|overall|relevant|professional|work|it|industry) (it |industry )?(years of )?experience|years of (work |professional |total )?experience\??$|how (many|much) (years of )?experience do you have\??$/, fact: "totalExperienceYears", answer: (p) => num(p.totalExperienceYears) },
-    { key: "notice", re: /notice period|how soon can you (join|start)|when can you (join|start)|earliest (joining|start) date|days.*notice/, fact: "noticePeriodDays", answer: (p) => num(p.noticePeriodDays) },
+    { key: "used_skill", re: /^((have|do|did) you (ever )?(have )?(any )?(worked|work|used|use|developed|built|deployed|maintained|designed|implemented|created|integrated|shipped|hands-on|experience|know|familiar)\b|are you (familiar|experienced|proficient|skilled) (with|in)\b|(have|do) you have (any )?(good |strong |solid )?(working |hands-on |prior |practical |commercial |professional |production )?(knowledge|exposure|experience|familiarity) (of|with|in|on)\b|(prior |previous |hands-on )?experience (with|in|using)\b).*/, answer: (p, q) => { const hits = skillsIn(p, q); if (!hits.length) return null; return hits.filter((h) => h.yrs > 0).length * 2 >= hits.length ? "Yes" : "No"; } },
+    { key: "years_total", re: /(total|overall|relevant|professional|work|it|industry) (it |industry )?(years? of )?experience|total (no\.? of |number of )?years?( of)? (exp|experience)\b|years of (work |professional |total )?experience\??$|how (many|much) (years of )?experience do you have\??$/, fact: "totalExperienceYears", answer: (p) => num(p.totalExperienceYears) },
+    { key: "notice", re: /notice period|how soon can you (join|start)|when can you (join|start)|earliest (joining|start) date|days.*notice|how many days.*(join|start)|(join|start).*how many days|lwd\b/, fact: "noticePeriodDays", answer: (p) => num(p.noticePeriodDays) },
     { key: "join_within", re: /(join|start|available).*within (\d+) ?(days?|weeks?|months?)/, fact: "noticePeriodDays", answer: (p, q, m) => { if (p.noticePeriodDays === null || p.noticePeriodDays === undefined) return null; const d = Number(m[2]) * (/week/.test(m[3]) ? 7 : /month/.test(m[3]) ? 30 : 1); return Number(p.noticePeriodDays) <= d ? "Yes" : "No"; } },
     { key: "join_now", re: /(join|start) immediately|immediate joiner|available to (join|start) (immediately|now)/, fact: "canJoinImmediately", answer: (p) => yn(p.canJoinImmediately) },
-    { key: "current_ctc_month", re: /current.*(monthly|per month).*(ctc|salary|stipend|compensation)|current (stipend)/, fact: "currentCtcMonthly", answer: (p, q) => money(p.currentCtcMonthly, q) },
+    { key: "current_ctc_month", re: /current.*(monthly|per month).*(ctc|salary|stipend|compensation)|current (stipend)|current.*(ctc|salary|compensation|pay).*\(?(per )?months?\)?\s*\??$/, fact: "currentCtcMonthly", answer: (p, q) => money(p.currentCtcMonthly, q) },
     { key: "current_ctc", re: /current.*(ctc|salary|compensation|package|pay)|present (ctc|salary)|cctc/, fact: "currentCtcAnnual", answer: (p, q) => money(p.currentCtcAnnual, q) },
-    { key: "expected_ctc_month", re: /expect.*(monthly|per month|\/ ?month|a month|stipend)|monthly.*expect/, fact: "expectedCtcAnnual", answer: (p) => (p.expectedCtcAnnual ? String(Math.round(Number(p.expectedCtcAnnual) / 12)) : null) },
+    { key: "expected_ctc_month", re: /expect.*(monthly|per month|\/ ?month|a month|stipend)|monthly.*expect|expect.*(ctc|salary|compensation|pay).*\(?(per )?months?\)?\s*\??$/, fact: "expectedCtcAnnual", answer: (p) => (p.expectedCtcAnnual ? String(Math.round(Number(p.expectedCtcAnnual) / 12)) : null) },
     { key: "expected_ctc", re: /expect.*(ctc|salary|compensation|package|pay)|ectc|salary expectation|desired (salary|pay|compensation)/, fact: "expectedCtcAnnual", answer: (p, q) => money(p.expectedCtcAnnual, q) },
     { key: "relocate", re: /relocat/, fact: "willingToRelocate", answer: (p) => yn(p.willingToRelocate) },
     { key: "onsite", re: /(on-?site|in office|work from (the )?office|commut).*\?|(working|to work|work) (from|in|at) (the |our |your )?([a-z]+ )?office/, fact: "openToOnsite", answer: (p) => yn(p.openToOnsite) },
@@ -118,30 +139,43 @@ const RULES = [
     { key: "masters", re: /master'?s degree|m\.?tech|mba|post-?graduat/, answer: () => "No" },
     { key: "phd", re: /\bph\.?d\b|doctorate/, answer: () => "No" },
     { key: "highest_edu", re: /highest (level of )?(education|qualification|degree)|education level|qualification\??$/, answer: (p) => p.highestEducation },
-    { key: "grad_year", re: /(graduation|passing|passout|pass out) year|year of (graduation|passing)|when did you graduate/, fact: "graduationYear", answer: (p) => num(p.graduationYear) },
+    { key: "grad_year", re: /(graduation|passing|passout|pass out) year|year of (graduation|passing)|when did you graduate|year did you graduate/, fact: "graduationYear", answer: (p) => num(p.graduationYear) },
     { key: "cgpa", re: /cgpa|gpa|grade point|percentage in (graduation|b\.?tech|degree)/, fact: "cgpa", answer: (p) => num(p.cgpa) },
     { key: "class12", re: /(12th|xii|class 12|higher secondary).*(percent|marks|score|%)|(percent|marks|score).*(12th|xii|class 12|higher secondary)/, fact: "class12Percent", answer: (p) => num(p.class12Percent) },
     { key: "class10", re: /(10th|class 10|secondary|ssc).*(percent|marks|score|%)|(percent|marks|score).*(10th|class 10|ssc)/, fact: "class10Percent", answer: (p) => num(p.class10Percent) },
-    { key: "university", re: /university|college|institute|alma mater/, answer: (p) => p.university },
+    { key: "university", re: /university|college|institute|alma mater|school (you|did you) (graduated|attend)|recent school/, answer: (p) => p.university },
     { key: "degree", re: /^degree\b|degree name|which degree|what (is|was) your degree|field of study|specialization|major/, answer: (p) => p.degree },
     { key: "based_in", re: /^(are you|do you) (currently )?(based|located|living|live|residing|reside) in (.+?)\??$/, answer: (p, q, m) => ((p.homeArea || []).some((c) => m[4].includes(c)) ? "Yes" : null) },
     { key: "city", re: /(current|present) (city|location)|where (are you|do you) (currently )?(located|live|based)|which city|^location\b|^city\b/, fact: "city", answer: (p) => p.city },
     { key: "state", re: /^state\b|which state/, answer: (p) => p.state },
-    { key: "country", re: /^country\b(?! code)|which country/, answer: (p) => p.country },
-    { key: "linkedin", re: /linkedin (profile|url)/, fact: "linkedin", answer: (p) => p.linkedin },
+    { key: "country", re: /^country\b(?! code)|which country|country\/region/, answer: (p) => p.country },
+    { key: "linkedin", re: /linkedin (profile|url|link|id)|^linkedin\??$/, fact: "linkedin", answer: (p) => p.linkedin },
     { key: "github", re: /github/, fact: "github", answer: (p) => p.github },
     { key: "portfolio", re: /portfolio|personal (website|site|url)|^website\b/, fact: "portfolio", answer: (p) => p.portfolio },
     { key: "gender", re: /gender|pronoun/, fact: "gender", answer: (p) => p.gender },
     { key: "first_name", re: /^first name/, answer: (p) => p.firstName },
     { key: "last_name", re: /^(last|sur) ?name/, answer: (p) => p.lastName },
     { key: "full_name", re: /^(your )?(full )?name\b(?! of)/, answer: (p) => p.fullName },
-    { key: "email", re: /e-?mail/, answer: (p) => p.email },
+    { key: "email", re: /^(your |primary |personal )?e-?mail\b(?! (as|to|the|me|us))|e-?mail (address|id)\b/, answer: (p) => p.email },
     { key: "phone", re: /(mobile|phone|contact) (phone )?number/, answer: (p) => p.phone },
     { key: "current_company", re: /(current|most recent|latest|present|last) (company|employer|organi[sz]ation)|name of (your )?(current |present )?(company|employer|organi[sz]ation)/, answer: (p) => p.currentCompany },
+    { key: "experience_plain", re: /^(total )?experience( in years| \(years\))?$/, answer: (p) => num(p.totalExperienceYears) },
+    { key: "skill_set", re: /^(skill ?set|skills|key skills|primary skills|technical skills|core skills|tech stack)\b/, answer: (p) => p.keySkills },
+    { key: "employers", re: /(name|list) (of )?(your |all )?(employers|companies)|employers (till|to) date|companies you (have )?worked (for|with|at)/, answer: (p) => (/pipe|\|/.test(String(p._q || "")) ? p.employers.join(" | ") : p.employers.join(", ")) },
+    { key: "city_pref", re: /(base |preferred )(city|work location|location)|city preference|location preference/, answer: (p) => p.city },
+    { key: "additional", re: /^additional (info|information|details|comments)|anything else|^message to|^note to (the )?(recruiter|hiring)/, answer: (p) => TEXTS.summary(p) },
+    { key: "consent", re: /(allow|consent|agree|okay|happy) .*(text|sms|whatsapp|updates|contact you|personal data|data from your application|process your)|use of (your )?personal data/, answer: () => "Yes" },
+    { key: "newsletter", re: /email me about|newsletter|other job openings/, answer: () => "No" },
+    { key: "relation", re: /(personal )?relationship with .*(employee|staff)|related to (any|an) (employee|staff)|know anyone (at|working)|relatives? (working|employed)/, answer: () => "No" },
+    { key: "group_emp", re: /(presently|currently|formerly).*(employed|associated|affiliated) (by|with) .*(group|subsidiar|deloitte|holdings)|(current|ex-?)employee of (deloitte|.*subsidiar)/, answer: () => ["No", "No, I am not"] },
+    { key: "company_name", re: /^(current )?company name$|^employer( name)?$|^organi[sz]ation( name)?$/, answer: (p) => p.currentCompany },
+    { key: "job_title", re: /^(current )?(job )?title$|^designation$|^role$|^position$/, answer: (p) => p.currentTitle },
+    { key: "read_jd", re: /(read|gone through|understood|reviewed) the (jd|job description)/, answer: () => "Yes" },
+    { key: "sent_email", re: /(sent|send|emailed|mailed) (the |your |an )?(email|mail|cv|resume)/, answer: () => "No" },
     { key: "current_title", re: /current (job )?(title|designation|role)/, answer: (p) => p.currentTitle },
     { key: "employed", re: /currently (employed|working)/, answer: (p) => yn(p.currentlyEmployed) },
     { key: "fresher", re: /\bfresher\b/, answer: (p) => (Number(p.totalExperienceYears) > 0 ? "No" : "Yes") },
-    { key: "student", re: /(currently a|are you a) student|currently (studying|enrolled|pursuing)/, answer: () => "No" },
+    { key: "student", re: /^(are you|is the candidate) (currently )?(a |still a )?(student|studying|enrolled|pursuing)/, answer: () => "No" },
     { key: "english", re: /(proficien|fluent|comfortable|communicat|speak|rate).*(english)|english.*(proficien|level|communicat)/, answer: (p, q) => (/level|proficien|rate/.test(q) ? ["Professional", "Fluent", "Full professional proficiency", "Professional working proficiency", "Advanced", "Yes"] : ["Yes", "Professional", "Fluent"]) },
     { key: "hindi", re: /hindi/, answer: (p, q) => (/level|proficien/.test(q) ? ["Native or bilingual", "Native", "Fluent", "Yes"] : ["Yes", "Native or bilingual", "Native"]) },
     { key: "background_check", re: /background (check|verification)|drug (test|screen)/, answer: () => "Yes" },
@@ -175,6 +209,8 @@ function money(v, q) {
 }
 
 /** Every profile skill named in the phrase (a name inside a longer named one, like "ml" in "machine learning", counts once). */
+/** Words too general to tell a skill apart ("APIs" in "APIs that serve data from Snowflake"): they count only when nothing else is named. */
+const GENERIC = ["api", "apis", "rest", "rest api", "rest apis", "backend", "software development", "web", "data science", "ai", "ml", "github", "git", "web applications", "web application", "web development", "web apps", "azure", "microsoft azure", "sql"];
 function skillsIn(p, phrase) {
     const s = String(phrase || "").toLowerCase().replace(/[?*:]/g, " ");
     const hits = [];
@@ -182,7 +218,9 @@ function skillsIn(p, phrase) {
         const re = new RegExp(`(^|[^a-z0-9+#.])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9+#]|$)`);
         if (re.test(s)) hits.push({ name, yrs: Number(yrs) });
     }
-    return hits.filter((h) => !hits.some((o) => o !== h && o.name.length > h.name.length && o.name.includes(h.name)));
+    const own = hits.filter((h) => !hits.some((o) => o !== h && o.name.length > h.name.length && o.name.includes(h.name)));
+    const specific = own.filter((h) => !GENERIC.includes(h.name));
+    return specific.length ? specific : own;
 }
 
 /** Years with a skill: the longest skill name of the profile found in the question; 0 for a skill the resume does not have. */
@@ -202,13 +240,15 @@ function skillYears(p, phrase) {
  * null when no rule knows this question.
  */
 function seedAnswer(question, profile) {
-    const q = String(question || "").toLowerCase().replace(/\s+/g, " ").replace(/\*+\s*$/, "").trim();
+    const lines = String(question || "").split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    const q = String(lines.length > 1 ? lines[lines.length - 1] : lines[0] || "").toLowerCase().replace(/\s+/g, " ").replace(/\*+\s*$/, "").replace(/:\s*$/, "").trim();
     for (const r of RULES) {
         const m = r.re.exec(q);
         if (!m) continue;
-        const a = r.answer(profile, q, m);
+        const a = r.answer({ ...profile, _q: q }, q, m);
         if (r.key === "years_skill" && a === null) return null;                              // a skill the resume does not name: the model or you decide (never "total experience")
-        if ((r.key === "used_skill" || r.key === "rate_skill" || r.key === "based_in") && a === null) continue;                                  // unknown skill: let the next rules / the model look at it
+        if (["used_skill", "rate_skill", "based_in", "years_atleast", "offer_ok", "years_skill3"].includes(r.key) && a === null) continue;
+        if (r.key === "years_domain" && a === null) return null;                             // a domain the resume does not name: asked                                  // unknown skill: let the next rules / the model look at it
         return { key: r.key, fact: r.fact || null, answer: a === undefined ? null : a };
     }
     return null;

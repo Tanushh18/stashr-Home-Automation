@@ -11,8 +11,22 @@ const PROVIDERS = [
     { id: "claude", label: "Claude", key: "ANTHROPIC_API_KEY", model: () => process.env.ANTHROPIC_MODEL || "claude-haiku-5-5" },
     { id: "chatgpt", label: "ChatGPT", key: "OPENAI_API_KEY", model: () => process.env.OPENAI_MODEL || "gpt-4.1-mini" },
     { id: "groq", label: "Groq", key: "GROQ_API_KEY", model: () => process.env.GROQ_MODEL || "openai/gpt-oss-120b" },
-    { id: "gemini", label: "Gemini", key: "GEMINI_API_KEY", model: () => process.env.GEMINI_MODEL || "gemini-2.0-flash" }
+    { id: "gemini", label: "Gemini", key: "GEMINI_API_KEY", model: () => process.env.GEMINI_MODEL || "gemini-2.0-flash" },
+    // A model on this server through Ollama (OLLAMA_URL, e.g. http://127.0.0.1:11434): free and private. Tried first by callers that
+    // prefer it (the LinkedIn form answers use a Qwen model fine-tuned on them); last for the general assistant.
+    { id: "local", label: "Local (Ollama)", key: "OLLAMA_URL", model: () => process.env.OLLAMA_MODEL || "stashr-qwen" }
 ];
+const LOCAL_TIMEOUT = 45000;      // a small model on the server's CPU is slower than the cloud ones
+
+/** One chat turn with the local Ollama model. -> text */
+async function ollamaChat(fetchImpl, system, prompt, { model, maxTokens = 300, json = false } = {}) {
+    const url = String(process.env.OLLAMA_URL || "").replace(/\/+$/, "") + "/api/chat";
+    const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(LOCAL_TIMEOUT),
+        body: JSON.stringify({ model, stream: false, ...(json ? { format: "json" } : {}), options: { temperature: 0, num_predict: maxTokens }, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error("The local model did not answer."), { status: 502 });
+    return (j.message && j.message.content) || "";
+}
 
 const available = () => PROVIDERS.filter((p) => process.env[p.key]).map((p) => ({ id: p.id, label: p.label, model: p.model() }));
 const webReady = () => Boolean(process.env.GOOGLE_CSE_KEY && process.env.GOOGLE_CSE_CX);
@@ -26,6 +40,7 @@ async function postJson(fetchImpl, url, headers, body) {
 }
 
 const CALLS = {
+    local: async (f, key, model, q) => ollamaChat(f, SYSTEM, q, { model, maxTokens: 400 }),
     claude: async (f, key, model, q) => {
         const j = await postJson(f, "https://api.anthropic.com/v1/messages", { "x-api-key": key, "anthropic-version": "2023-06-01" }, { model, max_tokens: 400, system: SYSTEM, messages: [{ role: "user", content: q }] });
         return (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
@@ -68,14 +83,17 @@ async function web(query, { fetchImpl = fetch, count = 6 } = {}) {
  * One completion with a caller's own system prompt (used by the LinkedIn answer model). -> { provider, text }. The same providers and
  * keys as ask(); the first that answers wins. Never throws for a missing key: returns null so the caller can fall back.
  */
-async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch } = {}) {
-    const list = available();
+async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch, prefer = null } = {}) {
+    const all = available();
+    const list = prefer ? [...all.filter((p) => p.id === prefer), ...all.filter((p) => p.id !== prefer)] : all;
     for (const p of list) {
         const def = PROVIDERS.find((x) => x.id === p.id);
         const key = process.env[def.key];
         try {
             let text = "";
-            if (p.id === "claude") {
+            if (p.id === "local") {
+                text = await ollamaChat(fetchImpl, system, prompt, { model: p.model, maxTokens, json: true });
+            } else if (p.id === "claude") {
                 const j = await postJson(fetchImpl, "https://api.anthropic.com/v1/messages", { "x-api-key": key, "anthropic-version": "2023-06-01" }, { model: p.model, max_tokens: maxTokens, system, messages: [{ role: "user", content: prompt }] });
                 text = (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
             } else if (p.id === "gemini") {

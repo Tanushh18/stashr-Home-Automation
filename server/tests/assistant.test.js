@@ -29,3 +29,21 @@ describe("search assistant", () => {
         expect(r.length).toBe(1); expect(r[0].host).toBe("a.com");
     });
 });
+
+describe("the local model (Ollama)", () => {
+    test("callers that prefer it try it first; it sends the system and prompt to Ollama with JSON output", async () => {
+        const saved = { ...process.env };
+        process.env.OLLAMA_URL = "http://127.0.0.1:11434/"; process.env.OLLAMA_MODEL = "stashr-qwen"; process.env.GEMINI_API_KEY = "g";
+        const calls = [];
+        const fetchImpl = async (url, opts) => { calls.push({ url, body: JSON.parse(opts.body) }); return { ok: true, json: async () => ({ message: { content: "{\"answer\":\"2\",\"sure\":true}" } }) }; };
+        try {
+            const r = await ai.complete("SYS", "Q", { prefer: "local", fetchImpl });
+            expect(r).toEqual({ provider: "local", text: "{\"answer\":\"2\",\"sure\":true}" });
+            expect(calls[0].url).toBe("http://127.0.0.1:11434/api/chat");
+            expect(calls[0].body.model).toBe("stashr-qwen");
+            expect(calls[0].body.format).toBe("json");
+            expect(calls[0].body.messages).toEqual([{ role: "system", content: "SYS" }, { role: "user", content: "Q" }]);
+            expect(ai.available().map((p) => p.id)).toEqual(["gemini", "local"]);     // the general assistant still tries the cloud first
+        } finally { process.env = saved; }
+    });
+});
