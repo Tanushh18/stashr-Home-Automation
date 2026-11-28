@@ -232,7 +232,7 @@ class DashboardActivity : Activity() {
         val two = ui.row(18).apply { gravity = Gravity.TOP }
         val l = ui.column(18); val r = ui.column(18)
 
-        val ask = ui.glassCard("Ask Stashr", "“Hey Stashr, …” bolo, mic dabao ya type karo. Hindi ya English.", "chat")
+        val ask = ui.glassCard("Jarvis", "“Hey Jarvis, …” bolo, mic dabao ya type karo. Hindi ya English. “Papa kahan hai”, “Mukta ka phone bajao”.", "chat")
         val askRow = ui.row(10)
         val input = ui.input("tv ki awaaz kam karo, arijit ke gaane chalao…").apply { minWidth = 0; minimumWidth = 0; setHorizontallyScrolling(false); imeOptions = EditorInfo.IME_ACTION_SEND; setSingleLine(); setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt()); background = ui.glass(999, strong = true); setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12)) }
         val send = ui.pill(null, "send", strong = true) { val t = input.text.toString(); input.setText(""); ask(t) }

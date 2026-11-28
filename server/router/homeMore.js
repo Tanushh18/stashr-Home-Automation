@@ -559,7 +559,9 @@ router.post("/home/agent/scene/:id", agentLimiter, agentAuth, async (req, res) =
 router.post("/home/agent/assistant", agentLimiter, agentAuth, async (req, res) => {
     try {
         if (req.device.kind !== "hub") return res.status(403).json({ error: "Only the tablet can do that." });
-        const out = await homeRouter.runSentence(req.device.owner, String((req.body && req.body.text) || "").slice(0, 200), { fromHub: true });
+        // `wait`: how many seconds this tablet app waits (Hub 1.13+ waits 50 s; older ones give up after 20 s).
+        const wait = Math.min(Math.max(Number(req.body && req.body.wait) || 0, 0), 55);
+        const out = await homeRouter.runSentence(req.device.owner, String((req.body && req.body.text) || "").slice(0, 200), { fromHub: true, hubWaitMs: wait ? (wait - 3) * 1000 : 17000 });
         if (out.error) return res.status(out.status || 400).json({ error: out.error });
         return res.json(out);
     } catch (e) { return fail(res, e, "Could not do that."); }

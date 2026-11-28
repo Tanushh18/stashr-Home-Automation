@@ -129,7 +129,7 @@ function parse(sentence, devices, scenes = []) {
     // Sync movies from the cloud folder
     if (has(text, ["sync"]) || (has(text, ["download", "update"]) && has(text, ["movies", "movie", "film"]))) return toTv("sync_now", {}, "Asking the TV to sync its movies.");
 
-    return { reply: "I did not understand that. Try: “volume up”, “pause”, “open netflix”, “mute the tv”, or “status”." };
+    return { unknown: true, reply: "I did not understand that. Try: “volume up”, “pause”, “open netflix”, “mute the tv”, or “status”." };
 }
 
 /** One line about everything, built from the devices' last reports. */

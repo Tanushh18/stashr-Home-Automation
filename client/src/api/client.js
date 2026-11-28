@@ -461,6 +461,10 @@ export const getHomeMovies = () => instance.get("/home/movies/settings").then((r
 export const startHomeMoviesGoogle = (full, label) => instance.get("/home/movies/google/start", { params: { ...(full ? { full: 1 } : {}), ...(label ? { label } : {}) } }).then((r) => r.data);
 export const saveHomeMovies = (body) => instance.put("/home/movies/settings", body).then((r) => r.data);
 export const askHomeAssistant = (text) => instance.post("/home/assistant", { text }).then((r) => r.data);
+/* Jarvis (server/utils/jarvis.js): the model on the Stashr server can take a while, hence the long wait. */
+export const getJarvis = () => instance.get("/home/jarvis").then((r) => r.data);
+export const saveJarvisPhones = (ids) => instance.put("/home/jarvis/phones", { ids }).then((r) => r.data);
+export const askJarvis = (text) => instance.post("/home/jarvis/ask", { text }, { timeout: 90000 }).then((r) => r.data);
 export const labelHomeLan = (id, key, body) => instance.put(`/home/devices/${id}/lan/${key}`, body).then((r) => r.data);
 export const mergeHomeLan = (id, key, into) => instance.post(`/home/devices/${id}/lan/${key}/merge`, { into }).then((r) => r.data);
 export const forgetHomeLan = (id, key) => instance.delete(`/home/devices/${id}/lan/${key}`).then((r) => r.data);

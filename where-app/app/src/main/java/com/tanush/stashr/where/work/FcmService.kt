@@ -15,6 +15,8 @@ class FcmService : FirebaseMessagingService() {
         if (type == "locate" || type == "now") Scheduler.pushed(applicationContext, force = type == "now")
         // "lock": the Lock button in Stashr. RemoteLock checks that it is switched on, linked and fresh (see core/LockLogic.kt).
         if (type == "lock") RemoteLock.handle(applicationContext, message.sentTime)
+        // "ring": Jarvis in Stashr was asked to find this phone (only for phones the owner ticked for Jarvis). Old pushes are ignored.
+        if (type == "ring" && System.currentTimeMillis() - message.sentTime < 5 * 60_000L) Ringer.ring(applicationContext)
     }
 
     /** Firebase gave this phone a new push address: keep it and let Stashr know soon (it travels with the next report). */

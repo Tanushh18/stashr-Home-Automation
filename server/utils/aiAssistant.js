@@ -19,9 +19,9 @@ const PROVIDERS = [
 const LOCAL_TIMEOUT = 45000;      // a small model on the server's CPU is slower than the cloud ones
 
 /** One chat turn with the local Ollama model. -> text */
-async function ollamaChat(fetchImpl, system, prompt, { model, maxTokens = 300, json = false } = {}) {
+async function ollamaChat(fetchImpl, system, prompt, { model, maxTokens = 300, json = false, timeoutMs = LOCAL_TIMEOUT } = {}) {
     const url = String(process.env.OLLAMA_URL || "").replace(/\/+$/, "") + "/api/chat";
-    const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(LOCAL_TIMEOUT),
+    const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(timeoutMs),
         body: JSON.stringify({ model, stream: false, ...(json ? { format: "json" } : {}), options: { temperature: 0, num_predict: maxTokens }, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error("The local model did not answer."), { status: 502 });
@@ -110,4 +110,10 @@ async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch, pr
     return null;
 }
 
-module.exports = { ask, web, available, webReady, clean, complete };
+/** One turn with a named model on this server's Ollama (Jarvis). Throws when OLLAMA_URL is not set or the model fails. */
+async function localChat(system, prompt, { model, maxTokens = 300, json = false, timeoutMs = LOCAL_TIMEOUT, fetchImpl = fetch } = {}) {
+    if (!process.env.OLLAMA_URL) throw Object.assign(new Error("No local model on this server."), { status: 503 });
+    return ollamaChat(fetchImpl, system, prompt, { model: model || process.env.OLLAMA_MODEL || "stashr-qwen", maxTokens, json, timeoutMs });
+}
+
+module.exports = { ask, web, available, webReady, clean, complete, localChat };

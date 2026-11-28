@@ -78,7 +78,8 @@ class Api(ctx: Context) {
     fun report(body: JSONObject): JSONObject = post("/home/agent/report", body, timeoutMs = 45000)
 
     fun dashboard(): JSONObject = get("/home/agent/dashboard")
-    fun assistant(text: String): JSONObject = post("/home/agent/assistant", JSONObject().put("text", text))
+    /** Jarvis on the server may take up to ~50 s on its small CPU: `wait` tells it how long this request waits before it answers later instead. */
+    fun assistant(text: String): JSONObject = post("/home/agent/assistant", JSONObject().put("text", text).put("wait", 50), timeoutMs = 60000)
     fun runScene(id: String): JSONObject = post("/home/agent/scene/" + URLEncoder.encode(id, "UTF-8"), JSONObject())
     fun today(): JSONObject = get("/home/agent/today")
     fun houseMap(): JSONObject = get("/home/agent/map")

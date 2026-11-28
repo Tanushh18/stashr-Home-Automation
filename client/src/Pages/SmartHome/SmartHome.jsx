@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import {
   getHomeDevices, removeHomeDevice, renameHomeDevice, sendHomeCommand, labelHomeLan, mergeHomeLan, forgetHomeLan,
-  getHomeEvents, askHomeAssistant, getHomeMovies, saveHomeMovies, startHomeMoviesGoogle
+  getHomeEvents, getHomeMovies, saveHomeMovies, startHomeMoviesGoogle
 } from "../../api/client";
 import { Section, Skeleton, Empty, useConfirm } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
@@ -14,6 +14,7 @@ import { RoomLabCard } from "./RoomLab";
 import { TrailCard } from "./TrailMap";
 import { TelegramCheckCard } from "./TelegramCheck";
 import LearnedPlacesCard from "./LearnedPlacesCard";
+import JarvisCard from "./Jarvis";
 import { HealthCard, healthCounts, AppCostCard, InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, AlertsCard, TvTimeCard, ScenesCard, SchedulesCard, PlacesCard, SpeedCard, CameraCard, SlideshowCard, useHomeSettings } from "./HomeExtras";
 import "../Render/RenderDashboard.css";
 import "./SmartHome.css";
@@ -404,57 +405,6 @@ function MoviesCard({ tvs }) {
   );
 }
 
-/** Speech to text in the browser (Chrome, Edge, Android): Hindi or English, then the sentence goes to Ask Stashr. */
-const Recognition = typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
-
-function Assistant({ onDone }) {
-  const [text, setText] = useState("");
-  const [reply, setReply] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [lang, setLang] = useState(() => { try { return localStorage.getItem("sh-voice-lang") || "hi-IN"; } catch { return "hi-IN"; } });
-  const ask = async (sentence) => {
-    const t = (sentence ?? text).trim();
-    if (!t) return;
-    setBusy(true);
-    try { const r = await askHomeAssistant(t); setReply(r.reply); setText(""); onDone(); }
-    catch (e) { setReply(errorMessage(e, "Could not do that.")); }
-    finally { setBusy(false); }
-  };
-  const listen = () => {
-    if (!Recognition || listening) return;
-    const rec = new Recognition();
-    rec.lang = lang;
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-    let finalText = "";
-    rec.onresult = (e) => {
-      const said = Array.from(e.results).map((r) => r[0].transcript).join(" ");
-      setText(said);
-      if (e.results[e.results.length - 1].isFinal) finalText = said;
-    };
-    rec.onerror = (e) => { setListening(false); if (e.error === "not-allowed") toast.error("Allow the microphone for this site to talk to Stashr."); };
-    rec.onend = () => { setListening(false); if (finalText.trim()) ask(finalText); };
-    setListening(true);
-    rec.start();
-  };
-  const pickLang = (v) => { setLang(v); try { localStorage.setItem("sh-voice-lang", v); } catch { /* remembered only for now */ } };
-  return (
-    <Section title="Ask Stashr" subtitle="Type or tap the mic: “volume up”, “tv ki awaaz kam karo”, “arijit ke gaane chalao”, “tv par news lagao”, “movie night”, “kaun ghar par hai”, “camera on”, “speed test”">
-      <form className="sh-row sh-ask" onSubmit={(e) => { e.preventDefault(); ask(); }}>
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? "Listening…" : "What should I do?"} maxLength={200} aria-label="Command" />
-        {Recognition ? <>
-          <button type="button" className={"rd-btn sh-mic" + (listening ? " is-live" : "")} onClick={listen} aria-label={listening ? "Listening" : "Speak a command"} aria-pressed={listening}>{listening ? "● Listening" : "🎤 Speak"}</button>
-          <select value={lang} onChange={(e) => pickLang(e.target.value)} aria-label="Voice language"><option value="hi-IN">हिंदी / Hinglish</option><option value="en-IN">English</option></select>
-        </> : null}
-        <button className="rd-btn rd-btn--primary" type="submit" disabled={busy}>Send</button>
-      </form>
-      {reply ? <p className="sh-reply" role="status">{reply}</p> : null}
-      {!Recognition ? <p className="sh-dim">This browser cannot listen. Chrome or Edge can, on a phone or a computer.</p> : null}
-    </Section>
-  );
-}
-
 /** One card that fails to draw must not take the whole page down: it shows a short note instead and the rest keeps working. */
 class CardBoundary extends React.Component {
   constructor(props) { super(props); this.state = { failed: false }; }
@@ -500,7 +450,7 @@ export default function SmartHome() {
       </nav>
       {tab === "overview" ? (<CardBoundary key="overview"><>
         {(() => { const c = healthCounts(list); return c.bad ? <p className="sh-bad" role="status">{c.bad} thing{c.bad > 1 ? "s" : ""} on your devices need{c.bad > 1 ? "" : "s"} fixing. <button type="button" className="rd-btn rd-btn--quiet" onClick={() => goTo("health")}>Open the health check</button></p> : null; })()}
-        <Assistant onDone={load} />
+        <JarvisCard onDone={load} />
         <HomeScreenCard />
         <FeaturesCard home={home} devices={list} goTo={goTo} />
         <Section title="What happened" subtitle="The last 60 days are kept">

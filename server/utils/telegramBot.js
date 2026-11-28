@@ -619,7 +619,8 @@ async function homeSay(user, sentence) {
     const t = await automation.todayLines(user._id, await automation.settingsOf(user._id));
     return "<b>" + T.esc(t.title) + "</b>\n" + t.lines.map((l) => T.esc(l.icon + " " + l.text)).join("\n");
   }
-  const out = await homeRouter.runSentence(user._id, String(sentence).slice(0, 200));
+  // noJarvis: Telegram hands what the rules do not understand to its other handlers (passwords, money…), not to Jarvis.
+  const out = await homeRouter.runSentence(user._id, String(sentence).slice(0, 200), { noJarvis: true });
   if (out.error) return "⚠️ " + T.esc(out.error);
   if (/^I did not understand/.test(out.reply || "")) return null;
   return "🏠 " + T.esc(out.reply || "Done.") + (out.sent && out.sent.length ? "\nSent to " + T.esc(out.sent.map((x) => x.device).join(", ")) + "." : "");

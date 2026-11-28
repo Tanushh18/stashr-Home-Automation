@@ -62,7 +62,9 @@ const homeSettingsSchema = new mongoose.Schema({
     emptyHomeNotifiedAt: { type: Date },
     presenceState: { type: mongoose.Schema.Types.Mixed, default: {} },
     // The house map: names you gave the learned zones, the optional floor-plan picture, and what the last learning pass found (to tell you about a new zone).
-    map: { type: mongoose.Schema.Types.Mixed, default: {} }
+    map: { type: mongoose.Schema.Types.Mixed, default: {} },
+    // Jarvis (utils/jarvis.js): { phones: [device ids Jarvis may read and control] }. Empty: Jarvis touches no phone.
+    jarvis: { type: mongoose.Schema.Types.Mixed, default: {} }
 }, { minimize: false });
 
 homeSettingsSchema.index({ "share.token": 1 }, { sparse: true });

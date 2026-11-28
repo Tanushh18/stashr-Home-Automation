@@ -24,7 +24,7 @@ import kotlin.concurrent.thread
  */
 object VoiceListener {
     const val ACTION_VOICE = "com.tanush.stashr.hub.VOICE"
-    private val WAKE = listOf("hey stashr", "hey stasher", "hey stash", "hi stashr", "hi stasher", "stashr", "stasher", "stash", "स्टैशर", "स्टेशर", "स्टाशर", "हे स्टैशर")
+    private val WAKE = listOf("hey jarvis", "hi jarvis", "ok jarvis", "jarvis", "जार्विस", "हे जार्विस", "hey stashr", "hey stasher", "hey stash", "hi stashr", "hi stasher", "stashr", "stasher", "stash", "स्टैशर", "स्टेशर", "स्टाशर", "हे स्टैशर")
 
     private val main = Handler(Looper.getMainLooper())
     private var app: Context? = null

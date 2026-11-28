@@ -58,6 +58,7 @@
         </receiver>
 
         <receiver android:name=".work.PassiveReceiver" android:exported="false" />
+        <receiver android:name=".work.Ringer$StopReceiver" android:exported="false" />
         <receiver android:name=".work.LiveAlarmReceiver" android:exported="false" />
         <receiver android:name=".work.GeofenceReceiver" android:exported="false" />
         <receiver android:name=".work.ActivityReceiver" android:exported="false" />

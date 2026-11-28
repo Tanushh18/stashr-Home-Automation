@@ -22,6 +22,7 @@ const HomeSettings = require("../models/homeSettings");
 const HomeEvent = require("../models/homeEvent");
 const home = require("../utils/home");
 const assistant = require("../utils/homeAssistant");
+const jarvis = require("../utils/jarvis");
 const movies = require("../utils/homeMovies");
 const MovieSettings = require("../models/homeMovieSettings");
 const { record } = require("../utils/homeEvents");
@@ -258,6 +259,46 @@ router.post("/home/assistant", authenticate, writeLimiter, async (req, res) => {
     } catch (e) { return fail(res, e, "Could not do that."); }
 });
 
+/* ───────── Jarvis (utils/jarvis.js) ───────── */
+
+// The Jarvis panel: is the model ready, and the family phones with a tick for the ones Jarvis may read and control.
+router.get("/home/jarvis", authenticate, async (req, res) => {
+    try {
+        res.set("Cache-Control", "no-store");
+        const owner = req.rootUser._id;
+        const s = await automation.settingsOf(owner);
+        const picked = new Set(((s.jarvis || {}).phones || []).map(String));
+        const phones = await HomeDevice.find({ owner, kind: "phone" }).lean();
+        return res.json({
+            model: await jarvis.modelStatus(),
+            phones: phones.map((p) => ({ id: String(p._id), name: p.name, person: p.person || "", app: (p.status || {}).agent === "stashr-where" ? "Stashr Location" : "Stashr app", picked: picked.has(String(p._id)), push: Boolean(p.fcmSet), syncPaused: Boolean(p.syncPaused), lastSeen: p.syncPaused ? null : p.lastSeen || null })),
+            tools: jarvis.TOOLS.map((t) => ({ name: t.name, use: t.use, confirm: Boolean(t.confirm), phone: Boolean(t.phone) }))
+        });
+    } catch (e) { return fail(res, e, "Could not load Jarvis."); }
+});
+
+// The phones Jarvis may use: only this account's own phones are kept.
+router.put("/home/jarvis/phones", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.map(String).filter(validId).slice(0, MAX_DEVICES) : null;
+        if (!ids) return res.status(400).json({ error: "Send the list of phones." });
+        const owner = req.rootUser._id;
+        const mine = (await HomeDevice.find({ owner, kind: "phone", _id: { $in: ids } }).select("_id").lean()).map((d) => String(d._id));
+        await automation.settingsOf(owner);
+        await HomeSettings.updateOne({ owner }, { $set: { "jarvis.phones": mine } });
+        return res.json({ ok: true, phones: mine });
+    } catch (e) { return fail(res, e, "Could not save."); }
+});
+
+// The website's Jarvis: the same path as the tablet (rules first, then the model), with a longer wait.
+router.post("/home/jarvis/ask", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const out = await runSentence(req.rootUser._id, String((req.body && req.body.text) || "").slice(0, 300));
+        if (out.error) return res.status(out.status || 400).json({ error: out.error });
+        return res.json({ by: "rules", ...out });
+    } catch (e) { return fail(res, e, "Jarvis could not do that."); }
+});
+
 /**
  * Hub commands go to the new Stashr Hub app when there is one (it can play music, run the camera and speed tests);
  * a Wi-Fi scan goes to every tablet.
@@ -274,6 +315,12 @@ function hubsFor(owned, type) {
 
 /** One sentence, from the page, the tablet's microphone or Telegram, to commands. Shared by the routes. */
 async function runSentence(owner, sentence, opts = {}) {
+    // Jarvis asked "Lock Papa's phone? Say yes": this "yes" / "no" is its answer, not a TV command ("stop", "ok").
+    if (!opts.noJarvis && jarvis.answersPending(owner, sentence)) return askJarvis(owner, sentence, opts);
+    // "Hey Jarvis, …": the rules below get the request without the name.
+    const named = jarvis.stripWake(sentence);
+    if (named !== String(sentence || "").trim()) sentence = named;
+    if (!opts.noJarvis && jarvis.wantsJarvis(sentence)) return askJarvis(owner, sentence, opts);
     // A question about the past ("Papa kab nikle kal?", "kal raat tablet kab band hua", "Papa kahan kahan gaya") is answered from the timeline.
     const asked = await require("../utils/homeAsk").answer(owner, sentence).catch(() => null);
     if (asked) return { reply: asked, sent: [] };
@@ -282,6 +329,8 @@ async function runSentence(owner, sentence, opts = {}) {
     const scenes = (settings.scenes && settings.scenes.length ? settings.scenes : automation.DEFAULT_SCENES);
     const devices = linkPhones(owned.map((d) => publicDevice(d)));
     const out = assistant.parse(sentence, devices, scenes);
+    // The rules did not understand: Jarvis (the model on this server) works out what was meant and which tool to use.
+    if (out.unknown && !opts.noJarvis) return askJarvis(owner, sentence, opts);
     if (out.status) return { reply: assistant.statusLine(devices), sent: [] };
     if (out.presence) return { reply: assistant.presenceLine(home.presence(owned.filter((d) => d.kind === "hub"), owned.filter((d) => d.kind === "phone"), Date.now(), settings.homeSpot)), sent: [] };
     if (out.coming) return { reply: automation.comingReply(settings, owned), sent: [] };
@@ -333,6 +382,23 @@ async function runSentence(owner, sentence, opts = {}) {
         }
     }
     return { reply: out.reply, sent };
+}
+
+/**
+ * Jarvis for one sentence. The tablet waits at most 20 s for an answer, so from the tablet a slow answer is shown there later
+ * (an announce), unless the tablet is busy with WhatsApp or LinkedIn right then (a screen popping up would break that run).
+ */
+async function askJarvis(owner, sentence, opts = {}) {
+    const deps = jarvis.realDeps(owner, { rules: (command) => runSentence(owner, command, { ...opts, noJarvis: true }) });
+    const late = async (out) => {
+        if (!out || !out.reply) return;
+        const owned = await HomeDevice.find({ owner, kind: "hub" }).lean();
+        const target = hubsFor(owned, "announce")[0];
+        const busy = target && (target.commands || []).some((c) => ["send_wa", "send_whatsapp", "li_apply", "li_search"].includes(c.type) && (c.status === "pending" || c.status === "sent") && Date.now() - new Date(c.createdAt).getTime() < 15 * 60 * 1000);
+        if (target && !busy) await automation.queue(target, "announce", { text: out.reply.slice(0, 200), speak: true });
+    };
+    const out = await jarvis.ask(owner, sentence, { deps, budgetMs: opts.fromHub ? (opts.hubWaitMs || 17000) : 0, late: opts.fromHub ? late : null });
+    return { sent: [], ...out };
 }
 
 /* ───────── a device ───────── */
