@@ -90,7 +90,7 @@ const CASES = [
     C("Can you join immediately?", "No", "choice", YN),
     C("Are you available to join within 30 days?", "Yes", "choice", YN),
     C("Can you join within 15 days?", "Yes", "choice", YN),
-    C("Are you serving your notice period?", "ASK", "choice", YN),
+    C("Are you serving your notice period?", "No", "choice", YN),
 
     // ---- money ----
     C("What is your current CTC?", "300000", "number"),
@@ -289,6 +289,7 @@ const CASES = [
     C("Which year did you graduate?", "ASK", "text"),
     C("Please mention the number of years of work experience", "1", "number"),
     C("Notice Period (Months)", "0.5", "number"),
+    C("Are you serving Notice Period?  If Yes please mention Last working Day.", "No", "text"),
     C("1. Do you have at least 5 years of professional experience in business risk management in a financial institution?", "No", "choice", YN),
     C("What is your total number of years of experience?", "1", "number"),
     C("Which tech stack have you had professional experience with?", "Python; Node.js; React", "multi", ["Java", "Python", "Node.js", "Go", "React", "Kotlin"]),

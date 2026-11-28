@@ -28,6 +28,7 @@ const DEFAULT_PROFILE = {
     expectedCtcAnnual: 800000,         // your answer, 28 Nov 2026 (8 LPA)
     noticePeriodDays: 15,              // your answer, 28 Nov 2026
     canJoinImmediately: false,
+    servingNotice: false,              // employed at CashKaro, not serving a notice period
     willingToRelocate: true,           // your answer, 28 Nov 2026
     openToOnsite: true,                // your Telegram answer, 28 Nov 2026 ("comfortable commuting to this job's location": Yes)
     openToHybrid: true,
@@ -119,6 +120,8 @@ const RULES = [
     { key: "years_skill", re: /how many years.*(experience|work).*(with|in|using|of)\s+(.+?)\??$/, answer: (p, q, m) => skillYears(p, m[3]) },
     { key: "used_skill", re: /^((have|do|did) you (ever )?(have )?(any )?(worked|work|used|use|developed|built|deployed|maintained|designed|implemented|created|integrated|shipped|hands-on|experience|know|familiar)\b|are you (familiar|experienced|proficient|skilled) (with|in)\b|(have|do) you have (any )?(good |strong |solid )?(working |hands-on |prior |practical |commercial |professional |production )?(knowledge|exposure|experience|familiarity) (of|with|in|on)\b|(prior |previous |hands-on )?experience (with|in|using)\b).*/, answer: (p, q) => { const hits = skillsIn(p, q); if (!hits.length) return null; return hits.filter((h) => h.yrs > 0).length * 2 >= hits.length ? "Yes" : "No"; } },
     { key: "years_total", re: /(total|overall|relevant|professional|work|it|industry) (it |industry )?(years? of )?experience|total (no\.? of |number of )?years?( of)? (exp|experience)\b|years of (work |professional |total )?experience\??$|how (many|much) (years of )?experience do you have\??$/, fact: "totalExperienceYears", answer: (p) => num(p.totalExperienceYears) },
+    // "Are you serving your notice period? If yes, the last working day": not serving one (employed, 15 days' notice).
+    { key: "serving_notice", re: /^(are|is) (you|the candidate) (currently )?serving (your |the )?notice|^(currently )?serving notice\??$/, fact: "servingNotice", answer: (p) => (p.servingNotice === true ? null : "No") },
     { key: "notice", re: /notice period|how soon can you (join|start)|when can you (join|start)|earliest (joining|start) date|days.*notice|how many days.*(join|start)|(join|start).*how many days|lwd\b/, fact: "noticePeriodDays", answer: (p, q) => (p.noticePeriodDays === null || p.noticePeriodDays === undefined ? null : /\bmonths?\b/.test(q) && !/days?\b/.test(q) ? String(Math.round((Number(p.noticePeriodDays) / 30) * 10) / 10) : /\bweeks?\b/.test(q) && !/days?\b/.test(q) ? String(Math.round((Number(p.noticePeriodDays) / 7) * 10) / 10) : num(p.noticePeriodDays)) },
     { key: "join_within", re: /(join|start|available).*within (\d+) ?(days?|weeks?|months?)/, fact: "noticePeriodDays", answer: (p, q, m) => { if (p.noticePeriodDays === null || p.noticePeriodDays === undefined) return null; const d = Number(m[2]) * (/week/.test(m[3]) ? 7 : /month/.test(m[3]) ? 30 : 1); return Number(p.noticePeriodDays) <= d ? "Yes" : "No"; } },
     { key: "join_now", re: /(join|start) immediately|immediate joiner|available to (join|start) (immediately|now)/, fact: "canJoinImmediately", answer: (p) => yn(p.canJoinImmediately) },
