@@ -20,7 +20,11 @@ function world(said, phones = [papa, mukta]) {
             note: async () => {},
             rules: async (command) => { log.push(["rules", command]); return { reply: "Turning the TV volume up.", sent: [{ device: "TV", type: "volume" }] }; },
             history: async (q) => `history: ${q}`,
-            weather: async () => "Delhi: 21°C, clear."
+            weather: async () => "Delhi: 21°C, clear.",
+            data: async (area) => { log.push(["data", area]); return { area, text: `${area} summary` }; },
+            checkReminder: (f) => (f.when.startsWith("+") || /\d\/\d/.test(f.when) ? { name: { mom: "Mukta", dad: "Parveen", tanush: "Tanush" }[f.contact], dueAt: 1764400000000 } : { error: "Type it like 30/11/26 18:00." }),
+            addReminder: async (f) => { log.push(["reminder", f.contact, f.text, f.when]); return { reminder: {} }; },
+            fmtWhen: () => "29 Nov 2025, 12:36"
         }
     };
 }
@@ -114,6 +118,18 @@ describe("jarvis: doing things", () => {
         expect((await jarvis.think("o1", "papa ko bolo khana ready hai", w.deps)).reply).toContain("to Papa's phone?");
     });
 
+    test("a name written as the key still finds the phone and the text", async () => {
+        const w = world('{"tool":"message_phone","args":{"papa":"khana ready hai"}}');
+        expect((await jarvis.think("o1", "papa ko bolo khana ready hai", w.deps)).reply).toContain("Send “khana ready hai” to Papa's phone?");
+    });
+
+    test("the time the person said wins over the model's guess", async () => {
+        const w = world('{"tool":"add_reminder","args":{"to":"mummy","text":"Dawai","when":"in 2 hours"}}');
+        await jarvis.think("o1", "mummy ko 30 minute baad dawai ki reminder bhejo", w.deps);
+        await jarvis.think("o1", "yes", w.deps);
+        expect(w.log.find((l) => l[0] === "reminder")[3]).toBe("+30m");
+    });
+
     test("an invented tool gets a second, plain answer", async () => {
         const w = world((text) => (w.log.filter((l) => l[0] === "llm").length === 1 ? '{"tool":"calculate","args":{"a":15}}' : '{"answer":"180"}'));
         expect((await jarvis.think("o1", "what is 15 times 12", w.deps)).reply).toBe("180");
@@ -160,6 +176,58 @@ describe("jarvis: doing things", () => {
         release('{"answer":"Late answer"}');
         await new Promise((r) => setTimeout(r, 10));
         expect(later.reply).toBe("Late answer");
+    });
+});
+
+describe("jarvis: all of Stashr", () => {
+    const data = require("../utils/jarvisData");
+
+    test("reading an area", async () => {
+        const w = world('{"tool":"stashr","args":{"area":"money"}}');
+        expect((await jarvis.think("o1", "is mahine kitna kharch hua", w.deps)).reply).toBe("money summary");
+    });
+
+    test("a reminder waits for yes, then is created", async () => {
+        const w = world('{"tool":"add_reminder","args":{"to":"papa","text":"Dawai le lo","when":"in 2 hours"}}');
+        const ask = await jarvis.think("o1", "papa ko 2 ghante baad dawai yaad dilana", w.deps);
+        expect(ask.reply).toContain("Remind Parveen on 29 Nov 2025, 12:36: “Dawai le lo”?");
+        expect(w.log.some((l) => l[0] === "reminder")).toBe(false);
+        expect((await jarvis.think("o1", "haan", w.deps)).reply).toContain("Reminder set for Parveen");
+        expect(w.log.find((l) => l[0] === "reminder")).toEqual(["reminder", "dad", "Dawai le lo", "+2h"]);
+    });
+
+    test("a reminder without a person or text asks for it", async () => {
+        expect((await jarvis.think("o1", "reminder lagao", world('{"tool":"add_reminder","args":{"text":"x","when":"+1h"}}').deps)).reply).toContain("Who is the reminder for");
+    });
+
+    test("spoken lines for money and bills", () => {
+        expect(data.moneyLine("2026-11", { debit: 12345.6, credit: 50000, flagged: 0, byCategory: [{ category: "Food", amount: 4000 }, { category: "Reversed", amount: 10 }, { category: "Fuel", amount: 2000 }] }, 2))
+            .toBe("In 2026-11 you spent ₹12,346 and received ₹50,000. Most went on Food ₹4,000, Fuel ₹2,000. 2 have no category yet.");
+        expect(data.moneyLine("2026-11", { debit: 0, credit: 0 })).toBe("No spending is recorded for 2026-11 yet.");
+        expect(data.billsLine([{ name: "Airtel", amount: 499, status: "unpaid", daysLeft: 0 }, { name: "Rent", status: "paid", daysLeft: 3 }, { name: "Card", amount: 1200, status: "unpaid", daysLeft: -2 }]))
+            .toBe("2 bills to pay: Airtel ₹499, due today; Card ₹1,200, 2 days overdue.");
+        expect(data.plain("💼 <b>LinkedIn</b> — on &amp; ok")).toBe("LinkedIn — on & ok");
+    });
+
+    test("who and when for a reminder", () => {
+        expect(data.reminderContact("mummy")).toBe("mom");
+        expect(data.reminderContact("Papa ko")).toBe("dad");
+        expect(data.reminderContact("mujhe")).toBe("tanush");
+        expect(data.reminderContact("family group")).toBe("wethree");
+        expect(data.reminderContact("raju")).toBeNull();
+        expect(data.whenText("in 2 hours")).toBe("+2h");
+        expect(data.whenText("30 minute baad")).toBe("+30m");
+        const now = Date.UTC(2026, 10, 28, 10, 0);              // 15:30 in India
+        expect(data.whenText("kal 9 baje", now)).toBe("29/11/2026 09:00");
+        expect(data.whenText("6 pm", now)).toBe("28/11/2026 18:00");
+        expect(data.whenText("9 am", now)).toBe("29/11/2026 09:00");   // already past today: tomorrow
+    });
+
+    test("money, bills and reminders go to Jarvis, not the TV rules", () => {
+        expect(jarvis.wantsJarvis("is mahine kitna kharch hua")).toBe(true);
+        expect(jarvis.wantsJarvis("koi bill due hai?")).toBe(true);
+        expect(jarvis.wantsJarvis("papa ko yaad dilana")).toBe(true);
+        expect(jarvis.wantsJarvis("tv band karo")).toBe(false);
     });
 });
 

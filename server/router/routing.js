@@ -371,6 +371,7 @@ router.use(require("./homePlaces"));
 router.use(require("./homeDaily"));
 router.use(require("./homeTraining"));
 router.use(require("./homeInsights"));
+router.use(require("./jarvisVoice"));
 router.use(require("./homeRoom"));
 router.use(require("./wa"));
 router.use(require("./linkedin"));

@@ -4,6 +4,8 @@ import { askJarvis, getJarvis, saveJarvisPhones } from "../../api/client";
 import { Section } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
 import { ago } from "../../lib/smartHome";
+import { sayReply } from "../Jarvis/jarvisSpeech";
+import { Link } from "react-router-dom";
 
 /** Speech to text in the browser (Chrome, Edge, Android): Hindi or English. */
 const Recognition = typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -30,13 +32,7 @@ export default function JarvisCard({ onDone }) {
   useEffect(() => { loadInfo(); }, [loadInfo]);
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [chat]);
 
-  const say = (line) => {
-    if (!voice || !canSpeak || !line) return;
-    const u = new SpeechSynthesisUtterance(line);
-    u.lang = lang;
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(u);
-  };
+  const say = (line) => { if (voice && line) sayReply(line, { lang }); };
 
   const ask = async (sentence) => {
     const t = (sentence ?? text).trim();
@@ -88,6 +84,7 @@ export default function JarvisCard({ onDone }) {
       subtitle="Bolo ya type karo: “papa kahan hai”, “mukta ka phone bajao”, “TV ki awaaz kam karo”, “arijit ke gaane chalao”, “kaun ghar par hai”, “papa ko bolo khana ready hai”"
       actions={<>
         {canSpeak ? <button type="button" className="rd-btn rd-btn--quiet" aria-pressed={voice} onClick={() => { keep("jarvis-voice", voice ? "off" : "on"); setVoice(!voice); }}>{voice ? "🔊 Voice on" : "🔇 Voice off"}</button> : null}
+        <Link className="rd-btn rd-btn--quiet" to="/jarvis">Open Jarvis →</Link>
         <button type="button" className="rd-btn rd-btn--quiet" aria-expanded={showPhones} onClick={() => setShowPhones(!showPhones)}>📱 Phones ({picked.length})</button>
       </>}
     >

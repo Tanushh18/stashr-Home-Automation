@@ -465,6 +465,17 @@ export const askHomeAssistant = (text) => instance.post("/home/assistant", { tex
 export const getJarvis = () => instance.get("/home/jarvis").then((r) => r.data);
 export const saveJarvisPhones = (ids) => instance.put("/home/jarvis/phones", { ids }).then((r) => r.data);
 export const askJarvis = (text) => instance.post("/home/jarvis/ask", { text }, { timeout: 90000 }).then((r) => r.data);
+export const getJarvisVoice = () => instance.get("/home/jarvis/voice").then((r) => r.data);
+export const saveJarvisClip = (id, wav) => instance.put(`/home/jarvis/voice/clips/${id}`, wav, { headers: { "Content-Type": "audio/wav" }, timeout: 60000 }).then((r) => r.data);
+export const getJarvisClip = (id) => instance.get(`/home/jarvis/voice/clips/${id}`, { responseType: "blob" }).then((r) => r.data);
+export const deleteJarvisClip = (id) => instance.delete(`/home/jarvis/voice/clips/${id}`).then((r) => r.data);
+export const downloadJarvisDataset = () => instance.get("/home/jarvis/voice/dataset", { responseType: "blob", timeout: 300000 }).then((r) => r.data);
+export const uploadJarvisVoice = (file, onUploadProgress) => instance.put("/home/jarvis/voice/model", file, { headers: { "Content-Type": "application/octet-stream" }, timeout: 600000, onUploadProgress }).then((r) => r.data);
+export const uploadJarvisVoiceConfig = (file) => instance.put("/home/jarvis/voice/model-config", file, { headers: { "Content-Type": "application/octet-stream" } }).then((r) => r.data);
+export const deleteJarvisVoiceModel = () => instance.delete("/home/jarvis/voice/model").then((r) => r.data);
+export const deleteJarvisVoiceAll = () => instance.delete("/home/jarvis/voice").then((r) => r.data);
+/** A WAV Blob in the owner's own voice, or null when no voice is trained yet (then the browser's voice speaks). */
+export const speakJarvis = (text) => instance.post("/home/jarvis/speak", { text }, { responseType: "blob", timeout: 60000 }).then((r) => (r.status === 204 || !r.data || !r.data.size ? null : r.data));
 export const labelHomeLan = (id, key, body) => instance.put(`/home/devices/${id}/lan/${key}`, body).then((r) => r.data);
 export const mergeHomeLan = (id, key, into) => instance.post(`/home/devices/${id}/lan/${key}/merge`, { into }).then((r) => r.data);
 export const forgetHomeLan = (id, key) => instance.delete(`/home/devices/${id}/lan/${key}`).then((r) => r.data);

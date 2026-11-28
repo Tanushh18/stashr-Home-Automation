@@ -161,6 +161,8 @@ object VoiceListener {
                 r.optString("reply", "Done.")
             } catch (e: Exception) { if (e is java.io.IOException && e !is com.tanush.stashr.hub.core.ApiError) com.tanush.stashr.hub.local.LocalMode.answer(c, text) else e.message ?: "Could not reach Stashr." }
             c.sendBroadcast(Intent(ACTION_VOICE).setPackage(c.packageName).putExtra("heard", text).putExtra("reply", reply))
+            // Jarvis answers out loud (in the owner's own voice once it is trained).
+            JarvisVoice.say(c, reply)
         }
     }
 }

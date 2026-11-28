@@ -24,6 +24,7 @@ export function navGroups(profile) {
       items: [
         ...(f.photos !== false ? [{ to: "/photos", label: "Photos", icon: "image" }] : []),
         ...(on(f, "projects") ? [{ to: "/projects", label: "Projects", icon: "folder" }] : []),
+        ...(on(f, "smartHome") ? [{ to: "/jarvis", label: "Jarvis", icon: "jarvis" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/smart-home", label: "Smart home", icon: "tv" }, { to: "/places", label: "Places by phone", icon: "pin" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/whatsapp", label: "WhatsApp sender", icon: "send" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/sms", label: "SMS sender", icon: "sms" }] : []),

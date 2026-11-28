@@ -68,6 +68,7 @@
         <activity android:name=".ui.PhoneActivity" android:exported="false" />
         <activity android:name=".ui.AnnounceActivity" android:exported="false" android:launchMode="singleTop" android:showWhenLocked="true" android:turnScreenOn="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+        <activity android:name=".ui.JarvisActivity" android:exported="false" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.TodayActivity" android:exported="false" android:launchMode="singleTop" />
         <activity android:name=".ui.MapActivity" android:exported="false" android:launchMode="singleTop" />
         <activity android:name=".ui.RoomModelActivity" android:exported="false" android:launchMode="singleTop" />

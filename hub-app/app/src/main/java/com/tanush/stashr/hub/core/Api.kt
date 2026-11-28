@@ -68,6 +68,24 @@ class Api(ctx: Context) {
         } finally { c.disconnect() }
     }
 
+    /** A POST whose answer is a file (Jarvis's voice): the bytes, or null when the server answers 204 (no voice trained yet). */
+    fun postBytes(path: String, body: JSONObject, timeoutMs: Int = 40000): ByteArray? = failover {
+        val c = open(path, "POST", true, timeoutMs)
+        try {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("Accept", "audio/wav, application/json")
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = c.responseCode
+            if (code == 204) null
+            else if (code in 200..299) c.inputStream.use { it.readBytes() }
+            else { read(c); null }
+        } finally { c.disconnect() }
+    }
+
+    /** Jarvis's answer in the owner's own voice (Piper on the server); null when it is not trained yet. */
+    fun jarvisSpeak(text: String): ByteArray? = postBytes("/home/agent/jarvis/speak", JSONObject().put("text", text.take(600)))
+
     /** POST /home/agent/pair: the 8-letter code in, the device token out. */
     fun pair(code: String, name: String): JSONObject = post("/home/agent/pair", JSONObject().put("code", code).put("name", name), auth = false)
 

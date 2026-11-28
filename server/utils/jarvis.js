@@ -30,7 +30,9 @@ const TOOLS = [
     { name: "home", use: "control the TV or tablet: volume, pause, open an app, play songs, scenes, wake a computer", args: "command (short English command, e.g. \"tv volume up\", \"play arijit songs\")" },
     { name: "home_status", use: "who is home and the state of the TV, tablet and phones", args: "none" },
     { name: "history", use: "a question about what happened earlier (when someone left or came, where they went)", args: "question" },
-    { name: "weather", use: "today's weather", args: "none" }
+    { name: "weather", use: "today's weather", args: "none" },
+    { name: "stashr", use: "read Stashr data: money (spending this month), bills (due), reminders, linkedin (job applications), whatsapp (sends today), servers (websites up or down)", args: "area" },
+    { name: "add_reminder", confirm: true, use: "schedule a WhatsApp reminder message", args: "to (me, mummy, papa, family group), text (the message only), when (the time the user said)" }
 ];
 const TOOL = Object.fromEntries(TOOLS.map((t) => [t.name, t]));
 
@@ -119,7 +121,12 @@ function takePending(owner, now = Date.now()) {
 
 async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.now() } = {}) {
     const def = TOOL[call.tool];
-    const args = call.args || {};
+    const args = { ...(call.args || {}) };
+    // A small model sometimes writes {"papa": "khana ready hai"}: a ticked name as the key means person = key, text = value.
+    if (def.phone && !args.person && !args.name) {
+        const key = Object.keys(args).find((k) => matchPhone(ctx.phones, k) && norm(k));
+        if (key) { args.person = key; if (!args.text && typeof args[key] === "string") args.text = args[key]; }
+    }
     let phone = null;
     if (def.phone) {
         if (!ctx.phones.length) return { reply: "No family phone is ticked for Jarvis yet. On the Stashr website open Home → Jarvis and tick the phones Jarvis may use." };
@@ -131,6 +138,7 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
         phone = matchPhone(ctx.phones, name) || (name.trim() ? null : inSentence(ctx.phones, ctx.text));
         if (!phone) return { reply: `Which phone? Jarvis can use: ${ctx.phones.map(labelOf).join(", ")}.` };
     }
+    if (call.tool === "add_reminder") return reminderTool(owner, args, ctx, deps, confirmed, now);
     if (def.confirm && !confirmed) {
         const text = call.tool === "message_phone" ? String(args.text || args.message || "").trim().slice(0, 200) : "";
         if (call.tool === "message_phone" && !text) return { reply: `What should the message to ${labelOf(phone)} say?` };
@@ -170,12 +178,38 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
             const a = await deps.history(String(args.question || "").slice(0, 200) || ctx.text);
             return { reply: a || "I have no record of that." };
         }
+        case "stashr": {
+            const r = await deps.data(String(args.area || args.name || ctx.text));
+            return { reply: r.text, area: r.area };
+        }
         case "weather": {
             const line = await deps.weather(ctx.settings);
             return { reply: line || "Set your city on the Stashr website (Home → Settings → Weather) first." };
         }
         default: return { reply: "I can't do that yet." };
     }
+}
+
+/** A reminder: checked, then "yes", then created (it is sent later by Stashr's reminder system to that person). */
+async function reminderTool(owner, args, ctx, deps, confirmed, now) {
+    const data = require("./jarvisData");
+    const to = data.reminderContact(args.to || args.person || args.contact || ctx.text);
+    const text = String(args.text || args.message || "").trim().slice(0, 500);
+    // The time as the person SAID it wins over the model's copy ("kal 9 baje" in the sentence).
+    const said = /\b(\d{1,2}(?::\d{2})?\s*(baje|am|pm)|\d+\s*(min|minute|minat|hour|hours|ghante|ghanta|hr))\b/i.test(ctx.text) ? ctx.text : "";
+    const when = data.whenText(said || args.when || args.time || "", now, ctx.settings.timezone || "Asia/Kolkata");
+    if (!to) return { reply: "Who is the reminder for: you, Mummy, Papa or the family group?" };
+    if (!text) return { reply: "What should the reminder say?" };
+    const check = deps.checkReminder({ contact: to, text, when }, now);
+    if (check.error) return { reply: `${check.error} When should it go?` };
+    if (!confirmed) {
+        const ask = `Remind ${check.name} on ${deps.fmtWhen(check.dueAt)}: “${text}”? Say “yes” to confirm.`;
+        pending.set(String(owner), { tool: "add_reminder", args: { to, text, when }, at: now, ask });
+        return { reply: ask, confirm: { tool: "add_reminder", person: check.name } };
+    }
+    const out = await deps.addReminder({ contact: to, text, when }, now);
+    if (out.error) return { reply: out.error };
+    return { reply: `Reminder set for ${check.name} on ${deps.fmtWhen(check.dueAt)}.`, sent: [{ device: "Reminders", type: "reminder" }] };
 }
 
 /**
@@ -191,6 +225,7 @@ async function think(owner, sentence, deps, { now = Date.now() } = {}) {
     const waiting = takePending(owner, now), n = norm(text);
     if (waiting && YES.test(n)) {
         pending.delete(String(owner));
+        if (!waiting.phoneId) return { ...(await runTool(owner, { tool: waiting.tool, args: waiting.args }, ctx, deps, { confirmed: true, now })), by: "jarvis" };
         const phone = ctx.phones.find((p) => String(p._id) === waiting.phoneId);
         if (!phone) return { reply: "That phone is no longer ticked for Jarvis.", by: "jarvis" };
         const out = await runTool(owner, { tool: waiting.tool, args: { ...waiting.args, person: labelOf(phone) } }, ctx, deps, { confirmed: true, now });
@@ -243,6 +278,10 @@ function realDeps(owner, { rules } = {}) {
         note: (o, phone, text) => require("./homeEvents").record({ owner: o, device: phone._id, deviceName: phone.name, kind: "command", text }).catch(() => {}),
         rules: rules || (async () => ({ reply: "I can't control the devices from here." })),
         history: (q) => require("./homeAsk").answer(owner, q).catch(() => null),
+        data: (area) => require("./jarvisData").read(owner, area),
+        checkReminder: (f, now) => { const r = require("./reminders"); return r.checkFields(f, now, r.DEFAULT_TZ); },
+        addReminder: (f, now) => require("./reminders").createScheduled(owner, f, "Jarvis", "jarvis", now),
+        fmtWhen: (ms) => { const r = require("./reminders"); return r.fmtWhen(ms, r.DEFAULT_TZ); },
         weather: async (settings) => {
             const w = require("./homeWeather");
             if (!settings.weather || !Number.isFinite(settings.weather.lat)) return "";
@@ -257,7 +296,9 @@ const stripWake = (t) => String(t || "").replace(/^\s*(hey|hi|ok|okay|hello)?\s*
 
 /** About a family phone ("papa ka phone bajao", "lock mukta's mobile", "mukta ko bolo …"): Jarvis, not the TV and music rules. */
 const PHONE_WORDS = /\b(phone|fone|mobile|mobail)\b|\b(ring|lock)\b|\bko (bolo|bol do|batao|bata do|message|msg|likho)\b|\b(message|msg) (karo|bhejo|send)\b/;
-const wantsJarvis = (sentence) => PHONE_WORDS.test(norm(sentence));
+// Stashr data and reminders ("is mahine kitna kharch hua", "koi bill due hai", "papa ko kal 9 baje yaad dilana"): also Jarvis.
+const DATA_WORDS = /\b(kharch|kharcha|spend|spent|spending|expenses?|salary|balance|bills?|reminders?|remind|yaad dila\w*|linkedin|jobs?|servers?|websites?|deploy|whatsapp report)\b/;
+const wantsJarvis = (sentence) => PHONE_WORDS.test(norm(sentence)) || DATA_WORDS.test(norm(sentence));
 
 /** True when this sentence answers the question Jarvis asked last (so "stop" / "ok" are not taken as TV commands). */
 function answersPending(owner, sentence, now = Date.now()) {

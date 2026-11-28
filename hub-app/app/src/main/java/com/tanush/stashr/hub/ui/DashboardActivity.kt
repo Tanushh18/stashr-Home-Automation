@@ -240,6 +240,7 @@ class DashboardActivity : Activity() {
         micButton = ui.pill("Speak", "mic", strong = true) { listenOnce() }
         askRow.addView(ui.fill(input)); askRow.addView(send)
         ask.addView(askRow)
+        ask.addView(ui.pill("Open Jarvis", "chat", strong = true) { JarvisActivity.open(this@DashboardActivity, listen = true) })
         val chips = ui.row(8)
         chips.addView(micButton)
         listOf("Who is home" to "kaun ghar par hai", "Status" to "status", "Today's updates" to "today updates", "TV volume down" to "tv volume down", "Good night" to "good night", "Speed test" to "speed test")
@@ -675,7 +676,7 @@ class DashboardActivity : Activity() {
             val r = if (LocalMode.offline) LocalMode.answer(this, t) else try { Api(this).assistant(t).optString("reply", "Done.") }
                 catch (e: java.io.IOException) { if (e is com.tanush.stashr.hub.core.ApiError) (e.message ?: "Could not reach Stashr.") else LocalMode.answer(this, t) }
                 catch (e: Exception) { e.message ?: "Could not reach Stashr." }
-            main.post { showReply(t, r) }
+            main.post { showReply(t, r); com.tanush.stashr.hub.voice.JarvisVoice.say(this, r) }
         }
     }
 
