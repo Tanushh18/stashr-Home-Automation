@@ -31,6 +31,8 @@ import com.tanush.stashr.hub.voice.VoiceListener
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -213,6 +215,24 @@ class HubService : LifecycleService() {
     private fun ack(id: String, ok: Boolean, message: String) = synchronized(acks) { acks.put(JSONObject().put("id", id).put("ok", ok).put("message", message.take(200))) }
 
     /** One command from the server. Each answers with an ack on the next report. */
+    /**
+     * A LinkedIn run on its own thread with a hard limit: whatever it gets stuck on (a blocking call no timeout reaches), after
+     * 11 minutes it is answered as failed and the tablet is freed for the next job, WhatsApp and reminders. One stuck form once
+     * held every later job (they were taken but never run).
+     */
+    /** LinkedIn runs on a thread of its own: nothing it waits on can stall the hub's main thread (commands, WhatsApp, reminders). */
+    private val linkedInThread by lazy { java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "stashr-linkedin") }.asCoroutineDispatcher() }
+
+    private suspend fun linkedInGuarded(run: suspend () -> String): String {
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + linkedInThread).async { run() }
+        val r = kotlinx.coroutines.withTimeoutOrNull(11 * 60_000L) { job.await() }
+        if (r != null) return r
+        job.cancel()
+        com.tanush.stashr.hub.core.TabletLock.releaseLinkedIn()
+        try { startActivity(Intent(this, com.tanush.stashr.hub.ui.DashboardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
+        return "failed: The run did not finish in 11 minutes and was stopped"
+    }
+
     private fun handle(c: JSONObject) {
         val id = c.optString("id"); val args = c.optJSONObject("args") ?: JSONObject()
         lifecycleScope.launch {
@@ -240,8 +260,8 @@ class HubService : LifecycleService() {
                     "screen_off" -> ScreenGuard.lockNow()
                     "send_wa" -> com.tanush.stashr.hub.whatsapp.WaLeadSender.send(this@HubService, args)
                     "send_whatsapp" -> com.tanush.stashr.hub.whatsapp.WhatsAppSender.send(this@HubService, args.optString("group"), args.optString("text"))
-                    "li_search" -> com.tanush.stashr.hub.linkedin.LinkedInRunner.search(this@HubService, args, com.tanush.stashr.hub.linkedin.ApiBackend(Api(this@HubService)))
-                    "li_apply" -> com.tanush.stashr.hub.linkedin.LinkedInRunner.apply(this@HubService, args, com.tanush.stashr.hub.linkedin.ApiBackend(Api(this@HubService)))
+                    "li_search" -> linkedInGuarded { com.tanush.stashr.hub.linkedin.LinkedInRunner.search(this@HubService, args, com.tanush.stashr.hub.linkedin.ApiBackend(Api(this@HubService))) }
+                    "li_apply" -> linkedInGuarded { com.tanush.stashr.hub.linkedin.LinkedInRunner.apply(this@HubService, args, com.tanush.stashr.hub.linkedin.ApiBackend(Api(this@HubService))) }
                     "announce" -> {
                         val text = args.optString("text").trim().take(200)
                         if (text.isEmpty()) throw IllegalArgumentException("Nothing to show")
