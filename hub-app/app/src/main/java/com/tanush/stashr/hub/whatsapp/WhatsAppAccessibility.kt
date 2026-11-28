@@ -252,6 +252,29 @@ class WhatsAppAccessibility : AccessibilityService() {
     }
     fun back(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
 
+    private val shotExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    /** A screenshot of the screen as a normal bitmap (Android 11+), or null. Waits at most 3 seconds. Never call it in a tight loop. */
+    fun screenshot(): android.graphics.Bitmap? {
+        if (android.os.Build.VERSION.SDK_INT < 30) return null
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var out: android.graphics.Bitmap? = null
+        try {
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, shotExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(r: ScreenshotResult) {
+                    try {
+                        val hw = android.graphics.Bitmap.wrapHardwareBuffer(r.hardwareBuffer, r.colorSpace)
+                        out = hw?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                        hw?.recycle()
+                    } catch (e: Exception) { Log.w(TAG, "screenshot copy failed: ${e.message}") }
+                    finally { r.hardwareBuffer.close(); latch.countDown() }
+                }
+                override fun onFailure(code: Int) { Log.w(TAG, "screenshot failed: $code"); latch.countDown() }
+            })
+            latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (e: Exception) { Log.w(TAG, "screenshot: ${e.message}") }
+        return out
+    }
+
     /** Presses the nearest clickable parent; when none is exposed (WhatsApp's newer lists), taps the middle of the view itself. */
     private fun clickUp(n: AccessibilityNodeInfo): Boolean {
         var cur: AccessibilityNodeInfo? = n

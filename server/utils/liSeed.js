@@ -191,6 +191,7 @@ const RULES = [
     { key: "summary", re: /cover letter|^summary\b|professional summary|tell (us|me) about yourself|describe yourself|introduce yourself|about yourself/, answer: (p) => TEXTS.summary(p) },
     { key: "why_me", re: /why should (we|i) hire you|why are you (a good|the right|the best) (fit|candidate)|what makes you (a good|the right|suitable)|why (would|should) we (hire|select|choose) you/, answer: (p) => TEXTS.whyMe(p) },
     { key: "why_us", re: /why do you want to (join|work)|why (are you interested|this (role|company|position))|what interests you|why (our|this) company/, answer: (p) => TEXTS.whyUs(p) },
+    { key: "check_box", re: /^please (check|tick|select|mark) (this|the) box|^(i )?(agree|accept|confirm|acknowledge|consent)\b|^i have read/, answer: () => "Yes" },
     { key: "terms", re: /(agree|consent|acknowledge|confirm).*(terms|privacy|information|accurate|true)/, answer: () => "Yes" },
     { key: "disability", re: /disabilit|veteran|ethnicity|race|caste|religion/, fact: null, answer: () => null }
 ];

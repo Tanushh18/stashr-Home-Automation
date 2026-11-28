@@ -289,6 +289,7 @@ const CASES = [
     C("Which year did you graduate?", "ASK", "text"),
     C("Please mention the number of years of work experience", "1", "number"),
     C("Notice Period (Months)", "0.5", "number"),
+    C("Please check this box", "Yes", "check", ["Please check this box"]),
     C("Are you presently employed by any company within the Booking Holdings group, including but not limited to Kayak,\nPriceline, Agoda? *", "No", "choice", YN),
     C("Notice period in weeks", "2.1", "number"),
 

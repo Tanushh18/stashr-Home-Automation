@@ -57,6 +57,7 @@ object LinkedInRunner {
         val jobId = args.optString("jobId")
         val title = args.optString("title"); val company = args.optString("company")
         val submit = args.optBoolean("submit", false)
+        forceRequired.clear()
         suspend fun ev(step: String, note: String) { try { withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/event", JSONObject().put("jobId", jobId).put("step", step).put("note", note)) } } catch (e: Exception) { Log.w(TAG, "event failed: ${e.message}") } }
         try {
             // 1. Find the job again: search its title (and then title + company), then the card with this company.
@@ -90,10 +91,14 @@ object LinkedInRunner {
             }
             if (easy == null) throw Stop("failed: No Easy Apply button (screen: ${LiScreen.summary()})")
             LiScreen.press(easy); delay(3_000)
+            // Some jobs first show a "Job search safety reminder" sheet: "Continue applying" opens the form.
+            if (LiScreen.anyText(Regex("Job search safety reminder", RegexOption.IGNORE_CASE))) {
+                LiScreen.everything().firstOrNull { LiScreen.txt(it).equals("Continue applying", true) }?.let { LiScreen.press(it); delay(2_500); ev("safety_reminder", "Passed LinkedIn's safety reminder (Continue applying)") }
+            }
             ev("easy_apply", "Easy Apply form opened")
 
             // 3. Page by page.
-            var lastPage = ""; var samePage = 0
+            var lastPage = ""; var samePage = 0; var retriedOn = ""
             for (step in 0 until 14) {
                 checkYield()
                 if (!waitFor(10_000) { LiScreen.formOpen() || LiScreen.anyText(LiScreen.SENT) }) throw Stop("failed: The form closed by itself (screen: ${LiScreen.summary()})")
@@ -123,6 +128,16 @@ object LinkedInRunner {
                 LiScreen.press(button); delay(2_200)
                 val err = LiScreen.formError()
                 if (err.isNotEmpty() && LiScreen.formPage() == page) {
+                    // "This field is required" on a box LinkedIn did not star: once per page, the empty boxes are sent again as
+                    // required, so Stashr answers them or asks you (the job waits) instead of failing.
+                    if (Regex("required", RegexOption.IGNORE_CASE).containsMatchIn(err) && retriedOn != page) {
+                        retriedOn = page
+                        val empty = readPage().filter { it.value.isEmpty() }
+                        forceRequired.addAll(empty.map { it.label })
+                        Log.w(TAG, "required on $page: asking again for ${empty.joinToString { it.label.take(40) }}")
+                        samePage = 0; lastPage = ""
+                        continue
+                    }
                     val state = LiScreen.fields().joinToString("; ") { "${it.label.take(40)}=${it.value.ifEmpty { "∅" }}" }
                     Log.w(TAG, "form error on $page: $err | $state")
                     throw Stop("failed: The form says “$err” on $page ($state)".take(190))
@@ -139,6 +154,8 @@ object LinkedInRunner {
     }
 
     private class NeedsAnswer(msg: String) : Exception(msg)
+    /** Boxes the form said are required although LinkedIn did not star them (this run). */
+    private val forceRequired = HashSet<String>()
     private val APPLIED_BEFORE = Regex("Applied (\\d+ \\w+ ago|on .+|today|yesterday|just now)|Application (submitted|sent)( .*)?", RegexOption.IGNORE_CASE)
 
     /** Every question of the current page, scrolling down (a long page is a lazy list) and back to the top. Options seen on different scrolls are merged. */
@@ -171,7 +188,8 @@ object LinkedInRunner {
     private suspend fun locate(label: String, option: String?): LiScreen.Field? {
         LiScreen.scrollToTop()
         for (i in 0 until 8) {
-            val f = LiScreen.fields().firstOrNull { it.label == label }
+            val now = LiScreen.fields()
+            val f = now.firstOrNull { it.label == label } ?: now.firstOrNull { LiScreen.sameLabel(it.label, label) }
             if (f != null && (option == null || f.optionNodes.keys.any { it.equals(option, true) })) return f
             if (!LiScreen.scrollDown()) break
             delay(800)
@@ -182,7 +200,7 @@ object LinkedInRunner {
     /** Asks Stashr for this page's answers and puts them in. Throws NeedsAnswer when Stashr does not know one. */
     private suspend fun fillFields(fields: List<LiScreen.Field>, jobId: String, page: String, backend: Backend) {
         val arr = JSONArray()
-        for (f in fields) arr.put(JSONObject().put("label", f.label).put("kind", f.kind).put("options", JSONArray(f.options)).put("required", f.required).put("value", f.value))
+        for (f in fields) arr.put(JSONObject().put("label", f.label).put("kind", f.kind).put("options", JSONArray(f.options)).put("required", f.required || f.label in forceRequired).put("value", f.value))
         val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/answers", JSONObject().put("jobId", jobId).put("page", page).put("fields", arr)) }
         val missing = r.optJSONArray("missing")
         if (missing != null && missing.length() > 0) throw NeedsAnswer((0 until missing.length()).joinToString("; ") { missing.getString(it) }.take(180))
@@ -199,16 +217,19 @@ object LinkedInRunner {
         for (round in 0 until 3) {
             for ((f, answer) in todo) { checkYield(); setField(f, answer, page) }
             if (todo.isEmpty()) break
-            val now = readPage().associateBy { it.label }
-            todo = want.filter { (f, answer) -> val v = now[f.label]?.value.orEmpty(); !(v.equals(answer, true) || (f.kind == "select" && v.contains(answer, true))) }
-            if (todo.isNotEmpty()) Log.w(TAG, "did not stick (round $round): " + todo.joinToString { "${it.first.label.take(40)}→${it.second} (now “${now[it.first.label]?.value}”)" })
+            val read = readPage()
+            val now = read.associateBy { it.label }
+            fun valueOf(l: String) = (now[l] ?: read.firstOrNull { LiScreen.sameLabel(it.label, l) })?.value
+            // A check box's value is its own text when ticked: ticked is what "Yes" asks for.
+            todo = want.filter { (f, answer) -> val v = valueOf(f.label).orEmpty(); !(v.equals(answer, true) || (f.kind == "select" && v.contains(answer, true)) || (f.kind == "check" && v.isNotEmpty() && Regex("^(yes|true|agree)$", RegexOption.IGNORE_CASE).matches(answer))) }
+            if (todo.isNotEmpty()) Log.w(TAG, "did not stick (round $round): " + todo.joinToString { "${it.first.label.take(40)}→${it.second} (now “${valueOf(it.first.label)}”)" })
         }
         if (todo.isNotEmpty()) throw Stop("failed: Could not fill ${todo.joinToString("; ") { "“${it.first.label.take(50)}”" }} on $page".take(190))
     }
 
     /** Puts one answer into one question (found again on screen first). */
     private suspend fun setField(f: LiScreen.Field, answer: String, page: String) {
-        val fresh = locate(f.label, if (f.kind == "choice" || f.kind == "check") answer else null)
+        val fresh = locate(f.label, if (f.kind == "choice") answer else null)
             ?: throw Stop("failed: Could not find “${f.label.take(60)}” on $page again")
         when (fresh.kind) {
             "text", "number" -> {
@@ -216,7 +237,8 @@ object LinkedInRunner {
                 val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, answer) }
                 fresh.node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
                 delay(400)
-                val node = LiScreen.fields().firstOrNull { it.label == f.label }?.node ?: fresh.node
+                val again = LiScreen.fields()
+                val node = (again.firstOrNull { it.label == f.label } ?: again.firstOrNull { LiScreen.sameLabel(it.label, f.label) })?.node ?: fresh.node
                 node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                 delay(300)
@@ -229,7 +251,9 @@ object LinkedInRunner {
             "choice", "check" -> {
                 // Find the row, bring it on screen, find it again (the list moved, the old node can be stale), click, and make sure it is
                 // selected; the second and third tries are a real finger tap on where the row is now.
+                // A lone check box ("Please check this box") answered Yes is its only row.
                 fun rowOf(g: LiScreen.Field?) = g?.optionNodes?.entries?.firstOrNull { it.key.equals(answer, true) }?.value
+                    ?: if (f.kind == "check" && Regex("^(yes|true|agree)$", RegexOption.IGNORE_CASE).matches(answer)) g?.optionNodes?.values?.firstOrNull() else null
                 var ok = false
                 var g: LiScreen.Field? = fresh
                 for (attempt in 0 until 3) {

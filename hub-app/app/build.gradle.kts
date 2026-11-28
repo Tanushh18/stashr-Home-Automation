@@ -39,6 +39,8 @@ android {
 dependencies {
     val camerax = "1.4.2"
     implementation("androidx.core:core-ktx:1.15.0")
+    // On-device text recognition (bundled model, offline): reads Easy Apply labels LinkedIn draws but does not expose.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")

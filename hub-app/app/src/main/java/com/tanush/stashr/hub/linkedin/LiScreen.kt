@@ -102,6 +102,54 @@ object LiScreen {
 
     /* ------------------------------ Easy Apply form ------------------------------ */
 
+    /* Labels read off a screenshot (ML Kit, on the tablet, offline), once per screen state. */
+    private class Line(val text: String, val box: Rect)
+    private var ocrKey = ""; private var ocrLines: List<Line> = emptyList()
+    private val ocrThread = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val recognizer by lazy { com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS) }
+
+    private fun screenLines(): List<Line> {
+        val key = screenSignature()
+        if (key == ocrKey) return ocrLines
+        val bmp = svc()?.screenshot() ?: return emptyList()
+        val f = ocrThread.submit<List<Line>> {
+            val t = com.google.android.gms.tasks.Tasks.await(recognizer.process(com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0)), 4, java.util.concurrent.TimeUnit.SECONDS)
+            t.textBlocks.flatMap { b -> b.lines.mapNotNull { l -> l.boundingBox?.let { Line(l.text.trim(), it) } } }
+        }
+        val lines = try { f.get(5, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { android.util.Log.w("StashrLinkedIn", "text recognition failed: ${e.message}"); emptyList() }
+        bmp.recycle()
+        ocrKey = key; ocrLines = lines
+        return lines
+    }
+
+    /** The label drawn on or just above a text box (its own value, counters and errors left out), or "". */
+    fun ocrLabel(r: Rect, value: String): String {
+        // A filled box shows its label on its top edge; an empty one inside it. Text deeper inside a filled box is its value, never the label.
+        val v = value.lowercase().replace(Regex("\\s+"), " ").trim()
+        val lines = screenLines().filter { l ->
+            val c = l.box.centerY()
+            val t = l.text.lowercase().replace(Regex("\\s+"), " ").trim()
+            val band = if (v.isEmpty()) c >= r.top - 30 && c <= r.bottom - 4 else c >= r.top - 30 && c <= r.top + minOf(r.height() * 0.45f, 50f)
+            l.box.left >= r.left - 12 && l.box.left < r.right && band && t.isNotEmpty() && !(v.isNotEmpty() && (v.contains(t) || t.contains(v))) &&
+                !NOT_A_LABEL.matches(l.text) && !l.text.contains("field is required", true)
+        }.sortedBy { it.box.top }
+        return lines.joinToString(" ") { it.text }.trim()
+    }
+
+    /** Two labels of the same box, read at different times (a label read off the screen can differ by a few characters). */
+    fun sameLabel(a: String, b: String): Boolean {
+        if (a == b) return true
+        val x = a.lowercase().replace(Regex("[^a-z0-9]"), ""); val y = b.lowercase().replace(Regex("[^a-z0-9]"), "")
+        // The same words, one possibly with a few more at the end (a "*", a trailing word): never just a shared beginning.
+        if (x.isEmpty() || y.isEmpty()) return false
+        if (x == y) return true
+        val (short, long) = if (x.length <= y.length) Pair(x, y) else Pair(y, x)
+        return short.length >= 8 && long.startsWith(short) && long.length - short.length <= 12
+    }
+
+    /** Text near a box that is never its question: a character counter ("0/200"), the page ("1/5 pages"), a percentage. */
+    val NOT_A_LABEL = Regex("^\\d+\\s*/\\s*\\d+( pages?)?$|^\\d+% ?(complete)?$", RegexOption.IGNORE_CASE)
+
     class Field(val label: String, val kind: String, val options: List<String>, val required: Boolean, val value: String, val node: AccessibilityNodeInfo, val optionNodes: Map<String, AccessibilityNodeInfo> = emptyMap())
 
     /** "2/4 pages", "Review your application" or "" when no form is open. */
@@ -122,11 +170,13 @@ object LiScreen {
         }
         // Text boxes: the EditText inside the View described by the question.
         for (e in nodes.filter { it.className?.toString() == "android.widget.EditText" }) {
-            var p = e.parent; var q = ""; var hops = 0
+            // The box's own hint is its label on most Easy Apply pages ("Notice Period (Months)*", "First name"): it comes first.
+            var p = e.parent; var q = e.hintText?.toString()?.trim().orEmpty(); var hops = 0
             while (p != null && hops < 3 && q.isEmpty()) { q = desc(p); p = p.parent; hops++ }
+            if (q.isEmpty()) q = ocrLabel(bounds(e), txt(e))      // drawn but not exposed ("Notice Period (Months)*"): read off the screen
             if (q.isEmpty()) {   // a plain field ("Mobile phone number*"): the label just above it
                 val r = bounds(e)
-                q = labels.filter { val b = bounds(it); b.bottom <= r.top + 4 && r.top - b.bottom < 90 }.maxByOrNull { bounds(it).bottom }?.let { txt(it) }.orEmpty()
+                q = labels.filter { val b = bounds(it); b.bottom <= r.top + 4 && r.top - b.bottom < 90 && !NOT_A_LABEL.matches(txt(it)) }.maxByOrNull { bounds(it).bottom }?.let { txt(it) }.orEmpty()
             }
             if (q.isEmpty()) continue
             val (label, req) = labelFor(q.removeSuffix("*").trim())
@@ -134,9 +184,17 @@ object LiScreen {
         }
         // Radio rows and check boxes: checkable rows grouped by the question in their content description.
         val groups = LinkedHashMap<String, MutableList<AccessibilityNodeInfo>>()
-        for (row in nodes.filter { it.isCheckable }) {          // a row LinkedIn already selected is not clickable any more, so clickable is not required
+        val checkRows = nodes.filter { it.isCheckable }
+        val inRows = checkRows.flatMap { all(it) }.toSet()
+        for (row in checkRows) {          // a row LinkedIn already selected is not clickable any more, so clickable is not required
             val inner = all(row)
-            val q = inner.map { desc(it) }.firstOrNull { it.isNotEmpty() } ?: continue
+            // The question: the description inside the row, else the text just above the row (a lone "Please check this box*" box,
+            // or a list of check boxes under one question); never the text of another row.
+            val q = inner.map { desc(it) }.firstOrNull { it.isNotEmpty() } ?: run {
+                val r = bounds(row)
+                labels.filter { it !in inRows && !NOT_A_LABEL.matches(txt(it)) && bounds(it).bottom <= r.top + 6 && r.top - bounds(it).bottom < 260 }
+                    .maxByOrNull { bounds(it).bottom }?.let { txt(it) }
+            } ?: continue
             if (inner.none { txt(it).isNotEmpty() }) continue          // the resume picker (file rows) is not a question
             groups.getOrPut(q) { ArrayList() }.add(row)
         }
@@ -151,7 +209,7 @@ object LiScreen {
                 if (inner.any { it.viewIdResourceName?.contains("checkbox") == true }) box = true
             }
             val (label, req) = labelFor(q)
-            out.add(Field(label, if (box && opts.size == 1) "check" else "choice", opts.keys.toList(), req, value, rows.first(), opts))
+            out.add(Field(label, if ((box || opts.keys.none { Regex("^(yes|no)$", RegexOption.IGNORE_CASE).matches(it) }) && opts.size == 1) "check" else "choice", opts.keys.toList(), req, value, rows.first(), opts))
         }
         // Dropdowns: "value. Label *" (the options are read when the dropdown is opened, see LinkedInRunner).
         for (sp in nodes.filter { it.className?.toString() == "android.widget.Spinner" }) {
