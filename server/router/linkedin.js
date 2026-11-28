@@ -49,7 +49,7 @@ router.get("/linkedin", authenticate, async (req, res) => {
             LiJob.countDocuments({ owner, day: local.date, status: { $in: ["applied", "ready"] } })
         ]);
         res.json({
-            settings: { enabled: s.enabled, submit: s.submit, dailyLimit: s.dailyLimit, gapMin: s.gapMin, gapMax: s.gapMax, from: s.from, to: s.to, learnAt: s.learnAt, minScore: s.minScore, searches: s.searches, avoid: s.avoid, nextAt: s.nextAt, lastLearn: s.lastLearn, lastSearchAt: s.lastSearchAt || null },
+            settings: { enabled: s.enabled, submit: s.submit, dailyLimit: s.dailyLimit, gapMin: s.gapMin, gapMax: s.gapMax, from: s.from, to: s.to, learnAt: s.learnAt, minScore: s.minScore, searches: s.searches, avoid: s.avoid, nextAt: s.nextAt, lastLearn: s.lastLearn, lastSearchAt: s.lastSearchAt || null, lastStatus: s.lastStatus || "", lastStatusAt: s.lastStatusAt || null },
             profile: li.profileOf(s),
             today, counts: Object.fromEntries(counts.map((c) => [c._id, c.n])),
             jobs: jobs.map(jobOut), questions: questions.map(qOut)

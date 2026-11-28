@@ -36,7 +36,9 @@ const liSettingsSchema = new mongoose.Schema({
     titleWeights: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },   // learned nightly from what was applied to / skipped by you
     learnedAvoid: { type: [String], default: [] },
     lastLearnDay: { type: String, default: "" },
-    lastLearn: { type: mongoose.Schema.Types.Mixed, default: null }
+    lastLearn: { type: mongoose.Schema.Types.Mixed, default: null },
+    lastStatus: { type: String, default: "" },          // what the dispatcher is doing or waiting for ("tablet busy", "applying", ...)
+    lastStatusAt: Date
 }, { timestamps: true });
 
 module.exports = mongoose.models.LiSettings || mongoose.model("LiSettings", liSettingsSchema);

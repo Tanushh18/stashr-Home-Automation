@@ -162,15 +162,22 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     return { searching: pick.keywords };
 }
 
+const lastStatus = new Map();      // owner -> the last status written (so a tick writes only when it changes)
 async function tickAll(now = now0()) {
     for (const owner of await LiSettings.distinct("owner")) {
-        try { await tickOwner(owner, now); } catch (e) { console.log("[linkedin] tick failed:", e.message); }
+        try {
+            const r = await tickOwner(owner, now);
+            const text = r.idle ? r.idle : r.applying ? "applying" : r.searching ? `searching “${r.searching}”` : "";
+            if (text && text !== "another server took it" && text !== "another server searches" && lastStatus.get(String(owner)) !== text) {
+                lastStatus.set(String(owner), text);
+                await LiSettings.updateOne({ owner }, { $set: { lastStatus: text, lastStatusAt: new Date(now) } });
+            }
+        } catch (e) { console.log("[linkedin] tick failed:", e.message); }
     }
 }
 
 /* ---------------- what the tablet sends while it works ---------------- */
 
-/** The jobs a search found. -> { added, kept } */
 /** A card's place line, or "" when LinkedIn's banner or other text was read in its place ("You’re now using AI-powered job search…"). */
 function placeOf(v) {
     const t = String(v || "").trim();
@@ -178,6 +185,7 @@ function placeOf(v) {
     return t;
 }
 
+/** The jobs a search found. -> { added, kept } */
 async function saveFound(owner, { keywords = "", location = "", jobs = [] } = {}) {
     const s = await settingsOf(owner);
     let added = 0;

@@ -18,6 +18,20 @@ const STATUS = {
   found: "In line", queued: "In line (again)", applying: "Applying now", needs_answer: "Waiting for your answer", applied: "Applied",
   ready: "Filled (dry run)", skipped: "Skipped", external: "Company website", failed: "Failed"
 };
+/** The dispatcher's state in plain words (the server's codes are short). */
+const STATUS_TEXT = {
+    "off": "off",
+    "outside the time window": "waiting for the time window",
+    "daily limit reached": "today's limit is reached",
+    "waiting for the gap": "waiting for the gap between applications",
+    "tablet offline": "waiting: the tablet is offline",
+    "tablet busy": "waiting: the tablet is busy (WhatsApp, a reminder or the last job)",
+    "a WhatsApp message is being sent": "waiting: a WhatsApp message goes first",
+    "the tablet's queue is full": "waiting: the tablet has other work queued",
+    "applying": "applying",
+    "no searches set": "no searches are set",
+    "searched recently": "nothing in line; it searches again soon",
+};
 const SOURCE = { telegram: "you (Telegram)", web: "you (website)", seed: "resume rules", profile: "profile", llm: "AI model", learned: "learned" };
 const FILTERS = [["all", "All"], ["needs_answer", "Waiting for you"], ["applied", "Applied"], ["ready", "Dry run"], ["found", "In line"], ["failed", "Failed"], ["skipped", "Skipped"]];
 const when = (v) => (v ? new Date(v).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "");
@@ -156,7 +170,7 @@ export default function LinkedInApply() {
       {error ? <p className="wa-error">{error}</p> : null}
 
       <Section title={!s.enabled ? "Off" : s.submit ? "On: applying" : "On: dry run (fills forms, never submits)"}
-        subtitle={`${s.from}–${s.to} · at most ${s.dailyLimit} a day · ${s.gapMin}–${s.gapMax} minutes apart${s.nextAt && new Date(s.nextAt) > new Date() ? ` · next not before ${when(s.nextAt)}` : ""}`}
+        subtitle={`${s.from}–${s.to} · at most ${s.dailyLimit} a day · ${s.gapMin}–${s.gapMax} minutes apart${s.nextAt && new Date(s.nextAt) > new Date() ? ` · next not before ${when(s.nextAt)}` : ""}${s.enabled && s.lastStatus ? ` · now: ${STATUS_TEXT[s.lastStatus] || s.lastStatus}` : ""}`}
         actions={<span className="wa-row" style={{ margin: 0 }}>
           <label className="wa-check"><input type="checkbox" checked={!!s.enabled} disabled={busy} onChange={() => toggle("enabled")} /> On</label>
           <label className="wa-check"><input type="checkbox" checked={!!s.submit} disabled={busy} onChange={() => toggle("submit")} /> Really submit</label>
