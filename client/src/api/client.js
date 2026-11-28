@@ -463,6 +463,7 @@ export const saveHomeMovies = (body) => instance.put("/home/movies/settings", bo
 export const askHomeAssistant = (text) => instance.post("/home/assistant", { text }).then((r) => r.data);
 /* Jarvis (server/utils/jarvis.js): the model on the Stashr server can take a while, hence the long wait. */
 export const getJarvis = () => instance.get("/home/jarvis").then((r) => r.data);
+export const saveJarvisBrain = (mode) => instance.put("/home/jarvis/brain", { mode }).then((r) => r.data);
 export const saveJarvisPhones = (ids) => instance.put("/home/jarvis/phones", { ids }).then((r) => r.data);
 export const askJarvis = (text) => instance.post("/home/jarvis/ask", { text }, { timeout: 90000 }).then((r) => r.data);
 /**

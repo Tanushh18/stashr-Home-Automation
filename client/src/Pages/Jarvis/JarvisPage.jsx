@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getJarvis, saveJarvisPhones, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
+  getJarvis, saveJarvisPhones, saveJarvisBrain, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
   uploadJarvisVoice, uploadJarvisVoiceConfig, deleteJarvisVoiceModel, deleteJarvisVoiceAll
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
@@ -280,10 +280,48 @@ const NICE = {
   stashr: "Money, bills, reminders, LinkedIn, WhatsApp, servers", add_reminder: "Schedule a WhatsApp reminder"
 };
 
-function Abilities({ info }) {
+const BRAINS = [
+  { id: "auto", name: "Auto (recommended)", text: "Groq answers in about a second; your in-house model learns from it every night and answers first once it agrees with Groq on 90% of the test questions." },
+  { id: "local", name: "In-house only", text: "Only your own model on the Oracle server. Nothing leaves your server; answers take longer (several seconds)." },
+  { id: "cloud", name: "Groq only", text: "Always the fast cloud model; your in-house model only when Groq is down." }
+];
+
+function Brain({ info, reload }) {
+  const b = info?.brain;
+  const [saving, setSaving] = useState("");
+  const pick = async (mode) => {
+    setSaving(mode);
+    try { await saveJarvisBrain(mode); await reload(); toast.success("Saved."); }
+    catch (e) { toast.error(errorMessage(e, "Could not save.")); }
+    finally { setSaving(""); }
+  };
+  const ih = b?.inHouse;
+  const pct = ih ? Math.round((ih.agree || 0) * 100) : 0;
+  const mode = b?.mode || "auto";
+  return (
+    <Section title="Which brain answers" subtitle="Quick commands are always instant; this decides who answers everything else.">
+      <div className="jv-brains" role="radiogroup" aria-label="Jarvis brain">
+        {BRAINS.map((x) => (
+          <label key={x.id} className={"jv-brain" + (mode === x.id ? " is-on" : "")}>
+            <input type="radio" name="jarvis-brain" checked={mode === x.id} disabled={Boolean(saving)} onChange={() => pick(x.id)} />
+            <span><b>{x.name}</b><small>{x.text}</small></span>
+          </label>
+        ))}
+      </div>
+      <p className="sh-dim jv-learn">
+        Your in-house model: {ih ? <>picks the same as Groq on <b>{pct}%</b> of {ih.of} test questions (goal {Math.round((b?.goal || 0.9) * 100)}%), {ih.steps} lessons learned, last trained {ih.at}.</> : "it starts learning at 3 AM from the answers Groq gives you (it needs about 20 conversations first)."}
+        {b?.graduated ? " It now answers first." : ""}
+      </p>
+      {ih ? <div className="jv-meter" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="In-house model progress"><span style={{ width: Math.min(100, pct) + "%" }} /></div> : null}
+    </Section>
+  );
+}
+
+function Abilities({ info, reload }) {
   return (
     <>
-      <Section title="What Jarvis can do" subtitle="Quick commands (“volume up”) are done at once by Stashr's rules; everything else goes to Jarvis's model on your Oracle server (nothing goes to an outside AI).">
+      <Brain info={info} reload={reload} />
+      <Section title="What Jarvis can do" subtitle="Quick commands (“volume up”) are done at once by Stashr's rules; everything else goes to the brain picked above.">
         <ul className="jv-abilities">{(info?.tools || []).map((t) => (
           <li key={t.name}><b>{NICE[t.name] || t.name}</b>{t.confirm ? <span className="jv-pill">asks you first</span> : null}{t.phone ? <span className="jv-pill">ticked phones only</span> : null}</li>
         ))}</ul>
@@ -291,8 +329,8 @@ function Abilities({ info }) {
       <Section title="The brain" subtitle="Where Jarvis runs">
         <dl className="jv-facts">
           <dt>Model</dt><dd>{info?.model?.model || "stashr-jarvis"} (Qwen2.5 3B) · {info?.model?.ready ? "ready" : `not ready${info?.model?.why ? ": " + info.model.why : ""}`}</dd>
-          <dt>Where</dt><dd>Your Oracle server, through Ollama</dd>
-          <dt>Speed</dt><dd>Under a second for Stashr data, 1–3 s for everything else, about 12 s when the model has to wake up</dd>
+          <dt>Where</dt><dd>Groq (cloud) and/or your Oracle server through Ollama, as picked above</dd>
+          <dt>Speed</dt><dd>Under a second for Stashr data; about 1 s with Groq; several seconds with the in-house model</dd>
           <dt>Listening</dt><dd>Your browser's (and the tablet's) speech recognition</dd>
           <dt>Speaking</dt><dd>Your own voice once trained (Piper on the server), else the device's voice</dd>
           <dt>Understands</dt><dd>Clear requests (money, bills, servers, ring, lock, reminders…) by their words; anything else through the model</dd>
@@ -321,7 +359,7 @@ export default function JarvisPage() {
       {tab === "talk" ? <Talk info={info} /> : null}
       {tab === "voice" ? <VoiceStudio /> : null}
       {tab === "phones" ? <Phones info={info} reload={reload} /> : null}
-      {tab === "abilities" ? <Abilities info={info} /> : null}
+      {tab === "abilities" ? <Abilities info={info} reload={reload} /> : null}
     </main>
   );
 }

@@ -22,6 +22,10 @@ ap.add_argument("--max-len", type=int, default=1200)
 ap.add_argument("--threads", type=int, default=int(os.environ.get("THREADS", "1")))
 ap.add_argument("--eval-limit", type=int, default=0, help="score only this many questions (tests)")
 ap.add_argument("--no-deploy", action="store_true", help="never touch Ollama (tests)")
+ap.add_argument("--name", default="stashr-qwen", help="the Ollama model this run replaces")
+ap.add_argument("--template-from", default="", help="copy the chat template (with tool calling) of this Ollama model, e.g. qwen2.5:3b-instruct")
+ap.add_argument("--score", choices=["linkedin", "jarvis"], default="linkedin",
+                help="linkedin: right - 2 x confidently wrong on the form questions; jarvis: how often it picks the same tool as the cloud")
 a = ap.parse_args()
 
 import torch
@@ -64,7 +68,7 @@ opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=a
 
 
 def key(ex):
-    return hashlib.sha1(ex["messages"][1]["content"].encode()).hexdigest()[:16]
+    return hashlib.sha1(json.dumps(ex["messages"][1:], sort_keys=True).encode()).hexdigest()[:16]
 
 
 rows = [json.loads(l) for l in open(os.path.join(a.data, "train.jsonl")) if l.strip()]
@@ -78,8 +82,13 @@ log(f"{len(rows)} examples ({len(new)} new); {left() / 60:.0f} min available")
 
 
 def encode(ex):
-    prompt = tok.apply_chat_template(ex["messages"][:-1], add_generation_prompt=True, tokenize=False)
-    full = prompt + ex["messages"][-1]["content"] + "<|im_end|>\n"
+    tools = ex.get("tools") or None
+    prompt = tok.apply_chat_template(ex["messages"][:-1], tools=tools, add_generation_prompt=True, tokenize=False)
+    if ex["messages"][-1].get("tool_calls"):          # a tool call: the template writes it the way Qwen (and Ollama) read it
+        whole = tok.apply_chat_template(ex["messages"], tools=tools, tokenize=False)
+        full = whole if whole.startswith(prompt) else prompt + whole[len(prompt):]
+    else:
+        full = prompt + ex["messages"][-1]["content"] + "<|im_end|>\n"
     p = tok(prompt, add_special_tokens=False)["input_ids"]
     f = tok(full, add_special_tokens=False)["input_ids"][: a.max_len]
     labels = [-100] * min(len(p), len(f)) + f[len(p):]
@@ -128,12 +137,34 @@ def fits(ans, c):
 
 
 right = wrong = 0
+
+
+def decision(txt):
+    """Jarvis: the tool a reply calls (Qwen writes <tool_call>{"name": ...}</tool_call>), "answer" for plain words, None if empty."""
+    if "<tool_call>" not in txt:
+        return "answer" if txt.strip() else None
+    m = re.search(r"<tool_call>\s*(\{[\s\S]*?\})\s*</tool_call>", txt + "</tool_call>")
+    try:
+        j = json.loads(m.group(0)) if m else None
+    except Exception:
+        j = None
+    if not isinstance(j, dict):
+        return None
+    return str(j.get("name") or "").strip() or None
+
+
 with torch.no_grad():
     for c in cases:
-        prompt = tok.apply_chat_template([{"role": "system", "content": c["system"]}, {"role": "user", "content": c["prompt"]}], add_generation_prompt=True, tokenize=False)
+        if a.score == "jarvis":
+            prompt = tok.apply_chat_template(c["messages"], tools=c.get("tools") or None, add_generation_prompt=True, tokenize=False)
+        else:
+            prompt = tok.apply_chat_template([{"role": "system", "content": c["system"]}, {"role": "user", "content": c["prompt"]}], add_generation_prompt=True, tokenize=False)
         ids = tok(prompt, return_tensors="pt", add_special_tokens=False)["input_ids"]
         gen = model.generate(ids, max_new_tokens=60, do_sample=False, pad_token_id=tok.eos_token_id)
-        txt = tok.decode(gen[0][ids.shape[1]:], skip_special_tokens=True)
+        txt = tok.decode(gen[0][ids.shape[1]:], skip_special_tokens=False).split("<|im_end|>")[0]
+        if a.score == "jarvis":
+            right += int(decision(txt) == c["expect"])
+            continue
         m = re.search(r"\{[\s\S]*\}", txt)
         try:
             j = json.loads(m.group(0)) if m else {}
@@ -155,25 +186,34 @@ with torch.no_grad():
             wrong += int(sure and not ok)
         right += int(ok)
 points = right - 2 * wrong
-log(f"score: {right}/{len(cases)} right, {wrong} confidently wrong -> {points} points (live: {state['live']})")
+agree = right / len(cases) if cases else 0.0
+log(f"score: {right}/{len(cases)} right, {wrong} confidently wrong -> {points} points, agree {agree:.2f} (live: {state['live']})")
 
 # ---- promote only when at least as good ----
 if a.no_deploy:
     log("--no-deploy: Ollama not touched"); sys.exit(0)
-if state["live"] is not None and points < state["live"]["points"]:
+# Jarvis's held-out set grows every night, so it compares the share it got right; LinkedIn's set is fixed, so the points.
+worse = state["live"] is not None and ((agree < state["live"].get("agree", 0)) if a.score == "jarvis" else (points < state["live"]["points"]))
+if worse:
     log("not better than the live model: it stays"); sys.exit(0)
 merged = os.path.join(a.work, "merged")
 shutil.rmtree(merged, ignore_errors=True)
 model.merge_and_unload().save_pretrained(merged, safe_serialization=True)
 tok.save_pretrained(merged)
 here = os.path.dirname(os.path.abspath(__file__))
-shutil.copy(os.path.join(here, "Modelfile"), os.path.join(a.work, "Modelfile"))
 mf = os.path.join(a.work, "Modelfile")
-open(mf, "w").write(re.sub(r"^FROM .*$", "FROM ./merged", open(mf).read(), flags=re.M))
-r = subprocess.run(["ollama", "create", "stashr-qwen", "-q", "q4_K_M", "-f", "Modelfile"], cwd=a.work, capture_output=True, text=True)
+if a.template_from:                  # Jarvis: the base model's own template, which knows tool calling
+    shown = subprocess.run(["ollama", "show", a.template_from, "--modelfile"], capture_output=True, text=True).stdout
+    if "TEMPLATE" not in shown:
+        log("could not read the template of", a.template_from); sys.exit(1)
+    open(mf, "w").write(re.sub(r"^FROM .*$", "FROM ./merged", shown, count=1, flags=re.M))
+else:
+    shutil.copy(os.path.join(here, "Modelfile"), mf)
+    open(mf, "w").write(re.sub(r"^FROM .*$", "FROM ./merged", open(mf).read(), flags=re.M))
+r = subprocess.run(["ollama", "create", a.name, "-q", "q4_K_M", "-f", "Modelfile"], cwd=a.work, capture_output=True, text=True)
 shutil.rmtree(merged, ignore_errors=True)
 if r.returncode != 0:
     log("ollama create failed:", r.stderr[-400:]); sys.exit(1)
-state["live"] = {"points": points, "right": right, "wrong": wrong, "of": len(cases), "steps": state["steps"], "at": time.strftime("%F %T")}
+state["live"] = {"points": points, "right": right, "wrong": wrong, "of": len(cases), "agree": round(agree, 3), "steps": state["steps"], "at": time.strftime("%F %T")}
 json.dump(state, open(STATE, "w"))
-log(f"stashr-qwen replaced ({points} points)")
+log(f"{a.name} replaced ({points} points, agree {agree:.2f})")

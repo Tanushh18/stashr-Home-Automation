@@ -271,10 +271,24 @@ router.get("/home/jarvis", authenticate, async (req, res) => {
         const phones = await HomeDevice.find({ owner, kind: "phone" }).lean();
         return res.json({
             model: await jarvis.modelStatus(),
+            brain: require("../utils/jarvisBrain").status(s),
             phones: phones.map((p) => ({ id: String(p._id), name: p.name, person: p.person || "", app: (p.status || {}).agent === "stashr-where" ? "Stashr Location" : "Stashr app", picked: picked.has(String(p._id)), push: Boolean(p.fcmSet), syncPaused: Boolean(p.syncPaused), lastSeen: p.syncPaused ? null : p.lastSeen || null })),
             tools: jarvis.TOOLS.map((t) => ({ name: t.name, use: t.use, confirm: Boolean(t.confirm), phone: Boolean(t.phone) }))
         });
     } catch (e) { return fail(res, e, "Could not load Jarvis."); }
+});
+
+// Which model answers: auto (cloud first until the in-house model has learned enough), local (in-house only) or cloud.
+router.put("/home/jarvis/brain", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const brain = require("../utils/jarvisBrain");
+        const mode = String((req.body && req.body.mode) || "");
+        if (!brain.MODES.includes(mode)) return res.status(400).json({ error: "Pick auto, local or cloud." });
+        const owner = req.rootUser._id;
+        await automation.settingsOf(owner);
+        await HomeSettings.updateOne({ owner }, { $set: { "jarvis.brain": mode } });
+        return res.json({ ok: true, brain: brain.status({ jarvis: { brain: mode } }) });
+    } catch (e) { return fail(res, e, "Could not save."); }
 });
 
 // The phones Jarvis may use: only this account's own phones are kept.

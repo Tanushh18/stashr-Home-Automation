@@ -444,7 +444,12 @@ function realDeps(owner, { rules } = {}) {
     const automation = require("./homeAutomation");
     return {
         context: contextOf,
-        brain: (opts) => require("./jarvisLLM").chat(opts),
+        // The owner's brain choice (Jarvis → Which brain answers) and the log the in-house model learns from (utils/jarvisBrain.js).
+        brain: async (opts) => {
+            const jb = require("./jarvisBrain");
+            const mode = jb.modeOf(await automation.settingsOf(owner));
+            return require("./jarvisLLM").chat({ ...opts, mode, graduated: jb.graduated(), log: (row) => jb.logTurn(owner, { ...row, brain: mode }) });
+        },
         memory: require("./jarvisMemory"),
         web: async (q) => { const w = require("./jarvisWeb"); return w.asText(await w.search(q).catch(() => [])); },
         mail: (q) => mailText(owner, q),

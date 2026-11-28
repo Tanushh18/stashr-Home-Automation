@@ -66,3 +66,12 @@
 .jv-state.is-thinking { color: #7048e8; }
 .jv-state.is-speaking { color: #0ea5b7; }
 .jv-msg.is-live { opacity: .85; }
+
+/* The brain picker */
+.jv-brains { display: grid; gap: .5rem; }
+.jv-brain { display: flex; gap: .6rem; align-items: flex-start; padding: .65rem .8rem; border: 1px solid var(--line-strong, #d0d5dd); border-radius: 10px; cursor: pointer; }
+.jv-brain.is-on { border-color: var(--accent, #4f46e5); box-shadow: 0 0 0 1px var(--accent, #4f46e5) inset; }
+.jv-brain input { margin-top: .2rem; }
+.jv-brain span { display: grid; gap: .15rem; }
+.jv-brain small { color: var(--text-dim, #667085); }
+.jv-learn { margin: .75rem 0 .4rem; }

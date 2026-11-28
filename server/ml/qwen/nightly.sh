@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The server's own training run (stashr-qwen-train.timer, 03:00 India time): every night ~2.5 h, Sundays ~5.5 h.
+# The server's own training run (stashr-qwen-train.timer, 03:00 India time): LinkedIn ~2.5 h (Sundays ~5.5 h), then Jarvis
+# ~1.5 h (Sundays 3 h).
 # Builds the data from tonight's export (your facts + answers, written by the 02:30 learning) and trains the 0.5B model where
 # it stopped last time. It replaces the live model only when it scores at least as well (see train_server.py).
 set -euo pipefail
@@ -16,4 +17,21 @@ BASE="Qwen/Qwen2.5-0.5B-Instruct"; [ "$MEM_GB" -ge 16 ] && BASE="Qwen/Qwen2.5-1.
 # A change of base starts a new adapter (an adapter only fits the base it was trained on).
 [ -f "$Q/base.txt" ] && [ "$(cat "$Q/base.txt")" != "$BASE" ] && rm -rf "$Q/adapter" "$Q/state.json"
 echo "$BASE" > "$Q/base.txt"
-exec nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$Q/data" --work "$Q" --minutes "$MIN" --threads "$THREADS" --base "$BASE"
+nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$Q/data" --work "$Q" --minutes "$MIN" --threads "$THREADS" --base "$BASE" || echo "linkedin training failed" >> "$Q/train.log"
+
+# ---- Jarvis: the in-house model (stashr-jarvis, Qwen2.5 3B) learns from the cloud model's answers (ml/jarvis/buildData.js) ----
+J="$HOME/stashr-jarvis"; mkdir -p "$J"
+JMIN=90; [ "$(date +%u)" = "7" ] && JMIN=180
+JBASE="Qwen/Qwen2.5-3B-Instruct"; JTPL="qwen2.5:3b-instruct"
+[ "$MEM_GB" -lt 16 ] && JBASE="Qwen/Qwen2.5-1.5B-Instruct" && JTPL="qwen2.5:1.5b-instruct"
+[ -f "$J/base.txt" ] && [ "$(cat "$J/base.txt")" != "$JBASE" ] && rm -rf "$J/adapter" "$J/state.json"
+echo "$JBASE" > "$J/base.txt"
+set +e
+node "$SRV/ml/jarvis/buildData.js" "$J/data" >> "$J/train.log" 2>&1
+BUILT=$?
+set -e
+if [ "$BUILT" = "0" ]; then
+  nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$J/data" --work "$J" --minutes "$JMIN" --threads "$THREADS" \
+    --base "$JBASE" --name stashr-jarvis --template-from "$JTPL" --score jarvis --max-len 6000 --eval-limit 30 --eval-minutes 30 \
+    || echo "jarvis training failed" >> "$J/train.log"
+fi

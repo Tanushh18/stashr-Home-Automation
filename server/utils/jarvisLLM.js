@@ -3,6 +3,7 @@
  *   - Groq (GROQ_API_KEY, _2, _3 …: taken in turn, the next key when one is limited or fails): fast and strong, used first.
  *   - Ollama on this server (OLLAMA_URL, model JARVIS_MODEL or "stashr-jarvis"): private, and the fallback.
  * `privateOnly` keeps a turn on the local model (mail bodies, SMS) unless the owner allowed the cloud for private data.
+ * `mode` (auto / local / cloud) is the owner's brain choice; `log` receives every answer (the in-house model's lessons).
  *
  * chat({ messages, tools, privateOnly, onText }) -> { content, toolCalls: [{ id, name, args }], provider, model }
  * `onText(delta)` receives the answer text as it is written (Groq streams; the local model sends it in one piece).
@@ -26,12 +27,14 @@ function keyOrder() {
 const localModel = () => process.env.JARVIS_MODEL || "stashr-jarvis";
 const groqModel = () => process.env.JARVIS_GROQ_MODEL || process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 
-/** Which brains are there, in the order they are tried. */
-function brains({ privateOnly = false } = {}) {
-    const out = [];
-    if (!privateOnly && groqKeys().length) out.push({ id: "groq", model: groqModel(), keys: groqKeys().length });
-    if (process.env.OLLAMA_URL) out.push({ id: "local", model: localModel() });
-    return out;
+/**
+ * Which brains are there, in the order they are tried. `mode` is the owner's choice (utils/jarvisBrain.js): "cloud" and "auto"
+ * try Groq first; "local" only the in-house model; "auto" puts the in-house model first once it has `graduated` (learned enough).
+ */
+function brains({ privateOnly = false, mode = "auto", graduated = false } = {}) {
+    const groq = !privateOnly && mode !== "local" && groqKeys().length ? [{ id: "groq", model: groqModel(), keys: groqKeys().length }] : [];
+    const local = process.env.OLLAMA_URL ? [{ id: "local", model: localModel() }] : [];
+    return mode === "auto" && graduated ? [...local, ...groq] : [...groq, ...local];
 }
 
 /** Tool calls from an OpenAI-style message, with their JSON arguments parsed (bad JSON -> {}). Pure. */
@@ -85,13 +88,13 @@ async function callGroq(key, { messages, tools, onText, maxTokens, fetchImpl }) 
     return { content: (m && m.content) || "", toolCalls: toolCallsOf(m) };
 }
 
-async function callLocal({ messages, tools, onText, maxTokens, fetchImpl }) {
+async function callLocal({ messages, tools, onText, maxTokens, fetchImpl, timeoutMs = LOCAL_TIMEOUT }) {
     const url = String(process.env.OLLAMA_URL || "").replace(/\/+$/, "") + "/api/chat";
     const threads = Number(process.env.JARVIS_THREADS) || 4;          // the plan is sized for 4 cores (Always Free)
     // Ollama's own API wants tool-call arguments as objects (OpenAI sends JSON strings).
     const msgs = messages.map((m) => (m.tool_calls ? { ...m, tool_calls: m.tool_calls.map((c) => ({ function: { name: c.function.name, arguments: (() => { try { return JSON.parse(c.function.arguments || "{}"); } catch { return {}; } })() } })) } : m));
     const body = { model: localModel(), messages: msgs, stream: false, keep_alive: "30m", options: { temperature: 0.3, num_predict: maxTokens, num_thread: threads }, ...(tools && tools.length ? { tools } : {}) };
-    const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(LOCAL_TIMEOUT) });
+    const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
     if (!r.ok) throw Object.assign(new Error(`Local model answered HTTP ${r.status}`), { status: r.status });
     const j = await r.json();
     const m = j.message || {};
@@ -101,16 +104,22 @@ async function callLocal({ messages, tools, onText, maxTokens, fetchImpl }) {
 }
 
 /** One model turn, trying the brains in order. Throws only when none answered. */
-async function chat({ messages, tools = [], privateOnly = false, onText = null, maxTokens = 400, fetchImpl = fetch } = {}) {
+async function chat({ messages, tools = [], privateOnly = false, onText = null, maxTokens = 400, fetchImpl = fetch, mode = "auto", graduated = false, log = null } = {}) {
     let last = null;
-    for (const b of brains({ privateOnly })) {
+    const list = brains({ privateOnly, mode, graduated });
+    // Every answer is logged (models/jarvisTurn.js): Groq's are the lessons the in-house model learns from at night.
+    const done = (out, t0) => { if (log) void Promise.resolve(log({ messages: messages.slice(), withTools: Boolean(tools && tools.length), content: out.content, toolCalls: out.toolCalls, provider: out.provider, ms: Date.now() - t0 })).catch(() => {}); return out; };
+    for (const b of list) {
+        const t0 = Date.now();
         if (b.id === "groq") {
             for (const key of keyOrder()) {
-                try { return { ...(await callGroq(key, { messages, tools, onText, maxTokens, fetchImpl })), provider: "groq", model: b.model }; }
+                try { return done({ ...(await callGroq(key, { messages, tools, onText, maxTokens, fetchImpl })), provider: "groq", model: b.model }, t0); }
                 catch (e) { last = e; }      // limited (429) or down: the next key, then the local model
             }
         } else {
-            try { return { ...(await callLocal({ messages, tools, onText, maxTokens, fetchImpl })), provider: "local", model: b.model }; }
+            // In front of Groq (a graduated "auto"), the in-house model gets a short wait; Groq answers if it is slow right now.
+            const timeoutMs = list.length > 1 && list[0] === b ? 15000 : LOCAL_TIMEOUT;
+            try { return done({ ...(await callLocal({ messages, tools, onText, maxTokens, fetchImpl, timeoutMs })), provider: "local", model: b.model }, t0); }
             catch (e) { last = e; }
         }
     }
