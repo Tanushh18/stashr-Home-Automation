@@ -9,4 +9,11 @@ cd "$Q"
 # Your answers come from the 02:30 export; before the first export, the built-in questions alone.
 EXTRA=(); [ -f "$HOME/stashr/li-train.json" ] && EXTRA=(--server "$HOME/stashr/li-train.json")
 node "$SRV/ml/qwen/buildData.js" "$Q/data" "${EXTRA[@]}" >> "$Q/train.log" 2>&1
-exec nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$Q/data" --work "$Q" --minutes "$MIN" --threads 1
+# Sized to the machine: one core is always left for Stashr. With 16 GB+ the 1.5B model trains (better answers); below, the 0.5B.
+CORES=$(nproc); THREADS=$(( CORES > 1 ? CORES - 1 : 1 ))
+MEM_GB=$(awk '/MemTotal/ {printf "%d", $2/1048576}' /proc/meminfo)
+BASE="Qwen/Qwen2.5-0.5B-Instruct"; [ "$MEM_GB" -ge 16 ] && BASE="Qwen/Qwen2.5-1.5B-Instruct"
+# A change of base starts a new adapter (an adapter only fits the base it was trained on).
+[ -f "$Q/base.txt" ] && [ "$(cat "$Q/base.txt")" != "$BASE" ] && rm -rf "$Q/adapter" "$Q/state.json"
+echo "$BASE" > "$Q/base.txt"
+exec nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$Q/data" --work "$Q" --minutes "$MIN" --threads "$THREADS" --base "$BASE"
