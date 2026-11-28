@@ -270,6 +270,15 @@ describe("jarvis: clear requests are decided by their words (the real test on th
         expect(t("TV ki awaaz kam karo")).toBeNull();
     });
 
+    test("plain talk is answered with the chat prompt; Devanagari is not used (the voice reads English letters)", async () => {
+        const w = world('{"answer":"x"}');
+        w.deps.chat = async () => "Main badhiya hoon! Aap batao, kya karna hai?";
+        expect((await jarvis.think("o1", "kaise ho", w.deps)).reply).toBe("Main badhiya hoon! Aap batao, kya karna hai?");
+        w.deps.chat = async () => "मैं ठीक हूँ";
+        expect((await jarvis.think("o1", "kaise ho", w.deps)).reply).toBe("x");
+        expect(jarvis.cleanChat("“Hello!”")).toBe("Hello!");
+    });
+
     test("a bare yes or no with nothing waiting", async () => {
         expect((await jarvis.think("o9", "nahi", world("{}").deps)).reply).toBe("Okay.");
     });

@@ -311,11 +311,12 @@ function Abilities({ info }) {
       </Section>
       <Section title="The brain" subtitle="Where Jarvis runs">
         <dl className="jv-facts">
-          <dt>Model</dt><dd>{info?.model?.model || "stashr-jarvis"} (Qwen2.5 1.5B) · {info?.model?.ready ? "ready" : `not ready${info?.model?.why ? ": " + info.model.why : ""}`}</dd>
+          <dt>Model</dt><dd>{info?.model?.model || "stashr-jarvis"} (Qwen2.5 3B) · {info?.model?.ready ? "ready" : `not ready${info?.model?.why ? ": " + info.model.why : ""}`}</dd>
           <dt>Where</dt><dd>Your Oracle server, through Ollama</dd>
-          <dt>Speed</dt><dd>2–5 s per answer, about 15 s when it has to wake up</dd>
+          <dt>Speed</dt><dd>Under a second for Stashr data, 1–3 s for everything else, about 12 s when the model has to wake up</dd>
           <dt>Listening</dt><dd>Your browser's (and the tablet's) speech recognition</dd>
           <dt>Speaking</dt><dd>Your own voice once trained (Piper on the server), else the device's voice</dd>
+          <dt>Understands</dt><dd>Clear requests (money, bills, servers, ring, lock, reminders…) by their words; anything else through the model</dd>
           <dt>Never</dt><dd>Passwords, the vault, sending money</dd>
         </dl>
       </Section>

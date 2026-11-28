@@ -48,6 +48,20 @@ function systemPrompt(people) {
     ].join("\n");
 }
 
+const CHAT_PROMPT = [
+    "You are Jarvis, the friendly voice assistant inside Stashr, the home app made by Tanush for his family.",
+    "You can tell where family members are, read money, bills, reminders, LinkedIn, WhatsApp and server status, ring or lock family phones, and control the TV and tablet.",
+    "Reply in 1 or 2 short, warm sentences. If the user wrote Hinglish, reply in simple Hinglish written in English letters; otherwise in simple English. Never use Devanagari.",
+    "Do not invent facts about the family, money or devices."
+].join(" ");
+
+/** A chat reply that can be shown and spoken: no Devanagari (the voice reads English letters), no quotes around it. Pure. */
+function cleanChat(text) {
+    const t = String(text || "").replace(/^["“]|["”]$/g, "").replace(/\s+/g, " ").trim();
+    if (!t || /[\u0900-\u097F]/.test(t)) return "";
+    return t.slice(0, 400);
+}
+
 /** The model's text -> { tool, args } | { answer } | null. Tolerates code fences and extra words around the JSON. */
 function parseReply(text) {
     const s = String(text || "");
@@ -316,7 +330,11 @@ async function think(owner, sentence, deps, { now = Date.now() } = {}) {
         if (call && call.tool) call = null;
     }
     if (!call) return { reply: "Sorry, I did not get that. Try saying it another way.", by: "jarvis" };
-    if (call.answer) return { reply: call.answer, by: "jarvis" };
+    // Plain talk ("kaise ho", "ek joke sunao"): asked again with a chat prompt, which answers far better than the tool prompt.
+    if (call.answer) {
+        const chatty = deps.chat ? await deps.chat(CHAT_PROMPT, text) : null;
+        return { reply: cleanChat(chatty) || call.answer, by: "jarvis" };
+    }
     const out = await runTool(owner, call, ctx, deps, { now });
     return { ...out, by: "jarvis", tool: call.tool };
 }
@@ -340,6 +358,7 @@ function realDeps(owner, { rules } = {}) {
     return {
         context: contextOf,
         llm: (system, text) => ai.localChat(system, text, { model: process.env.JARVIS_MODEL || "stashr-jarvis", maxTokens: 160, json: true, timeoutMs: 60000 }).catch(() => null),
+        chat: (system, text) => ai.localChat(system, text, { model: process.env.JARVIS_MODEL || "stashr-jarvis", maxTokens: 90, json: false, timeoutMs: 30000 }).catch(() => null),
         whereIs: (settings, phone, now) => automation.whereIs(settings, phone, now),
         push: async (phone, data) => {
             const fcm = require("./fcm");
@@ -409,4 +428,4 @@ async function modelStatus(fetchImpl = fetch) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, systemPrompt, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { cleanChat, CHAT_PROMPT, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, systemPrompt, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
