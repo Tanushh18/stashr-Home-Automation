@@ -34,12 +34,20 @@ function billsLine(due) {
     return `${open.length} bill${open.length > 1 ? "s" : ""} to pay: ` + open.slice(0, 6).map((b) => `${b.name}${b.amount ? " " + rupees(b.amount) : ""}, ${when(b)}`).join("; ") + ".";
 }
 
-async function userOf(owner) {
+/**
+ * The account with only the fields asked for: the whole account document is many MB (monitoring history, the vault) and took
+ * ~48 s to load on the server; the data key alone is instant.
+ */
+async function userOf(owner, fields = "dataKey") {
     const User = require("../models/schema");
-    const user = await User.findById(owner);
+    const user = await User.findById(owner).select(fields);
     if (!user) throw new Error("account not found");
     return user;
 }
+
+/** Answers that are slow to work out are kept a few minutes (money: ~5 s to decrypt the month; servers: asks Render). */
+const cache = new Map();
+const TTL = { money: 3 * 60 * 1000, servers: 5 * 60 * 1000, bills: 3 * 60 * 1000 };
 
 const READERS = {
     async money(owner) {
@@ -80,7 +88,7 @@ const READERS = {
     async servers(owner) {
         const bot = require("./telegramBot");
         const T = require("./telegramText");
-        const snap = await bot.snapshot(await userOf(owner));
+        const snap = await bot.snapshot(await userOf(owner, "dataKey renderAccounts renderMetricHistory renderIncidents projects"));
         const sum = T.summarize(snap);
         if (!snap.services.length) return "No servers are connected to Stashr yet.";
         const bad = sum.problems.slice(0, 4).map((p) => `${p.name} ${p.text}`);
@@ -93,7 +101,13 @@ async function read(owner, area) {
     const a = String(area || "").toLowerCase().trim();
     const key = AREAS.find((x) => a === x || a.startsWith(x.slice(0, 4))) || (/(spend|expense|kharch|paisa|balance|salary)/.test(a) ? "money" : /(bill)/.test(a) ? "bills" : /(server|site|website|deploy|project)/.test(a) ? "servers" : /(job|apply)/.test(a) ? "linkedin" : /(remind|yaad)/.test(a) ? "reminders" : /(whatsapp|wa)/.test(a) ? "whatsapp" : null);
     if (!key) return { text: `I can read: ${AREAS.join(", ")}.` };
-    try { return { area: key, text: await READERS[key](owner) }; }
+    const ck = String(owner) + "|" + key, hit = cache.get(ck);
+    if (hit && Date.now() - hit.at < (TTL[key] || 0)) return { area: key, text: hit.text, cached: true };
+    try {
+        const text = await READERS[key](owner);
+        if (TTL[key]) cache.set(ck, { text, at: Date.now() });
+        return { area: key, text };
+    }
     catch (e) { return { area: key, text: `I could not read ${key} right now${e && e.status === 400 ? ": " + e.message : ""}.` }; }
 }
 
@@ -127,4 +141,4 @@ function whenText(raw, now = Date.now(), tz = "Asia/Kolkata") {
     return `${pad(day.getUTCDate())}/${pad(day.getUTCMonth() + 1)}/${day.getUTCFullYear()} ${pad(h)}:${pad(mi)}`;
 }
 
-module.exports = { AREAS, read, moneyLine, billsLine, plain, reminderContact, whenText };
+module.exports = { cache, AREAS, read, moneyLine, billsLine, plain, reminderContact, whenText };

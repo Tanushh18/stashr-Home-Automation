@@ -27,7 +27,7 @@ const TOOLS = [
     { name: "ring_phone", phone: true, use: "ring a phone loudly to find it", args: "person" },
     { name: "message_phone", phone: true, confirm: true, use: "show a message on someone's phone", args: "person, text" },
     { name: "lock_phone", phone: true, confirm: true, use: "lock someone's phone screen", args: "person" },
-    { name: "home", use: "control the TV or tablet: volume, pause, open an app, play songs, scenes, wake a computer", args: "command (short English command, e.g. \"tv volume up\", \"play arijit songs\")" },
+    { name: "home", use: "control the TV or tablet: volume, pause, open an app, play songs, scenes, wake a computer", args: "command (the user's request as a short English command)" },
     { name: "home_status", use: "who is home and the state of the TV, tablet and phones", args: "none" },
     { name: "history", use: "a question about what happened earlier (when someone left or came, where they went)", args: "question" },
     { name: "weather", use: "today's weather", args: "none" },
@@ -44,7 +44,7 @@ function systemPrompt(people) {
         "Tools:",
         ...TOOLS.map((t) => `- ${t.name}(${t.args}): ${t.use}`),
         `Family phones: ${people.length ? people.join(", ") : "none"}. Use these names for person.`,
-        "Use only these tools. For maths, facts or chat, reply with answer. Never invent data about people; use a tool. Keep answers under 3 sentences."
+        "Use only these tools. For maths, facts, greetings or chat, reply with answer. Never invent data; use a tool. Keep answers under 3 sentences, in English or Hinglish written in English letters."
     ].join("\n");
 }
 
@@ -69,8 +69,29 @@ function parseReply(text) {
 const labelOf = (p) => p.person || p.name || "phone";
 
 /** The ticked phone a name points to ("papa", "Papa ka phone", "mukta's phone"); null when none or several match. */
-function matchPhone(phones, name) {
-    const n = norm(name).replace(/\b(ka|ki|ke|ko|ka phone|phone|mobile|'s|s)\b/g, " ").replace(/\s+/g, " ").trim();
+/** Family words -> the role whose name the phone carries ("papa" -> dad -> Parveen). Names come from the reminder contacts. */
+const ROLE_WORDS = {
+    dad: ["papa", "papaji", "dad", "daddy", "father", "pitaji", "pita"],
+    mom: ["mummy", "mummi", "mumma", "mom", "mommy", "maa", "ma", "mother", "mataji", "mammi"],
+    tanush: ["mera", "meri", "mere", "my", "mine", "main", "mujhe", "apna", "apni"]
+};
+
+/** word -> person name, from the reminder contacts plus the owner's own (HomeSettings.jarvis.aliases: { "nani": "Kamla" }). */
+function aliasMap(contacts = [], own = {}) {
+    const out = {};
+    for (const [role, words] of Object.entries(ROLE_WORDS)) {
+        const c = contacts.find((x) => x.key === role);
+        if (c && c.name) for (const w of words) out[w] = c.name;
+    }
+    for (const [w, name] of Object.entries(own || {})) if (norm(w) && name) out[norm(w)] = String(name);
+    return out;
+}
+
+/** "papa ka phone" -> "Parveen ka phone" with the alias map. */
+const withAliases = (text, aliases = {}) => norm(text).split(" ").map((w) => (aliases[w] ? norm(aliases[w]) : w)).join(" ");
+
+function matchPhone(phones, rawName, aliases = {}) {
+    const n = withAliases(rawName, aliases).replace(/\b(ka|ki|ke|ko|ka phone|phone|mobile|'s|s)\b/g, " ").replace(/\s+/g, " ").trim();
     if (!n) return phones.length === 1 ? phones[0] : null;
     const exact = phones.filter((p) => norm(labelOf(p)) === n || norm(p.name) === n);
     if (exact.length === 1) return exact[0];
@@ -79,8 +100,8 @@ function matchPhone(phones, name) {
 }
 
 /** The one ticked person named in the sentence, or null. */
-function inSentence(phones, text) {
-    const words = ` ${norm(text)} `;
+function inSentence(phones, text, aliases = {}) {
+    const words = ` ${withAliases(text, aliases)} `;
     const hits = phones.filter((p) => [labelOf(p), p.name].some((l) => norm(l) && words.includes(` ${norm(l)} `)));
     return hits.length === 1 ? hits[0] : null;
 }
@@ -106,6 +127,50 @@ function phoneLine(p, where, now = Date.now()) {
     return `${who}: ${bits.length ? bits.join(", ") : "no report yet"}.`;
 }
 
+/* ───────── clear requests, by their words ───────── */
+
+const TIME_WORDS = /\b(\d{1,2}(:\d{2})?\s*(baje|am|pm)|\d+\s*(min|mins|minute|minutes|minat|hour|hours|ghante|ghanta|hr|hrs)|kal|tomorrow|subah|shaam|raat)\b/;
+
+/** The message part of "mummy ko kal 9 baje bolo dawai le lo" -> "dawai le lo". Pure. */
+function messageText(text, aliases = {}, names = []) {
+    let t = norm(text);
+    const after = /\b(bolo|bol do|bolna|batao|bata do|batana|message|msg|likho|bhejo|yaad dilao|yaad dila do|yaad dilana|remind)\b(.*)$/.exec(t);
+    if (after && after[2].trim().split(" ").length >= 2) t = after[2];
+    else if (after) t = t.slice(0, after.index);
+    t = t.replace(TIME_WORDS, " ").replace(/\b(\d{1,2}(:\d{2})?|subah|shaam|raat|kal|aaj|baad|mein|ko|ki|ka|ke|ek|reminder|reminders|set|karo|kar do|lagao|daal do|please|jarvis|phone|par)\b/g, " ");
+    for (const w of [...Object.keys(aliases), ...names.map(norm).filter(Boolean)]) t = t.replace(new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g"), " ");
+    t = t.replace(/\s+/g, " ").trim();
+    return t ? t[0].toUpperCase() + t.slice(1) : "";
+}
+
+/** -> { tool, args } when the words leave no doubt, else null (then the model decides). Pure. */
+function intentOf(text, ctx = {}) {
+    const n = norm(text), aliases = ctx.aliases || {};
+    const phones = ctx.phones || [];
+    const who = inSentence(phones, text, aliases);
+    const person = who ? labelOf(who) : "";
+    const named = Boolean(who) || Object.keys(aliases).some((w) => new RegExp(`\\b${w}\\b`).test(n)) || phones.some((p) => n.includes(norm(labelOf(p))));
+    const area = (a) => ({ tool: "stashr", args: { area: a } });
+
+    // Reminders first: "mummy ko kal 9 baje bolo dawai le lo", "papa ko 2 ghante baad yaad dilana"
+    if (/\b(yaad dila\w*|remind me|remind|reminder (bhejo|lagao|set|daal\w*|banao|karo))\b/.test(n) || (TIME_WORDS.test(n) && /\bko\b/.test(n) && /\b(bolo|bol do|batao|bhejo|message)\b/.test(n)))
+        return { tool: "add_reminder", args: { to: n, text: messageText(text, aliases, phones.map(labelOf)), when: n } };
+    if (/\breminders?\b/.test(n)) return area("reminders");
+    if (/\b(kharch|kharcha|kharche|spend|spent|spending|expenses?|salary|balance|paise|paisa|income)\b/.test(n)) return area("money");
+    if (/\bbills?\b/.test(n)) return area("bills");
+    if (/\b(linkedin|naukri|jobs?|applications?)\b/.test(n)) return area("linkedin");
+    if (/\bwhatsapp\b/.test(n) && !/\bko\b/.test(n)) return area("whatsapp");
+    if (/\b(servers?|websites?|site|sites|deploy\w*|downtime)\b/.test(n)) return area("servers");
+    if (/\b(mausam|weather|baarish|barish|rain|temperature|tapman|garmi|thand|thandi)\b/.test(n)) return { tool: "weather", args: {} };
+    // Family phones
+    if (/\block\b/.test(n) && (named || /\b(phone|mobile)\b/.test(n))) return { tool: "lock_phone", args: { person } };
+    if (/\b(bajao|baja do|bajaao|ring|ringing|dhundo|dhoondo|dhoondho|find|kho gaya|nahi mil raha|mil nahi raha)\b/.test(n) && (named || /\b(phone|mobile)\b/.test(n))) return { tool: "ring_phone", args: { person } };
+    if (/\b(location|lokeshan|loc)\b/.test(n) && /\b(refresh|update|nayi|naya|fresh|abhi ki|latest)\b/.test(n)) return { tool: "refresh_location", args: { person } };
+    if (/\bko (bolo|bol do|batao|bata do|message|msg|likho)\b/.test(n) && named) return { tool: "message_phone", args: { person, text: messageText(text, aliases, phones.map(labelOf)) } };
+    if (/\b(kahan|kaha|kidhar|where|battery)\b/.test(n) && (named || /\b(sab|sabhi|everyone|everybody|family|log)\b/.test(n))) return { tool: "where_is", args: { person: named ? (person || n) : "" } };
+    return null;
+}
+
 /* ───────── waiting for "yes" ───────── */
 
 const pending = new Map();      // owner -> { tool, args, phoneId, at, ask }
@@ -124,7 +189,7 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
     const args = { ...(call.args || {}) };
     // A small model sometimes writes {"papa": "khana ready hai"}: a ticked name as the key means person = key, text = value.
     if (def.phone && !args.person && !args.name) {
-        const key = Object.keys(args).find((k) => matchPhone(ctx.phones, k) && norm(k));
+        const key = Object.keys(args).find((k) => matchPhone(ctx.phones, k, ctx.aliases) && norm(k));
         if (key) { args.person = key; if (!args.text && typeof args[key] === "string") args.text = args[key]; }
     }
     let phone = null;
@@ -135,7 +200,7 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
             return { reply: ctx.phones.map((p) => phoneLine(p, deps.whereIs(ctx.settings, p, now), now)).join(" "), data: { phones: ctx.phones.map((p) => String(p._id)) } };
         }
         // The model sometimes leaves the person out ("papa ko bolo …"): a ticked name in the sentence itself decides then.
-        phone = matchPhone(ctx.phones, name) || (name.trim() ? null : inSentence(ctx.phones, ctx.text));
+        phone = matchPhone(ctx.phones, name, ctx.aliases) || inSentence(ctx.phones, ctx.text, ctx.aliases);
         if (!phone) return { reply: `Which phone? Jarvis can use: ${ctx.phones.map(labelOf).join(", ")}.` };
     }
     if (call.tool === "add_reminder") return reminderTool(owner, args, ctx, deps, confirmed, now);
@@ -233,6 +298,13 @@ async function think(owner, sentence, deps, { now = Date.now() } = {}) {
     }
     if (waiting && NO.test(n)) { pending.delete(String(owner)); return { reply: "Okay, cancelled.", by: "jarvis" }; }
 
+    // A bare "yes" / "no" with nothing waiting.
+    if (YES.test(n) || NO.test(n)) return { reply: "Okay.", by: "jarvis" };
+
+    // Clear requests never depend on the small model's mood: the words decide the tool (the model is only asked for the rest).
+    const sure = intentOf(text, ctx);
+    if (sure) return { ...(await runTool(owner, sure, ctx, deps, { now })), by: "jarvis", tool: sure.tool, routed: true };
+
     const raw = await deps.llm(systemPrompt(ctx.phones.map(labelOf)), text);
     if (raw === null || raw === undefined) return { reply: "Jarvis's model is not answering right now. Try a simple command like “volume up” or “status”.", by: "jarvis", modelDown: true };
     let call = parseReply(raw);
@@ -257,7 +329,8 @@ async function contextOf(owner) {
     const settings = await automation.settingsOf(owner);
     const ids = new Set(((settings.jarvis || {}).phones || []).map(String));
     const phones = ids.size ? (await HomeDevice.find({ owner, kind: "phone" }).select("+fcmToken").lean()).filter((p) => ids.has(String(p._id))) : [];
-    return { settings, phones };
+    const aliases = aliasMap(require("./reminders").CONTACTS, (settings.jarvis || {}).aliases);
+    return { settings, phones, aliases };
 }
 
 function realDeps(owner, { rules } = {}) {
@@ -335,4 +408,4 @@ async function modelStatus(fetchImpl = fetch) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { ask, answersPending, wantsJarvis, stripWake, think, runTool, systemPrompt, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, systemPrompt, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };

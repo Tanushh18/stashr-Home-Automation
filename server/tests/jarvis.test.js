@@ -95,7 +95,7 @@ describe("jarvis: doing things", () => {
         expect(jarvis.answersPending("o2", "haan")).toBe(false);       // another account has nothing waiting
         const done = await jarvis.think("o1", "haan", w.deps);
         expect(done.reply).toContain("Lock sent to Papa's phone");
-        expect(w.log.filter((l) => l[0] === "llm")).toHaveLength(1);
+        expect(w.log.filter((l) => l[0] === "llm")).toHaveLength(0);      // "lock" + a name: decided by the words, not the model
         expect(w.log.find((l) => l[0] === "push")).toEqual(["push", "a1", "lock"]);
         expect(jarvis.answersPending("o1", "yes")).toBe(false);        // used up
     });
@@ -120,7 +120,7 @@ describe("jarvis: doing things", () => {
 
     test("a name written as the key still finds the phone and the text", async () => {
         const w = world('{"tool":"message_phone","args":{"papa":"khana ready hai"}}');
-        expect((await jarvis.think("o1", "papa ko bolo khana ready hai", w.deps)).reply).toContain("Send “khana ready hai” to Papa's phone?");
+        expect((await jarvis.think("o1", "papa ko bolo khana ready hai", w.deps)).reply).toContain("Send “Khana ready hai” to Papa's phone?");
     });
 
     test("the time the person said wins over the model's guess", async () => {
@@ -190,10 +190,10 @@ describe("jarvis: all of Stashr", () => {
     test("a reminder waits for yes, then is created", async () => {
         const w = world('{"tool":"add_reminder","args":{"to":"papa","text":"Dawai le lo","when":"in 2 hours"}}');
         const ask = await jarvis.think("o1", "papa ko 2 ghante baad dawai yaad dilana", w.deps);
-        expect(ask.reply).toContain("Remind Parveen on 29 Nov 2025, 12:36: “Dawai le lo”?");
+        expect(ask.reply).toContain("Remind Parveen on 29 Nov 2025, 12:36: “Dawai”?");
         expect(w.log.some((l) => l[0] === "reminder")).toBe(false);
         expect((await jarvis.think("o1", "haan", w.deps)).reply).toContain("Reminder set for Parveen");
-        expect(w.log.find((l) => l[0] === "reminder")).toEqual(["reminder", "dad", "Dawai le lo", "+2h"]);
+        expect(w.log.find((l) => l[0] === "reminder")).toEqual(["reminder", "dad", "Dawai", "+2h"]);
     });
 
     test("a reminder without a person or text asks for it", async () => {
@@ -228,6 +228,50 @@ describe("jarvis: all of Stashr", () => {
         expect(jarvis.wantsJarvis("koi bill due hai?")).toBe(true);
         expect(jarvis.wantsJarvis("papa ko yaad dilana")).toBe(true);
         expect(jarvis.wantsJarvis("tv band karo")).toBe(false);
+    });
+});
+
+describe("jarvis: clear requests are decided by their words (the real test on the server showed the 1.5B model guessing)", () => {
+    const parveen = { _id: "p1", name: "Parveen phone", person: "Parveen" }, muk = { _id: "m1", name: "Mukta phone", person: "Mukta" };
+    const ctx = { phones: [parveen, muk], aliases: jarvis.aliasMap([{ key: "dad", name: "Parveen" }, { key: "mom", name: "Mukta" }, { key: "tanush", name: "Tanush" }]) };
+    const t = (s) => { const r = jarvis.intentOf(s, ctx); return r && [r.tool, r.args.area || r.args.person || r.args.text || ""]; };
+
+    test("Stashr areas", () => {
+        expect(t("is mahine kitna kharch hua")).toEqual(["stashr", "money"]);
+        expect(t("koi bill due hai")).toEqual(["stashr", "bills"]);
+        expect(t("mere reminders batao")).toEqual(["stashr", "reminders"]);
+        expect(t("linkedin ka status kya hai")).toEqual(["stashr", "linkedin"]);
+        expect(t("aaj whatsapp par kitne message gaye")).toEqual(["stashr", "whatsapp"]);
+        expect(t("servers theek chal rahe hain")).toEqual(["stashr", "servers"]);
+        expect(t("aaj mausam kaisa hai")).toEqual(["weather", ""]);
+    });
+
+    test("family words reach the right phone", () => {
+        expect(t("papa kahan hai")).toEqual(["where_is", "Parveen"]);
+        expect(t("mummy ka phone bajao")).toEqual(["ring_phone", "Mukta"]);
+        expect(t("papa ka phone lock karo")).toEqual(["lock_phone", "Parveen"]);
+        expect(t("sab log kahan hain")).toEqual(["where_is", ""]);
+        expect(t("papa ki location refresh karo")).toEqual(["refresh_location", "Parveen"]);
+        expect(t("mummy ko bolo khana ready hai")).toEqual(["message_phone", "Mukta"]);
+        expect(jarvis.intentOf("mummy ko bolo khana ready hai", ctx).args.text).toBe("Khana ready hai");
+        expect(jarvis.matchPhone(ctx.phones, "papa", ctx.aliases)._id).toBe("p1");
+    });
+
+    test("reminders take the message out of the sentence", () => {
+        const r = jarvis.intentOf("mummy ko kal subah 9 baje bolo dawai le lo", ctx);
+        expect(r.tool).toBe("add_reminder");
+        expect(r.args.text).toBe("Dawai le lo");
+        expect(jarvis.intentOf("papa ko 2 ghante baad dawai yaad dilana", ctx).args.text).toBe("Dawai");
+    });
+
+    test("everything else is left to the model", () => {
+        expect(t("hello jarvis kaise ho")).toBeNull();
+        expect(t("what is 15 times 12")).toBeNull();
+        expect(t("TV ki awaaz kam karo")).toBeNull();
+    });
+
+    test("a bare yes or no with nothing waiting", async () => {
+        expect((await jarvis.think("o9", "nahi", world("{}").deps)).reply).toBe("Okay.");
     });
 });
 
