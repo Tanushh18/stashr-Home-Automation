@@ -168,6 +168,8 @@ function intentOf(text, ctx = {}) {
     const person = who ? labelOf(who) : "";
     const named = Boolean(who) || Object.keys(aliases).some((w) => new RegExp(`\\b${w}\\b`).test(n)) || phones.some((p) => n.includes(norm(labelOf(p))));
     const area = (a) => ({ tool: "stashr", args: { area: a } });
+    // The laptop is not a family phone: "laptop ki battery" must not become a phone's location (the model answers instead).
+    if (/\b(laptop|macbook|mac)\b/.test(n) && !named) return null;
 
     // Reminders first: "mummy ko kal 9 baje bolo dawai le lo", "papa ko 2 ghante baad yaad dilana"
     if (/\b(yaad dila\w*|remind me|remind|reminder (bhejo|lagao|set|daal\w*|banao|karo))\b/.test(n) || (TIME_WORDS.test(n) && /\bko\b/.test(n) && /\b(bolo|bol do|batao|bhejo|message)\b/.test(n)))

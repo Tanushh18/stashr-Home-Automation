@@ -290,6 +290,7 @@ describe("jarvis: clear requests are decided by their words (the real test on th
         const w = world('{"tool":"home","args":{"command":"volume down"}}');
         await jarvis.think("o1", "tv ki awaaz thodi kam karo", w.deps);
         expect(w.log.filter((l) => l[0] === "rules")).toHaveLength(1);
+        expect(jarvis.intentOf("mera laptop ka battery kitna hai", { phones: [papa, mukta] })).toBeNull();
     });
 
     test("a bare yes or no with nothing waiting", async () => {
