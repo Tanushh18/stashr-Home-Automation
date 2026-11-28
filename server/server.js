@@ -67,6 +67,10 @@ process.on("uncaughtException", (error) =>
     process.on(signal, () =>
     {
         console.log(`${signal} received, shutting down gracefully.`);
+        // Idle keep-alive sockets (the tablet, open browser tabs) would hold close() open until systemd kills the process 90 s
+        // later, and every request in that time hangs. Drop idle ones now and give running requests 5 s to finish.
         server.close(() => process.exit(0));
+        if (typeof server.closeIdleConnections === "function") server.closeIdleConnections();
+        setTimeout(() => process.exit(0), 5000).unref();
     });
 });

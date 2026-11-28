@@ -44,14 +44,17 @@ function systemPrompt(people) {
         "Tools:",
         ...TOOLS.map((t) => `- ${t.name}(${t.args}): ${t.use}`),
         `Family phones: ${people.length ? people.join(", ") : "none"}. Use these names for person.`,
-        "Use only these tools. For maths, facts, greetings or chat, reply with answer. Never invent data; use a tool. Keep answers under 3 sentences, in English or Hinglish written in English letters."
+        "Use the home tool ONLY when the user asks to control the TV, tablet, music, a scene or to wake a computer; questions about a laptop or anything else are not home commands. Use only these tools. For maths, facts, greetings or chat, reply with answer. Never invent data; use a tool. Keep answers under 3 sentences, in English or Hinglish written in English letters."
     ].join("\n");
 }
+
+/** Words that show a request is about the TV, tablet, music or a scene (so a "home" tool call is really wanted). */
+const HOME_WORDS = /\b(tv|television|volume|awaaz|awaz|aawaz|sound|mute|unmute|pause|resume|play|chala\w*|band|bandh|stop|next|previous|skip|song|songs|gaana|gana|gaane|music|playlist|youtube|yt|netflix|prime|hotstar|jiocinema|spotify|app|open|khol\w*|tablet|tab|screen|brightness|scene|movie|video|channel|wake|jagao|uthao|computer|pc|light|lights|fan|ac|on|off|up|down|kam|zyada|tez|dheere|dhire|louder|quieter)\b/;
 
 const CHAT_PROMPT = [
     "You are Jarvis, the friendly voice assistant inside Stashr, the home app made by Tanush for his family.",
     "You can tell where family members are, read money, bills, reminders, LinkedIn, WhatsApp and server status, ring or lock family phones, and control the TV and tablet.",
-    "Reply in 1 or 2 short, warm sentences. If the user wrote Hinglish, reply in simple Hinglish written in English letters; otherwise in simple English. Never use Devanagari.",
+    "Reply in 1 to 3 short, warm sentences; answer general questions fully and correctly. If the user wrote Hinglish, reply in simple Hinglish written in English letters; otherwise in simple English. Never use Devanagari.",
     "Do not invent facts about the family, money or devices."
 ].join(" ");
 
@@ -251,6 +254,12 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
             // The model sometimes names the tool but leaves the command out: the person's own words go to the rules then.
             const command = String(args.command || args.text || ctx.text || "").trim().slice(0, 200);
             if (!command) return { reply: "What should I do on the TV or the tablet?" };
+            // The model may turn an unrelated question ("laptop ki battery?") into a TV command: the TV and tablet are only
+            // touched when the person's own words are about them.
+            if (ctx.text && (!HOME_WORDS.test(norm(ctx.text)) || (/\b(laptop|macbook|mac)\b/.test(norm(ctx.text)) && !/\b(tv|tablet|tab)\b/.test(norm(ctx.text))))) {
+                const talk = deps.chat ? cleanChat(await deps.chat(CHAT_PROMPT, ctx.text)) : "";
+                return { reply: talk || "I can't do that yet." };
+            }
             return deps.rules(command);
         }
         case "home_status": return deps.rules("status");
@@ -352,13 +361,21 @@ async function contextOf(owner) {
     return { settings, phones, aliases };
 }
 
+/** One model turn: the cloud providers (key rotation and failover in aiAssistant), then the local model. -> text | null */
+async function cloudFirst(ai, system, text, { maxTokens, json, localMs }) {
+    const cloud = await ai.complete(system, text, { maxTokens, exclude: "local" }).catch(() => null);
+    if (cloud && cloud.text) return cloud.text;
+    return ai.localChat(system, text, { model: process.env.JARVIS_MODEL || "stashr-jarvis", maxTokens: Math.min(maxTokens, 160), json, timeoutMs: localMs }).catch(() => null);
+}
+
 function realDeps(owner, { rules } = {}) {
     const automation = require("./homeAutomation");
     const ai = require("./aiAssistant");
     return {
         context: contextOf,
-        llm: (system, text) => ai.localChat(system, text, { model: process.env.JARVIS_MODEL || "stashr-jarvis", maxTokens: 160, json: true, timeoutMs: 60000 }).catch(() => null),
-        chat: (system, text) => ai.localChat(system, text, { model: process.env.JARVIS_MODEL || "stashr-jarvis", maxTokens: 90, json: false, timeoutMs: 30000 }).catch(() => null),
+        // A cloud model (Groq: about 1 s and far smarter) first; the small model on this server when no key works or all are limited.
+        llm: (system, text) => cloudFirst(ai, system, text, { maxTokens: 200, json: true, localMs: 45000 }),
+        chat: (system, text) => cloudFirst(ai, system, text, { maxTokens: 220, json: false, localMs: 30000 }),
         whereIs: (settings, phone, now) => automation.whereIs(settings, phone, now),
         push: async (phone, data) => {
             const fcm = require("./fcm");

@@ -279,6 +279,19 @@ describe("jarvis: clear requests are decided by their words (the real test on th
         expect(jarvis.cleanChat("“Hello!”")).toBe("Hello!");
     });
 
+    test("a question about the laptop never becomes a TV command, even when the model picks the home tool", async () => {
+        for (const q of ["mera laptop ka battery kitna hai", "laptop band karo", "what is the capital of France"]) {
+            const w = world('{"tool":"home","args":{"command":"volume down"}}');
+            w.deps.chat = async () => "I can't see the laptop yet.";
+            const out = await jarvis.think("o1", q, w.deps);
+            expect(w.log.filter((l) => l[0] === "rules")).toHaveLength(0);
+            expect(out.reply).toBe("I can't see the laptop yet.");
+        }
+        const w = world('{"tool":"home","args":{"command":"volume down"}}');
+        await jarvis.think("o1", "tv ki awaaz thodi kam karo", w.deps);
+        expect(w.log.filter((l) => l[0] === "rules")).toHaveLength(1);
+    });
+
     test("a bare yes or no with nothing waiting", async () => {
         expect((await jarvis.think("o9", "nahi", world("{}").deps)).reply).toBe("Okay.");
     });
