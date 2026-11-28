@@ -165,7 +165,11 @@ class JarvisActivity : Activity() {
                 by = r.optString("by")
                 if (r.optString("open") == "today") main.post { startActivity(Intent(this, TodayActivity::class.java)) }
                 r.optString("reply", "Done.")
-            } catch (e: Exception) { e.message ?: "Could not reach Stashr." }
+            } catch (e: com.tanush.stashr.hub.core.ApiError) {
+                // 502-504 (or a standby server's 503): Stashr is restarting, e.g. for an update; it is back within a minute or two.
+                if (e.status in 502..504) "Stashr's server is restarting. Ask me again in a minute." else e.message ?: "Could not reach Stashr."
+            } catch (e: java.io.IOException) { "I can't reach Stashr right now. Check the Wi-Fi, or ask again in a minute." }
+            catch (e: Exception) { e.message ?: "Could not reach Stashr." }
             main.post {
                 busy = false
                 if (isFinishing) return@post
