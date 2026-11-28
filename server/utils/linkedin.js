@@ -51,15 +51,20 @@ const profileOf = (s) => ({ ...seed.DEFAULT_PROFILE, ...(s.profile || {}), skill
 function scoreJob(job, s) {
     const t = String(job.title || "").toLowerCase();
     // "sr." also matches "Sr.Data Analyst"; levels III/IV and "3/4" are senior grades.
-    const bad = (s.avoid || []).find((w) => w && new RegExp(`(^|[^a-z])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${w.endsWith(".") ? "" : "([^a-z]|$)"}`).test(t))
+    const bad = [...(s.avoid || []), ...(s.learnedAvoid || [])].find((w) => w && new RegExp(`(^|[^a-z])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${w.endsWith(".") ? "" : "([^a-z]|$)"}`).test(t))
         || (/\b(iii|iv|v)\b|\b[3-9]\/[3-9]\b|\b(sde|engineer|analyst|developer)[ -]?(3|4|5)\b/.test(t) ? "a senior level" : null);
     if (bad) return { score: 0, why: `title says “${bad}”` };
     if (job.easyApply === false) return { score: 0, why: "not Easy Apply" };
     const words = t.split(/[^a-z0-9.+#-]+/).filter(Boolean);
     if (!words.length) return { score: 0, why: "no title" };
     const hits = words.filter((w) => TARGET.includes(w));
-    const score = Math.min(1, hits.length / Math.max(2, Math.min(words.length, 4)));
-    return { score: Math.round(score * 100) / 100, why: hits.length ? `matches ${[...new Set(hits)].join(", ")}` : "no resume words in the title" };
+    let score = Math.min(1, hits.length / Math.max(2, Math.min(words.length, 4)));
+    // What the nightly learning saw: titles like those you applied to rise, titles like those you skipped fall.
+    const tw = s.titleWeights || {};
+    const learned = words.reduce((n, w) => n + (Number(tw[w]) || 0), 0);
+    if (hits.length) score = Math.min(1, Math.max(0, score + 0.15 * learned));
+    const why = (hits.length ? `matches ${[...new Set(hits)].join(", ")}` : "no resume words in the title") + (learned ? ` · learned ${learned > 0 ? "+" : ""}${Math.round(learned * 100) / 100}` : "");
+    return { score: Math.round(score * 100) / 100, why };
 }
 
 function event(step, note = "") { return { at: new Date(), step: String(step).slice(0, 40), note: String(note).slice(0, 300) }; }
@@ -322,15 +327,27 @@ async function learn(owner, { now = now0() } = {}) {
     }
     if (plan.promoted.length) await LiQuestion.updateMany({ _id: { $in: plan.promoted }, owner }, { $set: { source: "learned", confidence: 0.9 } });
     await setFacts(owner, plan.facts);
+    // Titles: learned from every job's outcome, then the jobs still in line are scored again with what was learned.
+    const jobs = await LiJob.find({ owner }).select("title status events easyApply").lean();
+    const titles = brain.learnTitles(jobs, TARGET);
+    await LiSettings.updateOne({ owner }, { $set: { titleWeights: titles.weights, learnedAvoid: titles.avoid } });
+    const fresh = { ...s, titleWeights: titles.weights, learnedAvoid: titles.avoid };
+    let rescored = 0;
+    for (const j of await LiJob.find({ owner, status: { $in: ["found", "skipped"] } }).lean()) {
+        if (j.status === "skipped" && (j.events || []).some((e) => e.step === "skipped")) continue;     // your own skips stay skipped
+        const sc = scoreJob(j, fresh);
+        const status = sc.score >= (Number(s.minScore) || 0.25) ? "found" : "skipped";
+        if (sc.score !== j.score || status !== j.status) { await LiJob.updateOne({ _id: j._id }, { $set: { score: sc.score, scoreWhy: sc.why, status } }); rescored++; }
+    }
     const local = automation.localParts(now, s.timezone);
-    const stats = { at: new Date(now), questions: bank.length - plan.merged.length, answered: bank.filter((q) => q.status === "answered").length, pending: bank.filter((q) => q.status === "pending").length, merged: plan.merged.length, promoted: plan.promoted.length, facts: Object.keys(plan.facts) };
+    const stats = { titleWords: Object.keys(titles.weights).length, learnedAvoid: titles.avoid, rescored, at: new Date(now), questions: bank.length - plan.merged.length, answered: bank.filter((q) => q.status === "answered").length, pending: bank.filter((q) => q.status === "pending").length, merged: plan.merged.length, promoted: plan.promoted.length, facts: Object.keys(plan.facts) };
     await LiSettings.updateOne({ owner }, { $set: { lastLearnDay: local.date, lastLearn: stats } });
     // Pending questions not asked for a day are asked again, so nothing waits forever unseen.
     for (const q of bank.filter((x) => x.status === "pending")) {
         const job = await LiJob.findOne({ _id: { $in: q.jobs || [] } }).lean();
         if (job) await askInTelegram(owner, q, job).catch(() => {});
     }
-    if (stats.merged || stats.promoted || stats.facts.length) await notify(owner, `🧠 <b>LinkedIn model learned tonight</b>\n${stats.answered} answers known, ${stats.pending} waiting for you. Merged ${stats.merged} duplicate questions, trusted ${stats.promoted} of its own answers that went out${stats.facts.length ? `, profile: ${stats.facts.join(", ")}` : ""}.`);
+    if (stats.merged || stats.promoted || stats.facts.length || stats.rescored || stats.learnedAvoid.length) await notify(owner, `🧠 <b>LinkedIn model learned tonight</b>\n${stats.answered} answers known, ${stats.pending} waiting for you. Merged ${stats.merged} duplicate questions, trusted ${stats.promoted} of its own answers that went out${stats.facts.length ? `, profile: ${stats.facts.join(", ")}` : ""}. Titles: ${stats.titleWords} words weighted, ${stats.rescored} jobs re-scored${stats.learnedAvoid.length ? `, now avoiding ${stats.learnedAvoid.join(", ")}` : ""}.`);
     return stats;
 }
 

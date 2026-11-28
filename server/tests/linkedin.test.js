@@ -86,6 +86,23 @@ describe("the answer model (liBrain)", () => {
     });
 });
 
+describe("learning from job outcomes", () => {
+    const skip = (title) => ({ title, status: "skipped", events: [{ step: "skipped" }] });
+    test("words of applied titles gain weight, words you skipped twice become avoided", () => {
+        const r = brain.learnTitles([{ title: "Data Analyst", status: "applied" }, { title: "Data Scientist", status: "applied" }, skip("Sales Data Executive"), skip("Sales Analyst"), skip("Business Analyst"), { title: "Telesales", status: "skipped", events: [] }], ["analyst", "data"]);
+        assert.ok(r.weights.data > 0);
+        assert.ok(r.weights.sales < 0);
+        assert.deepEqual(r.avoid, ["sales"]);                  // "analyst" was skipped 3 times but is a role you want: never banned
+        assert.ok(r.weights.analyst < 0);
+    });
+    test("learned weights move the score; learned avoid words make it 0", () => {
+        const base = li.scoreJob({ title: "AI Engineer" }, { avoid: [] }).score;
+        assert.ok(li.scoreJob({ title: "AI Engineer" }, { avoid: [], titleWeights: { ai: 1 } }).score >= base);
+        assert.ok(li.scoreJob({ title: "AI Engineer" }, { avoid: [], titleWeights: { engineer: -1 } }).score < base);
+        assert.equal(li.scoreJob({ title: "Sales Data Analyst" }, { avoid: [], learnedAvoid: ["sales"] }).score, 0);
+    });
+});
+
 describe("job scoring", () => {
     const s = { avoid: ["senior", "lead", "manager"] };
     test("titles that fit the resume score high, senior roles score 0", () => {
@@ -157,6 +174,19 @@ describe("the dispatcher shares the tablet", () => {
         assert.match(reply, /Saved/);
         assert.equal((await LiJob.findById(job._id)).status, "queued");
         assert.equal((await LiSettings.findOne({ owner }).lean()).profile.expectedCtcAnnual, 900000);
+    });
+
+    test("the nightly run learns titles from outcomes and re-scores the jobs in line", async () => {
+        await setup();
+        await LiJob.create([{ owner, key: "1", title: "Sales Data Analyst", company: "a", status: "skipped", events: [{ at: new Date(), step: "skipped" }] },
+            { owner, key: "2", title: "Sales Analyst", company: "b", status: "skipped", events: [{ at: new Date(), step: "skipped" }] },
+            { owner, key: "3", title: "Data Scientist", company: "c", status: "applied" },
+            { owner, key: "4", title: "Sales Data Analyst", company: "d", status: "found", score: 1 }]);
+        const st = await li.learn(owner, { now: NOW });
+        assert.deepEqual(st.learnedAvoid, ["sales"]);
+        const j = await LiJob.findOne({ owner, key: "4" }).lean();
+        assert.deepEqual([j.status, j.score], ["skipped", 0]);
+        assert.ok((await LiSettings.findOne({ owner }).lean()).titleWeights.scientist > 0);
     });
 
     test("the tablet's answer: applied counts for the day; yield puts it back without using a try", async () => {

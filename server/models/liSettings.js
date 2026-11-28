@@ -33,6 +33,8 @@ const liSettingsSchema = new mongoose.Schema({
     nextAt: { type: Date, default: null },                // no new application before this (the random gap)
     lastSearchAt: { type: Date, default: null },
     searchIndex: { type: Number, default: 0 },            // which search runs next
+    titleWeights: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },   // learned nightly from what was applied to / skipped by you
+    learnedAvoid: { type: [String], default: [] },
     lastLearnDay: { type: String, default: "" },
     lastLearn: { type: mongoose.Schema.Types.Mixed, default: null }
 }, { timestamps: true });

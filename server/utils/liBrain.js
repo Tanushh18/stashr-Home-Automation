@@ -175,4 +175,28 @@ function learnPlan(bank, profile) {
     return { merged, promoted, facts: changedFacts };
 }
 
-module.exports = { norm, similarity, pickOption, fit, bestMatch, answerField, askModel, remember, teach, learnPlan, PERSONAL, MATCH };
+/**
+ * What the outcomes of the jobs teach about titles (the nightly run). Pure. Applied (or filled in a dry run) titles count as liked;
+ * titles you skipped from the website count as not liked. Each word gets a weight in [-1, 1] (smoothed, so one job moves it little);
+ * a word in 2+ of your skips and in no applied title becomes a learned "avoid" word.
+ */
+function learnTitles(jobs, protect = []) {
+    const words = (t) => [...new Set(String(t || "").toLowerCase().split(/[^a-z0-9.+#-]+/).filter((w) => w.length > 1 && !STOP.has(w)))];
+    const good = {}, bad = {};
+    for (const j of jobs) {
+        const liked = j.status === "applied" || j.status === "ready";
+        const disliked = j.status === "skipped" && (j.events || []).some((e) => e.step === "skipped");   // you pressed "Never apply"
+        if (!liked && !disliked) continue;
+        for (const w of words(j.title)) (liked ? good : bad)[w] = ((liked ? good : bad)[w] || 0) + 1;
+    }
+    const weights = {};
+    for (const w of new Set([...Object.keys(good), ...Object.keys(bad)])) {
+        const g = good[w] || 0, b = bad[w] || 0;
+        weights[w] = Math.round(((g - b) / (g + b + 2)) * 100) / 100;
+    }
+    // A word of the roles you want (analyst, engineer, data...) can lose weight but is never banned outright.
+    const avoid = Object.keys(bad).filter((w) => bad[w] >= 2 && !good[w] && !protect.includes(w));
+    return { weights, avoid, liked: Object.values(good).length ? jobs.filter((j) => j.status === "applied" || j.status === "ready").length : 0 };
+}
+
+module.exports = { learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, remember, teach, learnPlan, PERSONAL, MATCH };

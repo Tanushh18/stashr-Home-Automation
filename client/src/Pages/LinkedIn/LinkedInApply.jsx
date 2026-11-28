@@ -186,7 +186,7 @@ export default function LinkedInApply() {
         )}
       </Section>
 
-      <Section title="What the model knows" subtitle={`${known.length} answered questions. ${s.lastLearn ? `Last learning ${when(s.lastLearn.at)}: merged ${s.lastLearn.merged}, trusted ${s.lastLearn.promoted}.` : "It has not learned yet."}`}
+      <Section title="What the model knows" subtitle={`${known.length} answered questions. ${s.lastLearn ? `Last learning ${when(s.lastLearn.at)}: merged ${s.lastLearn.merged}, trusted ${s.lastLearn.promoted}, ${s.lastLearn.titleWords || 0} title words weighted, ${s.lastLearn.rescored || 0} jobs re-scored${(s.lastLearn.learnedAvoid || []).length ? `, avoiding ${s.lastLearn.learnedAvoid.join(", ")}` : ""}.` : "It has not learned yet."}`}
         actions={<button className="rd-btn" disabled={busy} onClick={learn}>Learn now</button>}>
         {known.length === 0 ? <p className="wa-muted">Empty. It fills as forms are seen.</p> : (
           <div className="wa-table-wrap"><table className="wa-table">
