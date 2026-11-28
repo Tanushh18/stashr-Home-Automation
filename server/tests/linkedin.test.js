@@ -374,3 +374,23 @@ describe("profile facts keep their kind", () => {
         assert.equal(require("../utils/liSeed").seedAnswer("1. Do you have at least 5 years of professional experience in business risk management?", li.profileOf({})).answer, "No");
     });
 });
+
+describe("run log", () => {
+    let mongod; const owner = new mongoose.Types.ObjectId();
+    beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
+    afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
+    test("the tablet's lines and the server's page log are kept; the summary groups the failures", async () => {
+        const LiLog = require("../models/liLog");
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28" });
+        const job = await LiJob.create({ owner, key: "l|o", title: "AI Engineer", company: "Logco", status: "applying" });
+        assert.equal(await li.tabletLog(owner, String(job._id), [{ level: "warn", step: "fill", msg: "did not stick: X" }, { msg: "page read: ..." }]), 2);
+        await li.answerPage(owner, job._id, { page: "1/3", fields: [{ label: "Email address", kind: "text" }] }, { complete: noModel });
+        const lines = await LiLog.find({ job: job._id }).lean();
+        assert.ok(lines.some((l) => l.src === "server" && l.step === "page" && l.data.fields[0].answer === "tanushchawla16@gmail.com"));
+        assert.ok(lines.some((l) => l.src === "tablet" && l.level === "warn"));
+        await LiJob.updateOne({ _id: job._id }, { $set: { status: "failed", result: "failed: Could not fill “Big Data” on 3/4 pages" } });
+        const sum = await li.logSummary(owner, 7);
+        assert.equal(sum.failures[0].n, 1);
+        assert.match(sum.failures[0].why, /Could not fill “…” on N\/M pages/);
+    });
+});

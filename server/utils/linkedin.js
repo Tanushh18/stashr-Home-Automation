@@ -14,6 +14,7 @@ const mongoose = require("mongoose");
 const LiSettings = require("../models/liSettings");
 const LiJob = require("../models/liJob");
 const LiQuestion = require("../models/liQuestion");
+const LiLog = require("../models/liLog");
 const WaSend = require("../models/waSend");
 const WaSettings = require("../models/waSettings");
 const Reminder = require("../models/reminder");
@@ -167,7 +168,8 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     if (!s.enabled) return { idle: "off" };
     if (!inWindow(s, local.minutes)) return { idle: "outside the time window" };
 
-    const done = await LiJob.countDocuments({ owner, day: local.date, status: { $in: ["applied", "ready"] } });
+    // Real sending counts only applications really sent today; a dry run counts its filled forms (so it never runs all day).
+    const done = await LiJob.countDocuments({ owner, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
     if (done >= (Number(s.dailyLimit) || 15)) return { idle: "daily limit reached" };
     if (s.nextAt && new Date(s.nextAt).getTime() > now) return { idle: "waiting for the gap" };
 
@@ -230,6 +232,38 @@ function placeOf(v) {
     const t = String(v || "").trim();
     if (!t || t.length > 80 || /AI-powered|job search|filters|Learn more|You[’']re now/i.test(t)) return "";
     return t;
+}
+
+/** One server-side line of the run log (never throws). */
+async function runLog(owner, job, step, msg, data = null, level = "info") {
+    try { await LiLog.create({ owner, job: job || undefined, src: "server", level, step, msg: String(msg).slice(0, 1000), data }); } catch (e) { /* the log never breaks a run */ }
+}
+
+/** The tablet's lines for one run (sent at the end of every run). -> lines kept */
+async function tabletLog(owner, jobId, lines = []) {
+    const job = mongoose.isValidObjectId(jobId) ? new mongoose.Types.ObjectId(String(jobId)) : undefined;
+    const docs = (Array.isArray(lines) ? lines : []).slice(0, 400).map((l) => ({
+        owner, job, src: "tablet", level: ["info", "warn", "error"].includes(l && l.level) ? l.level : "info",
+        step: String((l && l.step) || "").slice(0, 40), msg: String((l && l.msg) || "").slice(0, 1500),
+        at: l && l.at && Number.isFinite(Number(l.at)) ? new Date(Number(l.at)) : new Date()
+    }));
+    if (docs.length) await LiLog.insertMany(docs, { ordered: false }).catch(() => {});
+    return docs.length;
+}
+
+/** What happened in the last days: results by kind, the most common failures and the questions that waited for you. */
+async function logSummary(owner, days = 7, now = now0()) {
+    const since = new Date(now - days * 24 * 3600 * 1000);
+    const jobs = await LiJob.find({ owner, updatedAt: { $gte: since } }).select("company title status result attempts updatedAt").lean();
+    const byStatus = jobs.reduce((m, j) => ((m[j.status] = (m[j.status] || 0) + 1), m), {});
+    const fails = {};
+    for (const j of jobs.filter((x) => x.status === "failed" || /^failed|Could not|Stuck/.test(x.result || ""))) {
+        const k = String(j.result || "").replace(/“[^”]*”/g, "“…”").replace(/\d+\/\d+ pages/g, "N/M pages").slice(0, 120);
+        (fails[k] = fails[k] || []).push(`${j.company} | ${j.title}`.slice(0, 80));
+    }
+    const warn = await LiLog.aggregate([{ $match: { owner, at: { $gte: since }, level: { $in: ["warn", "error"] } } }, { $group: { _id: "$step", n: { $sum: 1 }, last: { $last: "$msg" } } }, { $sort: { n: -1 } }, { $limit: 20 }]);
+    const asked = await LiQuestion.find({ owner, updatedAt: { $gte: since }, source: { $in: ["telegram", "web"] } }).select("text answer status").limit(100).lean();
+    return { days, since, jobs: jobs.length, byStatus, failures: Object.entries(fails).map(([why, list]) => ({ why, n: list.length, jobs: list.slice(0, 8) })).sort((a, b) => b.n - a.n), warnings: warn.map((w) => ({ step: w._id, n: w.n, last: w.last })), askedYou: asked.map((q) => ({ q: q.text.slice(0, 160), a: q.answer, status: q.status })) };
 }
 
 /** The jobs a search found. -> { added, kept } */
@@ -296,6 +330,9 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = 
     }
     if (job.events.length > MAX_EVENTS) job.events = job.events.slice(-MAX_EVENTS);
     await job.save();
+    await runLog(owner, job._id, "page", `${page || "A page"}: ${answers.length} answered, ${missing.length} unknown`, {
+        fields: fields.slice(0, 40).map((f, i) => ({ label: String((f || {}).label || "").slice(0, 160), kind: (f || {}).kind, options: ((f || {}).options || []).slice(0, 12), value: String((f || {}).value || "").slice(0, 80), answer: (answers.find((a) => a.i === i) || {}).answer, source: (answers.find((a) => a.i === i) || {}).source })),
+        missing });
     // The tablet gets its answers now; the local model's suggestions and the Telegram questions follow without holding it up.
     const ask = waiting.length ? (async () => {
         for (const q of waiting) {
@@ -331,6 +368,7 @@ async function onAck(device, ack, now = now0()) {
     if (cmd.type === "li_search") return { search: msg };
     const job = await LiJob.findOne({ commandId: ack.id, owner: device.owner }).lean();
     if (!job) return null;
+    await runLog(device.owner, job._id, "result", msg.slice(0, 600), { ok: Boolean(ack.ok), submit: Boolean(cmd.args && cmd.args.submit), attempts: job.attempts }, ack.ok && /^(applied|ready)/.test(msg) ? "info" : "warn");
     const s = await settingsOf(device.owner);
     const local = automation.localParts(now, s.timezone);
     const kind = ack.ok ? (/^(\w+):/.exec(msg) || [])[1] || "applied" : (/^(\w+):/.exec(msg) || [])[1] || "failed";
@@ -477,4 +515,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { placeOf, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { placeOf, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

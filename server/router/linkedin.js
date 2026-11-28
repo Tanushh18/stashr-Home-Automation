@@ -57,6 +57,21 @@ router.get("/linkedin", authenticate, async (req, res) => {
     } catch (e) { fail(res, e, "Could not load LinkedIn."); }
 });
 
+// The run log: one job's lines (both sides, in order), or what happened over the last days.
+router.get("/linkedin/logs", authenticate, async (req, res) => {
+    try {
+        const owner = req.rootUser._id;
+        const q = { owner };
+        if (req.query.job && validId(req.query.job)) q.job = req.query.job;
+        const limit = Math.min(2000, Math.max(1, Number(req.query.limit) || 400));
+        const rows = await require("../models/liLog").find(q).sort({ at: q.job ? 1 : -1 }).limit(limit).lean();
+        res.json({ lines: rows.map((r) => ({ at: r.at, src: r.src, level: r.level, step: r.step, msg: r.msg, data: r.data, job: r.job })) });
+    } catch (e) { fail(res, e, "Could not read the log."); }
+});
+router.get("/linkedin/logs/summary", authenticate, async (req, res) => {
+    try { res.json(await li.logSummary(req.rootUser._id, Math.min(60, Math.max(1, Number(req.query.days) || 7)))); } catch (e) { fail(res, e, "Could not sum up the log."); }
+});
+
 router.put("/linkedin/settings", authenticate, writeLimiter, async (req, res) => {
     try {
         const b = req.body || {}, set = {};
@@ -78,7 +93,12 @@ router.put("/linkedin/settings", authenticate, writeLimiter, async (req, res) =>
         }
         await li.settingsOf(req.rootUser._id);
         await LiSettings.updateOne({ owner: req.rootUser._id, profile: null }, { $set: { profile: {} } });
+        const before = await LiSettings.findOne({ owner: req.rootUser._id }).select("submit").lean();
         await LiSettings.updateOne({ owner: req.rootUser._id }, { $set: set });
+        // Switching on real sending: the jobs a dry run filled completely go back in line first, to be sent for real.
+        if (set.submit === true && !(before && before.submit)) {
+            await LiJob.updateMany({ owner: req.rootUser._id, status: "ready" }, { $set: { status: "queued", attempts: 0 }, $push: { events: { at: new Date(), step: "requeued", note: "Really submit switched on: back in line to be sent for real" } } });
+        }
         res.json({ ok: true });
     } catch (e) { fail(res, e, "Could not save the settings."); }
 });
@@ -123,6 +143,11 @@ router.post("/linkedin/learn", authenticate, writeLimiter, async (req, res) => {
 router.post("/home/agent/linkedin/jobs", agentLimiter, agentAuth, async (req, res) => {
     try { res.json(await li.saveFound(req.device.owner, req.body || {})); } catch (e) { fail(res, e, "Could not save the jobs."); }
 });
+// The tablet's detailed lines for one run (sent at its end).
+router.post("/home/agent/linkedin/log", agentLimiter, agentAuth, async (req, res) => {
+    try { res.json({ kept: await li.tabletLog(req.device.owner, (req.body || {}).jobId, (req.body || {}).lines) }); } catch (e) { fail(res, e, "Could not keep the log."); }
+});
+
 router.post("/home/agent/linkedin/answers", agentLimiter, agentAuth, async (req, res) => {
     try {
         const b = req.body || {};
