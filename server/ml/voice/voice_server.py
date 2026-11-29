@@ -28,10 +28,25 @@ def say_kokoro(text, voice, lang):
     return buf.getvalue(), "audio/wav"
 
 
+RATE = os.environ.get("JARVIS_EDGE_RATE", "+8%")
+
+
+async def stream_edge(rid, text, voice):
+    """Streams the MP3 as Microsoft makes it: one line per chunk, so the tablet starts playing after ~0.4 s."""
+    import edge_tts
+    n = 0
+    async for chunk in edge_tts.Communicate(text, voice, rate=RATE).stream():
+        if chunk["type"] == "audio":
+            n += 1
+            print(json.dumps({"id": rid, "chunk": base64.b64encode(chunk["data"]).decode()}), flush=True)
+    if not n:
+        raise RuntimeError("no audio")
+
+
 async def say_edge(text, voice):
     import edge_tts
     out = bytearray()
-    async for chunk in edge_tts.Communicate(text, voice).stream():
+    async for chunk in edge_tts.Communicate(text, voice, rate=RATE).stream():
         if chunk["type"] == "audio":
             out.extend(chunk["data"])
     if not out:
@@ -50,6 +65,10 @@ for line in sys.stdin:
     try:
         text = str(req.get("text", ""))[:600]
         voice = str(req.get("voice") or "")
+        if req.get("engine") == "edge" and req.get("stream"):
+            loop.run_until_complete(asyncio.wait_for(stream_edge(rid, text, voice or "en-GB-RyanNeural"), 15))
+            print(json.dumps({"id": rid, "ok": True, "done": True, "type": "audio/mpeg"}), flush=True)
+            continue
         if req.get("engine") == "edge":
             audio, kind = loop.run_until_complete(asyncio.wait_for(say_edge(text, voice or "en-IN-NeerjaNeural"), 15))
         else:

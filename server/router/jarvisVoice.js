@@ -113,6 +113,22 @@ router.put("/home/jarvis/voice-choice", authenticate, writeLimiter, async (req, 
     } catch (e) { return fail(res, e, "Could not save the voice."); }
 });
 
+// The tablet plays this as it streams (MediaPlayer on the URL): the first words start ~0.4 s after the request, not after the
+// whole sentence is made. Private answers and non-Edge voices fall back to the finished file.
+router.get("/home/agent/jarvis/speak.mp3", speakLimiter, (req, res, next) => require("./home").agentAuth(req, res, next), async (req, res) => {
+    try {
+        if (req.device.kind !== "hub") return res.status(403).json({ error: "Only the tablet can do that." });
+        const owner = String(req.device.owner), text = String(req.query.text || "").slice(0, 600);
+        const chosen = await voiceChoice(owner);
+        if (req.query.private === "1" || !tts.voiceOf(chosen).engine.startsWith("edge")) return await speakTo(res, owner, { text, private: req.query.private === "1" });
+        res.set({ "Content-Type": "audio/mpeg", "Cache-Control": "no-store", "X-Jarvis-Voice": chosen });
+        let sent = false;
+        try { await tts.streamSpeak(owner, text, { voice: chosen, onChunk: (b) => { sent = true; res.write(b); } }); }
+        catch (e) { if (!sent) { const out = await tts.speak(owner, text, { voice: chosen }); if (out) return res.end(out.audio); return res.status(204).end(); } }
+        return res.end();
+    } catch (e) { if (!res.headersSent) return fail(res, e, "Could not speak."); return res.end(); }
+});
+
 router.post("/home/agent/jarvis/speak", speakLimiter, (req, res, next) => require("./home").agentAuth(req, res, next), async (req, res) => {
     try {
         if (req.device.kind !== "hub") return res.status(403).json({ error: "Only the tablet can do that." });

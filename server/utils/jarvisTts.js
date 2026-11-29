@@ -88,7 +88,10 @@ function startHelper() {
             const line = buf.slice(0, i); buf = buf.slice(i + 1);
             let j; try { j = JSON.parse(line); } catch { continue; }
             const w = j.id !== undefined && waiting.get(j.id);
-            if (w) { waiting.delete(j.id); clearTimeout(w.timer); if (j.ok) w.resolve(Buffer.from(j.audio, "base64")); else w.reject(new Error(j.error || "The voice failed")); }
+            if (!w) continue;
+            if (j.chunk !== undefined) { if (w.onChunk) w.onChunk(Buffer.from(j.chunk, "base64")); continue; }      // a streamed piece
+            waiting.delete(j.id); clearTimeout(w.timer);
+            if (j.ok) w.resolve(j.done ? null : Buffer.from(j.audio, "base64")); else w.reject(new Error(j.error || "The voice failed"));
         }
     });
     p.on("exit", () => { helper = null; for (const w of waiting.values()) w.reject(new Error("Kokoro stopped")); waiting.clear(); });
@@ -115,6 +118,25 @@ function helperSay(engine, text, voice, lang, { timeoutMs = 30000 } = {}) {
         p.stdin.write(JSON.stringify({ id, engine, text, voice, lang }) + "\n");
     });
 }
+/**
+ * Streams one sentence in the chosen Microsoft voice: `onChunk(buffer)` gets MP3 pieces as they are made (the first after ~0.4 s).
+ * Resolves when done; rejects when the voice is not an Edge voice or the helper fails (the caller then uses speak()).
+ */
+async function streamSpeak(owner, text, { voice = DEFAULT_VOICE, onChunk }) {
+    const v = voiceOf(voice);
+    if (v.engine !== "edge" || !helperReady()) throw new Error("streaming needs an Edge voice");
+    const say = speakable(text);
+    if (!say) return;
+    const p = startHelper();
+    clearTimeout(p.idle); p.idle = setTimeout(() => stopHelper(), HELPER_IDLE_MS);
+    const id = ++seq;
+    await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { waiting.delete(id); reject(new Error("The voice took too long")); }, 20000);
+        waiting.set(id, { resolve, reject, timer, onChunk });
+        p.stdin.write(JSON.stringify({ id, engine: "edge", text: say, voice: v.id.slice(5), lang: "", stream: true }) + "\n");
+    });
+}
+
 const edgeSpeak = (text, voice) => helperSay("edge", text, voice, "", { timeoutMs: 20000 });
 const kokoroSpeak = (text, voice, lang) => helperSay("kokoro", text, voice, lang);
 
@@ -155,4 +177,4 @@ async function speak(owner, text, { voice = DEFAULT_VOICE, private: priv = false
     return null;
 }
 
-module.exports = { warm, VOICES, DEFAULT_VOICE, PRIVATE_FALLBACK, voiceOf, speakable, speak, edgeSpeak, kokoroSpeak, kokoroReady, helperReady, stopHelper, cache };
+module.exports = { streamSpeak, warm, VOICES, DEFAULT_VOICE, PRIVATE_FALLBACK, voiceOf, speakable, speak, edgeSpeak, kokoroSpeak, kokoroReady, helperReady, stopHelper, cache };

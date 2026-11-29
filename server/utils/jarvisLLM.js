@@ -87,7 +87,9 @@ async function readStream(body, onText) {
 async function callGroq(key, model, { messages, tools, finalRound, onText, maxTokens, fetchImpl }) {
     // The last round: tools stay listed (a conversation that already has tool calls needs them) but may not be called.
     const toolPart = tools && tools.length ? { tools, tool_choice: finalRound ? "none" : "auto" } : {};
-    const body = { model, messages, temperature: 0.4, max_tokens: maxTokens, stream: Boolean(onText), ...toolPart };
+    // gpt-oss models think before answering: "low" keeps a spoken answer quick (~0.4 s to the first word instead of ~0.6-1 s).
+    const reasoning = /gpt-oss/.test(model) ? { reasoning_effort: process.env.JARVIS_REASONING || "low" } : {};
+    const body = { model, messages, temperature: 0.4, max_tokens: maxTokens, stream: Boolean(onText), ...reasoning, ...toolPart };
     const r = await fetchImpl(GROQ_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT) });
     if (!r.ok) {
         const wait = Number((r.headers && r.headers.get && r.headers.get("retry-after")) || 0);
