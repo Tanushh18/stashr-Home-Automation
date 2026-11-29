@@ -25,6 +25,13 @@ const hash = (s) => crypto.createHash("sha1").update(String(s)).digest("hex").sl
 let rnd = 11; const random = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
 const shuffle = (a) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 
+/** Runs `fn` over items, `limit` at a time (one per Groq key), keeping the order of the results. */
+async function mapLimit(items, limit, fn) {
+    const out = new Array(items.length); let next = 0;
+    await Promise.all(Array.from({ length: Math.max(1, limit) }, async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); } }));
+    return out;
+}
+const PARALLEL = () => Math.max(1, require("../../utils/aiAssistant").keysOf({ key: "GROQ_API_KEY" }).length);
 const GROQ_MODELS = (process.env.JARVIS_DATA_MODELS || "openai/gpt-oss-120b,openai/gpt-oss-20b").split(",").map((m) => m.trim()).filter(Boolean);
 let turn = 0;
 /** One Groq call with a JSON answer, cached by its prompt. Waits and retries through rate limits. */
@@ -86,12 +93,15 @@ async function partStashr() {
         ...acts.ACTIONS.map((a) => ({ key: "a-" + a.name, tool: "stashr_do", action: a.name, what: a.say, params: ["value", "to", "text"] }))
     ];
     const out = [], missed = [];
-    for (const it of items) {
+    const results = await mapLimit(items, PARALLEL(), (it) => {
         const prompt = `Function: ${it.action || it.tool}\nWhat it does: ${it.what}\nArguments it can take: ${it.params.join(", ") || "none"}${it.action ? " (fill only the ones the sentence gives)" : ""}.\n\n` +
             `Write 24 different things a family member might SAY or TYPE to Jarvis that should run exactly this function: 10 in Hinglish (Hindi in Roman letters, like "papa ka phone bajao"), 8 in English, 6 in Hindi script (Devanagari). ` +
             `Make them natural and varied: short voice commands, polite requests, questions, a few with small typos; mention Stashr words (WhatsApp sender, tablet, bill, LinkedIn…) the way a person would. ` +
             `Return {"items":[{"q":"the sentence","args":{${it.params.length ? it.params.map((p) => `"${p}":"…"`).join(",") : ""}}}]} using exactly these argument names, with only the ones the sentence gives (e.g. ${it.params[0] ? `"${it.params[0]}":"papa"` : "{}"}).`;
-        const res = await groqJson("p2-" + it.key, MAKER, prompt);
+        return groqJson("p2-" + it.key, MAKER, prompt).then((r) => { process.stdout.write("."); return r; });
+    });
+    for (const [idx, it] of items.entries()) {
+        const res = results[idx];
         for (const row of (res && res.items) || []) {
             const q = String(row.q || "").trim();
             if (!q || q.length > 200) continue;
@@ -105,7 +115,6 @@ async function partStashr() {
                 out.push({ part: "stashr", expect: it.tool, ex: example(q, { call: { name: it.tool, args } }, { tools }) });
             }
         }
-        process.stdout.write(".");
     }
     console.log(`\nstashr: ${out.length} examples from ${items.length} functions; ${missed.length} sentences dropped (their words did not point to the action's area)`);
     fs.writeFileSync(path.join(OUT, "missed-areas.txt"), missed.join("\n"));
@@ -117,8 +126,8 @@ async function partHowto() {
     const doc = require("./functionsDoc").build();
     const chunks = doc.split(/\n(?=## |### )/).filter((c) => c.length > 200);
     const out = [];
-    for (const [i, c] of chunks.entries()) {
-        const res = await groqJson("p2-howto-" + i, MAKER, `From this part of Stashr's guide, write 25 questions a family member might ask Jarvis about how Stashr works (Hinglish and English mixed), each with a short, correct answer (1-3 sentences, same language as the question, Hinglish in Roman letters, never Devanagari in answers) based ONLY on the text.\n\n${c.slice(0, 6000)}\n\nReturn {"items":[{"q":"…","a":"…"}]}`);
+    const got = await mapLimit(chunks, PARALLEL(), (c, i) => groqJson("p2-howto-" + i, MAKER, `From this part of Stashr's guide, write 25 questions a family member might ask Jarvis about how Stashr works (Hinglish and English mixed), each with a short, correct answer (1-3 sentences, same language as the question, Hinglish in Roman letters, never Devanagari in answers) based ONLY on the text.\n\n${c.slice(0, 6000)}\n\nReturn {"items":[{"q":"…","a":"…"}]}`));
+    for (const res of got) {
         for (const row of (res && res.items) || []) if (row.q && row.a) out.push({ part: "howto", ex: example(String(row.q), { text: row.a }, { tools: require("../../utils/jarvis").schemasFor(String(row.q)) }) });
     }
     console.log(`howto: ${out.length}`);
@@ -146,9 +155,12 @@ async function partGeneral() {
     const rows = await hfRows("databricks/databricks-dolly-15k", "default", "train", 3000);
     const qs = shuffle(rows.filter((r) => ["open_qa", "general_qa", "brainstorming", "classification", "creative_writing"].includes(r.category) && !r.context && String(r.instruction).length < 220)).slice(0, Number(process.env.JARVIS_GENERAL || 150));
     const out = [];
-    for (let i = 0; i < qs.length; i += 10) {
+    const starts = []; for (let i = 0; i < qs.length; i += 10) starts.push(i);
+    const got = await mapLimit(starts, PARALLEL(), (i) => {
         const batch = qs.slice(i, i + 10).map((r) => r.instruction);
-        const res = await groqJson("p2-general-" + i, MAKER, `Answer each question as Jarvis would SAY it out loud: correct, warm, 1-4 short sentences, no lists or markdown. Then also give the same question asked in Hinglish with a Hinglish answer (Roman letters).\n\n${JSON.stringify(batch)}\n\nReturn {"items":[{"q":"…","a":"…"}]} with both versions of every question.`);
+        return groqJson("p2-general-" + i, MAKER, `Answer each question as Jarvis would SAY it out loud: correct, warm, 1-4 short sentences, no lists or markdown. Then also give the same question asked in Hinglish with a Hinglish answer (Roman letters).\n\n${JSON.stringify(batch)}\n\nReturn {"items":[{"q":"…","a":"…"}]} with both versions of every question.`);
+    });
+    for (const res of got) {
         for (const row of (res && res.items) || []) if (row.q && row.a) out.push({ part: "general", ex: example(String(row.q), { text: row.a }, { tools: require("../../utils/jarvis").schemasFor(String(row.q)) }) });
     }
     console.log(`general: ${out.length}`);
