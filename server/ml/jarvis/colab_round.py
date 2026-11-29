@@ -67,3 +67,8 @@ before = score(ROUND + "-before")
 train("/content/round-train.jsonl", ROUND)              # saves /content/<ROUND>.zip (the add-on)
 after = score(ROUND + "-after")
 print(f"\nROUND DONE: {before['agree']:.1%} -> {after['agree']:.1%}")
+# The score goes inside the zip, so Stashr's page records it when the zip is uploaded (Jarvis → Monthly training).
+json.dump({"agree": after["agree"], "of": after["of"], "before": before["agree"], "lessons": sum(1 for _ in open("/content/round-train.jsonl"))},
+          open(f"/content/{ROUND}/colab-score.json", "w"))
+shutil.make_archive(f"/content/{ROUND}", "zip", f"/content/{ROUND}")
+print(f"/content/{ROUND}.zip is ready (with colab-score.json)")
