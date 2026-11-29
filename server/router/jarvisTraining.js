@@ -1,0 +1,81 @@
+/**
+ * Jarvis → Monthly training (utils/jarvisTraining.js): the status and due date, the Colab notebook, the dataset, and the
+ * upload of the finished add-on, which the server installs as the live in-house model.
+ *
+ *   GET  /home/jarvis/training                 status: due date, lessons since the last round, rounds, nightly, log
+ *   GET  /home/jarvis/training/notebook        the Colab notebook (.ipynb)
+ *   GET  /home/jarvis/training/dataset?part=   train (default; gzip of every lesson) or test (held-back questions)
+ *   PUT  /home/jarvis/training/adapter         the jarvis-*.zip from Colab (raw body, up to 200 MB) -> installed in the background
+ */
+const express = require("express");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const zlib = require("zlib");
+const { spawn } = require("child_process");
+const authenticate = require("../middlewares/authenticate");
+const rateLimit = require("../middlewares/rateLimit");
+const training = require("../utils/jarvisTraining");
+
+const router = express.Router();
+const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 10, message: "Too many uploads. Wait a minute." });
+const PY = () => process.env.JARVIS_PYTHON || path.join(os.homedir(), "stashr-qwen", ".venv", "bin", "python");
+let installing = null;          // { name, at } while an install runs
+
+router.get("/home/jarvis/training", authenticate, async (req, res) => {
+    try {
+        res.set("Cache-Control", "no-store");
+        return res.json({ ...(await training.status(req.rootUser._id)), installing });
+    } catch (e) { return res.status(500).json({ error: "Could not read the training status." }); }
+});
+
+router.get("/home/jarvis/training/notebook", authenticate, (req, res) => {
+    res.download(path.join(__dirname, "..", "ml", "jarvis", "colab_monthly.ipynb"), "stashr_jarvis_monthly.ipynb");
+});
+
+router.get("/home/jarvis/training/dataset", authenticate, (req, res) => {
+    const big = path.join(training.DIR(), "big");
+    const test = req.query.part === "test";
+    const files = test ? [path.join(big, "test-cases.jsonl")]
+        : [path.join(big, "train.jsonl"), path.join(big, "more.jsonl"), path.join(training.DIR(), "data", "train.jsonl")];   // + the newest conversations
+    const have = files.filter((f) => fs.existsSync(f));
+    if (!have.length) return res.status(404).json({ error: "The dataset is not built on this server yet." });
+    res.set("Content-Type", "application/gzip");
+    res.set("Content-Disposition", `attachment; filename="${test ? "jarvis-test.jsonl.gz" : "jarvis-train.jsonl.gz"}"`);
+    const gz = zlib.createGzip({ level: 9 });
+    gz.pipe(res);
+    (async () => { for (const f of have) await new Promise((ok, bad) => fs.createReadStream(f).on("end", ok).on("error", bad).pipe(gz, { end: false })); gz.end(); })()
+        .catch(() => gz.destroy());
+});
+
+router.put("/home/jarvis/training/adapter", authenticate, writeLimiter, express.raw({ type: "*/*", limit: "200mb" }), async (req, res) => {
+    try {
+        if (installing) return res.status(409).json({ error: `An install is running (${installing.name}). Wait for it to finish.` });
+        const buf = req.body;
+        if (!Buffer.isBuffer(buf) || buf.length < 1000 || buf.readUInt32LE(0) !== 0x04034b50) return res.status(400).json({ error: "Upload the jarvis-….zip that Colab made." });
+        const name = "colab-" + new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+        const dir = path.join(training.DIR(), "rounds", name);
+        fs.mkdirSync(dir, { recursive: true });
+        const zip = path.join(dir, "upload.zip");
+        fs.writeFileSync(zip, buf);
+        // Unpack with Python's zipfile (no unzip tool on the server); only the add-on's own files are taken.
+        const unpack = `import zipfile,sys,os\nz=zipfile.ZipFile(sys.argv[1])\nfor n in z.namelist():\n  b=os.path.basename(n)\n  if b in ("adapter_model.safetensors","adapter_config.json","colab-score.json"):\n    open(os.path.join(sys.argv[2],b),"wb").write(z.read(n))`;
+        await new Promise((ok, bad) => spawn(PY(), ["-c", unpack, zip, dir]).on("exit", (c) => (c === 0 ? ok() : bad(new Error("unzip failed")))));
+        fs.unlinkSync(zip);
+        if (!fs.existsSync(path.join(dir, "adapter_model.safetensors")) || !fs.existsSync(path.join(dir, "adapter_config.json"))) return res.status(400).json({ error: "That zip has no Jarvis add-on in it." });
+        const score = (() => { try { return JSON.parse(fs.readFileSync(path.join(dir, "colab-score.json"), "utf8")); } catch { return {}; } })();
+        installing = { name, at: new Date().toISOString() };
+        const job = spawn("nice", ["-n", "10", PY(), path.join(__dirname, "..", "ml", "jarvis", "install_adapter.py"), dir], { detached: true, stdio: "ignore" });
+        job.on("exit", (code) => {
+            if (code === 0) training.recordRound({ name, agree: score.agree ?? null, of: score.of ?? null, lessons: score.lessons ?? null });
+            installing = null;
+        });
+        job.unref();
+        return res.status(202).json({ ok: true, name, installing: true, score });
+    } catch (e) {
+        installing = null;
+        return res.status(500).json({ error: e.message || "Could not take the upload." });
+    }
+});
+
+module.exports = router;

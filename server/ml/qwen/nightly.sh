@@ -19,5 +19,19 @@ BASE="Qwen/Qwen2.5-0.5B-Instruct"; [ "$MEM_GB" -ge 16 ] && BASE="Qwen/Qwen2.5-1.
 echo "$BASE" > "$Q/base.txt"
 nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$Q/data" --work "$Q" --minutes "$MIN" --threads "$THREADS" --base "$BASE" || echo "linkedin training failed" >> "$Q/train.log"
 
-# ---- Jarvis: trained and tested on Colab's GPU (ml/jarvis/colab_round.py), installed with ml/jarvis/install_adapter.py.
-# The server only collects the lessons (models/jarvisTurn.js) and runs the model; no Jarvis training on its CPU.
+# ---- Jarvis, every night: a SMALL training run on the newest conversations (Groq's answers), continuing the add-on of the last
+# monthly Colab round (ml/jarvis/install_adapter.py puts it in ~/stashr-jarvis/adapter). The big round (train + full test) is on
+# Colab once a month; the Jarvis page shows when it is due. Here: ~2 h, a 20-question check, installed only if not worse.
+J="$HOME/stashr-jarvis"
+if [ -f "$J/adapter/adapter_config.json" ]; then
+  set +e
+  node "$SRV/ml/jarvis/buildData.js" "$J/data" >> "$J/train.log" 2>&1
+  BUILT=$?
+  set -e
+  if [ "$BUILT" = "0" ]; then
+    JMIN=120; [ "$(date +%u)" = "7" ] && JMIN=240
+    nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$J/data" --work "$J" --minutes "$JMIN" --threads "$THREADS" \
+      --base Qwen/Qwen2.5-3B-Instruct --name stashr-jarvis --template-from qwen2.5:3b-instruct --score jarvis --max-len 4000 \
+      --eval-limit 20 --eval-minutes 45 || echo "jarvis nightly training failed" >> "$J/train.log"
+  fi
+fi

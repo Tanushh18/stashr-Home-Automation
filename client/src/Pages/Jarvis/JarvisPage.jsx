@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getJarvis, saveJarvisPhones, saveJarvisBrain, saveJarvisEnabled, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
+  getJarvis, saveJarvisPhones, saveJarvisBrain, saveJarvisEnabled, getJarvisTraining, downloadJarvisTrainingFile, uploadJarvisTraining, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
   uploadJarvisVoice, uploadJarvisVoiceConfig, deleteJarvisVoiceModel, deleteJarvisVoiceAll, getJarvisVoices, saveJarvisVoiceChoice, speakJarvis
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
@@ -353,10 +353,64 @@ function Brain({ info, reload }) {
   );
 }
 
+const fmtDay = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
+
+/** Monthly training on Google Colab: when it is due, the notebook and dataset, and the upload of the result. */
+function MonthlyTraining() {
+  const [t, setT] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [pct, setPct] = useState(null);
+  const fileRef = useRef(null);
+  const load = useCallback(() => getJarvisTraining().then(setT).catch(() => setT({ error: true })), []);
+  useEffect(() => { load(); const id = setInterval(load, 30000); return () => clearInterval(id); }, [load]);
+  const save = async (what, name) => {
+    setBusy(what);
+    try {
+      const blob = await downloadJarvisTrainingFile(what);
+      const u = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000);
+    } catch (e) { toast.error(errorMessage(e, "Could not download it.")); } finally { setBusy(""); }
+  };
+  const upload = async (file) => {
+    if (!file) return;
+    setBusy("upload"); setPct(0);
+    try {
+      const r = await uploadJarvisTraining(file, (e) => e.total && setPct(Math.round((e.loaded / e.total) * 100)));
+      toast.success(`Installing the new Jarvis model${r.score && r.score.agree != null ? ` (Colab score ${Math.round(r.score.agree * 100)}%)` : ""}. It takes about 10 minutes.`);
+      load();
+    } catch (e) { toast.error(errorMessage(e, "Could not upload it.")); } finally { setBusy(""); setPct(null); if (fileRef.current) fileRef.current.value = ""; }
+  };
+  if (!t) return <Section title="Monthly training"><Skeleton /></Section>;
+  if (t.error) return <Section title="Monthly training"><p className="sh-dim">The training status is not available on this server.</p></Section>;
+  const due = t.overdue ? <b className="sh-bad">due now{t.lastAt ? ` (since ${fmtDay(t.dueAt)})` : ""}</b> : <b>{fmtDay(t.dueAt)} ({t.daysLeft} day{t.daysLeft === 1 ? "" : "s"} left)</b>;
+  return (
+    <Section title="Monthly training" subtitle="Every night the server learns a little from your new conversations; once a month the big round runs on Google Colab's free GPU (about 2-3 hours).">
+      <dl className="jv-facts">
+        <dt>Next Colab round</dt><dd>{due}</dd>
+        <dt>Last round</dt><dd>{t.lastAt ? fmtDay(t.lastAt) : "not yet"}{t.rounds && t.rounds[0] && t.rounds[0].agree != null ? ` · picked the same as Groq on ${Math.round(t.rounds[0].agree * 100)}% of ${t.rounds[0].of} test questions` : ""}</dd>
+        <dt>New lessons since</dt><dd>{t.lessonsSince} conversations{t.dataset ? ` · dataset: ${t.dataset.train} lessons, ${t.dataset.test} test questions` : ""}</dd>
+        <dt>Nightly</dt><dd>{t.nightly ? `${t.nightly.steps} lessons learned since the last round` : "starts after the first round"}</dd>
+        {t.installing ? <><dt>Now</dt><dd><b>Installing {t.installing.name}…</b></dd></> : null}
+      </dl>
+      <ol className="jv-howto">
+        <li>Download the notebook and both data files: <span className="jv-dl">
+          <button type="button" className="sh-btn" disabled={Boolean(busy)} onClick={() => save("notebook", "stashr_jarvis_monthly.ipynb")}>{busy === "notebook" ? "…" : "Notebook"}</button>
+          <button type="button" className="sh-btn" disabled={Boolean(busy)} onClick={() => save("train", "jarvis-train.jsonl.gz")}>{busy === "train" ? "Preparing…" : "Training data"}</button>
+          <button type="button" className="sh-btn" disabled={Boolean(busy)} onClick={() => save("test", "jarvis-test.jsonl.gz")}>{busy === "test" ? "…" : "Test questions"}</button>
+        </span></li>
+        <li>Open <a href="https://colab.research.google.com" target="_blank" rel="noreferrer">colab.research.google.com</a> → File → Upload notebook → Runtime → Change runtime type → <b>T4 GPU</b> → Runtime → <b>Run all</b>, and upload the two data files when it asks.</li>
+        <li>Keep the tab open (~2-3 h). It makes <b>jarvis-monthly.zip</b> (if it does not download by itself: folder icon → right-click → Download).</li>
+        <li>Upload it here: <input ref={fileRef} type="file" accept=".zip" disabled={Boolean(busy) || Boolean(t.installing)} onChange={(e) => upload(e.target.files && e.target.files[0])} aria-label="Upload jarvis-monthly.zip" /> {pct != null ? `${pct}%` : null}</li>
+      </ol>
+      {t.log && t.log.length ? <details><summary>Training log</summary><pre className="jv-log-pre">{t.log.join("\n")}</pre></details> : null}
+    </Section>
+  );
+}
+
 function Abilities({ info, reload }) {
   return (
     <>
       <Brain info={info} reload={reload} />
+      <MonthlyTraining />
       <Section title="What Jarvis can do" subtitle="Quick commands (“volume up”) are done at once by Stashr's rules; everything else goes to the brain picked above.">
         <ul className="jv-abilities">{(info?.tools || []).map((t) => (
           <li key={t.name}><b>{NICE[t.name] || t.name}</b>{t.confirm ? <span className="jv-pill">asks you first</span> : null}{t.phone ? <span className="jv-pill">ticked phones only</span> : null}</li>

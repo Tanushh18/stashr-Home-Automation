@@ -49,5 +49,17 @@ r = subprocess.run(["ollama", "create", a.name, "-f", "Modelfile"], cwd=a.work, 
 os.remove(gguf)
 if r.returncode:
     log("ollama create failed:", r.stderr[-400:]); sys.exit(1)
+# The nightly run (ml/qwen/nightly.sh) continues from this add-on with the newest conversations.
+live = os.path.join(a.work, "adapter")
+if os.path.abspath(a.adapter) != os.path.abspath(live):
+    shutil.rmtree(live, ignore_errors=True)
+    os.makedirs(live)
+    for f in ("adapter_model.safetensors", "adapter_config.json"):
+        shutil.copy(os.path.join(a.adapter, f), live)
+    st_path = os.path.join(a.work, "state.json")
+    st = json.load(open(st_path)) if os.path.exists(st_path) else {}
+    st.update({"steps": 0, "seen": [], "live": None, "base_round": os.path.basename(os.path.abspath(a.adapter))})
+    json.dump(st, open(st_path, "w"))
+    open(os.path.join(a.work, "base.txt"), "w").write(a.base)
 meta = os.path.join(a.adapter, "colab-score.json")
 log(f"{a.name} installed from {a.adapter}" + (f" (Colab score: {json.load(open(meta)).get('agree')})" if os.path.exists(meta) else ""))
