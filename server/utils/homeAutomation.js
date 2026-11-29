@@ -253,6 +253,8 @@ async function geoTick(owner, now, settings, devices) {
         }
         if (!sendState) { if (p.pending && p.pending.state) await HomeSettings.updateOne({ owner }, { $unset: { [`places.${i}.pending`]: 1 } }); continue; }
         const arrive = sendState === "in";
+        // Jarvis's own rules for this place ("when papa reaches office, …"): once per crossing (utils/jarvisRules.js claims it).
+        require("./jarvisRules").onPlace(owner, { person: phone.person || phone.name, place: p.name, event: arrive ? "arrive" : "leave", at: eventAt }).catch(() => {});
         // One of YOUR place automations fires: did the place model, which works it out on its own, say the same? (counted: utils/modelUse.js)
         { const use = require("./modelUse"), agree = require("./placeLearn").agreement(owner, phone._id, p, arrive); use.bump(owner, "auto_fired"); if (agree === true) use.bump(owner, "auto_agree"); else if (agree === false) use.bump(owner, "auto_disagree"); }
         // "Tell me on Telegram when they leave / reach": always, whatever the WhatsApp message or the time window says.

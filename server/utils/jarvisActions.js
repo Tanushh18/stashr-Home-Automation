@@ -298,6 +298,27 @@ add("mac_dark_mode", "Mac", "Mac dark mode on or off (value: on/off)", (c) => { 
 add("mac_brightness", "Mac", "Mac screen brightness up or down (value)", (c) => { const up = !/\b(down|lower|kam|dim)\b/.test(macWord(c.args.value || c.args.text)); return macDo(c, "brightness", { action: up ? "up" : "down" }, `Brightness ${up ? "up" : "down"}.`); });
 add("mac_empty_trash", "Mac", "Empty the Mac's trash", (c) => macDo(c, "empty_trash", {}, "Trash emptied."), { confirm: true });
 
+/* ── Rules made by talking (utils/jarvisRules.js) ── */
+add("rule_add", "Smart home", "Make a rule: when someone reaches or leaves a place, do things (text: the whole sentence)", async (c) => {
+    const R = require("./jarvisRules");
+    const b = await R.build(c.owner, c.args.text);
+    if (b.error) return b.error;
+    await R.add(c.owner, b.rule);
+    return `Done. From now on, ${R.describe(b.rule)}.`;
+}, { confirm: true, ask: async (c) => {
+    const R = require("./jarvisRules");
+    const b = await R.build(c.owner, c.args.text);
+    return b.error ? { reply: b.error } : { reply: `Shall I set this up: ${R.describe(b.rule)}? Say yes to confirm.`, confirm: true };
+} });
+add("rules_list", "Smart home", "The rules Jarvis runs when someone reaches or leaves a place", async (c) => {
+    const R = require("./jarvisRules"), rules = await R.list(c.owner);
+    return rules.length ? `You have ${rules.length} rule${rules.length > 1 ? "s" : ""}: ${rules.map((r) => R.describe(r)).join("; ")}.` : "No rules yet. Say something like: when Papa reaches Office, tell Mummy he reached.";
+});
+add("rule_remove", "Smart home", "Delete one of Jarvis's rules (text: words from it, e.g. the place)", async (c) => {
+    const hit = await require("./jarvisRules").remove(c.owner, c.args.text);
+    return hit ? `Removed the rule ${require("./jarvisRules").describe(hit)}.` : "Which rule? Say the place or the person.";
+}, { confirm: true });
+
 /* ── Jarvis itself ── */
 add("jarvis_off", "Jarvis", "Turn Jarvis OFF on every device (the master switch)", async (c) => {
     const r = await c.call("PUT", "/home/jarvis/enabled", { enabled: false });
@@ -372,6 +393,10 @@ const TOOL = schemaFor("");
 async function run(owner, args, { confirmed = false, self = require("./stashrSelf") } = {}) {
     const a = ACTION[String((args && args.action) || "")];
     if (!a) return { reply: "I can't do that in Stashr yet." };
+    if (a.confirm && !confirmed && a.ask) {
+        const q = await a.ask({ owner, args: args || {} }).catch((e) => ({ reply: `That did not work: ${e.message}.` }));
+        return q.confirm ? { reply: q.reply, confirm: { tool: "stashr_do", action: a.name } } : { reply: q.reply };
+    }
     if (a.confirm && !confirmed) return { reply: `${a.say}${args.text ? `: “${String(args.text).slice(0, 120)}”` : ""}${args.to ? ` to ${args.to}` : ""}? Say “yes” to confirm.`, confirm: { tool: "stashr_do", action: a.name } };
     const HomeDevice = require("../models/homeDevice");
     const c = {

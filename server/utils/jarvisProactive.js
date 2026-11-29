@@ -126,4 +126,4 @@ async function hud(owner) {
     };
 }
 
-module.exports = { DEFAULTS, settingsOf, quiet, serverChanges, tickOwner, tickAll, hud };
+module.exports = { sayOnTablet: say, DEFAULTS, settingsOf, quiet, serverChanges, tickOwner, tickAll, hud };

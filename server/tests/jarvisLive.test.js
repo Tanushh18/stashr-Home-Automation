@@ -51,3 +51,27 @@ describe("jarvis controls the Mac", () => {
         assert.match(out, /isn't connected/);
     });
 });
+
+describe("jarvis rules made by talking", () => {
+    const R = require("../utils/jarvisRules");
+    test("a rule sentence becomes trigger and actions", () => {
+        assert.deepStrictEqual(R.parse("When Papa reaches Office, tell Mummy he reached and turn off the TV"), { personSaid: "Papa", placeSaid: "Office", event: "arrive", actions: ["tell Mummy he reached", "turn off the TV"] });
+        assert.strictEqual(R.parse("when mukta leaves home then lock my mac").event, "leave");
+        assert.deepStrictEqual(R.parse("jab papa office pahunche to mummy ko bolo papa pahunch gaye").actions, ["mummy ko bolo papa pahunch gaye"]);
+        assert.strictEqual(R.parse("remind me when papa reaches office"), null);
+    });
+    test("each action is something Jarvis can run by itself", () => {
+        const ctx = { phones: [], aliases: {} };
+        assert.strictEqual(R.callFor("lock my mac", ctx).args.action, "mac_lock");
+        assert.strictEqual(R.callFor("turn off the TV", ctx).tool, "home");
+        assert.deepStrictEqual(R.callFor("mummy ko bolo papa pahunch gaye", ctx).args, { action: "send_whatsapp", to: "mummy", text: "papa pahunch gaye" });
+        assert.strictEqual(R.callFor("do my taxes", ctx), null);
+    });
+    test("the person and place are matched to known names", () => {
+        const r = R.resolve({ personSaid: "papa", placeSaid: "office" }, { phones: [{ person: "Parveen" }, { person: "Mukta" }], places: ["Home", "Office"], aliases: { papa: "Parveen" } });
+        assert.deepStrictEqual(r, { person: "Parveen", place: "Office" });
+    });
+    test("a rule sentence is routed to the rule maker", () => {
+        assert.strictEqual(jarvis.intentOf("When Papa reaches Office, tell Mummy he reached", { phones: [], aliases: {} }).args.action, "rule_add");
+    });
+});

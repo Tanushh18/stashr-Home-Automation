@@ -14,8 +14,8 @@ const waiting = new Map();          // command id -> { resolve, timer }
 
 /** What the Mac can do (the agent has the same list). `wait`: Jarvis waits for the Mac's own answer. */
 const COMMANDS = {
-    open_app: { say: "Open an app on the Mac (app: its name, e.g. Spotify, Safari, VS Code)" },
-    quit_app: { say: "Quit an app on the Mac (app)" },
+    open_app: { say: "Open an app on the Mac (app: its name, e.g. Spotify, Safari, VS Code)", wait: true },
+    quit_app: { say: "Quit an app on the Mac (app)", wait: true },
     open_url: { say: "Open a link on the Mac (url)" },
     volume: { say: "Mac volume: set 0-100 (level), up, down, mute, unmute (action)", wait: true },
     media: { say: "Music on the Mac (Spotify or Music): play, pause, next, previous (action)", wait: true },

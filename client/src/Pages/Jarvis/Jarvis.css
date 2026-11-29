@@ -99,3 +99,4 @@
 .jv-time { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--sh-dim, inherit); }
 .jv-time input { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--sh-line, #ccc); background: transparent; color: inherit; }
 .jv-cmd { white-space: pre-wrap; word-break: break-all; padding: 10px 12px; border-radius: 8px; background: rgba(127,127,127,0.12); font-size: 0.85rem; }
+.jv-speed { margin: 8px 0 0; padding-left: 18px; font-size: 0.85rem; opacity: 0.85; }

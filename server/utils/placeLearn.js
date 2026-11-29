@@ -148,6 +148,7 @@ async function announce(owner, device, ev, doc, cfg) {
     const base = { owner, device: device._id, deviceName: device.name, person: who, at: new Date(ev.at) };
     const home = isHomePlace(place, cfg);
     if (place.name) require("./modelActions").onPlaceEvent(owner, { person: who, place: place.name, kind: ev.kind, at: ev.at }).catch(() => {});      // reminders waiting for this place
+    if (place.name) require("./jarvisRules").onPlace(owner, { person: who, place: place.name, event: ev.kind === "arrive" ? "arrive" : "leave", at: ev.at }).catch(() => {});   // Jarvis's own rules
     require("./modelUse").bump(owner, ev.kind === "arrive" ? "place_arrive" : "place_leave");          // the place model recognised this (counted: utils/modelUse.js)
     if (ev.kind === "arrive") {
         if (!place.name) {

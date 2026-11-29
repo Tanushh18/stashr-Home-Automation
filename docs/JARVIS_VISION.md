@@ -102,14 +102,16 @@ Spoken on the tablet, at most a few times a day, and only when it matters:
 | Area | Status |
 |---|---|
 | "Hey Jarvis" opens talk mode | Done (Hub 1.15.6) |
-| Robotic HUD screen | Done (1.15.6) |
+| On-device openWakeWord with echo cancel and noise suppression | Built (Hub 1.16.0, not released) |
+| Robotic HUD screen, live tiles, idle dimming | HUD done (1.15.6); tiles and idle built (1.16.0) |
 | English replies, British voice | Done |
 | Live servers, ping, Oracle load | Done |
 | Live phone location with area name, together | Done (phones must be ticked in Jarvis → Phones) |
 | Money in/out, bills, automations, overall view | Done |
-| Human speech of numbers, times, symbols | Done on the server; the Hub's copy is in the next tablet build |
-| On-device openWakeWord | Next |
-| Spoken "checking…" while live checks run | Next |
-| Live HUD tiles and answer cards | Next |
-| Proactive alerts on the tablet | Next |
-| Echo cancellation and VAD for barge-in | Next |
+| Spoken "Checking…" while live checks run | Done |
+| Human speech of numbers, times, symbols | Done (the Hub's copy ships in 1.16.0) |
+| Proactive alerts and morning briefing on the tablet | Done (settings on the Jarvis page) |
+| Mac control by voice (Mac agent, instant) | Done; the agent is installed on the MacBook Air |
+| Rules made by talking ("when Papa reaches Office, …") | Done |
+| Speed of every turn on the Jarvis page | Done |
+| Answer cards (map, chart) | Next |

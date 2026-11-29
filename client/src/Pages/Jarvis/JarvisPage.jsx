@@ -353,6 +353,19 @@ function Brain({ info, reload }) {
   );
 }
 
+/** How fast Jarvis answers (server side: from the question arriving to the first words and to the whole answer). */
+function Speed({ info }) {
+  const sp = info?.speed;
+  if (!sp || !sp.turns) return null;
+  const s = (ms) => (ms == null ? "—" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+  return (
+    <Section title="Speed" subtitle={`The last ${sp.turns} questions, measured on the server.`}>
+      <p>First words in <b>{s(sp.firstMedianMs)}</b> · whole answer in <b>{s(sp.totalMedianMs)}</b> (medians) · <b>{sp.routedShare}%</b> answered instantly by rules.</p>
+      <ul className="jv-speed">{sp.last.map((t) => <li key={t.at}>{new Date(t.at).toLocaleTimeString()} · {t.tool || "chat"} · first {s(t.first)} · total {s(t.total)} · {t.provider || "model"}</li>)}</ul>
+    </Section>
+  );
+}
+
 /** The Mac agent: "Hey Jarvis, mute my Mac" from the tablet reaches this Mac instantly. */
 function MacLink() {
   const [m, setM] = useState(null);
@@ -453,6 +466,7 @@ function Abilities({ info, reload }) {
   return (
     <>
       <Brain info={info} reload={reload} />
+      <Speed info={info} />
       <Proactive info={info} reload={reload} />
       <MacLink />
       <MonthlyTraining />

@@ -326,6 +326,10 @@ function intentOf(text, ctx = {}) {
     // ("mera laptop", "papa ka laptop": a person named, but still not their phone.)
     if (/\b(laptop|macbook|mac|computer)\b/.test(n) && !/\b(phone|fone|mobile|mobail)\b/.test(n)) return macIntent(n, text);
 
+    // "When papa reaches office, tell mummy and turn off the TV": a rule Jarvis keeps (utils/jarvisRules.js).
+    if (/^\s*(when(ever)?|jab|as soon as)\b/.test(n) && /\b(reach\w*|arrive\w*|gets (to|home)|comes (to|home)|leave\w*|pahunch\w*|nikl\w*|nikal\w*)\b/.test(n) && !/\bremind\b/.test(n))
+        return { tool: "stashr_do", args: { action: "rule_add", text } };
+    if (/\b(my|jarvis|your|the)?\s*rules?\b/.test(n) && /\b(list|show|what|which|kya|batao)\b/.test(n)) return { tool: "stashr_do", args: { action: "rules_list" } };
     // Live checks, answered in finished sentences (utils/jarvisLive.js): the overall view, a ping, the automations, the servers.
     const act = (action, text = "") => ({ tool: "stashr_do", args: { action, text } });
     if (/\b(overall|overview|briefing|brief me|status report|full report|sab kuch|everything|whats up|what s up|summary)\b/.test(n) && !/\b(remind|bhejo|send)\b/.test(n)) return act("briefing");
@@ -638,7 +642,26 @@ async function agent(owner, text, ctx, deps, { now = Date.now(), onText = null }
  * One sentence -> { reply, sent?, confirm?, by: "jarvis", tool?, routed? }. `deps` (see realDeps). `onText` gets the answer as
  * it is written; the conversation is remembered (deps.memory) so a follow-up ("aur mummy?") makes sense.
  */
-async function think(owner, sentence, deps, { now = Date.now(), onText = null } = {}) {
+/** The last 60 turns' speed: ms to the first words and to the whole answer (shown on the Jarvis page). */
+const timings = [];
+async function think(owner, sentence, deps, opts = {}) {
+    const t0 = Date.now();
+    let first = 0;
+    const onText = opts.onText ? (p) => { if (!first) first = Date.now() - t0; opts.onText(p); } : null;
+    const out = await thinkInner(owner, sentence, deps, { ...opts, onText });
+    const total = Date.now() - t0;
+    timings.push({ at: t0, first: first || total, total, tool: out.tool || "", routed: Boolean(out.routed), provider: out.provider || (out.routed ? "rules" : "") });
+    if (timings.length > 60) timings.shift();
+    return out;
+}
+
+/** { turns, firstMedianMs, totalMedianMs, routedShare, last } from `timings`. Pure apart from the array. */
+function speed() {
+    const med = (xs) => { const a = [...xs].sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : null; };
+    return { turns: timings.length, firstMedianMs: med(timings.map((t) => t.first)), totalMedianMs: med(timings.map((t) => t.total)), routedShare: timings.length ? Math.round((timings.filter((t) => t.routed).length / timings.length) * 100) : 0, last: timings.slice(-8).reverse() };
+}
+
+async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = null } = {}) {
     const text = String(sentence || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, MAX_TEXT);
     if (!text) return { reply: "Say or type something first.", by: "jarvis" };
     const ctx = { ...(await deps.context(owner)), text };
@@ -880,4 +903,4 @@ async function localStatus(fetchImpl) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { macIntent, ackFor, localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { speed, timings, HOME_WORDS, macIntent, ackFor, localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
