@@ -726,6 +726,14 @@ async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = nu
         return keep(say({ ...(await runTool(owner, sure, ctx, deps, { now })), by: "jarvis", tool: sure.tool, routed: true, learned }));
     }
 
+    // "Make an itinerary and mail me the PDF", "send that to me on WhatsApp": made, then delivered to the owner (utils/jarvisDeliver.js).
+    const delivery = deps.deliver ? require("./jarvisDeliver").parse(text) : null;
+    if (delivery) {
+        if (onText) onText(delivery.useLast ? "Sending it now. " : "On it. Give me a few seconds. ");
+        const reply = await deps.deliver(delivery, ctx).catch((e) => `That did not work: ${e.message}.`);
+        if (onText) onText(reply);
+        return keep({ reply, by: "jarvis", tool: "deliver", streamed: Boolean(onText) });
+    }
     // Fresh or expert questions (travel, routes, news, prices, plans, comparisons, "now"): live web research with Groq's browser
     // search, said with a quick "Let me look that up." first. Anything about Stashr itself stays with the agent and its tools.
     if (deps.research && needsResearch(text)) {
@@ -828,6 +836,14 @@ function realDeps(owner, { rules } = {}) {
         data: (area) => require("./jarvisData").read(owner, area),
         learned: (text) => require("./jarvisLearn").match(owner, text),
         research: (opts) => require("./jarvisLLM").research(opts),
+        deliver: (p, ctx) => require("./jarvisDeliver").run(owner, p, {
+            research: (opts) => require("./jarvisLLM").research(opts),
+            lastAnswer: async () => { const m = await require("./jarvisMemory").load(owner); return ([...(m.turns || [])].reverse().find((t) => t.role === "assistant") || {}).content || ""; },
+            userEmail: async () => ((await require("../models/schema").findById(owner).select("email").lean()) || {}).email || "",
+            mail: (o) => require("./mailer").sendMail(o),
+            telegram: (t) => require("./homeAutomation").sendTelegram(owner, t),
+            whatsapp: async (t) => { const me = require("./reminders").CONTACTS.find((c) => c.key === "tanush"); const r = me && await require("./stashrSelf").call(owner, "POST", "/wa/test", { phone: me.phone, text: t }); return Boolean(r && r.status >= 200 && r.status < 300); }
+        }, ctx),
         checkReminder: (f, now) => { const r = require("./reminders"); return r.checkFields(f, now, r.DEFAULT_TZ); },
         addReminder: (f, now) => require("./reminders").createScheduled(owner, f, "Jarvis", "jarvis", now),
         fmtWhen: (ms) => { const r = require("./reminders"); return r.fmtWhen(ms, r.DEFAULT_TZ); },

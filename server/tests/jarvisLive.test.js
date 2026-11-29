@@ -99,3 +99,27 @@ describe("jarvis researches fresh questions on the web", () => {
         for (const q of ["how much did I spend this month", "where is papa", "tell me a joke", "are my servers down"]) assert.strictEqual(jarvis.needsResearch(q), false, q);
     });
 });
+
+describe("jarvis makes things and sends them to the owner", () => {
+    const D = require("../utils/jarvisDeliver");
+    test("what to make and where to send it", () => {
+        assert.deepStrictEqual(D.parse("Make a 3 day itinerary for Rishikesh and mail me the pdf"), { channels: ["email"], pdf: true, task: "make a 3 day itinerary for rishikesh", useLast: false });
+        assert.deepStrictEqual(D.parse("send that to me on whatsapp").useLast, true);
+        assert.deepStrictEqual(D.parse("plan a weekend trip to jaipur and send it to me on telegram and email").channels, ["email", "telegram"]);
+        assert.strictEqual(D.parse("send this to mummy on whatsapp"), null);
+        assert.strictEqual(D.parse("what is the weather"), null);
+    });
+    test("a real PDF", () => {
+        const pdf = D.pdfOf("Trip", "Day 1\nMorning: aarti, ₹200");
+        assert.strictEqual(pdf.slice(0, 8).toString(), "%PDF-1.4");
+        assert.match(pdf.toString("binary"), /Rs\. 200/);
+    });
+    test("delivers to every channel asked and says where", async () => {
+        const sent = [];
+        const deps = { research: async () => ({ content: "Day 1. Visit the ghats. Day 2. Rafting." }), lastAnswer: async () => "", userEmail: async () => "me@example.com",
+            mail: async (o) => { sent.push(["mail", o.attachment.length]); return { ok: true }; }, telegram: async () => { sent.push(["tg"]); return true; }, whatsapp: async () => { sent.push(["wa"]); return true; } };
+        const reply = await D.run("o", D.parse("make a 2 day plan for rishikesh and email and telegram it to me"), deps, {});
+        assert.deepStrictEqual(sent, [["mail", 1], ["tg"]]);
+        assert.match(reply, /^Done\. I sent the 2 day plan for rishikesh to your email as a PDF and Telegram\./);
+    });
+});
