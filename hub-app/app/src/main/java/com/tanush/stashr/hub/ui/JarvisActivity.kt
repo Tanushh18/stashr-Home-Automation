@@ -71,14 +71,16 @@ class JarvisActivity : Activity() {
 
         val top = ui.row(12).apply { gravity = Gravity.CENTER_VERTICAL }
         top.addView(ui.fill(ui.text("Jarvis", 30f, Color.WHITE, bold = true)))
-        handsPill = ui.pill("Start talking", "mic") { toggleConversation() }
+        // Not keyboard-focusable: an Enter key (a hardware keyboard, or adb) must never switch the microphone on by itself.
+        handsPill = ui.pill("Start talking", "mic") { toggleConversation() }.apply { isFocusable = false }
         top.addView(handsPill)
-        top.addView(ui.pill("Close", null) { finish() })
+        top.addView(ui.pill("Close", null) { finish() }.apply { isFocusable = false })
         col.addView(top)
 
         // The orb and what Jarvis is doing
-        orb = Orb(this).apply { setOnClickListener { tapOrb() } }
-        col.addView(FrameLayout(this).apply { addView(orb, FrameLayout.LayoutParams(ui.dp(190), ui.dp(190), Gravity.CENTER)) }, LinearLayout.LayoutParams(-1, ui.dp(200)))
+        orb = Orb(this).apply { setOnClickListener { tapOrb() }; isFocusable = false }
+        val orbBox = FrameLayout(this).apply { addView(orb, FrameLayout.LayoutParams(ui.dp(190), ui.dp(190), Gravity.CENTER)) }
+        col.addView(orbBox, LinearLayout.LayoutParams(-1, ui.dp(200)))
         state = ui.text("Tap the orb and talk", 18f, Color.parseColor("#BFD8FF")).apply { gravity = Gravity.CENTER }
         col.addView(state)
 
@@ -108,6 +110,12 @@ class JarvisActivity : Activity() {
         inputRow.addView(ui.pill(null, "send", strong = true) { val t = input.text.toString(); input.setText(""); ask(t) })
         col.addView(inputRow)
         setContentView(root)
+        // The on-screen keyboard takes half the tablet's height: the orb steps aside so the answers and the text box stay in view.
+        root.viewTreeObserver.addOnGlobalLayoutListener {
+            val typing = root.height in 1 until (resources.displayMetrics.heightPixels * 0.7).toInt()
+            val v = if (typing) View.GONE else View.VISIBLE
+            if (orbBox.visibility != v) { orbBox.visibility = v; state.visibility = v }
+        }
 
         bubble("Namaste! Main Jarvis hoon. Poochiye: “Papa kahan hai?”, “TV band karo”, “Is mahine kitna kharch hua?”", mine = false)
         intent?.getStringExtra(EXTRA_ASK)?.let { if (it.isNotBlank()) ask(it) }
