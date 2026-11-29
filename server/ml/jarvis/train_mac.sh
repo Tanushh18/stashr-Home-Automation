@@ -47,7 +47,7 @@ lora_parameters:
   dropout: 0.0
 YAML
 # Low priority so the Mac stays usable; one pass over every example.
-nice -n 10 "$M/.venv/bin/python" -m mlx_lm lora --config "$M/lora.yaml" "${RESUME[@]}" 2>&1 | tee -a "$M/train.log"
+nice -n 10 "$M/.venv/bin/python" -m mlx_lm lora --config "$M/lora.yaml" ${RESUME[@]+"${RESUME[@]}"} 2>&1 | tee -a "$M/train.log"
 "$M/.venv/bin/python" "$HERE/mlx_to_peft.py" "$M/adapters" "$M/peft-adapter"
 ssh -i "$KEY" "$VM" 'mkdir -p ~/stashr-jarvis/from-mac'
 scp -q -i "$KEY" "$M"/peft-adapter/* "$VM:stashr-jarvis/from-mac/"
