@@ -330,6 +330,7 @@ function intentOf(text, ctx = {}) {
     if (/^\s*(when(ever)?|jab|as soon as)\b/.test(n) && /\b(reach\w*|arrive\w*|gets (to|home)|comes (to|home)|leave\w*|pahunch\w*|nikl\w*|nikal\w*)\b/.test(n) && !/\bremind\b/.test(n))
         return { tool: "stashr_do", args: { action: "rule_add", text } };
     if (/\b(my|jarvis|your|the)?\s*rules?\b/.test(n) && /\b(list|show|what|which|kya|batao)\b/.test(n)) return { tool: "stashr_do", args: { action: "rules_list" } };
+    if (/^\s*(what s the time|what is the time|whats the time|what time is it|time kya hua|kitne baje|kya time hai|time batao|what s the date|what is the date|what day is it|aaj kya date hai|aaj kaun sa din hai)\b/.test(n)) return { tool: "stashr_do", args: { action: "time_now" } };
     // Live checks, answered in finished sentences (utils/jarvisLive.js): the overall view, a ping, the automations, the servers.
     const act = (action, text = "") => ({ tool: "stashr_do", args: { action, text } });
     if (/\b(overall|overview|briefing|brief me|status report|full report|sab kuch|everything|whats up|what s up|summary)\b/.test(n) && !/\b(remind|bhejo|send)\b/.test(n)) return act("briefing");

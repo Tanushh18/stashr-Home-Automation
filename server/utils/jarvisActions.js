@@ -319,6 +319,14 @@ add("rule_remove", "Smart home", "Delete one of Jarvis's rules (text: words from
     return hit ? `Removed the rule ${require("./jarvisRules").describe(hit)}.` : "Which rule? Say the place or the person.";
 }, { confirm: true });
 
+/* ── Instant answers that never need the model ── */
+add("time_now", "Jarvis", "The time and date now", () => {
+    const d = new Date();
+    const time = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true }).format(d).replace(/\s?(am|pm)/i, (m) => " " + m.trim().toUpperCase());
+    const day = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long" }).format(d);
+    return `It's ${time}, ${day}.`;
+});
+
 /* ── Jarvis itself ── */
 add("jarvis_off", "Jarvis", "Turn Jarvis OFF on every device (the master switch)", async (c) => {
     const r = await c.call("PUT", "/home/jarvis/enabled", { enabled: false });
