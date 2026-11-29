@@ -292,3 +292,4 @@ router.get("/builds", authenticate, adminOnly, async (req, res) => {
 module.exports = router;
 module.exports._sign = sign;
 module.exports._peerOk = peerOk;
+module.exports.probeServer = probeServer;

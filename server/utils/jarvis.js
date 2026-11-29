@@ -257,6 +257,9 @@ function messageText(text, aliases = {}, names = []) {
     return t ? t[0].toUpperCase() + t.slice(1) : "";
 }
 
+/** A server COMMAND (restart, deploy, turn off) is for the model, not a status check. Pure. */
+const command0 = (n) => /\b(restart|redeploy|deploy karo|band karo|off karo|on karo|turn (on|off)|start|stop|suspend|resume|add|set up|setup|create|banao|delete|hatao)\b/.test(n);
+
 /** -> { tool, args } when the words leave no doubt, else null (then the model decides). Pure. */
 function intentOf(text, ctx = {}) {
     const n = norm(text), aliases = ctx.aliases || {};
@@ -276,6 +279,14 @@ function intentOf(text, ctx = {}) {
     // ("mera laptop", "papa ka laptop": a person named, but still not their phone.)
     if (/\b(laptop|macbook|mac)\b/.test(n) && !/\b(phone|fone|mobile|mobail)\b/.test(n)) return null;
 
+    // Live checks, answered in finished sentences (utils/jarvisLive.js): the overall view, a ping, the automations, the servers.
+    const act = (action, text = "") => ({ tool: "stashr_do", args: { action, text } });
+    if (/\b(overall|overview|briefing|brief me|status report|full report|sab kuch|everything|whats up|what s up|summary)\b/.test(n) && !/\b(remind|bhejo|send)\b/.test(n)) return act("briefing");
+    if (/\bping\b/.test(n) || /\b(check|test)\b.*\b(response|responding|up|down|working|chal raha|chal rahi)\b/.test(n) && /\b(server|site|website|api|admin|panel|\w+\.(com|in|io|app))\b/.test(n))
+        if (!/\b(all|every|sab|sabhi|saare|sare)\b/.test(n)) return act("ping_server", text);
+    if (/\b(automations?|automated|rules?)\b/.test(n) && !command0(n)) return act("automations_list");
+    if (/\b(servers?|websites?|sites|admin panel|shine ?one|ggn ?home|load|cpu)\b/.test(n) && /\b(check|ok|okay|fine|theek|thik|running|up|down|status|working|chal|sab|all|load|cpu|how|kaise|are)\b/.test(n) && !command0(n)) return act("servers_check_now");
+
     // Reminders first: "mummy ko kal 9 baje bolo dawai le lo", "papa ko 2 ghante baad yaad dilana"
     if (/\b(yaad dila\w*|remind me|remind|reminder (bhejo|lagao|set|daal\w*|banao|karo))\b/.test(n) || (TIME_WORDS.test(n) && /\bko\b/.test(n) && /\b(bolo|bol do|batao|bhejo|message)\b/.test(n)))
         return { tool: "add_reminder", args: { to: n, text: messageText(text, aliases, phones.map(labelOf)), when: n } };
@@ -286,7 +297,7 @@ function intentOf(text, ctx = {}) {
     const command = /\b(band|bandh|off|on|chalu|shuru|start|stop|rok\w*|pause|resume|bhejo|bhej|send|limit|test|mode|kar do|karo)\b/.test(n);
     if (/\b(linkedin|naukri|jobs?|applications?)\b/.test(n) && !command) return area("linkedin");
     if (/\bwhatsapp\b/.test(n) && !/\bko\b/.test(n) && !command) return area("whatsapp");
-    if (/\b(servers?|websites?|site|sites|deploy\w*|downtime)\b/.test(n) && !command) return area("servers");
+    if (/\b(servers?|websites?|site|sites|deploy\w*|downtime)\b/.test(n) && !command && !command0(n)) return act("servers_check_now");
     if (/\b(mausam|weather|baarish|barish|rain|temperature|tapman|garmi|thand|thandi)\b/.test(n)) {
         const c = /\b(?:in|at|of)\s+([a-z][a-z ]{2,30}?)\s*(?:$|\b(?:today|aaj|kal|tomorrow|now|abhi)\b)/.exec(n) || /^([a-z][a-z ]{2,30}?)\s+(?:ka|ki|me|mein|mai)\s+(?:mausam|weather|temperature|tapman|barish|baarish|rain)/.exec(n);
         const said = c ? c[1].trim().replace(/^(aaj|kal|parso|abhi|today|tomorrow)\s+/, "") : "";
@@ -298,7 +309,7 @@ function intentOf(text, ctx = {}) {
     if (/\b(bajao|baja do|bajaao|ring|ringing|dhundo|dhoondo|dhoondho|find|kho gaya|nahi mil raha|mil nahi raha)\b/.test(n) && (named || /\b(phone|mobile)\b/.test(n))) return { tool: "ring_phone", args: { person } };
     if (/\b(location|lokeshan|loc)\b/.test(n) && /\b(refresh|update|nayi|naya|fresh|abhi ki|latest)\b/.test(n)) return { tool: "refresh_location", args: { person } };
     if (/\bko (bolo|bol do|batao|bata do|message|msg|likho)\b/.test(n) && named) return { tool: "message_phone", args: { person, text: messageText(text, aliases, phones.map(labelOf)) } };
-    if (/\b(kahan|kaha|kidhar|where|battery)\b/.test(n) && (named || /\b(sab|sabhi|everyone|everybody|family|log)\b/.test(n))) return { tool: "where_is", args: { person: named ? (person || n) : "" } };
+    if (/\b(kahan|kaha|kidhar|where|battery|together|located|location)\b/.test(n) && (named || /\b(sab|sabhi|everyone|everybody|family|log)\b/.test(n))) return { tool: "where_is", args: { person: named ? (person || n) : "" } };
     return null;
 }
 
@@ -339,6 +350,7 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
         if (!ctx.phones.length) return { reply: "No family phone is ticked for Jarvis yet. On the Stashr website open Jarvis → Phones and tick the phones Jarvis may use." };
         const name = String(args.person || args.who || args.name || "");
         if (call.tool === "where_is" && !name.trim()) {
+            if (deps.liveWhere) return { reply: await deps.liveWhere(ctx.phones, { aliasOf: (p) => roleLabel(p, ctx.aliases) }), data: { phones: ctx.phones.map((p) => String(p._id)) } };
             return { reply: ctx.phones.map((p) => phoneLine(p, deps.whereIs(ctx.settings, p, now), now, ctx.aliases)).join(" "), data: { phones: ctx.phones.map((p) => String(p._id)) } };
         }
         // The model sometimes leaves the person out ("papa ko bolo …"): a ticked name in the sentence itself decides then.
@@ -355,7 +367,14 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
         return { reply: ask, confirm: { tool: call.tool, person: labelOf(phone) } };
     }
     switch (call.tool) {
-        case "where_is": return { reply: phoneLine(phone, deps.whereIs(ctx.settings, phone, now), now, ctx.aliases), data: { phone: String(phone._id) } };
+        case "where_is": {
+            // "Are papa and mummy together?": two named phones and a together word -> both located now and compared.
+            const two = ctx.phones.filter((p) => p !== phone && inSentence([p], ctx.text || "", ctx.aliases));
+            if (deps.liveTogether && two.length && /\b(together|saath|same place|ek saath|ek jagah)\b/.test(norm(ctx.text || "")))
+                return { reply: await deps.liveTogether(phone, two[0], { aliasOf: (p) => roleLabel(p, ctx.aliases) }) };
+            if (deps.liveWhere) return { reply: await deps.liveWhere([phone], { aliasOf: (p) => roleLabel(p, ctx.aliases) }), data: { phone: String(phone._id) } };
+            return { reply: phoneLine(phone, deps.whereIs(ctx.settings, phone, now), now, ctx.aliases), data: { phone: String(phone._id) } };
+        }
         case "refresh_location": {
             const ok = await deps.push(phone, { type: "now" });
             return { reply: ok ? `Asked ${labelOf(phone)}'s phone for a fresh location. Ask me again in a minute.` : `Could not reach ${labelOf(phone)}'s phone right now (no push address; open Stashr Location on it once).`, sent: ok ? [{ device: phone.name, type: "locate" }] : [] };
@@ -626,6 +645,15 @@ async function contextOf(owner) {
     return { settings, phones, aliases, home: (settings.weather && settings.weather.city) || "", cloudPrivate: Boolean((settings.jarvis || {}).cloudPrivate) };
 }
 
+/** Wakes a phone through Firebase (a "now" asks for a fresh location). -> true when Firebase took it. */
+async function realPush(phone, data) {
+    const fcm = require("./fcm");
+    if (!fcm.enabled() || !phone.fcmToken) return false;
+    const r = await fcm.sendData(phone.fcmToken, data, "120s").catch(() => ({ ok: false }));
+    if (r.dead) await require("../models/homeDevice").updateOne({ _id: phone._id }, { $set: { fcmToken: "", fcmSet: false } }).catch(() => {});
+    return Boolean(r.ok);
+}
+
 function realDeps(owner, { rules } = {}) {
     const automation = require("./homeAutomation");
     return {
@@ -666,13 +694,10 @@ function realDeps(owner, { rules } = {}) {
             return { reply: video.exact ? `Playing “${video.title}” on the TV.` : `Opening a YouTube search for “${q}” on the TV.`, sent: [{ device: tv.name, id: entry.id, type: "open_url" }] };
         },
         whereIs: (settings, phone, now) => automation.whereIs(settings, phone, now),
-        push: async (phone, data) => {
-            const fcm = require("./fcm");
-            if (!fcm.enabled() || !phone.fcmToken) return false;
-            const r = await fcm.sendData(phone.fcmToken, data, "120s").catch(() => ({ ok: false }));
-            if (r.dead) await require("../models/homeDevice").updateOne({ _id: phone._id }, { $set: { fcmToken: "", fcmSet: false } }).catch(() => {});
-            return Boolean(r.ok);
-        },
+        // Live: wakes the phones, waits a few seconds for a fresh fix, then names the area (utils/jarvisLive.js).
+        liveWhere: (phones, opts) => require("./jarvisLive").where(owner, phones, { push: (p, d) => realPush(p, d) }, opts),
+        liveTogether: (a, b, opts) => require("./jarvisLive").together(owner, a, b, { push: (p, d) => realPush(p, d) }, opts),
+        push: (phone, data) => realPush(phone, data),
         // Whom a phone should call: a family contact ("mummy", "papa", "me") or digits. -> { phone, name } | null
         contact: (to) => { const c = require("./jarvisActions").phoneOf(to); return c && c.phone ? c : null; },
         notice: (phone, text) => automation.queue(phone, "notice", { text }, { note: `Jarvis: message to ${phone.name}` }),

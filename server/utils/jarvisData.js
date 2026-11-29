@@ -23,7 +23,7 @@ function moneyLine(rawMonth, totals, uncategorized = 0) {
     const month = monthName(rawMonth);
     if (!totals || (!totals.debit && !totals.credit)) return `No spending is recorded for ${month} yet.`;
     const top = (totals.byCategory || []).filter((c) => c.category !== "Reversed").slice(0, 3).map((c) => `${c.category} ${rupees(c.amount)}`);
-    return [`In ${month} you spent ${rupees(totals.debit)} and received ${rupees(totals.credit)}.`,
+    return [`So far in ${month} you've spent ${rupees(totals.debit)}. Money in was ${rupees(totals.credit)}, money out ${rupees(totals.debit)}.`,
         top.length ? `Most went on ${top.join(", ")}.` : "",
         totals.flagged ? `${totals.flagged} entries need checking.` : "",
         uncategorized ? `${uncategorized} have no category yet.` : ""].filter(Boolean).join(" ");

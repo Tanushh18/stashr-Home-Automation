@@ -251,6 +251,20 @@ add("tv_play_movie", "TV", "Play a downloaded movie on the TV (text: movie name)
 add("camera_live", "Tablet", "Start the tablet camera's live view", (c) => deviceCommand(c, "hub", "camera", { action: "live" }, "The tablet camera is live; open Smart home to watch."), { confirm: true });
 add("camera_clip", "Tablet", "Record a short clip with the tablet camera", (c) => deviceCommand(c, "hub", "camera", { action: "clip" }, "Recording a short clip on the tablet."));
 
+/* ── Live checks (utils/jarvisLive.js): checked this second, answered in finished sentences ── */
+add("servers_check_now", "Servers", "Check every server and website live right now: up or down, response, CPU and memory load", (c) => require("./jarvisLive").servers(c.owner));
+add("ping_server", "Servers", "Ping one server or website now and say its response code and time (text: its name or address)", (c) => require("./jarvisLive").ping(c.owner, c.args.text || c.args.to || ""));
+add("automations_list", "Smart home", "The home automations: place arrive/leave messages (e.g. reaching office), schedules, scenes, place reminders", (c) => require("./jarvisLive").automations(c.owner));
+add("briefing", "Smart home", "The overall view: deadlines, bills due, money this month, reminders, servers, family phones, jobs", async (c) => {
+    const HomeDevice = require("../models/homeDevice");
+    const settings = await require("./homeAutomation").settingsOf(c.owner);
+    const ids = new Set(((settings.jarvis || {}).phones || []).map(String));
+    const phones = ids.size ? (await HomeDevice.find({ owner: c.owner, kind: "phone" }).lean()).filter((p) => ids.has(String(p._id))) : [];
+    const ph = await require("./dailyModelStore").phonesNow(c.owner, { settings, tz: settings.timezone || "Asia/Kolkata" }).catch(() => []);
+    const line = ph.filter((p) => phones.some((x) => (x.person || x.name) === p.person) || !phones.length).filter((p) => p.state !== "paused").map((p) => p.sentence).join(" ");
+    return require("./jarvisLive").briefing(c.owner, { phonesLine: async () => line });
+});
+
 /* ── Jarvis itself ── */
 add("jarvis_off", "Jarvis", "Turn Jarvis OFF on every device (the master switch)", async (c) => {
     const r = await c.call("PUT", "/home/jarvis/enabled", { enabled: false });
@@ -270,8 +284,8 @@ const AREA_WORDS = {
     Money: /\b(money|kharch\w*|spend\w*|expenses?|paisa|paise|balance|bank|salary|payment|rupees?|rs)\b/,
     Reminders: /\b(remind\w*|yaad|reminders?|cancel)\b/,
     Location: /\b(where|kahan|kaha|location|live|share|trip|place|places|eta|pahunch\w*|reach\w*|trail)\b/,
-    "Smart home": /\b(home|ghar|scenes?|devices?|rooms?|dashboard|insights?|usage|brief|movie night|good night)\b/,
-    Servers: /\b(servers?|site|sites|website|websites|down|incidents?|cpu|memory|leader|deploy)\b/,
+    "Smart home": /\b(home|ghar|scenes?|devices?|rooms?|dashboard|insights?|usage|brief|briefing|overview|overall|automations?|movie night|good night)\b/,
+    Servers: /\b(servers?|site|sites|website|websites|down|incidents?|cpu|memory|leader|deploy|ping|load|admin|panel)\b/,
     Telegram: /\b(telegram)\b/,
     Jarvis: /\b(jarvis|voice|awaaz|memory)\b/,
     Phones: /\b(phones?|mobile|sync|syncing)\b/

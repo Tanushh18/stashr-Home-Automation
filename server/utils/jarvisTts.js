@@ -49,7 +49,18 @@ function speakable(text) {
         .replace(/\b(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?Z?)?/g, (m, y, mo, d, h, mi) =>
             `${Number(d)} ${MONTHS[Number(mo) - 1] || mo} ${y}${h ? ` at ${h}:${mi}` : ""}`)
         .replace(/\b(\d{1,2}):(\d{2}):\d{2}(?:\.\d+)?Z?\b/g, "$1:$2")
-        .replace(/₹\s?/g, "rupees ").replace(/%/g, " percent").replace(/&/g, " and ").replace(/\s*(->|→|=>)\s*/g, " to ")
+        // Times the way people say them: "12:00 PM" -> "12 PM", "09:05" -> "9:05".
+        .replace(/\b0?(\d{1,2}):00\s?([AaPp])\.?[Mm]\.?/g, (m, h, ap) => `${h} ${ap.toUpperCase()}M`)
+        .replace(/\b0(\d):(\d{2})\b/g, "$1:$2")
+        // Money: "₹12,000" -> "12,000 rupees".
+        .replace(/(?:₹|\bRs\.?|\bINR)\s?(\d[\d,]*(?:\.\d+)?)/g, "$1 rupees").replace(/₹\s?/g, "rupees ")
+        // Maths and short forms read out as words.
+        .replace(/(\d)\s*[x×*]\s*(\d)/g, "$1 times $2").replace(/\s\+\s|(?<=\w)\+(?=\w)/g, " plus ").replace(/\s=\s/g, " equals ")
+        .replace(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g, (m, d, mo, y) => `${Number(d)} ${MONTHS[Number(mo) - 1] || mo} ${y}`)
+        .replace(/(?<![\d/])(\d{1,4})\/(\d{1,4})(?![\d/])/g, "$1 of $2")
+        .replace(/(\d)\s?ms\b/g, "$1 milliseconds").replace(/(\d)\s?km\b/g, "$1 kilometres").replace(/(\d)\s?°\s?C\b/g, "$1 degrees").replace(/°/g, " degrees")
+        .replace(/\be\.g\./gi, "for example").replace(/\bi\.e\./gi, "that is").replace(/\betc\./gi, "and so on").replace(/\bvs\.?\b/gi, "versus")
+        .replace(/%/g, " percent").replace(/&/g, " and ").replace(/\s*(->|→|=>)\s*/g, " to ")
         .replace(/\b([a-z]+)_(?=[a-z])/gi, "$1 ").replace(/_/g, " ")
         .replace(/^\s*(#+|[-*•]|\d+[.)])\s+/gm, "")
         .replace(/[“”"*#`|~<>\[\]{}\\^]/g, " ")

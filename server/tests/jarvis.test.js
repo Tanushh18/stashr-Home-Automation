@@ -226,7 +226,7 @@ describe("jarvis: all of Stashr", () => {
 
     test("spoken lines for money and bills", () => {
         expect(data.moneyLine("2026-11", { debit: 12345.6, credit: 50000, flagged: 0, byCategory: [{ category: "Food", amount: 4000 }, { category: "Reversed", amount: 10 }, { category: "Fuel", amount: 2000 }] }, 2))
-            .toBe("In November 2026 you spent ₹12,346 and received ₹50,000. Most went on Food ₹4,000, Fuel ₹2,000. 2 have no category yet.");
+            .toBe("So far in November 2026 you've spent ₹12,346. Money in was ₹50,000, money out ₹12,346. Most went on Food ₹4,000, Fuel ₹2,000. 2 have no category yet.");
         expect(data.moneyLine("2026-11", { debit: 0, credit: 0 })).toBe("No spending is recorded for November 2026 yet.");
         expect(data.billsLine([{ name: "Airtel", amount: 499, status: "unpaid", daysLeft: 0 }, { name: "Rent", status: "paid", daysLeft: 3 }, { name: "Card", amount: 1200, status: "unpaid", daysLeft: -2 }]))
             .toBe("2 bills to pay: Airtel ₹499, due today; Card ₹1,200, 2 days overdue.");
@@ -266,7 +266,15 @@ describe("jarvis: clear requests are decided by their words (the real test on th
         expect(t("mere reminders batao")).toEqual(["stashr", "reminders"]);
         expect(t("linkedin ka status kya hai")).toEqual(["stashr", "linkedin"]);
         expect(t("aaj whatsapp par kitne message gaye")).toEqual(["stashr", "whatsapp"]);
-        expect(t("servers theek chal rahe hain")).toEqual(["stashr", "servers"]);
+        const act = (q) => { const r = jarvis.intentOf(q, ctx); return r && r.tool === "stashr_do" ? r.args.action : r && r.tool; };
+        expect(act("servers theek chal rahe hain")).toBe("servers_check_now");
+        expect(act("are all the servers running fine")).toBe("servers_check_now");
+        expect(act("ping ggnhome admin panel")).toBe("ping_server");
+        expect(act("check if we-three-api.onrender.com is responding")).toBe("ping_server");
+        expect(act("give me an overall view")).toBe("briefing");
+        expect(act("what automations are set in my smart home")).toBe("automations_list");
+        expect(act("restart the oracle server")).toBe(null);
+        expect(act("are papa and mummy together")).toBe("where_is");
         expect(t("aaj mausam kaisa hai")).toEqual(["weather", ""]);
     });
 
