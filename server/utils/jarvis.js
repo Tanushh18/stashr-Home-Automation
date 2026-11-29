@@ -112,6 +112,39 @@ function persona({ people = [], aliases = {}, facts = [], home = "", now = Date.
     ].filter(Boolean).join("\n");
 }
 
+/*
+ * The in-house model's prompt form. A CPU model re-reads its whole prompt on every question (~40 s for ~1,500 tokens), unless the
+ * start of the prompt is exactly the same as last time: then Ollama keeps it and only reads the new words. So for the local model
+ * the system message and the tool list never change (all tools, short), and what changes (the time, the phones, the remembered
+ * facts) goes in front of the question instead. Training data for the local model is put in the same form (ml/jarvis).
+ */
+const DYNAMIC = /^(It is |Family phones you may use|Things you remember about him)/;
+const LOCAL_SYSTEM_EXTRA = "Context for this moment (time, phones, what you remember) is given in [brackets] before the question.";
+function allToolsCompact() {
+    const acts = require("./jarvisActions");
+    return TOOLS.map((t) => {
+        const d = t.name === "stashr_do"
+            ? { name: "stashr_do", description: "Run or check a Stashr function (the action names say what they do; *_status reads, *_on / *_off switch).", parameters: { type: "object", properties: { ...t.params, action: { type: "string", enum: acts.ACTIONS.map((a) => a.name) } }, required: ["action"] } }
+            : { name: t.name, description: t.use, parameters: { type: "object", properties: t.params, required: [] } };
+        return { type: "function", function: d };
+    });
+}
+let compactCache = null;
+/** messages (with the full persona as system) -> { messages, tools } in the fixed local form. Pure apart from the cached list. */
+function localForm(messages) {
+    const msgs = (messages || []).map((m) => ({ ...m }));
+    const sys = msgs[0] && msgs[0].role === "system" ? msgs[0] : null;
+    if (sys) {
+        const lines = String(sys.content || "").split("\n");
+        const dyn = lines.filter((l) => DYNAMIC.test(l));
+        sys.content = [...lines.filter((l) => !DYNAMIC.test(l)), LOCAL_SYSTEM_EXTRA].join("\n");
+        let last = -1; for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === "user") { last = i; break; }
+        if (last >= 0 && dyn.length) msgs[last] = { ...msgs[last], content: `[${dyn.join(" ")}]\n${msgs[last].content}` };
+    }
+    if (!compactCache) compactCache = allToolsCompact();
+    return { messages: msgs, tools: compactCache };
+}
+
 /** A model answer made fit to show and speak: no markdown or Devanagari-only text, trimmed. Pure. */
 function cleanReply(text) {
     let t = String(text || "").replace(/<think>[\s\S]*?<\/think>/g, "").replace(/\*\*|__|`/g, "").replace(/^#+\s*/gm, "").replace(/^\s*[-*•]\s+/gm, "").replace(/\n{2,}/g, "\n").trim();
@@ -757,4 +790,4 @@ async function localStatus(fetchImpl) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };

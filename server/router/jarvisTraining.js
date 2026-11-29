@@ -44,8 +44,19 @@ router.get("/home/jarvis/training/dataset", authenticate, (req, res) => {
     res.set("Content-Disposition", `attachment; filename="${test ? "jarvis-test.jsonl.gz" : "jarvis-train.jsonl.gz"}"`);
     const gz = zlib.createGzip({ level: 9 });
     gz.pipe(res);
-    (async () => { for (const f of have) await new Promise((ok, bad) => fs.createReadStream(f).on("end", ok).on("error", bad).pipe(gz, { end: false })); gz.end(); })()
-        .catch(() => gz.destroy());
+    // Every example in the in-house model's fixed prompt form (ml/jarvis/toLocalForm.js), the form it is asked in.
+    const { convert } = require("../ml/jarvis/toLocalForm");
+    const readline = require("readline");
+    (async () => {
+        for (const f of have) {
+            for await (const line of readline.createInterface({ input: fs.createReadStream(f) })) {
+                if (!line.trim()) continue;
+                let ex; try { ex = JSON.parse(line); } catch { continue; }
+                if (!gz.write(JSON.stringify(convert(ex)) + "\n")) await new Promise((r) => gz.once("drain", r));
+            }
+        }
+        gz.end();
+    })().catch(() => gz.destroy());
 });
 
 router.put("/home/jarvis/training/adapter", authenticate, writeLimiter, express.raw({ type: "*/*", limit: "200mb" }), async (req, res) => {

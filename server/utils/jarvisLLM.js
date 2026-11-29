@@ -99,13 +99,17 @@ async function callGroq(key, model, { messages, tools, finalRound, onText, maxTo
     return { content: (m && m.content) || "", toolCalls: toolCallsOf(m) };
 }
 
-async function callLocal({ messages, tools, finalRound, onText, maxTokens, fetchImpl, timeoutMs = LOCAL_TIMEOUT }) {
-    if (finalRound) tools = [];
+async function callLocal({ messages: given, tools: offered, finalRound, onText, maxTokens, fetchImpl, timeoutMs = LOCAL_TIMEOUT }) {
+    // The in-house model always gets its fixed prompt form (utils/jarvis.js localForm): the same system message and the same
+    // full tool list every time, so Ollama keeps them read and only reads the new words (seconds instead of ~40 s on the CPU).
+    // Even the last round keeps the tools (a different prompt would be re-read); a tool call there is ignored by the agent.
+    void finalRound; void offered;
+    const { messages, tools } = require("./jarvis").localForm(given);
     const url = String(process.env.OLLAMA_URL || "").replace(/\/+$/, "") + "/api/chat";
     const threads = Number(process.env.JARVIS_THREADS) || 4;          // the plan is sized for 4 cores (Always Free)
     // Ollama's own API wants tool-call arguments as objects (OpenAI sends JSON strings).
     const msgs = messages.map((m) => (m.tool_calls ? { ...m, tool_calls: m.tool_calls.map((c) => ({ function: { name: c.function.name, arguments: (() => { try { return JSON.parse(c.function.arguments || "{}"); } catch { return {}; } })() } })) } : m));
-    const body = { model: localModel(), messages: msgs, stream: false, keep_alive: "30m", options: { temperature: 0.3, num_predict: maxTokens, num_thread: threads }, ...(tools && tools.length ? { tools } : {}) };
+    const body = { model: localModel(), messages: msgs, stream: false, keep_alive: -1, options: { temperature: 0.3, num_predict: maxTokens, num_thread: threads, num_ctx: 6144 }, ...(tools && tools.length ? { tools } : {}) };
     const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
     if (!r.ok) throw Object.assign(new Error(`Local model answered HTTP ${r.status}`), { status: r.status });
     const j = await r.json();

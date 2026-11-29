@@ -29,6 +29,8 @@ if [ -f "$J/adapter/adapter_config.json" ]; then
   BUILT=$?
   set -e
   if [ "$BUILT" = "0" ]; then
+    # the lessons in the in-house model's fixed prompt form (the form it is asked in)
+    for f in train valid test-cases; do [ -f "$J/data/$f.jsonl" ] && node "$SRV/ml/jarvis/toLocalForm.js" "$J/data/$f.jsonl" "$J/data/$f.local" >> "$J/train.log" 2>&1 && mv "$J/data/$f.local" "$J/data/$f.jsonl"; done
     JMIN=120; [ "$(date +%u)" = "7" ] && JMIN=240
     nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$J/data" --work "$J" --minutes "$JMIN" --threads "$THREADS" \
       --base Qwen/Qwen2.5-3B-Instruct --name stashr-jarvis --template-from qwen2.5:3b-instruct --score jarvis --max-len 4000 \
