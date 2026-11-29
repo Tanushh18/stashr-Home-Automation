@@ -154,4 +154,16 @@ async function chat({ messages, tools = [], finalRound = false, privateOnly = fa
     throw Object.assign(new Error((last && last.message) || "No AI brain is set up (GROQ_API_KEY or OLLAMA_URL)."), { status: 503 });
 }
 
-module.exports = { cooling, groqModels, chat, brains, groqKeys, toolCallsOf, readStream, localModel, groqModel };
+/**
+ * Reads the in-house model's fixed prompt once (~50 s on the CPU), so the first real question after a restart or an install is as
+ * fast as the rest (~2 s). Called when the server starts and after each install. Quietly does nothing without a local model.
+ */
+async function warm({ fetchImpl = fetch } = {}) {
+    if (!process.env.OLLAMA_URL) return false;
+    try {
+        await callLocal({ messages: [{ role: "system", content: require("./jarvis").persona({}) }, { role: "user", content: "hi" }], tools: [1], maxTokens: 1, fetchImpl, timeoutMs: 180000 });
+        return true;
+    } catch { return false; }
+}
+
+module.exports = { warm, cooling, groqModels, chat, brains, groqKeys, toolCallsOf, readStream, localModel, groqModel };

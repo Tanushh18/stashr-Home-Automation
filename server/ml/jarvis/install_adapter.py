@@ -72,5 +72,8 @@ if os.path.abspath(a.adapter) != os.path.abspath(live):
     st.update({"steps": 0, "seen": [], "live": None, "base_round": os.path.basename(os.path.abspath(a.adapter))})
     json.dump(st, open(st_path, "w"))
     open(os.path.join(a.work, "base.txt"), "w").write(a.base)
+# Read the fixed prompt once, so the first real question is fast (the same as utils/jarvisLLM.js warm).
+subprocess.run(["node", "-e", 'require("dotenv").config({path:"config.env",quiet:true});require("./utils/jarvisLLM").warm().then(()=>process.exit(0))'],
+               cwd=os.path.expanduser("~/stashr/server"), capture_output=True, timeout=300)
 meta = os.path.join(a.adapter, "colab-score.json")
 log(f"{a.name} installed from {a.adapter}" + (f" (Colab score: {json.load(open(meta)).get('agree')})" if os.path.exists(meta) else ""))

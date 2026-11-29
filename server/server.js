@@ -27,6 +27,8 @@ const server = app.listen(PORT, () =>
     // Monitoring, project/link sync and usage every few minutes, inside the server
     startScheduler();
     startHomeSweep();
+    // The in-house Jarvis model reads its fixed prompt once now, so the first question is fast (utils/jarvisLLM.js warm).
+    setTimeout(() => require("./utils/jarvisLLM").warm().catch(() => {}), 60 * 1000).unref();
 
     // On the Oracle VM only: stay above Oracle's idle-reclamation thresholds (utils/keepBusy.js)
     startKeepBusy();
