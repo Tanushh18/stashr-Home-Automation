@@ -264,6 +264,7 @@ router.post("/home/assistant", authenticate, writeLimiter, async (req, res) => {
 // The Jarvis panel: is the model ready, and the family phones with a tick for the ones Jarvis may read and control.
 router.get("/home/jarvis", authenticate, async (req, res) => {
     try {
+        require("../utils/jarvisTts").warm();          // the Jarvis page is open: have the voice ready for the first answer
         res.set("Cache-Control", "no-store");
         const owner = req.rootUser._id;
         const s = await automation.settingsOf(owner);

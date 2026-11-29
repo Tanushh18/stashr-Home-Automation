@@ -69,6 +69,9 @@ function startHelper() {
     return p;
 }
 
+/** Starts the helper ahead of the first sentence (the Jarvis page or a talk opened): the first answer is then not ~10 s late. */
+function warm() { try { if (helperReady()) { const p = startHelper(); clearTimeout(p.idle); p.idle = setTimeout(() => stopHelper(), 15 * 60 * 1000); } } catch { /* speaking still works, only slower */ } }
+
 function stopHelper() { if (helper) { try { helper.kill(); } catch { /* gone */ } helper = null; } }
 
 function helperSay(engine, text, voice, lang, { timeoutMs = 30000 } = {}) {
@@ -121,4 +124,4 @@ async function speak(owner, text, { voice = DEFAULT_VOICE, private: priv = false
     return null;
 }
 
-module.exports = { VOICES, DEFAULT_VOICE, PRIVATE_FALLBACK, voiceOf, speakable, speak, edgeSpeak, kokoroSpeak, kokoroReady, helperReady, stopHelper, cache };
+module.exports = { warm, VOICES, DEFAULT_VOICE, PRIVATE_FALLBACK, voiceOf, speakable, speak, edgeSpeak, kokoroSpeak, kokoroReady, helperReady, stopHelper, cache };
