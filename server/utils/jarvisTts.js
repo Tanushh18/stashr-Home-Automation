@@ -17,6 +17,10 @@ const fs = require("fs");
 const { spawn } = require("child_process");
 
 const VOICES = [
+    { id: "edge:en-GB-RyanNeural", label: "Ryan (British English, male: the classic Jarvis butler voice)", engine: "edge", lang: "en-GB" },
+    { id: "edge:en-GB-ThomasNeural", label: "Thomas (British English, male)", engine: "edge", lang: "en-GB" },
+    { id: "kokoro:bm_george", label: "George (private, British English, male)", engine: "kokoro", lang: "en-gb" },
+    { id: "kokoro:bm_lewis", label: "Lewis (private, British English, male)", engine: "kokoro", lang: "en-gb" },
     { id: "edge:en-IN-NeerjaNeural", label: "Neerja (Indian English, female)", engine: "edge", lang: "en-IN" },
     { id: "edge:en-IN-PrabhatNeural", label: "Prabhat (Indian English, male)", engine: "edge", lang: "en-IN" },
     { id: "edge:hi-IN-SwaraNeural", label: "Swara (Hindi, female)", engine: "edge", lang: "hi-IN" },
@@ -28,8 +32,8 @@ const VOICES = [
     { id: "own", label: "Your own voice (once trained)", engine: "own" },
     { id: "device", label: "The device's own voice (robotic, offline)", engine: "device" }
 ];
-const DEFAULT_VOICE = "edge:en-IN-NeerjaNeural";
-const PRIVATE_FALLBACK = "kokoro:af_heart";
+const DEFAULT_VOICE = "edge:en-GB-RyanNeural";
+const PRIVATE_FALLBACK = "kokoro:bm_george";
 const voiceOf = (id) => VOICES.find((v) => v.id === id) || VOICES.find((v) => v.id === DEFAULT_VOICE);
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];

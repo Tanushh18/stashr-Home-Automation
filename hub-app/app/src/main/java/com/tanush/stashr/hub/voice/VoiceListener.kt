@@ -17,14 +17,16 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * "Hey Stashr": keeps Android's speech recognizer listening in a loop on the tablet. When a sentence starts with the
+ * "Hey Jarvis" (or "Hey Stashr"): keeps Android's speech recognizer listening in a loop on the tablet; the wake word opens the Jarvis screen. When a sentence starts with the
  * wake word, the rest of it ("hey stashr, tv ki awaaz kam karo") goes to Stashr's assistant, the reply is spoken,
  * and the dashboard is told what was heard. "Hey Stashr" alone opens a second listen for the command.
  * Some recognizers beep at every start; that is Android's and is left as it is.
  */
 object VoiceListener {
     const val ACTION_VOICE = "com.tanush.stashr.hub.VOICE"
-    private val WAKE = listOf("hey jarvis", "hi jarvis", "ok jarvis", "jarvis", "जार्विस", "हे जार्विस", "hey stashr", "hey stasher", "hey stash", "hi stashr", "hi stasher", "stashr", "stasher", "stash", "स्टैशर", "स्टेशर", "स्टाशर", "हे स्टैशर")
+    // "Hey Jarvis" and the ways a recognizer tends to mishear it.
+    private val WAKE = listOf("hey jarvis", "hi jarvis", "ok jarvis", "okay jarvis", "hello jarvis", "hey jervis", "hey javis", "hey jarvish", "hey jarvas",
+        "hey jarves", "hey travis", "a jarvis", "jarvis", "jervis", "jarvish", "जार्विस", "हे जार्विस", "hey stashr", "hey stasher", "hey stash", "hi stashr", "hi stasher", "stashr", "stasher", "stash", "स्टैशर", "स्टेशर", "स्टाशर", "हे स्टैशर")
 
     private val main = Handler(Looper.getMainLooper())
     private var app: Context? = null
@@ -64,9 +66,9 @@ object VoiceListener {
 
     private fun intent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
-        putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-IN"))
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-IN")
+        putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-GB", "en-US", "hi-IN"))
         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
@@ -125,6 +127,8 @@ object VoiceListener {
             }
             for (h in heard) {
                 val command = afterWake(h) ?: continue
+                // "Hey Jarvis" opens the Jarvis screen in talk mode (it takes the microphone); a question said with it is asked at once.
+                if (openJarvis(command)) return
                 if (command.isEmpty()) {
                     awaitingCommand = true
                     app?.sendBroadcast(Intent(ACTION_VOICE).setPackage(app!!.packageName).putExtra("heard", "").putExtra("reply", "Listening…"))
@@ -137,6 +141,15 @@ object VoiceListener {
             }
             retry(150)
         }
+    }
+
+    /** Brings up the Jarvis screen (it stops this loop while it listens). False when Android would not let it open. */
+    private fun openJarvis(command: String): Boolean {
+        val c = app ?: return false
+        return try {
+            com.tanush.stashr.hub.ui.JarvisActivity.open(c, listen = true, ask = command.ifEmpty { null })
+            true
+        } catch (e: Exception) { false }
     }
 
     /** The words after the wake word, "" for the wake word alone, or null when the sentence has no wake word. */

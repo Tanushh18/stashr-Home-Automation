@@ -22,7 +22,7 @@ describe("jarvis voice (natural speech made on the server)", () => {
         expect(await tts.speak("o", "Bye", { voice: "edge:en-IN-NeerjaNeural", deps: down })).toMatchObject({ type: "audio/wav", voice: tts.PRIVATE_FALLBACK });
         said.length = 0;
         expect(await tts.speak("o", "2 mails from the bank", { voice: "edge:en-IN-NeerjaNeural", private: true, deps })).toMatchObject({ voice: tts.PRIVATE_FALLBACK });
-        expect(said).toEqual(["kokoro af_heart"]);
+        expect(said).toEqual(["kokoro bm_george"]);
         expect(await tts.speak("o", "Hi", { voice: "device", deps })).toBeNull();
         expect(await tts.speak("o", "Hi there", { voice: "own", deps })).toMatchObject({ voice: tts.DEFAULT_VOICE });   // no own voice yet
         tts.cache.clear();
