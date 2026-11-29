@@ -18,29 +18,42 @@ const nice = (name) => String(name || "").replace(/[_-]+/g, " ").replace(/\s+/g,
 const hostOf = (u) => { try { return new URL(u).host; } catch (e) { return String(u); } };
 
 /** GET a URL now. -> { ok, status, ms, error } (never throws). */
-async function hit(url, { ms = 8000, fetchImpl = fetch } = {}) {
+async function hit(url, { ms = 6000, fetchImpl = fetch } = {}) {
     const t0 = Date.now();
     try {
         const r = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(ms), headers: { "User-Agent": "Stashr-Jarvis-Check/1.0", "Cache-Control": "no-cache" } });
         try { await r.arrayBuffer(); } catch (e) { /* body not needed */ }
-        return { ok: r.status < 400, status: r.status, ms: Date.now() - t0, suspended: /suspend/i.test(r.headers.get("x-render-routing") || "") };
-    } catch (e) { return { ok: false, status: 0, ms: Date.now() - t0, error: e && e.name === "TimeoutError" ? "no answer in 8 seconds" : "unreachable" }; }
+        return { ok: r.status < 500, status: r.status, ms: Date.now() - t0, suspended: /suspend/i.test(r.headers.get("x-render-routing") || "") };
+    } catch (e) { return { ok: false, status: 0, ms: Date.now() - t0, error: e && e.name === "TimeoutError" ? "no answer in 6 seconds" : "unreachable" }; }
 }
 
-/** Every site and server address Stashr knows for this owner: hosted services that are not suspended, and projects' live URLs. */
+/**
+ * Every site and server address Stashr knows for this owner: hosted services that are not suspended, and projects' live URLs
+ * (not those of suspended services). The LIST is kept 10 minutes (reading it asks Render, ~10 s); every check is live.
+ */
+const siteCache = new Map();
 async function sitesOf(owner) {
+    const hitc = siteCache.get(String(owner));
+    if (hitc && Date.now() - hitc.at < 10 * 60 * 1000) return hitc.list;
+    // An older list answers at once and a new one is read in the background, so only the very first question waits.
+    if (hitc) { if (!hitc.busy) { hitc.busy = true; readSites(owner).then((list) => siteCache.set(String(owner), { list, at: Date.now() })).catch(() => { hitc.busy = false; }); } return hitc.list; }
+    const list = await readSites(owner);
+    siteCache.set(String(owner), { list, at: Date.now() });
+    return list;
+}
+async function readSites(owner) {
     const User = require("../models/schema");
     const user = await User.findById(owner).select("dataKey renderAccounts renderMetricHistory renderIncidents projects");
     if (!user) return [];
     const snap = await require("./telegramBot").snapshot(user).catch(() => ({ services: [], projects: [] }));
-    const out = new Map();
+    const out = new Map(), asleep = new Set((snap.services || []).filter((s) => s.suspended && s.url).map((s) => hostOf(s.url)));
     for (const s of snap.services || []) if (s.url && !s.suspended && /^https:/.test(s.url)) out.set(hostOf(s.url), { name: nice(s.name), url: s.url });
     for (const p of snap.projects || []) {
         if (/archiv/i.test(String(p.status || ""))) continue;
         for (const u of [p.customDomain && `https://${String(p.customDomain).replace(/^https?:\/\//, "")}`, p.liveUrl]) {
             if (!u || !/^https?:\/\/[^ ]+\.[a-z]{2,}/i.test(u)) continue;
             const h = hostOf(u);
-            if (!out.has(h)) out.set(h, { name: nice(p.name), url: u.replace(/^http:/, "https:") });
+            if (!out.has(h) && !asleep.has(h)) out.set(h, { name: nice(p.name), url: u.replace(/^http:/, "https:") });
         }
     }
     return [...out.values()];
@@ -62,7 +75,8 @@ async function servers(owner, { deps = {} } = {}) {
     const [own, sites] = await Promise.all([(deps.stashrServers || stashrServers)(), (deps.sitesOf || sitesOf)(owner)]);
     const checks = await Promise.all(sites.map(async (s) => ({ ...s, ...(await (deps.hit || hit)(s.url)) })));
     const up = own.filter((s) => s.up && !s.suspended), live = own.filter((s) => !s.suspended);
-    const parts = [`I just checked everything. Stashr servers: ${up.length} of ${live.length} answered OK.`];
+    const parked = own.length - live.length;
+    const parts = [`I just checked everything. Stashr servers: ${up.length} of ${live.length} answered OK${parked ? ` (${parked} more are suspended on Render)` : ""}.`];
     const downOwn = live.filter((s) => !s.up);
     if (downOwn.length) parts.push(`Not answering: ${listSay(downOwn.map(serverName))}.`);
     // Load: the busiest of the servers that report their machine.
@@ -76,7 +90,7 @@ async function servers(owner, { deps = {} } = {}) {
     if (hot.length) parts.push(`Under heavy load: ${listSay(hot.map((x) => serverName(x.s)))}.`);
     if (checks.length) {
         const good = checks.filter((c) => c.ok), bad = checks.filter((c) => !c.ok);
-        parts.push(`Websites: ${good.length} of ${checks.length} are up.`);
+        parts.push(bad.length ? `Websites: ${good.length} of ${checks.length} are up.` : `All ${checks.length} websites are up.`);
         if (bad.length) parts.push(`Down: ${listSay(bad.slice(0, 5).map((b) => `${b.name} (${b.status ? `error ${b.status}` : b.error})`))}.`);
         const slow = good.filter((c) => c.ms > 4000);
         if (slow.length) parts.push(`Slow but up: ${listSay(slow.slice(0, 3).map((c) => c.name))}.`);
@@ -191,9 +205,10 @@ async function automations(owner) {
     const places = (settings.places || []).filter((p) => p.enabled !== false);
     for (const p of places) {
         const bits = [];
-        if (p.arriveText) bits.push(`when ${whose(p.phone)} reaches ${p.name}${p.arriveFrom ? ` between ${ampm(p.arriveFrom)} and ${ampm(p.arriveTo)}` : ""}, ${p.group ? `the ${p.group} group` : "you"} get "${p.arriveText}"`);
-        if (p.leaveText) bits.push(`when it leaves${p.leaveFrom ? ` between ${ampm(p.leaveFrom)} and ${ampm(p.leaveTo)}` : ""}, "${p.leaveText}"`);
-        if (bits.length) out.push(`${p.name}: ${bits.join("; ")}.${p.state ? ` Right now the phone is ${p.state === "in" ? "there" : "not there"}.` : ""}`);
+        const to = p.group ? `the ${String(p.group).replace(/\b\w/g, (c) => c.toUpperCase())} group gets` : "you get";
+        if (p.arriveText) bits.push(`when ${whose(p.phone)} reaches ${p.name}${p.arriveFrom ? ` between ${ampm(p.arriveFrom)} and ${ampm(p.arriveTo)}` : ""}, ${to} the message: ${p.arriveText}`);
+        if (p.leaveText) bits.push(`when it leaves${p.leaveFrom ? ` between ${ampm(p.leaveFrom)} and ${ampm(p.leaveTo)}` : ""}, the message: ${p.leaveText}`);
+        if (bits.length) out.push(`${p.name}: ${bits.join(". And ")}.${p.state ? ` Right now the phone is ${p.state === "in" ? "there" : "not there"}.` : ""}`);
     }
     for (const s of settings.schedules || []) if (s && s.enabled !== false) out.push(`Schedule "${s.name || s.action || "unnamed"}" at ${ampm(s.at || s.time)}.`);
     if ((settings.scenes || []).length) out.push(`Scenes: ${listSay(settings.scenes.map((s) => s.name))}.`);
