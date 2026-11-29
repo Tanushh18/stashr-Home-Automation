@@ -1,0 +1,53 @@
+"""
+Installs an add-on trained AND tested on Colab as the live in-house Jarvis model (no training or scoring on the server).
+  python install_adapter.py <adapter dir> [--name stashr-jarvis] [--template-from qwen2.5:3b-instruct]
+Steps: merge the add-on into Qwen2.5-3B-Instruct -> GGUF (llama.cpp's converter in ~/llamacpp-src) -> `ollama create`.
+The previous Ollama model is kept as <name>-prev, so a bad round can be undone with: ollama cp <name>-prev <name>.
+"""
+import argparse, glob, json, os, re, shutil, subprocess, sys, time
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from peft import PeftModel
+
+ap = argparse.ArgumentParser()
+ap.add_argument("adapter")
+ap.add_argument("--name", default="stashr-jarvis")
+ap.add_argument("--template-from", default="qwen2.5:3b-instruct")
+ap.add_argument("--base", default="Qwen/Qwen2.5-3B-Instruct")
+ap.add_argument("--work", default=os.path.expanduser("~/stashr-jarvis"))
+a = ap.parse_args()
+LOG = os.path.join(a.work, "train.log")
+
+
+def log(*x):
+    line = time.strftime("%F %T ") + " ".join(str(v) for v in x)
+    print(line, flush=True)
+    open(LOG, "a").write(line + "\n")
+
+
+lc = sorted(glob.glob(os.path.expanduser("~/llamacpp-src/*/vendor/llama.cpp")))
+if not lc:
+    sys.exit("llama.cpp converter missing (ml/qwen/setup-vm.sh)")
+merged, gguf, mf = os.path.join(a.work, "merged"), os.path.join(a.work, "model.gguf"), os.path.join(a.work, "Modelfile")
+shutil.rmtree(merged, ignore_errors=True)
+tok = AutoTokenizer.from_pretrained(a.base)
+model = AutoModelForCausalLM.from_pretrained(a.base, dtype=torch.float16)
+model = PeftModel.from_pretrained(model, a.adapter).merge_and_unload()
+model.save_pretrained(merged, safe_serialization=True); tok.save_pretrained(merged)
+del model
+r = subprocess.run([sys.executable, os.path.join(lc[-1], "convert_hf_to_gguf.py"), merged, "--outfile", gguf, "--outtype", "q8_0"],
+                   env={**os.environ, "PYTHONPATH": os.path.join(lc[-1], "gguf-py")}, capture_output=True, text=True)
+shutil.rmtree(merged, ignore_errors=True)
+if r.returncode:
+    log("GGUF conversion failed:", r.stderr[-400:]); sys.exit(1)
+shown = subprocess.run(["ollama", "show", a.template_from, "--modelfile"], capture_output=True, text=True).stdout
+if "TEMPLATE" not in shown:
+    log("could not read the template of", a.template_from); sys.exit(1)
+open(mf, "w").write(re.sub(r"^FROM .*$", "FROM ./model.gguf", shown, count=1, flags=re.M))
+subprocess.run(["ollama", "cp", a.name, a.name + "-prev"], capture_output=True)       # keep the old one for an undo
+r = subprocess.run(["ollama", "create", a.name, "-f", "Modelfile"], cwd=a.work, capture_output=True, text=True)
+os.remove(gguf)
+if r.returncode:
+    log("ollama create failed:", r.stderr[-400:]); sys.exit(1)
+meta = os.path.join(a.adapter, "colab-score.json")
+log(f"{a.name} installed from {a.adapter}" + (f" (Colab score: {json.load(open(meta)).get('agree')})" if os.path.exists(meta) else ""))

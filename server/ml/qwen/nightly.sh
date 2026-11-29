@@ -19,20 +19,5 @@ BASE="Qwen/Qwen2.5-0.5B-Instruct"; [ "$MEM_GB" -ge 16 ] && BASE="Qwen/Qwen2.5-1.
 echo "$BASE" > "$Q/base.txt"
 nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$Q/data" --work "$Q" --minutes "$MIN" --threads "$THREADS" --base "$BASE" || echo "linkedin training failed" >> "$Q/train.log"
 
-# ---- Jarvis: the in-house model (stashr-jarvis, Qwen2.5 3B) learns from the cloud model's answers (ml/jarvis/buildData.js) ----
-J="$HOME/stashr-jarvis"; mkdir -p "$J"
-# A 3B lesson with the tool list takes ~5 min on the CPU: about 3 h a night (Sundays 5 h), done before the 09:30 job applying.
-JMIN=180; [ "$(date +%u)" = "7" ] && JMIN=300
-JBASE="Qwen/Qwen2.5-3B-Instruct"; JTPL="qwen2.5:3b-instruct"
-[ "$MEM_GB" -lt 16 ] && JBASE="Qwen/Qwen2.5-1.5B-Instruct" && JTPL="qwen2.5:1.5b-instruct"
-[ -f "$J/base.txt" ] && [ "$(cat "$J/base.txt")" != "$JBASE" ] && rm -rf "$J/adapter" "$J/state.json"
-echo "$JBASE" > "$J/base.txt"
-set +e
-node "$SRV/ml/jarvis/buildData.js" "$J/data" >> "$J/train.log" 2>&1
-BUILT=$?
-set -e
-if [ "$BUILT" = "0" ]; then
-  nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$J/data" --work "$J" --minutes "$JMIN" --threads "$THREADS" \
-    --base "$JBASE" --name stashr-jarvis --template-from "$JTPL" --score jarvis --max-len 6000 --eval-limit 30 --eval-minutes 30 \
-    || echo "jarvis training failed" >> "$J/train.log"
-fi
+# ---- Jarvis: trained and tested on Colab's GPU (ml/jarvis/colab_round.py), installed with ml/jarvis/install_adapter.py.
+# The server only collects the lessons (models/jarvisTurn.js) and runs the model; no Jarvis training on its CPU.
