@@ -30,7 +30,7 @@ function ownerOf(req) {
     return /^[a-f0-9]{24}$/.test(owner) ? owner : null;
 }
 
-async function call(owner, method, path, body, { timeoutMs = 20000, fetchImpl = fetch } = {}) {
+async function call(owner, method, path, body, { timeoutMs = 45000, fetchImpl = fetch } = {}) {
     const port = process.env.PORT || 8000;
     const r = await fetchImpl(`http://127.0.0.1:${port}${path}`, {
         method, signal: AbortSignal.timeout(timeoutMs),

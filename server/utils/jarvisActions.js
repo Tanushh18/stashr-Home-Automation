@@ -276,12 +276,29 @@ const AREA_WORDS = {
     Jarvis: /\b(jarvis|voice|awaaz|memory)\b/,
     Phones: /\b(phones?|mobile|sync|syncing)\b/
 };
-const norm = (t) => String(t || "").toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, " ");
+/** The same areas in Devanagari (speech recognition often writes Hindi this way); \b does not work for Devanagari, so substrings. */
+const AREA_HINDI = {
+    WhatsApp: ["व्हाट्सएप", "व्हाट्सऐप", "वॉट्सऐप", "मैसेज", "संदेश", "भेजो", "भेज दो", "लिंक", "रिपोर्ट"],
+    SMS: ["एसएमएस"],
+    Jobs: ["नौकरी", "जॉब", "लिंक्डइन", "अप्लाई", "आवेदन"],
+    Tablet: ["टैबलेट", "टेबलेट", "स्क्रीन", "कैमरा", "फोटो", "वाईफाई", "वाई-फाई", "स्पीड"],
+    TV: ["टीवी", "फिल्म", "मूवी", "आवाज़", "आवाज"],
+    Bills: ["बिल", "बिजली", "भुगतान", "रिचार्ज"],
+    Money: ["पैसे", "पैसा", "खर्च", "बैलेंस", "बैंक", "सैलरी", "रुपये"],
+    Reminders: ["याद", "रिमाइंडर"],
+    Location: ["कहां", "कहाँ", "लोकेशन", "पहुंच", "पहुँच", "शेयर"],
+    "Smart home": ["घर", "सीन", "डिवाइस", "कमरा", "कमरे"],
+    Servers: ["सर्वर", "वेबसाइट", "साइट"],
+    Telegram: ["टेलीग्राम"],
+    Jarvis: ["जार्विस", "वॉइस"],
+    Phones: ["फोन", "फ़ोन", "मोबाइल"]
+};
+const norm = (t) => String(t || "").toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s-]/gu, " ");
 
 /** The actions a sentence is about (its areas), at most `max`; none matched -> the most used ones. Pure. */
 function actionsFor(text, max = 25) {
     const n = norm(text);
-    const areas = Object.keys(AREA_WORDS).filter((a) => AREA_WORDS[a].test(n));
+    const areas = Object.keys(AREA_WORDS).filter((a) => AREA_WORDS[a].test(n) || (AREA_HINDI[a] || []).some((w) => n.includes(w)));
     const picked = areas.length ? A.filter((a) => areas.includes(a.area)) : A.filter((a) => /_status$|^bills_due$|^reminders_list$|^home_dashboard$/.test(a.name));
     return picked.slice(0, max);
 }

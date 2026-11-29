@@ -154,7 +154,16 @@ def decision(txt):
         j = None
     if not isinstance(j, dict):
         return None
-    return str(j.get("name") or "").strip() or None
+    name = str(j.get("name") or "").strip()
+    if name == "stashr_do":            # Stashr actions are scored by WHICH action (the big set's test cases name the action)
+        args = j.get("arguments") or {}
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except Exception:
+                args = {}
+        return str((args or {}).get("action") or "") or name
+    return name or None
 
 
 with torch.no_grad():

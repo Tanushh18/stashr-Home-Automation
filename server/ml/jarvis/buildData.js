@@ -47,7 +47,9 @@ function build(rows, tools) {
         const k = crypto.createHash("sha1").update(JSON.stringify(msgs.slice(1))).digest("hex");      // the system message has the time in it
         if (seen.has(k)) continue;                                                                  // the newest answer wins
         seen.add(k);
-        const withTools = r.withTools ? tools : null;
+        // The tools that sentence was shown: Jarvis offers only the Stashr actions a sentence is about (utils/jarvis.js schemasFor).
+        const lastUser = [...msgs].reverse().find((m) => m.role === "user");
+        const withTools = r.withTools ? (typeof tools === "function" ? tools(lastUser ? lastUser.content : "") : tools) : null;
         const first = msgs[msgs.length - 1].role === "user";
         if (first && withTools && parseInt(k.slice(0, 8), 16) % 8 === 0) {
             test.push({ messages: msgs, tools: withTools, expect: t.tool_calls ? t.tool_calls[0].function.name : "answer" });
@@ -66,7 +68,7 @@ async function main() {
     const JarvisTurn = require("../../models/jarvisTurn");
     const rows = await JarvisTurn.find({ provider: "groq" }).sort({ at: -1 }).limit(MAX_ROWS).lean();
     await mongoose.disconnect();
-    const { train, test } = build(rows, require("../../utils/jarvis").TOOL_SCHEMAS);
+    const { train, test } = build(rows, require("../../utils/jarvis").schemasFor);
     fs.mkdirSync(out, { recursive: true });
     const w = (f, list) => fs.writeFileSync(path.join(out, f), list.map((x) => JSON.stringify(x)).join("\n") + (list.length ? "\n" : ""));
     w("train.jsonl", train);

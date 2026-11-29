@@ -1,0 +1,202 @@
+/*
+ * The big Jarvis training set (docs/JARVIS_PLAN_2.md §2), built on the server (it has the Groq key and the data).
+ *   node ml/jarvis/buildBig.js [outDir]          default ~/stashr-jarvis/big
+ * Every Groq answer is cached in outDir/cache, so a re-run only asks for what is missing (and survives Groq's limits).
+ *
+ * Parts (each example is in the exact shape Jarvis uses: its system message, the tools that sentence would get, the answer):
+ *   stashr   every Jarvis tool and every Stashr action, ~24 ways to ask each (Hinglish, English, Hindi script), with the right call
+ *   howto    "how do I … in Stashr" questions answered from docs/STASHR_FUNCTIONS.md
+ *   persona  huggingface.co/datasets/Anant1/Jarvis-Training-Data, rewritten as Stashr's Jarvis (made by Tanush)
+ *   general  general questions (databricks-dolly-15k, CC BY-SA) answered short and warm by Groq, some in Hinglish
+ *   tools    NousResearch/hermes-function-calling-v1 single-turn calls (Apache-2.0): general function calling
+ *   real     the owner's own conversations with Groq's answers (models/jarvisTurn.js)
+ * 10% of the Stashr part is held out (test-cases.jsonl) for the score: does the model pick the same tool/action?
+ */
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const crypto = require("crypto");
+
+const OUT = process.argv[2] || path.join(os.homedir(), "stashr-jarvis", "big");
+const CACHE = path.join(OUT, "cache");
+const HF = "https://datasets-server.huggingface.co/rows";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const hash = (s) => crypto.createHash("sha1").update(String(s)).digest("hex").slice(0, 16);
+let rnd = 11; const random = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
+const shuffle = (a) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+
+/** One Groq call with a JSON answer, cached by its prompt. Waits and retries through rate limits. */
+async function groqJson(key, system, prompt, { maxTokens = 3000 } = {}) {
+    const file = path.join(CACHE, key + ".json");
+    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
+    const ai = require("../../utils/aiAssistant");
+    for (let attempt = 0; attempt < 6; attempt++) {
+        const r = await ai.complete(system, prompt, { maxTokens, exclude: "local" }).catch(() => null);
+        const text = r && r.text;
+        const m = text && text.match(/\{[\s\S]*\}/);
+        if (m) {
+            try { const j = JSON.parse(m[0]); fs.writeFileSync(file, JSON.stringify(j)); await sleep(2500); return j; } catch { /* retry */ }
+        }
+        await sleep(15000 * (attempt + 1));          // limited or bad JSON: wait and try again
+    }
+    return null;
+}
+
+async function hfRows(dataset, config, split, total, step = 100) {
+    const file = path.join(CACHE, "hf-" + hash(dataset + config + total) + ".json");
+    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
+    const rows = [];
+    for (let off = 0; off < total; off += step) {
+        const r = await fetch(`${HF}?dataset=${encodeURIComponent(dataset)}&config=${config}&split=${split}&offset=${off}&length=${step}`, { signal: AbortSignal.timeout(60000) });
+        const j = await r.json().catch(() => ({}));
+        if (!j.rows || !j.rows.length) break;
+        rows.push(...j.rows.map((x) => x.row));
+        await sleep(400);
+    }
+    fs.writeFileSync(file, JSON.stringify(rows));
+    return rows;
+}
+
+const MAKER = "You write training data for Jarvis, the voice assistant inside Stashr, a home app made by Tanush for his family in Gurugram, India (Papa = Parveen, Mummy = Mukta). Reply with ONE JSON object only.";
+
+/** The system message Jarvis really sends (persona with family names), at a fixed moment so examples are stable. */
+function systemFor() {
+    const j = require("../../utils/jarvis");
+    return j.persona({ people: ["Papa", "Mummy", "Tanush"], aliases: {}, facts: [], home: "Gurugram", now: Date.parse("2026-11-29T10:30:00+05:30"), tz: "Asia/Kolkata" });
+}
+
+/** A Qwen chat example: the conversation, the tools that sentence gets, and the answer (a tool call or words). */
+function example(q, target, { tools = null, system = systemFor() } = {}) {
+    const answer = target.call
+        ? { role: "assistant", content: "", tool_calls: [{ type: "function", function: { name: target.call.name, arguments: target.call.args || {} } }] }
+        : { role: "assistant", content: String(target.text || "").trim() };
+    return { messages: [{ role: "system", content: system }, { role: "user", content: q }, answer], ...(tools ? { tools } : {}) };
+}
+
+/* ── 1. Stashr tools and actions ── */
+async function partStashr() {
+    const j = require("../../utils/jarvis");
+    const acts = require("../../utils/jarvisActions");
+    const items = [
+        ...j.TOOLS.filter((t) => t.name !== "stashr_do").map((t) => ({ key: t.name, tool: t.name, what: t.use, params: Object.keys(t.params || {}) })),
+        ...acts.ACTIONS.map((a) => ({ key: "a-" + a.name, tool: "stashr_do", action: a.name, what: a.say, params: ["value", "to", "text"] }))
+    ];
+    const out = [], missed = [];
+    for (const it of items) {
+        const prompt = `Function: ${it.action || it.tool}\nWhat it does: ${it.what}\nArguments it can take: ${it.params.join(", ") || "none"}${it.action ? " (fill only the ones the sentence gives)" : ""}.\n\n` +
+            `Write 24 different things a family member might SAY or TYPE to Jarvis that should run exactly this function: 10 in Hinglish (Hindi in Roman letters, like "papa ka phone bajao"), 8 in English, 6 in Hindi script (Devanagari). ` +
+            `Make them natural and varied: short voice commands, polite requests, questions, a few with small typos; mention Stashr words (WhatsApp sender, tablet, bill, LinkedIn…) the way a person would. ` +
+            `Return {"items":[{"q":"the sentence","args":{"argument":"value from the sentence"}}]}`;
+        const res = await groqJson("p2-" + it.key, MAKER, prompt);
+        for (const row of (res && res.items) || []) {
+            const q = String(row.q || "").trim();
+            if (!q || q.length > 200) continue;
+            const args = row.args && typeof row.args === "object" ? Object.fromEntries(Object.entries(row.args).filter(([k, v]) => it.params.includes(k) && v !== "" && v !== null)) : {};
+            const tools = j.schemasFor(q);
+            if (it.action) {
+                // The model is only shown the actions a sentence's words point to: an example whose action is not shown would teach a guess.
+                if (!acts.actionsFor(q).some((a) => a.name === it.action)) { missed.push(`${it.action}: ${q}`); continue; }
+                out.push({ part: "stashr", expect: it.action, ex: example(q, { call: { name: "stashr_do", args: { action: it.action, ...args } } }, { tools }) });
+            } else {
+                out.push({ part: "stashr", expect: it.tool, ex: example(q, { call: { name: it.tool, args } }, { tools }) });
+            }
+        }
+        process.stdout.write(".");
+    }
+    console.log(`\nstashr: ${out.length} examples from ${items.length} functions; ${missed.length} sentences dropped (their words did not point to the action's area)`);
+    fs.writeFileSync(path.join(OUT, "missed-areas.txt"), missed.join("\n"));
+    return out;
+}
+
+/* ── 2. How Stashr works ── */
+async function partHowto() {
+    const doc = require("./functionsDoc").build();
+    const chunks = doc.split(/\n(?=## |### )/).filter((c) => c.length > 200);
+    const out = [];
+    for (const [i, c] of chunks.entries()) {
+        const res = await groqJson("p2-howto-" + i, MAKER, `From this part of Stashr's guide, write 25 questions a family member might ask Jarvis about how Stashr works (Hinglish and English mixed), each with a short, correct answer (1-3 sentences, same language as the question, Hinglish in Roman letters, never Devanagari in answers) based ONLY on the text.\n\n${c.slice(0, 6000)}\n\nReturn {"items":[{"q":"…","a":"…"}]}`);
+        for (const row of (res && res.items) || []) if (row.q && row.a) out.push({ part: "howto", ex: example(String(row.q), { text: row.a }, { tools: require("../../utils/jarvis").schemasFor(String(row.q)) }) });
+    }
+    console.log(`howto: ${out.length}`);
+    return out;
+}
+
+/* ── 3. Persona ── */
+async function partPersona() {
+    const rows = await hfRows("Anant1/Jarvis-Training-Data", "default", "train", 600);
+    const out = [];
+    for (let i = 0; i < rows.length; i += 20) {
+        const batch = rows.slice(i, i + 20).map((r) => ({ q: [r.instruction, r.input].filter(Boolean).join("\n"), a: r.output }));
+        const res = await groqJson("p2-persona-" + i, MAKER, `Rewrite these assistant answers so they come from Stashr's Jarvis: made by Tanush for his family's home app Stashr, warm and short (1-3 sentences), never claiming to be made by anyone else, no made-up abilities beyond: answering questions, the family's phones and locations, the home tablet and TV, music and YouTube, WhatsApp/SMS senders, job auto-apply, money, bills, reminders, servers. Keep the question as it is; also add a Hinglish version of each question with a Hinglish answer.\n\n${JSON.stringify(batch)}\n\nReturn {"items":[{"q":"…","a":"…"}]}`);
+        for (const row of (res && res.items) || []) if (row.q && row.a) out.push({ part: "persona", ex: example(String(row.q), { text: row.a }) });
+    }
+    console.log(`persona: ${out.length} (from ${rows.length})`);
+    return out;
+}
+
+/* ── 4. General questions ── */
+async function partGeneral() {
+    const rows = await hfRows("databricks/databricks-dolly-15k", "default", "train", 3000);
+    const qs = shuffle(rows.filter((r) => ["open_qa", "general_qa", "brainstorming", "classification", "creative_writing"].includes(r.category) && !r.context && String(r.instruction).length < 220)).slice(0, 700);
+    const out = [];
+    for (let i = 0; i < qs.length; i += 10) {
+        const batch = qs.slice(i, i + 10).map((r) => r.instruction);
+        const res = await groqJson("p2-general-" + i, MAKER, `Answer each question as Jarvis would SAY it out loud: correct, warm, 1-4 short sentences, no lists or markdown. Then also give the same question asked in Hinglish with a Hinglish answer (Roman letters).\n\n${JSON.stringify(batch)}\n\nReturn {"items":[{"q":"…","a":"…"}]} with both versions of every question.`);
+        for (const row of (res && res.items) || []) if (row.q && row.a) out.push({ part: "general", ex: example(String(row.q), { text: row.a }, { tools: require("../../utils/jarvis").schemasFor(String(row.q)) }) });
+    }
+    console.log(`general: ${out.length}`);
+    return out;
+}
+
+/* ── 5. General function calling (Hermes) ── */
+async function partTools() {
+    const rows = await hfRows("NousResearch/hermes-function-calling-v1", "func_calling_singleturn", "train", 1900);
+    const out = [];
+    for (const r of shuffle(rows).slice(0, 900)) {
+        try {
+            const conv = r.conversations || [];
+            const human = conv.find((c) => c.from === "human"), gpt = conv.find((c) => c.from === "gpt");
+            const tools = typeof r.tools === "string" ? JSON.parse(r.tools) : r.tools;
+            const calls = [...String((gpt && gpt.value) || "").matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g)].map((m) => JSON.parse(m[1].replace(/'/g, '"')));
+            if (!human || !calls.length || !Array.isArray(tools) || JSON.stringify(tools).length > 6000) continue;
+            const ex = { messages: [{ role: "system", content: "You are Jarvis, a helpful assistant. Use the tools when they fit." }, { role: "user", content: human.value }, { role: "assistant", content: "", tool_calls: calls.map((c) => ({ type: "function", function: { name: c.name, arguments: c.arguments || {} } })) }], tools };
+            out.push({ part: "tools", ex });
+        } catch { /* a row that does not parse is skipped */ }
+    }
+    console.log(`tools: ${out.length}`);
+    return out;
+}
+
+/* ── 6. Real conversations ── */
+async function partReal() {
+    require("dotenv").config({ path: path.join(__dirname, "../../config.env"), quiet: true });
+    const mongoose = require("mongoose");
+    if (mongoose.connection.readyState !== 1) await mongoose.connect(process.env.MONGO_URL);
+    const rows = await require("../../models/jarvisTurn").find({ provider: "groq" }).sort({ at: -1 }).limit(6000).lean();
+    const { train } = require("./buildData").build(rows, require("../../utils/jarvis").schemasFor);
+    console.log(`real: ${train.length}`);
+    return train.map((ex) => ({ part: "real", ex }));
+}
+
+async function main() {
+    fs.mkdirSync(CACHE, { recursive: true });
+    require("dotenv").config({ path: path.join(__dirname, "../../config.env"), quiet: true });
+    const parts = [await partStashr(), await partHowto(), await partPersona(), await partGeneral(), await partTools(), await partReal()];
+    const all = parts.flat();
+    const train = [], test = [];
+    for (const it of all) {
+        if (it.part === "stashr" && parseInt(hash(JSON.stringify(it.ex.messages[1])).slice(0, 6), 16) % 10 === 0) {
+            test.push({ messages: it.ex.messages.slice(0, -1), tools: it.ex.tools, expect: it.expect });
+        } else train.push(it.ex);
+    }
+    const w = (f, list) => fs.writeFileSync(path.join(OUT, f), list.map((x) => JSON.stringify(x)).join("\n") + "\n");
+    w("train.jsonl", shuffle(train));
+    w("test-cases.jsonl", test);
+    const counts = Object.fromEntries(["stashr", "howto", "persona", "general", "tools", "real"].map((p) => [p, all.filter((x) => x.part === p).length]));
+    fs.writeFileSync(path.join(OUT, "summary.json"), JSON.stringify({ at: new Date().toISOString(), train: train.length, test: test.length, counts }, null, 2));
+    console.log(`DONE train ${train.length}, held out ${test.length}`, counts);
+    process.exit(0);
+}
+
+if (require.main === module) main().catch((e) => { console.error("buildBig failed:", e); process.exit(1); });
+module.exports = { example, systemFor };
