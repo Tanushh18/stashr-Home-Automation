@@ -1,4 +1,4 @@
-import { streamJarvisTalk, speakJarvis, getJarvisVoice } from "../../api/client";
+import { streamJarvisTalk, speakJarvis, getJarvisVoices } from "../../api/client";
 import { makeSplitter } from "../../lib/talkSentences";
 import { Recognition, canSpeak } from "./jarvisSpeech";
 
@@ -19,16 +19,16 @@ export function createTalk(hooks = {}) {
   let rec = null, stream = null, ctx = null, analyser = null, raf = 0;
   let abort = null, audio = null;
   let queue = [], speaking = false, replyDone = true;
-  let ownVoice = null;                       // null = not checked yet
+  let ownVoice = true;                       // the server makes the voice (checked at start)
   let floor = 0.01, loudSince = 0;
   let empties = 0;
   let muted = false;
 
   const set = (s) => { state = s; h.onState(s); };
 
+  /** The server speaks (a natural voice) unless the owner picked "the device's own voice". Checked once per start. */
   async function checkVoice() {
-    if (ownVoice !== null) return ownVoice;
-    try { ownVoice = Boolean((await getJarvisVoice()).voice?.ready); } catch { ownVoice = false; }
+    try { ownVoice = (await getJarvisVoices()).chosen !== "device"; } catch { ownVoice = true; }
     return ownVoice;
   }
 
@@ -110,7 +110,12 @@ export function createTalk(hooks = {}) {
       const done = await streamJarvisTalk(text, (line) => {
         if (line.t === "text") { streamed = true; h.onPiece(line.text); split.push(line.text); }
       }, abort.signal);
-      if (done && !streamed) { h.onPiece(done.reply || ""); split.push(done.reply || ""); }
+      if (done && !streamed) {
+        h.onPiece(done.reply || "");
+        // A private answer (mail) is spoken by a voice on Stashr's own server, never sent to Microsoft.
+        if (done.private) { const pv = makeSplitter((s) => enqueue(s, true)); pv.push(done.reply || ""); pv.flush(); }
+        else split.push(done.reply || "");
+      }
       split.flush();
       h.onDone(done || {});
     } catch (e) {
@@ -125,10 +130,10 @@ export function createTalk(hooks = {}) {
   }
 
   /* ── speaking: one sentence after another, the next one's audio fetched while this one plays ── */
-  function enqueue(sentence) {
+  function enqueue(sentence, priv = false) {
     if (muted) return;
     const item = { text: sentence, audio: null };
-    if (ownVoice) item.audio = speakJarvis(sentence).catch(() => null);
+    if (ownVoice) item.audio = speakJarvis(sentence, { private: priv }).catch(() => null);
     queue.push(item);
     if (!speaking) playNext();
   }

@@ -499,6 +499,7 @@ export async function streamJarvisTalk(text, onLine, signal) {
     }
     return done;
 }
+export const pollLaptop = (body) => instance.post("/home/laptop/poll", body, { timeout: 15000 }).then((r) => r.data);
 export const getJarvisMemory = () => instance.get("/home/jarvis/memory").then((r) => r.data);
 export const forgetJarvisMemory = (what) => instance.post("/home/jarvis/memory/forget", { what }).then((r) => r.data);
 export const newJarvisTalk = () => instance.post("/home/jarvis/new", {}).then((r) => r.data);
@@ -512,7 +513,9 @@ export const uploadJarvisVoiceConfig = (file) => instance.put("/home/jarvis/voic
 export const deleteJarvisVoiceModel = () => instance.delete("/home/jarvis/voice/model").then((r) => r.data);
 export const deleteJarvisVoiceAll = () => instance.delete("/home/jarvis/voice").then((r) => r.data);
 /** A WAV Blob in the owner's own voice, or null when no voice is trained yet (then the browser's voice speaks). */
-export const speakJarvis = (text) => instance.post("/home/jarvis/speak", { text }, { responseType: "blob", timeout: 60000 }).then((r) => (r.status === 204 || !r.data || !r.data.size ? null : r.data));
+export const speakJarvis = (text, { private: priv = false, voice } = {}) => instance.post("/home/jarvis/speak", { text, private: priv, ...(voice ? { voice } : {}) }, { responseType: "blob", timeout: 60000 }).then((r) => (r.status === 204 || !r.data || !r.data.size ? null : r.data));
+export const getJarvisVoices = () => instance.get("/home/jarvis/voices").then((r) => r.data);
+export const saveJarvisVoiceChoice = (voice) => instance.put("/home/jarvis/voice-choice", { voice }).then((r) => r.data);
 export const labelHomeLan = (id, key, body) => instance.put(`/home/devices/${id}/lan/${key}`, body).then((r) => r.data);
 export const mergeHomeLan = (id, key, into) => instance.post(`/home/devices/${id}/lan/${key}/merge`, { into }).then((r) => r.data);
 export const forgetHomeLan = (id, key) => instance.delete(`/home/devices/${id}/lan/${key}`).then((r) => r.data);

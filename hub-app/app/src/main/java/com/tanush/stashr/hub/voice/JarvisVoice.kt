@@ -14,8 +14,9 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * Jarvis speaking on the tablet: in the owner's own voice when it is trained (the server runs Piper and sends a WAV), otherwise
- * with Android's text-to-speech (Hindi voice, which also reads English). The "Hey Jarvis" listener is paused while Jarvis talks,
+ * Jarvis speaking on the tablet: in the natural voice the owner picked on the website (the server makes it: Microsoft neural,
+ * Kokoro on the server, or the owner's own trained voice; MP3 or WAV), and with Android's text-to-speech only when the server
+ * cannot (offline, or "the device's own voice" was picked). Private answers are made by a voice on the server itself. The "Hey Jarvis" listener is paused while Jarvis talks,
  * so it does not hear itself. Never speaks while LinkedIn or WhatsApp is driving the screen.
  */
 object JarvisVoice {
@@ -27,7 +28,9 @@ object JarvisVoice {
         private set
 
     /** Says `text`; `done` runs on the main thread when it has finished (or could not speak). */
-    fun say(ctx: Context, text: String, done: (() -> Unit)? = null) {
+    fun say(ctx: Context, text: String, done: (() -> Unit)? = null) = say(ctx, text, false, done)
+
+    fun say(ctx: Context, text: String, private: Boolean, done: (() -> Unit)?) {
         val app = ctx.applicationContext
         val t = text.trim()
         if (t.isEmpty() || TabletLock.linkedInActive || TabletLock.whatsappWants()) { done?.let { main.post(it) }; return }
@@ -42,8 +45,8 @@ object JarvisVoice {
             Unit
         }
         thread {
-            val wav = try { Api(app).jarvisSpeak(t) } catch (e: Exception) { null }
-            main.post { if (wav != null && wav.size > 44) playWav(app, wav, finish) else speakTts(app, t, finish) }
+            val wav = try { Api(app).jarvisSpeak(t, private) } catch (e: Exception) { null }
+            main.post { if (wav != null && wav.size > 100) playWav(app, wav, finish) else speakTts(app, t, finish) }
         }
     }
 
@@ -57,7 +60,9 @@ object JarvisVoice {
 
     private fun playWav(app: Context, wav: ByteArray, finish: () -> Unit) {
         try {
-            val f = File(app.cacheDir, "jarvis-say.wav")
+            // MP3 (Microsoft voices) or WAV (Kokoro, own voice): the file name tells MediaPlayer which.
+            val isWav = wav.size > 4 && String(wav, 0, 4, Charsets.US_ASCII) == "RIFF"
+            val f = File(app.cacheDir, if (isWav) "jarvis-say.wav" else "jarvis-say.mp3")
             f.writeBytes(wav)
             player = MediaPlayer().apply {
                 setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())

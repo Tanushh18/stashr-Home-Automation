@@ -29,10 +29,11 @@ const TOOLS = [
     { name: "ring_phone", phone: true, final: true, use: "Ring a family phone loudly so it can be found.", params: { person: str("whose phone") } },
     { name: "message_phone", phone: true, confirm: true, final: true, use: "Show a message on a family member's phone (asks the owner first).", params: { person: str("whose phone"), text: str("the message") } },
     { name: "lock_phone", phone: true, confirm: true, final: true, use: "Lock a family member's phone screen (asks the owner first).", params: { person: str("whose phone") } },
-    { name: "play_music", final: true, use: "Play songs: an artist, a song or a mood. On the home tablet unless the user says TV.", params: { query: str("what to play"), where: { type: "string", enum: ["tablet", "tv"] } } },
-    { name: "play_youtube", final: true, use: "Play a YouTube video (of a person, topic or show) on the TV.", params: { query: str("what to search on YouTube") } },
+    { name: "play_music", final: true, use: "Play songs: an artist, a song or a mood. On the home tablet unless the user says TV or laptop/Mac.", params: { query: str("what to play"), where: { type: "string", enum: ["tablet", "tv", "laptop"] } } },
+    { name: "play_youtube", final: true, use: "Play a YouTube video (of a person, topic or show) on the TV, or on the laptop/Mac when the user says so.", params: { query: str("what to search on YouTube"), where: { type: "string", enum: ["tv", "laptop"] } } },
     { name: "media", final: true, use: "Control what is playing on the TV: pause, play, next, previous, volume up, volume down, mute.", params: { action: { type: "string", enum: ["pause", "play", "next", "previous", "volume up", "volume down", "mute"] } } },
     { name: "home", final: true, use: "Any other TV or tablet command: open an app on the TV, a scene (movie night), wake a computer, camera, speed test.", params: { command: str("the request as a short English command, e.g. open netflix") } },
+    { name: "laptop_status", use: "The owner's laptop (Mac): online or not, battery, charging (from the Stashr website open on it).", params: {} },
     { name: "home_status", use: "The state of the TV, the tablet and who is home.", params: {} },
     { name: "history", use: "What happened earlier at home: when someone left or came back, where they went yesterday.", params: { question: str("the question") } },
     { name: "weather", use: "Weather now and today's forecast, or tomorrow's, for home or a named city.", params: { city: str("a city; empty for home"), day: str("today or tomorrow") } },
@@ -46,6 +47,9 @@ const TOOLS = [
     { name: "recall", use: "What Jarvis remembers about the owner.", params: {} }
 ];
 const TOOL = Object.fromEntries(TOOLS.map((t) => [t.name, t]));
+
+/** "mac pe / laptop par gaana chalao": the laptop is where it should play (the TV stays the default). Pure. */
+const onLaptop = (text) => /\b(laptop|mac|macbook|computer pe|computer par)\b/.test(norm(text)) && !/\b(tv|tablet)\b/.test(norm(text));
 
 /** Words that show a request is about the TV, tablet, music or a scene (so a "home" tool call is really wanted). */
 const HOME_WORDS = /\b(tv|television|volume|awaaz|awaz|aawaz|sound|mute|unmute|pause|resume|play|chala\w*|band|bandh|stop|next|previous|skip|song|songs|gaana|gana|gaane|music|playlist|youtube|yt|netflix|prime|hotstar|jiocinema|spotify|app|open|khol\w*|tablet|tab|screen|brightness|scene|movie|video|channel|wake|jagao|uthao|computer|pc|light|lights|fan|ac|on|off|up|down|kam|zyada|tez|dheere|dhire|louder|quieter)\b/;
@@ -297,6 +301,7 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
             return deps.rules(command);
         }
         case "home_status": return deps.rules("status");
+        case "laptop_status": return { reply: deps.laptopLine ? deps.laptopLine() : "I can't see the laptop." };
         case "history": {
             const a = await deps.history(String(args.question || "").slice(0, 200) || ctx.text);
             return { reply: a || "I have no record of that." };
@@ -314,15 +319,17 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
             const phones = ctx.phones.length ? ctx.phones.map((p) => phoneLine(p, deps.whereIs(ctx.settings, p, now), now, ctx.aliases)).join(" ") : "No family phone is ticked for Jarvis.";
             const home = await deps.rules("status").catch(() => ({ reply: "" }));
             const who = await deps.rules("kaun ghar par hai").catch(() => ({ reply: "" }));
-            return { reply: [`Phones: ${phones}`, home.reply ? `Devices: ${home.reply}` : "", who.reply ? `At home: ${who.reply}` : ""].filter(Boolean).join("\n") };
+            return { reply: [`Phones: ${phones}`, home.reply ? `Devices: ${home.reply}` : "", deps.laptopLine ? deps.laptopLine() : "", who.reply ? `At home: ${who.reply}` : ""].filter(Boolean).join("\n") };
         }
         case "play_music": {
             const q = String(args.query || ctx.text).trim().slice(0, 100);
+            if (args.where === "laptop" || onLaptop(ctx.text)) return deps.laptop(q, { music: true });
             return deps.rules(`play ${q} songs${args.where === "tv" ? " on tv" : ""}`);
         }
         case "play_youtube": {
             const q = String(args.query || "").trim().slice(0, 100);
             if (!q) return { reply: "What should I play on YouTube?" };
+            if (args.where === "laptop" || onLaptop(ctx.text)) return deps.laptop(q, { music: false });
             return deps.youtube(q);
         }
         case "media": {
@@ -396,10 +403,12 @@ async function agent(owner, text, ctx, deps, { now = Date.now(), onText = null }
     const used = [], sent = [];
     for (let round = 0; round <= MAX_ROUNDS; round++) {
         // A private turn is finished on the local model in one short round: no tool list to read (that took it ~60 s).
-        const res = await deps.brain({ messages, tools: privateOnly ? [] : TOOL_SCHEMAS, finalRound: round === MAX_ROUNDS || privateOnly, privateOnly, onText });
+        // A private answer is not streamed: it arrives whole in the "done" line with private: true, so the apps never have
+        // a private sentence spoken by Microsoft's voice.
+        const res = await deps.brain({ messages, tools: privateOnly ? [] : TOOL_SCHEMAS, finalRound: round === MAX_ROUNDS || privateOnly, privateOnly, onText: privateOnly ? null : onText });
         provider = res.provider || provider;
         const calls = round === MAX_ROUNDS ? [] : (res.toolCalls || []).filter((c) => c && c.name).slice(0, 4);
-        if (!calls.length) return { reply: cleanReply(res.content) || "Sorry, I don't have an answer for that.", sent, tools: used, provider };
+        if (!calls.length) return { reply: cleanReply(res.content) || "Sorry, I don't have an answer for that.", sent, tools: used, provider, private: privateOnly };
         messages.push({ role: "assistant", content: res.content || "", tool_calls: calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.args || {}) } })) });
         let done = null;
         for (const c of calls) {
@@ -484,6 +493,16 @@ function realDeps(owner, { rules } = {}) {
         news: (lang) => require("./homeNews").headlines(lang, 6).catch(() => []),
         web: async (q) => { const w = require("./jarvisWeb"); return w.asText(await w.search(q).catch(() => [])); },
         mail: (q) => mailText(owner, q),
+        laptop: async (q, { music = false } = {}) => {
+            const link = require("./laptopLink");
+            if (!link.status(owner).online) return { reply: "Your laptop is not connected: open the Stashr website on it (any page, signed in) and ask again." };
+            const video = await require("./homeYoutube").firstVideo(q, { music }).catch(() => null);
+            const url = video ? video.url : `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
+            const c = link.queue(owner, "open_url", { url, title: video ? video.title : q });
+            if (!c) return { reply: "Your laptop just went offline. Open the Stashr website on it and ask again." };
+            return { reply: video && video.exact ? `Playing “${video.title}” on your laptop.` : `Opening YouTube for “${q}” on your laptop.`, sent: [{ device: "Laptop", id: c.id, type: "open_url" }] };
+        },
+        laptopLine: () => require("./laptopLink").line(owner),
         youtube: async (q) => {
             const HomeDevice = require("../models/homeDevice");
             const tv = await HomeDevice.findOne({ owner, kind: "tv" }).lean();
@@ -553,7 +572,8 @@ const stripWake = (t) => String(t || "").replace(/^\s*(hey|hi|ok|okay|hello)?\s*
 const PHONE_WORDS = /\b(phone|fone|mobile|mobail)\b|\b(ring|lock)\b|\bko (bolo|bol do|batao|bata do|message|msg|likho)\b|\b(message|msg) (karo|bhejo|send)\b/;
 // Stashr data and reminders ("is mahine kitna kharch hua", "koi bill due hai", "papa ko kal 9 baje yaad dilana"): also Jarvis.
 const DATA_WORDS = /\b(kharch|kharcha|spend|spent|spending|expenses?|salary|balance|bills?|reminders?|remind|yaad dila\w*|linkedin|jobs?|servers?|websites?|deploy|whatsapp report)\b/;
-const wantsJarvis = (sentence) => PHONE_WORDS.test(norm(sentence)) || DATA_WORDS.test(norm(sentence));
+// The laptop ("mac pe gaana chalao", "laptop ki battery") is Jarvis's: the TV and tablet rules would take the song.
+const wantsJarvis = (sentence) => PHONE_WORDS.test(norm(sentence)) || DATA_WORDS.test(norm(sentence)) || /\b(laptop|mac|macbook)\b/.test(norm(sentence));
 
 /** True when this sentence answers the question Jarvis asked last (so "stop" / "ok" are not taken as TV commands). */
 function answersPending(owner, sentence, now = Date.now()) {
@@ -597,4 +617,4 @@ async function localStatus(fetchImpl) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };

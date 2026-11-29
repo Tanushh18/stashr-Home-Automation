@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
   getJarvis, saveJarvisPhones, saveJarvisBrain, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
-  uploadJarvisVoice, uploadJarvisVoiceConfig, deleteJarvisVoiceModel, deleteJarvisVoiceAll
+  uploadJarvisVoice, uploadJarvisVoiceConfig, deleteJarvisVoiceModel, deleteJarvisVoiceAll, getJarvisVoices, saveJarvisVoiceChoice, speakJarvis
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
@@ -116,6 +116,41 @@ function Talk({ info }) {
         </div>
       </Section>
     </div>
+  );
+}
+
+/* ───────── Jarvis's voice: pick one, hear it first ───────── */
+
+const SAMPLE = "Namaste Tanush! Papa ghar par hain, aur aaj Gurgaon mein mausam saaf rahega.";
+
+function VoicePicker() {
+  const [data, setData] = useState(null);
+  const [playing, setPlaying] = useState("");
+  const load = useCallback(() => getJarvisVoices().then(setData).catch(() => setData({ voices: [], chosen: "" })), []);
+  useEffect(() => { load(); }, [load]);
+  const preview = async (id) => {
+    setPlaying(id);
+    try {
+      hush();
+      const wav = id === "device" ? null : await speakJarvis(SAMPLE, { voice: id });
+      if (wav) { const u = URL.createObjectURL(wav); const a = new Audio(u); a.onended = () => { URL.revokeObjectURL(u); setPlaying(""); }; await a.play(); }
+      else { const u = new SpeechSynthesisUtterance(SAMPLE); u.lang = "hi-IN"; u.onend = () => setPlaying(""); window.speechSynthesis.speak(u); }
+    } catch (e) { toast.error(errorMessage(e, "Could not play that voice.")); setPlaying(""); }
+  };
+  const choose = async (id) => { try { await saveJarvisVoiceChoice(id); await load(); toast.success("Jarvis will speak in this voice everywhere."); } catch (e) { toast.error(errorMessage(e, "Could not save.")); } };
+  if (!data) return <Skeleton lines={4} />;
+  return (
+    <Section title="Jarvis's voice" subtitle="A natural voice made on your Stashr server, used on the website and the tablet. Press ▶ to hear it first. Private answers (mail) always use a voice that runs on your own server.">
+      <ul className="jv-voices">{data.voices.map((v) => (
+        <li key={v.id} className={data.chosen === v.id ? "is-on" : ""}>
+          <label>
+            <input type="radio" name="jarvis-voice" checked={data.chosen === v.id} disabled={!v.available} onChange={() => choose(v.id)} />
+            <span><b>{v.label}</b>{!v.available ? <small> · {v.engine === "own" ? "record and train it on this page first" : "not installed on the server yet"}</small> : v.engine === "edge" ? <small> · Microsoft neural voice (the sentence is sent to Microsoft)</small> : v.engine === "kokoro" ? <small> · runs on your server</small> : null}</span>
+          </label>
+          {v.available ? <button type="button" className="rd-btn rd-btn--quiet" onClick={() => preview(v.id)} disabled={playing === v.id}>{playing === v.id ? "…" : "▶ Hear"}</button> : null}
+        </li>
+      ))}</ul>
+    </Section>
   );
 }
 
@@ -357,7 +392,7 @@ export default function JarvisPage() {
         {TABS.map(([k, label]) => <button key={k} type="button" className={"sh-tab" + (tab === k ? " is-on" : "")} aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}>{label}</button>)}
       </nav>
       {tab === "talk" ? <Talk info={info} /> : null}
-      {tab === "voice" ? <VoiceStudio /> : null}
+      {tab === "voice" ? <><VoicePicker /><VoiceStudio /></> : null}
       {tab === "phones" ? <Phones info={info} reload={reload} /> : null}
       {tab === "abilities" ? <Abilities info={info} reload={reload} /> : null}
     </main>

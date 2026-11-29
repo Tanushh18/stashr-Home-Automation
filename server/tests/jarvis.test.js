@@ -425,6 +425,34 @@ describe("jarvis: the agent (any question, several tools, memory, streaming)", (
     });
 });
 
+describe("jarvis: the laptop", () => {
+    const link = require("../utils/laptopLink");
+    test("the tab checks in, Jarvis queues a video for it, the next check-in takes it; old commands and offline laptops are refused", () => {
+        const t0 = 1_000_000;
+        expect(link.queue("L1", "open_url", { url: "x" }, t0)).toBeNull();                 // no tab yet
+        expect(link.poll("L1", { battery: 81.4, charging: true, visible: true }, t0)).toEqual([]);
+        const c = link.queue("L1", "open_url", { url: "https://youtu.be/a" }, t0 + 1000);
+        expect(link.poll("L1", {}, t0 + 2000).map((x) => x.id)).toEqual([c.id]);
+        expect(link.poll("L1", {}, t0 + 3000)).toEqual([]);                                  // taken once
+        link.queue("L1", "open_url", { url: "late" }, t0 + 4000);
+        expect(link.poll("L1", {}, t0 + 4000 + link.TTL_MS + 1)).toEqual([]);              // too late to play
+        expect(link.line("L1", t0 + 5000)).toBe("Laptop: online, battery 81% (charging).");
+        expect(link.line("L1", t0 + 4000 + link.TTL_MS + link.ONLINE_MS + 10)).toBe("Laptop: no Stashr tab open on it right now.");
+    });
+
+    test("'mac pe gaana chalao' plays on the laptop, the TV stays the default; laptop sentences are Jarvis's", async () => {
+        expect(jarvis.wantsJarvis("mac pe arijit ke gaane chalao")).toBe(true);
+        expect(jarvis.onLaptop("tv pe gaana chalao")).toBe(false);
+        const w = world('{"tool":"play_music","args":{"query":"arijit singh"}}');
+        const went = [];
+        w.deps.laptop = async (q, o) => { went.push([q, o.music]); return { reply: "Playing on your laptop." }; };
+        expect((await jarvis.think("o1", "mac pe arijit ke gaane chalao", w.deps)).reply).toBe("Playing on your laptop.");
+        expect(went).toEqual([["arijit singh", true]]);
+        const v = world('{"tool":"play_youtube","args":{"query":"Sandeep Maheshwari"}}');
+        expect((await jarvis.think("o1", "sandeep maheshwari ka video chalao", v.deps)).reply).toBe("youtube: Sandeep Maheshwari");   // the TV
+    });
+});
+
 describe("jarvis: the web search reader", () => {
     const web = require("../utils/jarvisWeb");
     test("DuckDuckGo's HTML becomes title, link and snippet; ads are skipped", () => {

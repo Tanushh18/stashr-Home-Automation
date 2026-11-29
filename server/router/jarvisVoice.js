@@ -8,7 +8,8 @@
  *   GET    /home/jarvis/voice/dataset         every clip + metadata.csv as a .tar (for training on Colab)
  *   PUT    /home/jarvis/voice/model           the trained voice.onnx      PUT /home/jarvis/voice/model-config   its voice.onnx.json
  *   DELETE /home/jarvis/voice/model           DELETE /home/jarvis/voice   everything (clips and model)
- *   POST   /home/jarvis/speak {text}          a WAV in the owner's voice; 204 when there is no voice yet
+ *   POST   /home/jarvis/speak {text, private?, voice?}   speech in the chosen voice (utils/jarvisTts.js); 204 = the device speaks
+ *   GET    /home/jarvis/voices               PUT /home/jarvis/voice-choice {voice}
  *   POST   /home/agent/jarvis/speak {text}    the same for the tablet (device token)
  */
 const express = require("express");
@@ -74,22 +75,48 @@ router.delete("/home/jarvis/voice", authenticate, writeLimiter, async (req, res)
     catch (e) { return fail(res, e, "Could not delete the recordings."); }
 });
 
-async function speakTo(res, owner, text) {
-    const wav = await voice.speak(owner, String(text || "").slice(0, 600));
-    if (!wav) return res.status(204).end();
-    res.set("Cache-Control", "no-store");
-    return res.type("audio/wav").send(wav);
+const tts = require("../utils/jarvisTts");
+const voiceChoice = async (owner) => (((await require("../utils/homeAutomation").settingsOf(owner)).jarvis || {}).voice) || tts.DEFAULT_VOICE;
+
+/** Speech in the owner's chosen voice (utils/jarvisTts.js): MP3 or WAV; 204 = let the device speak. `voice` previews another one. */
+async function speakTo(res, owner, body = {}) {
+    const chosen = typeof body.voice === "string" && tts.VOICES.some((v) => v.id === body.voice) ? body.voice : await voiceChoice(owner);
+    const out = await tts.speak(String(owner), String(body.text || "").slice(0, 600), { voice: chosen, private: body.private === true });
+    if (!out) return res.status(204).end();
+    res.set({ "Cache-Control": "no-store", "X-Jarvis-Voice": out.voice });
+    return res.type(out.type).send(out.audio);
 }
 
 router.post("/home/jarvis/speak", authenticate, speakLimiter, async (req, res) => {
-    try { return await speakTo(res, ownerOf(req), req.body && req.body.text); }
+    try { return await speakTo(res, ownerOf(req), req.body || {}); }
     catch (e) { return fail(res, e, "Could not speak."); }
+});
+
+// The voices to choose from (with which ones work on this server) and the chosen one.
+router.get("/home/jarvis/voices", authenticate, async (req, res) => {
+    try {
+        res.set("Cache-Control", "no-store");
+        const own = (await voice.status(ownerOf(req))).voice.ready;
+        const kokoro = tts.kokoroReady();
+        return res.json({ chosen: await voiceChoice(req.rootUser._id), voices: tts.VOICES.map((v) => ({ ...v, available: v.engine === "kokoro" ? kokoro : v.engine === "own" ? own : true })) });
+    } catch (e) { return fail(res, e, "Could not load the voices."); }
+});
+
+router.put("/home/jarvis/voice-choice", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const v = String((req.body && req.body.voice) || "");
+        if (!tts.VOICES.some((x) => x.id === v)) return res.status(400).json({ error: "Pick one of the voices." });
+        const automation = require("../utils/homeAutomation");
+        await automation.settingsOf(req.rootUser._id);
+        await require("../models/homeSettings").updateOne({ owner: req.rootUser._id }, { $set: { "jarvis.voice": v } });
+        return res.json({ ok: true, chosen: v });
+    } catch (e) { return fail(res, e, "Could not save the voice."); }
 });
 
 router.post("/home/agent/jarvis/speak", speakLimiter, (req, res, next) => require("./home").agentAuth(req, res, next), async (req, res) => {
     try {
         if (req.device.kind !== "hub") return res.status(403).json({ error: "Only the tablet can do that." });
-        return await speakTo(res, String(req.device.owner), req.body && req.body.text);
+        return await speakTo(res, String(req.device.owner), { text: req.body && req.body.text, private: req.body && req.body.private === true });
     } catch (e) { return fail(res, e, "Could not speak."); }
 });
 

@@ -57,6 +57,7 @@ class JarvisActivity : Activity() {
     private var speakingNow = false
     private var replyDone = true
     private var emptyListens = 0
+    private var turnPrivate = false
     private var listenerWasOn = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -178,7 +179,7 @@ class JarvisActivity : Activity() {
         speakingNow = true
         setState("Speaking… (tap to interrupt)", Orb.SPEAKING)
         val myTurn = turn
-        JarvisVoice.say(this, s) { if (myTurn == turn && !isFinishing) speakNext() }
+        JarvisVoice.say(this, s, turnPrivate) { if (myTurn == turn && !isFinishing) speakNext() }
     }
 
     private fun afterAnswer() {
@@ -210,6 +211,7 @@ class JarvisActivity : Activity() {
         turn++
         val myTurn = turn
         busy = true
+        turnPrivate = false
         replyDone = false
         stopListening()
         interruptSpeech()
@@ -234,6 +236,7 @@ class JarvisActivity : Activity() {
             } catch (e: java.io.IOException) { JSONObject().put("reply", "I can't reach Stashr right now. Check the Wi-Fi, or ask again in a minute.") }
             catch (e: Exception) { JSONObject().put("reply", e.message ?: "Could not reach Stashr.") }
             val reply = done?.optString("reply").orEmpty().ifEmpty { "Done." }
+            if (done?.optBoolean("private") == true) main.post { if (myTurn == turn) turnPrivate = true }
             if (!streamed) split.push(reply)
             split.flush()
             main.post {

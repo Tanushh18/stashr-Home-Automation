@@ -113,7 +113,7 @@ class Api(ctx: Context) {
     }
 
     /** Jarvis's answer in the owner's own voice (Piper on the server); null when it is not trained yet. */
-    fun jarvisSpeak(text: String): ByteArray? = postBytes("/home/agent/jarvis/speak", JSONObject().put("text", text.take(600)))
+    fun jarvisSpeak(text: String, private: Boolean = false): ByteArray? = postBytes("/home/agent/jarvis/speak", JSONObject().put("text", text.take(600)).put("private", private))
 
     /** POST /home/agent/pair: the 8-letter code in, the device token out. */
     fun pair(code: String, name: String): JSONObject = post("/home/agent/pair", JSONObject().put("code", code).put("name", name), auth = false)

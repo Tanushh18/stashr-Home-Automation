@@ -438,6 +438,15 @@ router.talkStream = talkStream;
 
 router.post("/home/jarvis/talk", authenticate, writeLimiter, (req, res) => talkStream(res, req.rootUser._id, req.body && req.body.text));
 
+// The laptop link (utils/laptopLink.js): the Stashr tab on the laptop checks in and takes its commands.
+router.post("/home/laptop/poll", authenticate, async (req, res) => {
+    try {
+        const b = req.body || {};
+        res.set("Cache-Control", "no-store");
+        return res.json({ commands: require("../utils/laptopLink").poll(req.rootUser._id, { battery: b.battery, charging: b.charging, visible: b.visible, name: b.name }) });
+    } catch (e) { return fail(res, e, "Could not check in."); }
+});
+
 // Memory: what Jarvis remembers about you (facts), and a fresh conversation.
 router.get("/home/jarvis/memory", authenticate, async (req, res) => {
     try { res.set("Cache-Control", "no-store"); const m = await require("../utils/jarvisMemory").load(req.rootUser._id); return res.json({ facts: m.facts, turns: m.turns.length }); }

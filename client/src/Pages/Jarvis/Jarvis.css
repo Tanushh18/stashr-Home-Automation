@@ -75,3 +75,10 @@
 .jv-brain span { display: grid; gap: .15rem; }
 .jv-brain small { color: var(--text-dim, #667085); }
 .jv-learn { margin: .75rem 0 .4rem; }
+
+/* Voice picker */
+.jv-voices { list-style: none; padding: 0; margin: 0; display: grid; gap: .35rem; }
+.jv-voices li { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .5rem .75rem; border: 1px solid var(--line, #e4e7ec); border-radius: .7rem; }
+.jv-voices li.is-on { border-color: var(--primary, #2a78d6); }
+.jv-voices label { display: flex; gap: .6rem; align-items: center; cursor: pointer; }
+.jv-voices small { opacity: .7; }
