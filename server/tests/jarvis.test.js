@@ -63,6 +63,8 @@ describe("jarvis: reading the model", () => {
         expect(s).toContain("28 November");
         expect(jarvis.TOOL_SCHEMAS.map((t) => t.function.name)).toEqual(jarvis.TOOLS.map((t) => t.name));
         expect(jarvis.cleanReply("**Sure!**\n- one\n- two")).toBe("Sure!\none\ntwo");
+        expect(jarvis.cleanReply("Mukta ghar par hain, battery 66%.Mukta ghar par hain, battery 66%.")).toBe("Mukta ghar par hain, battery 66%.");
+        expect(jarvis.cleanReply("Haan. Haan. Theek hai.")).toBe("Haan. Theek hai.");
     });
 
     test("matching a spoken name to a ticked phone", () => {
@@ -391,9 +393,16 @@ describe("jarvis: the agent (any question, several tools, memory, streaming)", (
     test("mail keeps the rest of the turn on the private model", async () => {
         const w = world("");
         const seen = [];
-        w.deps.brain = async (o) => { seen.push(o.privateOnly); return seen.length === 1 ? { content: "", toolCalls: [{ id: "m", name: "read_mail", args: {} }] } : { content: "Two mails.", toolCalls: [] }; };
+        w.deps.mail = async () => "2 mails: Bank: statement; Rahul: dinner?";
+        w.deps.brain = async (o) => { seen.push([o.privateOnly, o.tools.length]); return seen.length === 1 ? { content: "", toolCalls: [{ id: "m", name: "read_mail", args: {} }] } : { content: "Two mails.", toolCalls: [] }; };
         await jarvis.think("o1", "mails padho", w.deps);
-        expect(seen).toEqual([false, true]);
+        expect(seen).toEqual([[false, jarvis.TOOLS.length], [true, 0]]);
+        // Gmail not connected: nothing private came back, so the turn may stay on any brain
+        const n = world(""); const seen2 = [];
+        n.deps.mail = async () => "Gmail is not connected.";
+        n.deps.brain = async (o) => { seen2.push(o.privateOnly); return seen2.length === 1 ? { content: "", toolCalls: [{ id: "m", name: "read_mail", args: {} }] } : { content: "Not connected.", toolCalls: [] }; };
+        await jarvis.think("o1", "mails padho", n.deps);
+        expect(seen2).toEqual([false, false]);
     });
 
     test("the answer streams as it is written; a routed answer is sent once", async () => {

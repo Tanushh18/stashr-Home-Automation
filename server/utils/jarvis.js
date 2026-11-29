@@ -73,6 +73,10 @@ function persona({ people = [], aliases = {}, facts = [], home = "", now = Date.
 function cleanReply(text) {
     let t = String(text || "").replace(/<think>[\s\S]*?<\/think>/g, "").replace(/\*\*|__|`/g, "").replace(/^#+\s*/gm, "").replace(/^\s*[-*•]\s+/gm, "").replace(/\n{2,}/g, "\n").trim();
     if (t && /[\u0900-\u097F]/.test(t) && !/[a-z]{3}/i.test(t)) t = "";
+    // A model sometimes says the same thing twice in one answer ("X.X"): once is enough.
+    const twice = /^([\s\S]{15,}?)\s*\1$/.exec(t);
+    if (twice) t = twice[1].trim();
+    t = t.replace(/(\b[^.!?\n]+[.!?])[ \t]+\1/g, "$1");
     return t.slice(0, 1500);
 }
 
@@ -334,7 +338,11 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
             const items = await deps.news(args.lang === "hi" ? "hi" : "en");
             return { reply: items.length ? items.map((x, i) => `${i + 1}. ${x.title}${x.source ? ` (${x.source})` : ""}`).join("\n") : "The news could not be loaded right now." };
         }
-        case "read_mail": return { reply: await deps.mail(String(args.query || "").trim()) };
+        case "read_mail": {
+            const text = await deps.mail(String(args.query || "").trim());
+            // Only actual mail is private: "Gmail is not connected" may go back to any brain.
+            return { reply: text, privateContent: /^\d+ mails?: /.test(text) };
+        }
         case "remember": {
             const r = await deps.memory.remember(owner, args.fact || args.text || "");
             return { reply: r.error || "Okay, I'll remember that." };
@@ -387,7 +395,8 @@ async function agent(owner, text, ctx, deps, { now = Date.now(), onText = null }
     let privateOnly = false, provider = "";
     const used = [], sent = [];
     for (let round = 0; round <= MAX_ROUNDS; round++) {
-        const res = await deps.brain({ messages, tools: TOOL_SCHEMAS, finalRound: round === MAX_ROUNDS, privateOnly, onText });
+        // A private turn is finished on the local model in one short round: no tool list to read (that took it ~60 s).
+        const res = await deps.brain({ messages, tools: privateOnly ? [] : TOOL_SCHEMAS, finalRound: round === MAX_ROUNDS || privateOnly, privateOnly, onText });
         provider = res.provider || provider;
         const calls = round === MAX_ROUNDS ? [] : (res.toolCalls || []).filter((c) => c && c.name).slice(0, 4);
         if (!calls.length) return { reply: cleanReply(res.content) || "Sorry, I don't have an answer for that.", sent, tools: used, provider };
@@ -399,7 +408,7 @@ async function agent(owner, text, ctx, deps, { now = Date.now(), onText = null }
             const out = await runTool(owner, { tool: c.name, args: c.args || {} }, ctx, deps, { now });
             used.push(c.name);
             if (out.sent) sent.push(...out.sent);
-            if (def.private && !ctx.cloudPrivate) privateOnly = true;
+            if (def.private && !ctx.cloudPrivate && out.privateContent) privateOnly = true;
             if (out.confirm || (def.final && !out.info)) done = done ? { ...out, reply: `${done.reply} ${out.reply}` } : out;
             messages.push({ role: "tool", tool_call_id: c.id, name: c.name, content: String(out.reply || "").slice(0, 3000) });
         }
