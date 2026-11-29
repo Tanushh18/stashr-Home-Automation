@@ -169,9 +169,11 @@ async function partGeneral() {
 
 /* ── 5. General function calling (Hermes) ── */
 async function partTools() {
-    const rows = await hfRows("NousResearch/hermes-function-calling-v1", "func_calling_singleturn", "train", 1900);
+    // Hermes single-turn calls plus Glaive function calling (both Apache-2.0, same conversation format).
+    const rows = [...shuffle(await hfRows("NousResearch/hermes-function-calling-v1", "func_calling_singleturn", "train", 1900)).slice(0, 900),
+        ...shuffle(await hfRows("NousResearch/hermes-function-calling-v1", "glaive_func_calling", "train", 5300)).slice(0, Number(process.env.JARVIS_GLAIVE || 900))];
     const out = [];
-    for (const r of shuffle(rows).slice(0, 900)) {
+    for (const r of rows) {
         try {
             const conv = r.conversations || [];
             const human = conv.find((c) => c.from === "human"), gpt = conv.find((c) => c.from === "gpt");
