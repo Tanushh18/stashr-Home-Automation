@@ -25,7 +25,13 @@ function keyOrder() {
 }
 
 const localModel = () => process.env.JARVIS_MODEL || "stashr-jarvis";
-const groqModel = () => process.env.JARVIS_GROQ_MODEL || process.env.GROQ_MODEL || "openai/gpt-oss-120b";
+/**
+ * Groq models in the order tried. Each model has its own free per-minute limits, so when the best one is limited (HTTP 429) the
+ * next one answers at once instead of the slow model on this server. JARVIS_GROQ_MODELS="a,b,c" changes the list.
+ */
+const groqModels = () => String(process.env.JARVIS_GROQ_MODELS || "openai/gpt-oss-120b,llama-3.3-70b-versatile,openai/gpt-oss-20b,llama-3.1-8b-instant").split(",").map((m) => m.trim()).filter(Boolean);
+const groqModel = () => process.env.JARVIS_GROQ_MODEL || groqModels()[0];
+const cooling = new Map();          // "key|model" -> time it may be used again (after a 429)
 
 /**
  * Which brains are there, in the order they are tried. `mode` is the owner's choice (utils/jarvisBrain.js): "cloud" and "auto"
@@ -78,17 +84,23 @@ async function readStream(body, onText) {
     return { content, toolCalls: toolCallsOf({ tool_calls: calls.filter(Boolean) }) };
 }
 
-async function callGroq(key, { messages, tools, onText, maxTokens, fetchImpl }) {
-    const body = { model: groqModel(), messages, temperature: 0.4, max_tokens: maxTokens, stream: Boolean(onText), ...(tools && tools.length ? { tools, tool_choice: "auto" } : {}) };
+async function callGroq(key, model, { messages, tools, finalRound, onText, maxTokens, fetchImpl }) {
+    // The last round: tools stay listed (a conversation that already has tool calls needs them) but may not be called.
+    const toolPart = tools && tools.length ? { tools, tool_choice: finalRound ? "none" : "auto" } : {};
+    const body = { model, messages, temperature: 0.4, max_tokens: maxTokens, stream: Boolean(onText), ...toolPart };
     const r = await fetchImpl(GROQ_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT) });
-    if (!r.ok) throw Object.assign(new Error(`Groq answered HTTP ${r.status}`), { status: r.status });
+    if (!r.ok) {
+        const wait = Number((r.headers && r.headers.get && r.headers.get("retry-after")) || 0);
+        throw Object.assign(new Error(`Groq ${model} answered HTTP ${r.status}`), { status: r.status, retryAfter: wait });
+    }
     if (onText) return readStream(r.body, onText);
     const j = await r.json();
     const m = j.choices && j.choices[0] && j.choices[0].message;
     return { content: (m && m.content) || "", toolCalls: toolCallsOf(m) };
 }
 
-async function callLocal({ messages, tools, onText, maxTokens, fetchImpl, timeoutMs = LOCAL_TIMEOUT }) {
+async function callLocal({ messages, tools, finalRound, onText, maxTokens, fetchImpl, timeoutMs = LOCAL_TIMEOUT }) {
+    if (finalRound) tools = [];
     const url = String(process.env.OLLAMA_URL || "").replace(/\/+$/, "") + "/api/chat";
     const threads = Number(process.env.JARVIS_THREADS) || 4;          // the plan is sized for 4 cores (Always Free)
     // Ollama's own API wants tool-call arguments as objects (OpenAI sends JSON strings).
@@ -104,26 +116,38 @@ async function callLocal({ messages, tools, onText, maxTokens, fetchImpl, timeou
 }
 
 /** One model turn, trying the brains in order. Throws only when none answered. */
-async function chat({ messages, tools = [], privateOnly = false, onText = null, maxTokens = 400, fetchImpl = fetch, mode = "auto", graduated = false, log = null } = {}) {
+async function chat({ messages, tools = [], finalRound = false, privateOnly = false, onText = null, maxTokens = 400, fetchImpl = fetch, mode = "auto", graduated = false, log = null, now = Date.now } = {}) {
     let last = null;
     const list = brains({ privateOnly, mode, graduated });
     // Every answer is logged (models/jarvisTurn.js): Groq's are the lessons the in-house model learns from at night.
-    const done = (out, t0) => { if (log) void Promise.resolve(log({ messages: messages.slice(), withTools: Boolean(tools && tools.length), content: out.content, toolCalls: out.toolCalls, provider: out.provider, ms: Date.now() - t0 })).catch(() => {}); return out; };
+    const done = (out, t0) => { if (log) void Promise.resolve(log({ messages: messages.slice(), withTools: Boolean(tools && tools.length), content: out.content, toolCalls: out.toolCalls, provider: out.provider, model: out.model, ms: Date.now() - t0 })).catch(() => {}); return out; };
     for (const b of list) {
         const t0 = Date.now();
         if (b.id === "groq") {
-            for (const key of keyOrder()) {
-                try { return done({ ...(await callGroq(key, { messages, tools, onText, maxTokens, fetchImpl })), provider: "groq", model: b.model }, t0); }
-                catch (e) { last = e; }      // limited (429) or down: the next key, then the local model
+            let groqDown = false;
+            for (const model of groqModels()) {
+                for (const key of keyOrder()) {
+                    const k = key.slice(-6) + "|" + model;
+                    if ((cooling.get(k) || 0) > now()) continue;
+                    try { return done({ ...(await callGroq(key, model, { messages, tools, finalRound, onText, maxTokens, fetchImpl })), provider: "groq", model }, t0); }
+                    catch (e) {
+                        last = e;
+                        // Limited: rest this key for this model (Groq says how long), and try the next key / model at once.
+                        if (e.status === 429) cooling.set(k, now() + Math.min(Math.max(e.retryAfter || 20, 5), 120) * 1000);
+                        else if (e.status === 400 || e.status === 404) break;          // this model refuses the request: next model
+                        else { groqDown = true; break; }                               // Groq itself is down or unreachable: go local now
+                    }
+                }
+                if (groqDown) break;
             }
         } else {
             // In front of Groq (a graduated "auto"), the in-house model gets a short wait; Groq answers if it is slow right now.
             const timeoutMs = list.length > 1 && list[0] === b ? 15000 : LOCAL_TIMEOUT;
-            try { return done({ ...(await callLocal({ messages, tools, onText, maxTokens, fetchImpl, timeoutMs })), provider: "local", model: b.model }, t0); }
+            try { return done({ ...(await callLocal({ messages, tools, finalRound, onText, maxTokens, fetchImpl, timeoutMs })), provider: "local", model: b.model }, t0); }
             catch (e) { last = e; }
         }
     }
     throw Object.assign(new Error((last && last.message) || "No AI brain is set up (GROQ_API_KEY or OLLAMA_URL)."), { status: 503 });
 }
 
-module.exports = { chat, brains, groqKeys, toolCallsOf, readStream, localModel, groqModel };
+module.exports = { cooling, groqModels, chat, brains, groqKeys, toolCallsOf, readStream, localModel, groqModel };

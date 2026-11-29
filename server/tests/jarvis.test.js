@@ -285,6 +285,15 @@ describe("jarvis: clear requests are decided by their words (the real test on th
         expect(jarvis.intentOf("papa ko 2 ghante baad dawai yaad dilana", ctx).args.text).toBe("Dawai");
     });
 
+    test("'mera' alone is not a phone; two things in one question go to the model; roles are named", () => {
+        const c = { ...ctx, phones: [...ctx.phones, { _id: "t1", name: "Tanush A38", person: "Tanush" }], aliases: jarvis.aliasMap([{ key: "dad", name: "Parveen" }, { key: "mom", name: "Mukta" }, { key: "tanush", name: "Tanush" }]) };
+        expect(jarvis.intentOf("mera office kahan hai?", c)).toBeNull();
+        expect(jarvis.intentOf("mera phone kahan hai", c)).toEqual({ tool: "where_is", args: { person: "Tanush" } });
+        expect(jarvis.intentOf("is mahine kitna kharch hua aur koi bill due hai?", c)).toBeNull();
+        expect(jarvis.roleLabel({ person: "Parveen" }, c.aliases)).toBe("Parveen (papa)");
+        expect(jarvis.roleLabel({ person: "Tanush" }, c.aliases)).toBe("Tanush");
+    });
+
     test("everything else is left to the model", () => {
         expect(t("hello jarvis kaise ho")).toBeNull();
         expect(t("what is 15 times 12")).toBeNull();
@@ -440,9 +449,53 @@ describe("jarvis: the brain connection", () => {
         expect(r.toolCalls).toEqual([{ id: "t1", name: "where_is", args: { person: "Papa" } }]);
     });
 
+    test("a limited Groq model rests and the next Groq model answers at once (not the slow local one)", async () => {
+        const env = { ...process.env };
+        process.env.GROQ_API_KEY = "k1"; delete process.env.GROQ_API_KEY_2; process.env.OLLAMA_URL = "http://ollama";
+        process.env.JARVIS_GROQ_MODELS = "big,small";
+        llm.cooling.clear();
+        const asked = [];
+        const fetchImpl = async (url, o) => {
+            const b = JSON.parse(o.body); asked.push(b.model || "local");
+            if (b.model === "big") return { ok: false, status: 429, headers: { get: () => "30" } };
+            return { ok: true, json: async () => ({ choices: [{ message: { content: `from ${b.model}` } }] }) };
+        };
+        try {
+            expect((await llm.chat({ messages: [{ role: "user", content: "hi" }], fetchImpl })).content).toBe("from small");
+            expect((await llm.chat({ messages: [{ role: "user", content: "hi" }], fetchImpl })).content).toBe("from small");
+            expect(asked).toEqual(["big", "small", "small"]);                // "big" is resting after its 429
+        } finally { process.env = env; llm.cooling.clear(); }
+    });
+
+    test("Groq down (no connection, 5xx): straight to the local model, not every Groq model in turn", async () => {
+        const env = { ...process.env };
+        process.env.GROQ_API_KEY = "k1"; delete process.env.GROQ_API_KEY_2; process.env.OLLAMA_URL = "http://ollama"; delete process.env.JARVIS_GROQ_MODELS;
+        llm.cooling.clear();
+        const asked = [];
+        const fetchImpl = async (url) => { asked.push(url.includes("groq") ? "groq" : "local"); if (url.includes("groq")) return { ok: false, status: 503 }; return { ok: true, json: async () => ({ message: { content: "local" } }) }; };
+        try {
+            expect((await llm.chat({ messages: [{ role: "user", content: "hi" }], fetchImpl })).provider).toBe("local");
+            expect(asked).toEqual(["groq", "local"]);
+        } finally { process.env = env; }
+    });
+
+    test("the last round keeps the tools listed but forbids calling them", async () => {
+        const env = { ...process.env };
+        process.env.GROQ_API_KEY = "k1"; process.env.JARVIS_GROQ_MODELS = "m";
+        let body = null;
+        const fetchImpl = async (url, o) => { body = JSON.parse(o.body); return { ok: true, json: async () => ({ choices: [{ message: { content: "ok" } }] }) }; };
+        try {
+            await llm.chat({ messages: [{ role: "user", content: "hi" }], tools: [{ type: "function", function: { name: "x" } }], finalRound: true, fetchImpl });
+            expect(body.tool_choice).toBe("none");
+            expect(body.tools).toHaveLength(1);
+        } finally { process.env = env; }
+    });
+
     test("Groq first with its keys in turn, the local model when every key fails", async () => {
         const env = { ...process.env };
         process.env.GROQ_API_KEY = "k1"; process.env.GROQ_API_KEY_2 = "k2"; process.env.OLLAMA_URL = "http://ollama";
+        process.env.JARVIS_GROQ_MODELS = "m1";
+        llm.cooling.clear();
         const calls = [];
         const fetchImpl = async (url, o) => {
             calls.push(url.includes("groq") ? o.headers.Authorization : url);

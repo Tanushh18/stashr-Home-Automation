@@ -10,6 +10,7 @@ const jarvisTurnSchema = new mongoose.Schema({
     content: { type: String, default: "" },
     toolCalls: { type: mongoose.Schema.Types.Mixed, default: [] },         // [{ name, args }]
     provider: { type: String, default: "" },                                // groq or local
+    model: { type: String, default: "" },                                   // which model answered (several Groq models take turns)
     brain: { type: String, default: "auto" },
     ms: { type: Number, default: 0 },
     at: { type: Date, default: Date.now }

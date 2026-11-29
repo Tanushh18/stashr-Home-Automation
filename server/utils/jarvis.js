@@ -37,6 +37,7 @@ const TOOLS = [
     { name: "history", use: "What happened earlier at home: when someone left or came back, where they went yesterday.", params: { question: str("the question") } },
     { name: "weather", use: "Weather now and today's forecast, or tomorrow's, for home or a named city.", params: { city: str("a city; empty for home"), day: str("today or tomorrow") } },
     { name: "web_search", use: "Search the web for fresh facts: news, scores, prices, people, anything you are not sure about.", params: { query: str("search words") } },
+    { name: "news", use: "Today's top news headlines (India), optionally in Hindi.", params: { lang: { type: "string", enum: ["en", "hi"] } } },
     { name: "read_mail", private: true, use: "The owner's recent or unread e-mails (sender and subject), or mails matching words.", params: { query: str("words to search, or empty for unread mail today") } },
     { name: "stashr", use: "Stashr data: money (spending this month), bills (due soon), reminders (waiting), linkedin (job applications), whatsapp (messages sent today), servers (websites up or down).", params: { area: { type: "string", enum: ["money", "bills", "reminders", "linkedin", "whatsapp", "servers"] } } },
     { name: "add_reminder", confirm: true, final: true, use: "Schedule a WhatsApp reminder to me, mummy, papa or the family group (asks the owner first).", params: { to: str("me, mummy, papa or family group"), text: str("the message only"), when: str("the time the user said, e.g. kal 9 baje, in 2 hours") } },
@@ -94,6 +95,12 @@ function parseReply(text) {
 }
 
 const labelOf = (p) => p.person || p.name || "phone";
+/** "Parveen (papa)": the family word the owner uses, so neither Jarvis nor the model mixes up who is who. Pure. */
+function roleLabel(p, aliases = {}) {
+    const name = labelOf(p), n = norm(name);
+    const role = ["papa", "mummy"].find((w) => aliases[w] && norm(aliases[w]) === n);
+    return role ? `${name} (${role})` : name;
+}
 
 /** The ticked phone a name points to ("papa", "Papa ka phone", "mukta's phone"); null when none or several match. */
 /** Family words -> the role whose name the phone carries ("papa" -> dad -> Parveen). Names come from the reminder contacts. */
@@ -136,8 +143,8 @@ function inSentence(phones, text, aliases = {}) {
 const ago = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 
 /** One line about a phone from what it last reported. `where` is automation.whereIs's answer. */
-function phoneLine(p, where, now = Date.now()) {
-    const st = p.status || {}, who = labelOf(p);
+function phoneLine(p, where, now = Date.now(), aliases = {}) {
+    const st = p.status || {}, who = roleLabel(p, aliases);
     if (p.syncPaused) return `${who}: syncing is switched off on that phone.`;
     const bits = [];
     if (where) {
@@ -176,7 +183,14 @@ function intentOf(text, ctx = {}) {
     const phones = ctx.phones || [];
     const who = inSentence(phones, text, aliases);
     const person = who ? labelOf(who) : "";
-    const named = Boolean(who) || Object.keys(aliases).some((w) => new RegExp(`\\b${w}\\b`).test(n)) || phones.some((p) => n.includes(norm(labelOf(p))));
+    // "mera / my" are everyday words: they point at the owner's own phone only next to phone words ("mera phone kahan hai").
+    const ownWords = new Set(ROLE_WORDS.tanush);
+    const phoneTalk = /\b(phone|mobile|battery|fone)\b/.test(n);
+    const named = (Boolean(who) && (!ownWords.has(norm(Object.keys(aliases).find((w) => new RegExp(`\\b${w}\\b`).test(n)) || "")) || phoneTalk))
+        || Object.keys(aliases).some((w) => !ownWords.has(w) && new RegExp(`\\b${w}\\b`).test(n)) || phones.some((p) => n.includes(norm(labelOf(p))));
+    // Two different things in one question ("kharch aur bills"): the model calls both tools and answers once.
+    const areas = [/\b(kharch\w*|spend\w*|expenses?|salary|balance|paise|paisa)\b/, /\bbills?\b/, /\breminders?\b/, /\b(linkedin|naukri|jobs?)\b/, /\bwhatsapp\b/, /\b(servers?|websites?)\b/, /\b(mausam|weather|baarish|rain)\b/, /\b(kahan|where|battery)\b/].filter((r) => r.test(n)).length;
+    if (areas >= 2 && /\b(aur|and|bhi|also|plus|saath)\b/.test(n)) return null;
     const area = (a) => ({ tool: "stashr", args: { area: a } });
     // The laptop is not a family phone: "laptop ki battery" must not become a phone's location (the model answers instead).
     // ("mera laptop", "papa ka laptop": a person named, but still not their phone.)
@@ -232,7 +246,7 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
         if (!ctx.phones.length) return { reply: "No family phone is ticked for Jarvis yet. On the Stashr website open Jarvis → Phones and tick the phones Jarvis may use." };
         const name = String(args.person || args.name || "");
         if (call.tool === "where_is" && !name.trim()) {
-            return { reply: ctx.phones.map((p) => phoneLine(p, deps.whereIs(ctx.settings, p, now), now)).join(" "), data: { phones: ctx.phones.map((p) => String(p._id)) } };
+            return { reply: ctx.phones.map((p) => phoneLine(p, deps.whereIs(ctx.settings, p, now), now, ctx.aliases)).join(" "), data: { phones: ctx.phones.map((p) => String(p._id)) } };
         }
         // The model sometimes leaves the person out ("papa ko bolo …"): a ticked name in the sentence itself decides then.
         phone = matchPhone(ctx.phones, name, ctx.aliases) || inSentence(ctx.phones, ctx.text, ctx.aliases);
@@ -247,7 +261,7 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
         return { reply: ask, confirm: { tool: call.tool, person: labelOf(phone) } };
     }
     switch (call.tool) {
-        case "where_is": return { reply: phoneLine(phone, deps.whereIs(ctx.settings, phone, now), now), data: { phone: String(phone._id) } };
+        case "where_is": return { reply: phoneLine(phone, deps.whereIs(ctx.settings, phone, now), now, ctx.aliases), data: { phone: String(phone._id) } };
         case "refresh_location": {
             const ok = await deps.push(phone, { type: "now" });
             return { reply: ok ? `Asked ${labelOf(phone)}'s phone for a fresh location. Ask me again in a minute.` : `Could not reach ${labelOf(phone)}'s phone right now (no push address; open Stashr Location on it once).`, sent: ok ? [{ device: phone.name, type: "locate" }] : [] };
@@ -293,7 +307,7 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
             return { reply: line || (args.city ? `I could not find the weather for ${args.city}.` : "Set your city on the Stashr website (Smart home → Settings → Weather) first.") };
         }
         case "family_status": {
-            const phones = ctx.phones.length ? ctx.phones.map((p) => phoneLine(p, deps.whereIs(ctx.settings, p, now), now)).join(" ") : "No family phone is ticked for Jarvis.";
+            const phones = ctx.phones.length ? ctx.phones.map((p) => phoneLine(p, deps.whereIs(ctx.settings, p, now), now, ctx.aliases)).join(" ") : "No family phone is ticked for Jarvis.";
             const home = await deps.rules("status").catch(() => ({ reply: "" }));
             const who = await deps.rules("kaun ghar par hai").catch(() => ({ reply: "" }));
             return { reply: [`Phones: ${phones}`, home.reply ? `Devices: ${home.reply}` : "", who.reply ? `At home: ${who.reply}` : ""].filter(Boolean).join("\n") };
@@ -315,6 +329,10 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
         case "web_search": {
             const q = String(args.query || ctx.text).trim();
             return { reply: await deps.web(q) };
+        }
+        case "news": {
+            const items = await deps.news(args.lang === "hi" ? "hi" : "en");
+            return { reply: items.length ? items.map((x, i) => `${i + 1}. ${x.title}${x.source ? ` (${x.source})` : ""}`).join("\n") : "The news could not be loaded right now." };
         }
         case "read_mail": return { reply: await deps.mail(String(args.query || "").trim()) };
         case "remember": {
@@ -369,9 +387,9 @@ async function agent(owner, text, ctx, deps, { now = Date.now(), onText = null }
     let privateOnly = false, provider = "";
     const used = [], sent = [];
     for (let round = 0; round <= MAX_ROUNDS; round++) {
-        const res = await deps.brain({ messages, tools: round < MAX_ROUNDS ? TOOL_SCHEMAS : [], privateOnly, onText });
+        const res = await deps.brain({ messages, tools: TOOL_SCHEMAS, finalRound: round === MAX_ROUNDS, privateOnly, onText });
         provider = res.provider || provider;
-        const calls = (res.toolCalls || []).filter((c) => c && c.name).slice(0, 4);
+        const calls = round === MAX_ROUNDS ? [] : (res.toolCalls || []).filter((c) => c && c.name).slice(0, 4);
         if (!calls.length) return { reply: cleanReply(res.content) || "Sorry, I don't have an answer for that.", sent, tools: used, provider };
         messages.push({ role: "assistant", content: res.content || "", tool_calls: calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.args || {}) } })) });
         let done = null;
@@ -454,6 +472,7 @@ function realDeps(owner, { rules } = {}) {
             return require("./jarvisLLM").chat({ ...opts, mode, graduated: jb.graduated(), log: (row) => jb.logTurn(owner, { ...row, brain: mode }) });
         },
         memory: require("./jarvisMemory"),
+        news: (lang) => require("./homeNews").headlines(lang, 6).catch(() => []),
         web: async (q) => { const w = require("./jarvisWeb"); return w.asText(await w.search(q).catch(() => [])); },
         mail: (q) => mailText(owner, q),
         youtube: async (q) => {
@@ -569,4 +588,4 @@ async function localStatus(fetchImpl) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
