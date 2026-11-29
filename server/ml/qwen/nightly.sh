@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The server's own training run (stashr-qwen-train.timer, 03:00 India time): LinkedIn ~2.5 h (Sundays ~5.5 h), then Jarvis
-# ~1.5 h (Sundays 3 h).
+# ~3 h (Sundays 5 h).
 # Builds the data from tonight's export (your facts + answers, written by the 02:30 learning) and trains the 0.5B model where
 # it stopped last time. It replaces the live model only when it scores at least as well (see train_server.py).
 set -euo pipefail
@@ -21,7 +21,8 @@ nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$Q/data"
 
 # ---- Jarvis: the in-house model (stashr-jarvis, Qwen2.5 3B) learns from the cloud model's answers (ml/jarvis/buildData.js) ----
 J="$HOME/stashr-jarvis"; mkdir -p "$J"
-JMIN=90; [ "$(date +%u)" = "7" ] && JMIN=180
+# A 3B lesson with the tool list takes ~5 min on the CPU: about 3 h a night (Sundays 5 h), done before the 09:30 job applying.
+JMIN=180; [ "$(date +%u)" = "7" ] && JMIN=300
 JBASE="Qwen/Qwen2.5-3B-Instruct"; JTPL="qwen2.5:3b-instruct"
 [ "$MEM_GB" -lt 16 ] && JBASE="Qwen/Qwen2.5-1.5B-Instruct" && JTPL="qwen2.5:1.5b-instruct"
 [ -f "$J/base.txt" ] && [ "$(cat "$J/base.txt")" != "$JBASE" ] && rm -rf "$J/adapter" "$J/state.json"
