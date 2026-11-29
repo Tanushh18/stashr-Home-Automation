@@ -47,6 +47,10 @@ class Prefs(ctx: Context) {
     var screenOffAfter: Boolean
         get() = p.getBoolean("screenOffAfter", true)
         set(v) = p.edit().putBoolean("screenOffAfter", v).apply()
+    /** The Jarvis master switch from the Stashr website (sent with every report answer). Off: no "Hey Jarvis" listening, no talk button. */
+    var jarvisOn: Boolean
+        get() = p.getBoolean("jarvisOn", true)
+        set(v) = p.edit().putBoolean("jarvisOn", v).apply()
     var voiceOn: Boolean
         get() = p.getBoolean("voiceOn", true)
         set(v) = p.edit().putBoolean("voiceOn", v).apply()

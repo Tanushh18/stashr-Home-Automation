@@ -127,6 +127,7 @@ class JarvisActivity : Activity() {
         // The "Hey Jarvis" loop shares the microphone: it rests while this screen is open.
         listenerWasOn = VoiceListener.status() == "on"
         if (listenerWasOn) VoiceListener.stop()
+        if (jarvisOff()) setState(OFF_TEXT, Orb.IDLE) else if (state.text == OFF_TEXT) setState("Tap the orb and talk", Orb.IDLE)
     }
 
     override fun onPause() {
@@ -143,7 +144,10 @@ class JarvisActivity : Activity() {
 
     private fun toggleConversation() { if (conversation) endConversation() else startConversation() }
 
+    private fun jarvisOff() = !com.tanush.stashr.hub.core.Prefs(this).jarvisOn
+
     private fun startConversation() {
+        if (jarvisOff()) { setState(OFF_TEXT, Orb.IDLE); return }
         conversation = true
         emptyListens = 0
         handsPill.text = "End"
@@ -252,6 +256,8 @@ class JarvisActivity : Activity() {
                 busy = false
                 replyDone = true
                 if (!streamed) live.text = reply
+                // Switched off on the website: the answer says so; remember it at once and stop listening.
+                if (done?.optBoolean("off") == true) { com.tanush.stashr.hub.core.Prefs(this).jarvisOn = false; if (conversation) endConversation(OFF_TEXT) }
                 if (done?.optString("open") == "today") startActivity(Intent(this, TodayActivity::class.java))
                 confirmRow.visibility = if (done?.has("confirm") == true) View.VISIBLE else View.GONE
                 if (!speakingNow && speakQueue.isEmpty()) afterAnswer()
@@ -275,6 +281,7 @@ class JarvisActivity : Activity() {
     }
 
     private fun listen() {
+        if (jarvisOff()) { if (conversation) endConversation(OFF_TEXT) else setState(OFF_TEXT, Orb.IDLE); return }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7); return }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { setState("Speech recognition is not available. Install the Google app.", Orb.IDLE); return }
         JarvisVoice.stop()
@@ -362,6 +369,7 @@ class JarvisActivity : Activity() {
     companion object {
         const val EXTRA_ASK = "ask"
         const val EXTRA_LISTEN = "listen"
+        const val OFF_TEXT = "Jarvis is off (turn it on from the Stashr website)"
         fun open(ctx: Context, listen: Boolean = false, ask: String? = null) {
             ctx.startActivity(Intent(ctx, JarvisActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(EXTRA_LISTEN, listen).apply { if (ask != null) putExtra(EXTRA_ASK, ask) })

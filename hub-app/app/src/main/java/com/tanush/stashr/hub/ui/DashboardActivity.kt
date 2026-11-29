@@ -86,6 +86,7 @@ class DashboardActivity : Activity() {
     private lateinit var cameraSwitch: Switch
     private lateinit var voiceSwitch: Switch
     private lateinit var micButton: TextView
+    private lateinit var jarvisCard: View
     private lateinit var coming: LinearLayout
     private lateinit var waState: TextView
     private lateinit var waResult: TextView
@@ -248,6 +249,8 @@ class DashboardActivity : Activity() {
         ask.addView(HorizontalScrollView(this@DashboardActivity).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
         reply = ui.text("", 16f, Color.WHITE, bold = true).apply { visibility = View.GONE; background = ui.rounded(0x55000000, Color.argb(70, 255, 255, 255), 18); setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12)) }
         ask.addView(reply)
+        jarvisCard = ask
+        applyJarvisSwitch()
         l.addView(ask)
 
         val homeScenesCard = ui.glassCard("Scenes", "Ek tap, kai commands", "bolt")
@@ -505,7 +508,15 @@ class DashboardActivity : Activity() {
         row("Stashr Hub", "v" + com.tanush.stashr.hub.BuildConfig.VERSION_NAME + if (Updater.waiting) " · update waiting" else "", if (Updater.waiting) ui.c.warn else ui.c.ok)
     }
 
+    /** The Jarvis master switch from the Stashr website: while it is off the Jarvis card (talk button, mic, Open Jarvis) is hidden. */
+    private fun applyJarvisSwitch() {
+        if (!::jarvisCard.isInitialized) return
+        val v = if (prefs.jarvisOn) View.VISIBLE else View.GONE
+        if (jarvisCard.visibility != v) jarvisCard.visibility = v
+    }
+
     private fun refresh() {
+        applyJarvisSwitch()
         thread {
             try {
                 val d = Api(this).dashboard()
@@ -688,6 +699,7 @@ class DashboardActivity : Activity() {
 
     /** One spoken command from the mic button. The "Hey Stashr" listener pauses meanwhile, since the mic is shared. */
     private fun listenOnce() {
+        if (!prefs.jarvisOn) { showReply("", JarvisActivity.OFF_TEXT); return }
         if (!granted(Manifest.permission.RECORD_AUDIO)) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_PERMS); return }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { showReply("", "Speech recognition is not available on this tablet. Install the Google app."); return }
         VoiceListener.stop()
@@ -783,7 +795,7 @@ class DashboardActivity : Activity() {
     /* ───────── lifecycle ───────── */
 
     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean { lastTouch = System.currentTimeMillis(); return super.dispatchTouchEvent(ev) }
-    override fun onResume() { super.onResume(); resumed = true; lastTouch = System.currentTimeMillis(); renderChecks(); applyFullscreen() }
+    override fun onResume() { super.onResume(); resumed = true; lastTouch = System.currentTimeMillis(); renderChecks(); applyFullscreen(); applyJarvisSwitch() }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) applyFullscreen() }
 

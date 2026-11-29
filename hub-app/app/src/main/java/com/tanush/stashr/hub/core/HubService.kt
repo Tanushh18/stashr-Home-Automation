@@ -160,6 +160,11 @@ class HubService : LifecycleService() {
                 lastReport = now
                 lastError = ""
                 Health.success("report")
+                // The Jarvis master switch: off stops the "Hey Jarvis" listening, on starts it again (as before, if voice is on).
+                res.optJSONObject("jarvis")?.takeIf { it.has("enabled") }?.optBoolean("enabled", true)?.let { on ->
+                    val prefs = Prefs(this)
+                    if (prefs.jarvisOn != on) { prefs.jarvisOn = on; if (on) VoiceListener.start(this) else VoiceListener.stop() }
+                }
                 val cmds = res.optJSONArray("commands") ?: JSONArray()
                 for (i in 0 until cmds.length()) handle(cmds.getJSONObject(i))
             } catch (e: ApiError) {
