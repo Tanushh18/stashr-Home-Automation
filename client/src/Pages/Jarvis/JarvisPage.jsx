@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getJarvis, saveJarvisPhones, saveJarvisBrain, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
+  getJarvis, saveJarvisPhones, saveJarvisBrain, saveJarvisEnabled, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
   uploadJarvisVoice, uploadJarvisVoiceConfig, deleteJarvisVoiceModel, deleteJarvisVoiceAll, getJarvisVoices, saveJarvisVoiceChoice, speakJarvis
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
@@ -377,6 +377,24 @@ function Abilities({ info, reload }) {
   );
 }
 
+/** One switch for Jarvis on every device (the tablet, the website, the laptop and the phones read it at once). */
+function MasterSwitch({ info, reload }) {
+  const [busy, setBusy] = useState(false);
+  const on = !info || info.enabled !== false;
+  const flip = async () => {
+    setBusy(true);
+    try { await saveJarvisEnabled(!on); await reload(); toast.success(on ? "Jarvis is off on every device." : "Jarvis is on."); }
+    catch (e) { toast.error(errorMessage(e, "Could not change it.")); }
+    finally { setBusy(false); }
+  };
+  return (
+    <label className="jv-master">
+      <input type="checkbox" role="switch" checked={on} disabled={!info || busy} onChange={flip} aria-label="Jarvis on all devices" />
+      <span>{on ? "Jarvis on" : "Jarvis off"}</span>
+    </label>
+  );
+}
+
 export default function JarvisPage() {
   const [tab, setTab] = useState(() => read("jarvisTab", "talk"));
   const [info, setInfo] = useState(null);
@@ -387,8 +405,12 @@ export default function JarvisPage() {
     <main className="sh-page jv-page">
       <header className="sh-head jv-head">
         <div className="jv-title"><div className="jv-orb jv-orb--sm" aria-hidden="true" /><div><h1>Jarvis</h1><p className="sh-dim">Your Stashr assistant, on this laptop and on the home tablet (“Hey Jarvis”).</p></div></div>
-        <span className={"jv-pill" + (info?.model?.ready ? " is-ok" : "")}>{info ? (info.model?.ready ? "● online" : "● model offline") : "…"}</span>
+        <div className="jv-headside">
+          <span className={"jv-pill" + (info?.model?.ready ? " is-ok" : "")}>{info ? (info.model?.ready ? "● online" : "● model offline") : "…"}</span>
+          <MasterSwitch info={info} reload={reload} />
+        </div>
       </header>
+      {info && info.enabled === false ? <p className="sh-bad jv-off" role="status">Jarvis is off on every device: the tablet, this website, the laptop and the phones. Turn it on to use it again.</p> : null}
       <nav className="sh-tabs" aria-label="Jarvis sections">
         {TABS.map(([k, label]) => <button key={k} type="button" className={"sh-tab" + (tab === k ? " is-on" : "")} aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}>{label}</button>)}
       </nav>

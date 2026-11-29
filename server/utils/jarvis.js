@@ -29,8 +29,8 @@ const TOOLS = [
     { name: "ring_phone", phone: true, final: true, use: "Ring a family phone loudly so it can be found.", params: { person: str("whose phone") } },
     { name: "message_phone", phone: true, confirm: true, final: true, use: "Show a message on a family member's phone (asks the owner first).", params: { person: str("whose phone"), text: str("the message") } },
     { name: "lock_phone", phone: true, confirm: true, final: true, use: "Lock a family member's phone screen (asks the owner first).", params: { person: str("whose phone") } },
-    { name: "play_music", final: true, use: "Play songs: an artist, a song or a mood. On the home tablet unless the user says TV or laptop/Mac.", params: { query: str("what to play"), where: { type: "string", enum: ["tablet", "tv", "laptop"] } } },
-    { name: "play_youtube", final: true, use: "Play a YouTube video (of a person, topic or show) on the TV, or on the laptop/Mac when the user says so.", params: { query: str("what to search on YouTube"), where: { type: "string", enum: ["tv", "laptop"] } } },
+    { name: "play_music", final: true, use: "Play songs: an artist, a song or a mood. Fill where only when the user named the device; else Jarvis asks.", params: { query: str("what to play"), where: { type: "string", enum: ["tablet", "tv", "laptop"] } } },
+    { name: "play_youtube", final: true, use: "Play a YouTube video (of a person, topic or show) on the TV or the laptop/Mac. Fill where only when the user named the device; else Jarvis asks.", params: { query: str("what to search on YouTube"), where: { type: "string", enum: ["tv", "laptop"] } } },
     { name: "media", final: true, use: "Control what is playing on the TV: pause, play, next, previous, volume up, volume down, mute.", params: { action: { type: "string", enum: ["pause", "play", "next", "previous", "volume up", "volume down", "mute"] } } },
     { name: "home", final: true, use: "Any other TV or tablet command: open an app on the TV, a scene (movie night), wake a computer, camera, speed test.", params: { command: str("the request as a short English command, e.g. open netflix") } },
     { name: "laptop_status", use: "The owner's laptop (Mac): online or not, battery, charging (from the Stashr website open on it).", params: {} },
@@ -44,7 +44,9 @@ const TOOLS = [
     { name: "add_reminder", confirm: true, final: true, use: "Schedule a WhatsApp reminder to me, mummy, papa or the family group (asks the owner first).", params: { to: str("me, mummy, papa or family group"), text: str("the message only"), when: str("the time the user said, e.g. kal 9 baje, in 2 hours") } },
     { name: "remember", final: true, use: "Remember a fact about the owner or the family for later.", params: { fact: str("the fact, as a short sentence") } },
     { name: "forget", final: true, use: "Forget remembered facts containing some words (or everything).", params: { what: str("words, or everything") } },
-    { name: "recall", use: "What Jarvis remembers about the owner.", params: {} }
+    { name: "recall", use: "What Jarvis remembers about the owner.", params: {} },
+    // Every other Stashr function (WhatsApp/SMS senders, job auto-apply, tablet, TV, Jarvis switch…): utils/jarvisActions.js.
+    (() => { const t = require("./jarvisActions").TOOL; return { name: t.name, final: true, use: t.use, params: t.params }; })()
 ];
 const TOOL = Object.fromEntries(TOOLS.map((t) => [t.name, t]));
 
@@ -55,6 +57,11 @@ const onLaptop = (text) => /\b(laptop|mac|macbook|computer pe|computer par)\b/.t
 const HOME_WORDS = /\b(tv|television|volume|awaaz|awaz|aawaz|sound|mute|unmute|pause|resume|play|chala\w*|band|bandh|stop|next|previous|skip|song|songs|gaana|gana|gaane|music|playlist|youtube|yt|netflix|prime|hotstar|jiocinema|spotify|app|open|khol\w*|tablet|tab|screen|brightness|scene|movie|video|channel|wake|jagao|uthao|computer|pc|light|lights|fan|ac|on|off|up|down|kam|zyada|tez|dheere|dhire|louder|quieter)\b/;
 
 /** The tools in the OpenAI / Ollama function-calling format. */
+/** The tools for one sentence: the fixed ones, and only the Stashr actions its words are about (a short prompt). */
+function schemasFor(text) {
+    const t = require("./jarvisActions").schemaFor(text);
+    return TOOL_SCHEMAS.map((x) => (x.function.name === "stashr_do" ? { type: "function", function: { name: t.name, description: t.use, parameters: { type: "object", properties: t.params, required: ["action"] } } } : x));
+}
 const TOOL_SCHEMAS = TOOLS.map((t) => ({ type: "function", function: { name: t.name, description: t.use, parameters: { type: "object", properties: t.params, required: [] } } }));
 
 /** Who Jarvis is and what it knows right now: the system message of every turn. Pure. */
@@ -228,6 +235,17 @@ function intentOf(text, ctx = {}) {
     return null;
 }
 
+/* ───────── which device plays it ───────── */
+const DEVICE_SAY = { tablet: "tablet", tv: "TV", laptop: "Mac" };
+/** The device a sentence names ("mac pe", "tv par", "tablet"), or "". Pure. */
+function deviceWord(text) {
+    const n = norm(text);
+    if (/\b(laptop|mac|macbook|computer)\b/.test(n)) return "laptop";
+    if (/\b(tv|television)\b/.test(n)) return "tv";
+    if (/\b(tablet|tab)\b/.test(n)) return "tablet";
+    return "";
+}
+
 /* ───────── waiting for "yes" ───────── */
 
 const pending = new Map();      // owner -> { tool, args, phoneId, at, ask }
@@ -321,16 +339,27 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
             const who = await deps.rules("kaun ghar par hai").catch(() => ({ reply: "" }));
             return { reply: [`Phones: ${phones}`, home.reply ? `Devices: ${home.reply}` : "", deps.laptopLine ? deps.laptopLine() : "", who.reply ? `At home: ${who.reply}` : ""].filter(Boolean).join("\n") };
         }
-        case "play_music": {
-            const q = String(args.query || ctx.text).trim().slice(0, 100);
-            if (args.where === "laptop" || onLaptop(ctx.text)) return deps.laptop(q, { music: true });
-            return deps.rules(`play ${q} songs${args.where === "tv" ? " on tv" : ""}`);
-        }
+        case "play_music":
         case "play_youtube": {
-            const q = String(args.query || "").trim().slice(0, 100);
-            if (!q) return { reply: "What should I play on YouTube?" };
-            if (args.where === "laptop" || onLaptop(ctx.text)) return deps.laptop(q, { music: false });
-            return deps.youtube(q);
+            const music = call.tool === "play_music";
+            const q = String(args.query || (music ? ctx.text : "")).trim().slice(0, 100);
+            if (!q) return { reply: "What should I play?" };
+            // Where: said in the words, or picked by the model; else, when more than one device can play it, Jarvis asks.
+            let where = deviceWord(ctx.text);
+            if (!where && !args.chosen) {
+                const on = deps.devicesOnline ? await deps.devicesOnline(owner).catch(() => null) : null;
+                const can = on ? ["tablet", "tv", "laptop"].filter((d) => on[d] && (music || d !== "tablet")) : [];
+                if (can.length > 1) {
+                    const ask = `Kahan chalau: ${can.map((d) => DEVICE_SAY[d]).join(", ").replace(/, ([^,]*)$/, " ya $1")}?`;
+                    pending.set(String(owner), { tool: call.tool, args: { ...args, query: q }, choose: can, at: now, ask });
+                    return { reply: ask, confirm: { tool: call.tool, choose: can } };
+                }
+                where = can[0] || (music ? "tablet" : "tv");
+            }
+            where = where || args.where || (music ? "tablet" : "tv");
+            if (where === "laptop") return deps.laptop(q, { music });
+            if (!music) return deps.youtube(q);
+            return deps.rules(`play ${q} songs${where === "tv" ? " on tv" : ""}`);
         }
         case "media": {
             const a = String(args.action || "").toLowerCase();
@@ -349,6 +378,14 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
             const text = await deps.mail(String(args.query || "").trim());
             // Only actual mail is private: "Gmail is not connected" may go back to any brain.
             return { reply: text, privateContent: /^\d+ mails?: /.test(text) };
+        }
+        case "stashr_do": {
+            const out = await deps.stashrDo(owner, args, { confirmed });
+            if (out.confirm) {
+                pending.set(String(owner), { tool: "stashr_do", args, at: now, ask: out.reply });
+                return { reply: out.reply, confirm: out.confirm };
+            }
+            return { reply: out.reply };
         }
         case "remember": {
             const r = await deps.memory.remember(owner, args.fact || args.text || "");
@@ -405,7 +442,7 @@ async function agent(owner, text, ctx, deps, { now = Date.now(), onText = null }
         // A private turn is finished on the local model in one short round: no tool list to read (that took it ~60 s).
         // A private answer is not streamed: it arrives whole in the "done" line with private: true, so the apps never have
         // a private sentence spoken by Microsoft's voice.
-        const res = await deps.brain({ messages, tools: privateOnly ? [] : TOOL_SCHEMAS, finalRound: round === MAX_ROUNDS || privateOnly, privateOnly, onText: privateOnly ? null : onText });
+        const res = await deps.brain({ messages, tools: privateOnly ? [] : schemasFor(text), finalRound: round === MAX_ROUNDS || privateOnly, privateOnly, onText: privateOnly ? null : onText });
         provider = res.provider || provider;
         const calls = round === MAX_ROUNDS ? [] : (res.toolCalls || []).filter((c) => c && c.name).slice(0, 4);
         if (!calls.length) return { reply: cleanReply(res.content) || "Sorry, I don't have an answer for that.", sent, tools: used, provider, private: privateOnly };
@@ -440,6 +477,12 @@ async function think(owner, sentence, deps, { now = Date.now(), onText = null } 
 
     // A "yes" or "no" to the question Jarvis asked last.
     const waiting = takePending(owner, now), n = norm(text);
+    // "Kahan chalau: tablet ya Mac?" -> "mac": the device answer runs the waiting request there.
+    if (waiting && waiting.choose && deviceWord(text) && waiting.choose.includes(deviceWord(text))) {
+        pending.delete(String(owner));
+        const out = await runTool(owner, { tool: waiting.tool, args: { ...waiting.args, chosen: true } }, { ...ctx, text: DEVICE_SAY[deviceWord(text)] }, deps, { now });
+        return keep(say({ ...out, by: "jarvis", tool: waiting.tool }));
+    }
     if (waiting && YES.test(n)) {
         pending.delete(String(owner));
         let out;
@@ -493,6 +536,12 @@ function realDeps(owner, { rules } = {}) {
         news: (lang) => require("./homeNews").headlines(lang, 6).catch(() => []),
         web: async (q) => { const w = require("./jarvisWeb"); return w.asText(await w.search(q).catch(() => [])); },
         mail: (q) => mailText(owner, q),
+        devicesOnline: async (o) => {
+            const HomeDevice = require("../models/homeDevice"), home = require("./home"), now = Date.now();
+            const ds = await HomeDevice.find({ owner: o, kind: { $in: ["hub", "tv"] } }).select("kind online lastSeen status").lean();
+            const live = (k) => ds.some((d) => d.kind === k && d.online !== false && home.isOnline(d, now));
+            return { tablet: live("hub"), tv: live("tv"), laptop: require("./laptopLink").status(o, now).online };
+        },
         laptop: async (q, { music = false } = {}) => {
             const link = require("./laptopLink");
             if (!link.status(owner).online) return { reply: "Your laptop is not connected: open the Stashr website on it (any page, signed in) and ask again." };
@@ -528,6 +577,7 @@ function realDeps(owner, { rules } = {}) {
         checkReminder: (f, now) => { const r = require("./reminders"); return r.checkFields(f, now, r.DEFAULT_TZ); },
         addReminder: (f, now) => require("./reminders").createScheduled(owner, f, "Jarvis", "jarvis", now),
         fmtWhen: (ms) => { const r = require("./reminders"); return r.fmtWhen(ms, r.DEFAULT_TZ); },
+        stashrDo: (o, args, opts) => require("./jarvisActions").run(o, args, opts),
         weather: async (settings, city = "", day = "today") => {
             const w = require("./homeWeather");
             const place = !city || isHomeCity(city, settings.weather) ? settings.weather : await bestPlace(city).catch(() => null);
@@ -634,4 +684,4 @@ async function localStatus(fetchImpl) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };

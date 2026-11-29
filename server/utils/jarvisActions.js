@@ -1,0 +1,319 @@
+/**
+ * Every Stashr function Jarvis can run, in one catalog (docs/STASHR_FUNCTIONS.md lists them for people). Each action goes through
+ * Stashr's own API as the owner (utils/stashrSelf.js), so it gets exactly the website's checks and limits; adding a function is
+ * one entry here. `confirm`: Jarvis asks "yes?" first (anything that sends, calls, turns a sender on/off or changes who is
+ * watched). The model sees ONE tool, `stashr_do`, with the action names and a short line each, so the prompt stays short.
+ *
+ * run(ctx) gets { owner, args, call(method, path, body), device(kind) } and returns the sentence Jarvis says.
+ */
+const errOf = (r, fallback) => (r && r.json && (r.json.error || r.json.message)) || fallback;
+const ok = (r) => r && r.status >= 200 && r.status < 300;
+const onOff = (b) => (b ? "on" : "off");
+
+/** A home device command through POST /home/devices/:id/commands. */
+async function deviceCommand(c, kind, type, args, said) {
+    const d = await c.device(kind);
+    if (!d) return kind === "hub" ? "The home tablet is not added to Stashr Home yet." : kind === "tv" ? "No TV is added to Stashr Home yet." : "That device is not added yet.";
+    const r = await c.call("POST", `/home/devices/${d._id}/commands`, { type, args: args || {} });
+    return ok(r) ? said : errOf(r, `The ${d.name} did not take that.`);
+}
+
+/** A WhatsApp number from a name the family uses, or digits. */
+function phoneOf(to) {
+    const t = String(to || "").toLowerCase().trim();
+    const digits = t.replace(/\D/g, "");
+    if (digits.length >= 10 && digits.length <= 13) return { phone: digits, name: digits };
+    const r = require("./reminders");
+    const key = /\b(mummy|mumma|mom|maa|mukta)\b/.test(t) ? "mom" : /\b(papa|dad|daddy|parveen)\b/.test(t) ? "dad" : /\b(shine ?one|estate)\b/.test(t) ? "shineone" : /\b(family|group|we three|ghar)\b/.test(t) ? "wethree" : /\b(me|mujhe|mera|tanush|myself)\b/.test(t) ? "tanush" : "";
+    const c = key && r.CONTACTS.find((x) => x.key === key);
+    if (!c) return null;
+    return c.channel === "group" ? { group: "We Three", name: "the family group" } : { phone: c.phone, name: c.name };
+}
+
+const A = [];
+const add = (name, area, say, run, extra = {}) => A.push({ name, area, say, run, ...extra });
+
+/* ── WhatsApp sender ── */
+add("whatsapp_status", "WhatsApp", "WhatsApp sender: on or off, sent today, what is next", async (c) => {
+    const r = await c.call("GET", "/wa/overview");
+    if (!ok(r)) return errOf(r, "Could not read the WhatsApp sender.");
+    const s = r.json.settings || {};
+    const tablet = r.json.tablet ? "" : " The tablet is offline.";
+    return `WhatsApp sender is ${onOff(s.enabled)}${s.testMode ? " (test mode)" : ""}. Today ${r.json.sentToday ?? 0} sent, limit ${s.dailyLimit ?? "?"}.${tablet}`;
+});
+for (const [name, set, say, done] of [
+    ["whatsapp_on", { enabled: true }, "Turn the WhatsApp sender ON", "WhatsApp sending is on."],
+    ["whatsapp_off", { enabled: false }, "Turn the WhatsApp sender OFF", "WhatsApp sending is off."],
+    ["whatsapp_test_mode_on", { testMode: true }, "WhatsApp sender test mode ON", "WhatsApp test mode is on."],
+    ["whatsapp_test_mode_off", { testMode: false }, "WhatsApp sender test mode OFF", "WhatsApp test mode is off."]
+]) add(name, "WhatsApp", say, async (c) => { const r = await c.call("PUT", "/wa/settings", set); return ok(r) ? done : errOf(r, "Could not change the WhatsApp sender."); }, { confirm: true });
+add("whatsapp_daily_limit", "WhatsApp", "Set how many WhatsApp messages go per day (value: a number 0-60)", async (c) => {
+    const n = Math.round(Number(c.args.value));
+    if (!Number.isFinite(n) || n < 0 || n > 60) return "Say a number from 0 to 60.";
+    const r = await c.call("PUT", "/wa/settings", { dailyLimit: n });
+    return ok(r) ? `WhatsApp daily limit is now ${n}.` : errOf(r, "Could not change the limit.");
+}, { confirm: true });
+add("whatsapp_report_now", "WhatsApp", "Send today's WhatsApp report again now", async (c) => {
+    const r = await c.call("POST", "/wa/report/now", {});
+    return ok(r) ? "Today's report is going out now." : errOf(r, "Could not send the report.");
+}, { confirm: true });
+add("send_whatsapp", "WhatsApp", "Send a WhatsApp message or a link from the home tablet (to: mummy, papa, me, the family group or a number; text: the message or URL)", async (c) => {
+    const who = phoneOf(c.args.to), text = String(c.args.text || "").trim().slice(0, 900);
+    if (!who) return "Whom should I send it to: mummy, papa, the family group or a number?";
+    if (!text) return "What should the message say?";
+    if (who.group) return deviceCommand(c, "hub", "send_whatsapp", { group: who.group, text }, `Sending it to ${who.name} from the tablet.`);
+    const r = await c.call("POST", "/wa/test", { phone: who.phone, text });
+    return ok(r) ? `Sending it to ${who.name} on WhatsApp from the tablet.` : errOf(r, "The tablet could not take the message.");
+}, { confirm: true });
+
+/* ── SMS sender (We Three's SMS console) ── */
+add("sms_status", "SMS", "SMS sender: paused or running, limits, phones", async (c) => {
+    const r = await c.call("GET", "/sms/overview");
+    if (!ok(r)) return errOf(r, "Could not read the SMS sender.");
+    const s = r.json.settings || r.json || {};
+    return `SMS sending is ${s.paused ? "paused" : "running"}${s.dailyLimit ? `, up to ${s.dailyLimit} a day` : ""}.`;
+});
+add("sms_on", "SMS", "Start (unpause) SMS sending", async (c) => { const r = await c.call("PUT", "/sms/settings", { paused: false }); return ok(r) ? "SMS sending is on." : errOf(r, "Could not start SMS sending."); }, { confirm: true });
+add("sms_off", "SMS", "Pause SMS sending", async (c) => { const r = await c.call("PUT", "/sms/settings", { paused: true }); return ok(r) ? "SMS sending is paused." : errOf(r, "Could not pause SMS sending."); }, { confirm: true });
+
+/* ── Job auto-apply ── */
+add("jobs_status", "Jobs", "LinkedIn and Naukri auto-apply: on/off, applied today, questions waiting", async (c) => {
+    const r = await c.call("GET", "/linkedin");
+    if (!ok(r)) return errOf(r, "Could not read job auto-apply.");
+    const s = r.json.settings || {}, n = r.json.naukri || {};
+    const pending = (r.json.questions || []).filter((q) => q.status === "pending").length;
+    return `LinkedIn is ${onOff(s.enabled)}${s.enabled ? (s.submit ? " and really applying" : " (practice, not sending)") : ""}, ${r.json.today ?? 0} today; Naukri is ${onOff(n.enabled)}.${pending ? ` ${pending} question${pending > 1 ? "s" : ""} waiting for your answer.` : ""}`;
+});
+for (const [name, path, set, say, done] of [
+    ["linkedin_on", "/linkedin/settings", { enabled: true }, "Turn LinkedIn auto-apply ON", "LinkedIn auto-apply is on."],
+    ["linkedin_off", "/linkedin/settings", { enabled: false }, "Turn LinkedIn auto-apply OFF", "LinkedIn auto-apply is off."],
+    ["linkedin_real_send_on", "/linkedin/settings", { submit: true }, "LinkedIn: really submit applications", "LinkedIn will really submit applications."],
+    ["linkedin_real_send_off", "/linkedin/settings", { submit: false }, "LinkedIn: practice only, do not submit", "LinkedIn will only practise, nothing is submitted."],
+    ["naukri_on", "/naukri/settings", { enabled: true }, "Turn Naukri auto-apply ON", "Naukri auto-apply is on."],
+    ["naukri_off", "/naukri/settings", { enabled: false }, "Turn Naukri auto-apply OFF", "Naukri auto-apply is off."]
+]) add(name, "Jobs", say, async (c) => { const r = await c.call("PUT", path, set); return ok(r) ? done : errOf(r, "Could not change job auto-apply."); }, { confirm: true });
+
+/* ── Home tablet ── */
+const hub = (name, type, args, say, done, extra) => add(name, "Tablet", say, (c) => deviceCommand(c, "hub", type, typeof args === "function" ? args(c) : args, done), extra);
+hub("tablet_screen_off", "screen_off", {}, "Put the home tablet's screen to sleep", "Turning the tablet screen off.");
+hub("tablet_speed_test", "speed_test", {}, "Run an internet speed test on the home Wi-Fi", "Running a speed test on the tablet; the result shows in Smart home.");
+hub("wifi_scan", "scan_now", {}, "Scan the home Wi-Fi for devices now", "Scanning the home Wi-Fi now.");
+hub("tablet_update", "check_update", {}, "Check for a new Stashr Hub version on the tablet", "The tablet is checking for an update.");
+hub("show_today", "show_today", {}, "Show today's summary on the tablet", "Showing today on the tablet.");
+hub("show_map", "show_map", {}, "Show the family map on the tablet", "Showing the map on the tablet.");
+hub("show_room", "show_room", {}, "Show who is in which room on the tablet", "Showing the rooms on the tablet.");
+hub("camera_snapshot", "camera", { action: "snapshot" }, "Take a photo with the tablet camera", "Taking a photo with the tablet camera.");
+hub("camera_arm", "camera", { action: "arm" }, "Arm the tablet camera (motion alerts)", "The tablet camera is armed.", { confirm: true });
+hub("camera_disarm", "camera", { action: "disarm" }, "Disarm the tablet camera", "The tablet camera is disarmed.", { confirm: true });
+hub("announce", "announce", (c) => ({ text: String(c.args.text || "").slice(0, 200), speak: true }), "Say a message out loud on the home tablet (text)", "Announcing it on the tablet.");
+
+/* ── TV ── */
+add("tv_message", "TV", "Show a short message on the TV screen (text)", (c) => deviceCommand(c, "tv", "notify", { text: String(c.args.text || "").slice(0, 200) }, "Showing it on the TV."));
+add("tv_volume_level", "TV", "Set the TV volume to a level 0-100 (value)", (c) => deviceCommand(c, "tv", "volume", { level: Math.max(0, Math.min(100, Math.round(Number(c.args.value) || 0))) }, `TV volume set to ${Math.round(Number(c.args.value) || 0)}.`));
+add("tv_live_map", "TV", "Show the live map of family members who are out, on the TV", (c) => deviceCommand(c, "tv", "live_location", {}, "Showing the live map on the TV."));
+add("tv_home", "TV", "Go to the TV's home screen", (c) => deviceCommand(c, "tv", "key", { key: "HOME" }, "Going home on the TV."));
+
+/* ── Phones (only ticked phones; through the phone push channel) ── */
+add("phone_report_now", "Phones", "Ask every family phone to report now (fresh location and battery)", async (c) => {
+    const r = await c.call("POST", "/home/locate-now", {});
+    return ok(r) ? "Asked the family phones for a fresh report." : errOf(r, "Could not reach the phones.");
+});
+
+/* ── Read-only data: Jarvis gets the trimmed data and says the answer in its own words ── */
+/** Big payloads cut down for the model: long lists shortened, pictures and raw logs dropped. Pure. */
+function compact(v, depth = 0) {
+    if (v === null || v === undefined) return v;
+    if (typeof v === "string") return v.length > 200 ? v.slice(0, 200) + "…" : v;
+    if (typeof v !== "object") return v;
+    if (depth > 4) return Array.isArray(v) ? `[${v.length} items]` : "{…}";
+    if (Array.isArray(v)) return [...v.slice(0, 12).map((x) => compact(x, depth + 1)), ...(v.length > 12 ? [`…and ${v.length - 12} more`] : [])];
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+        if (/^(image|images|data|photo|picture|steps|token|fcmToken|secret|password|key|hash|thumb|raw|html|svg|_id|__v)$/i.test(k)) continue;
+        out[k] = compact(x, depth + 1);
+    }
+    return out;
+}
+const read = (name, area, say, path) => add(name, area, say, async (c) => {
+    const r = await c.call("GET", path);
+    if (!ok(r)) return errOf(r, `Could not read ${area}.`);
+    return "DATA: " + JSON.stringify(compact(r.json)).slice(0, 3500);
+}, { info: true });
+read("bills_due", "Bills", "Bills due soon with amounts and dates", "/bills/due");
+read("bills_all", "Bills", "Every bill: paid and unpaid", "/bills");
+read("money_balance", "Money", "Does Stashr add up to the bank: last closing balance, today's balance", "/expenses/balance");
+read("money_uncategorized", "Money", "Payments that still have no category", "/expenses/uncategorized");
+read("reminders_list", "Reminders", "Scheduled WhatsApp/Telegram reminders and their status", "/api/reminders");
+read("place_reminders_list", "Reminders", "Reminders that wait for a place (when X reaches home)", "/home/place-reminders");
+read("home_devices", "Smart home", "Every Stashr Home device: tablet, TV, phones, online or not", "/home/devices");
+read("home_dashboard", "Smart home", "The home dashboard: who is home, devices, today", "/home/dashboard");
+read("home_insights", "Smart home", "Home insights: patterns, time away, trips", "/home/insights");
+read("home_trail", "Location", "Every phone's last 24 hours: stays and trips", "/home/trail");
+read("rooms_live", "Smart home", "Which room each phone is in right now (room location)", "/home/room/live");
+read("learned_places", "Location", "Places Stashr learned the family goes to", "/home/learned-places/by-phone");
+read("internet_speed", "Smart home", "Latest home internet speed tests", "/home/speed");
+read("home_usage", "Smart home", "Home data and device usage", "/home/usage");
+read("camera_media", "Smart home", "Photos and clips taken by the tablet camera", "/home/media");
+read("eta_accuracy", "Location", "How right the arrival time guesses were", "/home/eta-accuracy");
+read("model_accuracy", "Location", "How accurate Stashr's home models are", "/home/models/accuracy");
+read("live_share_link", "Location", "The live-location share link: on/off and its address", "/home/share");
+read("telegram_status", "Telegram", "Telegram bot: connected or not, settings", "/telegram");
+read("telegram_diagnose", "Telegram", "Why Telegram updates may not be arriving", "/telegram/diagnose");
+read("servers_overview", "Servers", "Stashr's servers: leader, health, CPU and memory", "/api/server-manager/overview");
+read("servers_all", "Servers", "Every server and website address", "/render/all-servers");
+read("server_incidents", "Servers", "Open server incidents and downtime", "/render/ops/incidents");
+read("sms_log", "SMS", "Latest SMS messages sent", "/sms/log?limit=20");
+read("ggnhome_sms_status", "SMS", "ggnHome SMS sender: settings, phones", "/sms/ggnhome/overview");
+read("jarvis_voices", "Jarvis", "The voices Jarvis can speak in", "/home/jarvis/voices");
+read("jarvis_memory", "Jarvis", "What Jarvis remembers about you", "/home/jarvis/memory");
+read("photos_phones_now", "Location", "Every phone right now: place, battery, Wi-Fi", "/home/phones-now");
+read("scenes_list", "Smart home", "Home scenes and schedules", "/home/settings");
+
+/* ── Changes that need a name looked up first ── */
+add("bill_paid", "Bills", "Mark a bill as paid (text: the bill's name; value: amount if different)", async (c) => {
+    const r = await c.call("GET", "/bills");
+    if (!ok(r)) return errOf(r, "Could not read the bills.");
+    const want = String(c.args.text || "").toLowerCase().trim();
+    const list = (r.json.bills || r.json || []).filter((b) => b && b.status !== "paid");
+    const bill = list.find((b) => String(b.name || "").toLowerCase().includes(want)) || null;
+    if (!want || !bill) return `Which bill? Unpaid: ${list.map((b) => b.name).slice(0, 8).join(", ") || "none"}.`;
+    const p = await c.call("POST", `/bills/${bill.id || bill._id}/pay`, c.args.value ? { amount: Number(c.args.value) } : {});
+    return ok(p) ? `${bill.name} is marked paid and added to Money.` : errOf(p, "Could not mark it paid.");
+}, { confirm: true });
+add("add_expense", "Money", "Add a payment by hand (value: amount; text: what it was for; to: 'in' for money received)", async (c) => {
+    const amount = Number(String(c.args.value || "").replace(/[^\d.]/g, ""));
+    if (!amount) return "How much was it?";
+    const r = await c.call("POST", "/expenses/manual", { type: /\b(in|credit|received|mila|aaya)\b/i.test(String(c.args.to || "")) ? "Credit" : "Debit", amount, merchant: String(c.args.text || "").slice(0, 60) });
+    return ok(r) ? `Added ₹${amount}${c.args.text ? ` for ${c.args.text}` : ""} to Money.` : errOf(r, "Could not add it.");
+}, { confirm: true });
+add("money_refresh", "Money", "Ask the phone to read new bank SMS now", async (c) => {
+    const r = await c.call("POST", "/expenses/sync-request", {});
+    return ok(r) ? "Asked the phone to look for new bank messages." : errOf(r, "Could not ask the phone.");
+});
+add("reminder_cancel", "Reminders", "Cancel a scheduled reminder (text: words from it)", async (c) => {
+    const r = await c.call("GET", "/api/reminders");
+    if (!ok(r)) return errOf(r, "Could not read the reminders.");
+    const want = String(c.args.text || "").toLowerCase().trim();
+    const list = (r.json.reminders || []).filter((x) => x.status === "scheduled" || x.status === "pending");
+    const hit = want && list.find((x) => String(x.text || "").toLowerCase().includes(want));
+    if (!hit) return `Which one? Waiting: ${list.map((x) => `“${String(x.text).slice(0, 40)}”`).slice(0, 6).join(", ") || "none"}.`;
+    const d = await c.call("DELETE", `/api/reminders/${hit.id}`);
+    return ok(d) ? `Cancelled the reminder “${String(hit.text).slice(0, 60)}”.` : errOf(d, "Could not cancel it.");
+}, { confirm: true });
+add("place_reminder_add", "Reminders", "Remind someone when they reach or leave a place (to: person; text: 'place | message'; value: arrive or leave)", async (c) => {
+    const [place, msg] = String(c.args.text || "").split("|").map((x) => x.trim());
+    if (!place || !msg) return "Tell me the place and the message, like: home | buy milk.";
+    const r = await c.call("POST", "/home/place-reminders", { person: String(c.args.to || ""), place, text: msg, event: /leave|nikle|nikal/i.test(String(c.args.value || "")) ? "leave" : "arrive" });
+    return ok(r) ? `Okay: when ${c.args.to || "they"} ${/leave/i.test(String(c.args.value || "")) ? "leave" : "reach"} ${place}, I'll remind: “${msg}”.` : errOf(r, "Could not set it.");
+}, { confirm: true });
+add("run_scene", "Smart home", "Run a home scene by name (text: scene name, e.g. movie night, good night)", async (c) => {
+    const r = await c.call("GET", "/home/settings");
+    if (!ok(r)) return errOf(r, "Could not read the scenes.");
+    const scenes = (r.json.settings || r.json).scenes || r.json.scenes || [];
+    const want = String(c.args.text || "").toLowerCase();
+    const sc = scenes.find((x) => want && String(x.name || "").toLowerCase().includes(want)) || scenes.find((x) => want.includes(String(x.name || "").toLowerCase()));
+    if (!sc) return `Which scene? ${scenes.map((x) => x.name).join(", ") || "None are set up."}`;
+    const run = await c.call("POST", `/home/scenes/${sc.id}/run`, {});
+    return ok(run) ? `Running “${sc.name}”.` : errOf(run, "Could not run the scene.");
+});
+for (const [name, paused, say] of [["phone_sync_pause", true, "Pause syncing (location) for one family phone (to: whose)"], ["phone_sync_resume", false, "Resume syncing for one family phone (to: whose)"]]) {
+    add(name, "Phones", say, async (c) => {
+        const r = await c.call("GET", "/home/devices");
+        if (!ok(r)) return errOf(r, "Could not read the devices.");
+        const want = String(c.args.to || "").toLowerCase();
+        const phones = (r.json.devices || r.json || []).filter((d) => d.kind === "phone");
+        const d = want && phones.find((x) => `${x.person || ""} ${x.name || ""}`.toLowerCase().includes(want));
+        if (!d) return `Whose phone? ${phones.map((x) => x.person || x.name).join(", ")}.`;
+        const u = await c.call("PUT", `/home/devices/${d.id || d._id}/sync`, { paused });
+        return ok(u) ? `${paused ? "Paused" : "Resumed"} syncing for ${d.person || d.name}.` : errOf(u, "Could not change it.");
+    }, { confirm: true });
+}
+for (const [name, enabled, say] of [["live_share_on", true, "Turn the live-location share link ON"], ["live_share_off", false, "Turn the live-location share link OFF"]]) {
+    add(name, "Location", say, async (c) => {
+        const r = await c.call("PUT", "/home/share", { enabled });
+        if (!ok(r)) return errOf(r, "Could not change the live link.");
+        const page = r.json.share && r.json.share.page;
+        return enabled ? `The live-location link is on${page ? `: ${page}` : ""}.` : "The live-location link is off.";
+    }, { confirm: true });
+}
+add("telegram_test", "Telegram", "Send a test message to your Telegram", async (c) => { const r = await c.call("POST", "/telegram/test", {}); return ok(r) ? "Sent a test message to your Telegram." : errOf(r, "Could not send to Telegram."); });
+add("daily_brief_now", "Smart home", "Send the daily home brief now", async (c) => { const r = await c.call("POST", "/home/brief/test", {}); return ok(r) ? "Sending the daily brief now." : errOf(r, "Could not send the brief."); });
+add("jarvis_voice", "Jarvis", "Change Jarvis's voice (text: the voice name from jarvis_voices)", async (c) => {
+    const v = String(c.args.text || "").trim();
+    const list = await c.call("GET", "/home/jarvis/voices");
+    const voices = (list.json && (list.json.voices || list.json)) || [];
+    const hit = Array.isArray(voices) ? voices.find((x) => `${x.id} ${x.name || ""}`.toLowerCase().includes(v.toLowerCase())) : null;
+    if (!v || !hit) return `Which voice? ${Array.isArray(voices) ? voices.map((x) => x.name || x.id).slice(0, 10).join(", ") : ""}`;
+    const r = await c.call("PUT", "/home/jarvis/voice-choice", { voice: hit.id });
+    return ok(r) ? `Okay, I'll speak in ${hit.name || hit.id}.` : errOf(r, "Could not change the voice.");
+});
+add("tv_play_movie", "TV", "Play a downloaded movie on the TV (text: movie name)", (c) => deviceCommand(c, "tv", "play_movie", { name: String(c.args.text || "").slice(0, 120) }, `Playing ${c.args.text} on the TV.`));
+add("camera_live", "Tablet", "Start the tablet camera's live view", (c) => deviceCommand(c, "hub", "camera", { action: "live" }, "The tablet camera is live; open Smart home to watch."), { confirm: true });
+add("camera_clip", "Tablet", "Record a short clip with the tablet camera", (c) => deviceCommand(c, "hub", "camera", { action: "clip" }, "Recording a short clip on the tablet."));
+
+/* ── Jarvis itself ── */
+add("jarvis_off", "Jarvis", "Turn Jarvis OFF on every device (the master switch)", async (c) => {
+    const r = await c.call("PUT", "/home/jarvis/enabled", { enabled: false });
+    return ok(r) ? "Jarvis is turning off on every device. Turn me on again from the Jarvis page." : errOf(r, "Could not switch Jarvis off.");
+}, { confirm: true });
+
+const ACTION = Object.fromEntries(A.map((a) => [a.name, a]));
+
+/** Words (English, Hindi, Hinglish) that point to an area, so a question carries only its area's actions. */
+const AREA_WORDS = {
+    WhatsApp: /\b(whatsapp|wa|watsapp|message|msg|messages|bhejo|bhej|send|link|url|report|sender|daily limit)\b/,
+    SMS: /\b(sms|text message|ggnhome)\b/,
+    Jobs: /\b(jobs?|linkedin|naukri|apply|applying|applications?|recruiter|resume)\b/,
+    Tablet: /\b(tablet|tab|screen|camera|photo|clip|speed|wifi|wi-fi|scan|announce|bolo|update|map|room|today)\b/,
+    TV: /\b(tv|television|movie|film|volume)\b/,
+    Bills: /\b(bills?|bijli|electricity|due|pay|paid|recharge|emi)\b/,
+    Money: /\b(money|kharch\w*|spend\w*|expenses?|paisa|paise|balance|bank|salary|payment|rupees?|rs)\b/,
+    Reminders: /\b(remind\w*|yaad|reminders?|cancel)\b/,
+    Location: /\b(where|kahan|kaha|location|live|share|trip|place|places|eta|pahunch\w*|reach\w*|trail)\b/,
+    "Smart home": /\b(home|ghar|scenes?|devices?|rooms?|dashboard|insights?|usage|brief|movie night|good night)\b/,
+    Servers: /\b(servers?|site|sites|website|websites|down|incidents?|cpu|memory|leader|deploy)\b/,
+    Telegram: /\b(telegram)\b/,
+    Jarvis: /\b(jarvis|voice|awaaz|memory)\b/,
+    Phones: /\b(phones?|mobile|sync|syncing)\b/
+};
+const norm = (t) => String(t || "").toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, " ");
+
+/** The actions a sentence is about (its areas), at most `max`; none matched -> the most used ones. Pure. */
+function actionsFor(text, max = 25) {
+    const n = norm(text);
+    const areas = Object.keys(AREA_WORDS).filter((a) => AREA_WORDS[a].test(n));
+    const picked = areas.length ? A.filter((a) => areas.includes(a.area)) : A.filter((a) => /_status$|^bills_due$|^reminders_list$|^home_dashboard$/.test(a.name));
+    return picked.slice(0, max);
+}
+
+/** The one tool the model sees, for this sentence. */
+function schemaFor(text) {
+    const list = actionsFor(text);
+    return {
+        name: "stashr_do",
+        use: "Run or check a Stashr function. Actions: " + list.map((a) => `${a.name} (${a.say})`).join("; ") + ".",
+        params: {
+            action: { type: "string", enum: list.map((a) => a.name) },
+            value: { type: "string", description: "a number or choice when the action needs one" },
+            to: { type: "string", description: "who (a person, a phone, a number)" },
+            text: { type: "string", description: "the message, link, name or words" }
+        }
+    };
+}
+const TOOL = schemaFor("");
+
+/** Runs one action as the owner. -> { reply, confirm? } (confirm: ask first; `confirmed` skips the question). */
+async function run(owner, args, { confirmed = false, self = require("./stashrSelf") } = {}) {
+    const a = ACTION[String((args && args.action) || "")];
+    if (!a) return { reply: "I can't do that in Stashr yet." };
+    if (a.confirm && !confirmed) return { reply: `${a.say}${args.text ? `: “${String(args.text).slice(0, 120)}”` : ""}${args.to ? ` to ${args.to}` : ""}? Say “yes” to confirm.`, confirm: { tool: "stashr_do", action: a.name } };
+    const HomeDevice = require("../models/homeDevice");
+    const c = {
+        owner, args: args || {},
+        call: (method, path, body) => self.call(owner, method, path, body),
+        device: async (kind) => (await HomeDevice.find({ owner, kind }).sort({ lastSeen: -1 }).limit(1).lean())[0] || null
+    };
+    try { return { reply: await a.run(c), ...(a.info ? { info: true } : {}) }; } catch (e) { return { reply: `That did not work: ${e.message || "error"}.` }; }
+}
+
+module.exports = { ACTIONS: A, ACTION, TOOL, AREA_WORDS, run, phoneOf, compact, actionsFor, schemaFor };

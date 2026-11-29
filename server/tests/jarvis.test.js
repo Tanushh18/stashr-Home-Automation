@@ -570,3 +570,28 @@ describe("jarvis: the rules hand over what they do not understand", () => {
         expect(parse("volume up", [{ kind: "tv", name: "TV", online: true }]).unknown).toBeUndefined();
     });
 });
+
+describe("jarvis: which device plays it", () => {
+    test("several devices on: Jarvis asks, and the answer plays it there", async () => {
+        const w = world('{"tool":"play_music","args":{"query":"arijit singh"}}');
+        const played = [];
+        w.deps.devicesOnline = async () => ({ tablet: true, tv: true, laptop: true });
+        w.deps.laptop = async (q, o) => { played.push(["laptop", q, o.music]); return { reply: `Playing ${q} on the Mac.` }; };
+        w.deps.rules = async (cmd) => { played.push(["rules", cmd]); return { reply: "ok" }; };
+        const ask = await jarvis.think("o7", "arijit singh ke gaane chalao", w.deps);
+        expect(/tablet, TV ya Mac/.test(ask.reply)).toBe(true);
+        const out = await jarvis.think("o7", "mac pe", w.deps);
+        expect(played).toEqual([["laptop", "arijit singh", true]]);
+        expect(out.reply).toBe("Playing arijit singh on the Mac.");
+    });
+    test("the device said in the words, or only one device on: no question", async () => {
+        const w = world('{"tool":"play_music","args":{"query":"lofi"}}');
+        const played = [];
+        w.deps.devicesOnline = async () => ({ tablet: true, tv: false, laptop: false });
+        w.deps.rules = async (cmd) => { played.push(cmd); return { reply: "ok" }; };
+        await jarvis.think("o8", "lofi chalao", w.deps);
+        await jarvis.think("o8", "tv pe lofi chalao", w.deps);
+        expect(played).toEqual(["play lofi songs", "play lofi songs on tv"]);
+        expect(jarvis.deviceWord("macbook pe chalao")).toBe("laptop");
+    });
+});

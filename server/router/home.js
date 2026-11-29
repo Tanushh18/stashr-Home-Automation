@@ -271,12 +271,25 @@ router.get("/home/jarvis", authenticate, async (req, res) => {
         const picked = new Set(((s.jarvis || {}).phones || []).map(String));
         const phones = await HomeDevice.find({ owner, kind: "phone" }).lean();
         return res.json({
+            enabled: (s.jarvis || {}).enabled !== false,
             model: await jarvis.modelStatus(),
             brain: require("../utils/jarvisBrain").status(s),
             phones: phones.map((p) => ({ id: String(p._id), name: p.name, person: p.person || "", app: (p.status || {}).agent === "stashr-where" ? "Stashr Location" : "Stashr app", picked: picked.has(String(p._id)), push: Boolean(p.fcmSet), syncPaused: Boolean(p.syncPaused), lastSeen: p.syncPaused ? null : p.lastSeen || null })),
             tools: jarvis.TOOLS.map((t) => ({ name: t.name, use: t.use, confirm: Boolean(t.confirm), phone: Boolean(t.phone) }))
         });
     } catch (e) { return fail(res, e, "Could not load Jarvis."); }
+});
+
+// The master switch: Jarvis on or off on every device at once (each device reads it from its next check-in or answer).
+router.put("/home/jarvis/enabled", authenticate, writeLimiter, async (req, res) => {
+    try {
+        if (typeof (req.body && req.body.enabled) !== "boolean") return res.status(400).json({ error: "Say on or off." });
+        const owner = req.rootUser._id;
+        await automation.settingsOf(owner);
+        await HomeSettings.updateOne({ owner }, { $set: { "jarvis.enabled": req.body.enabled } });
+        if (!req.body.enabled) jarvis.pending.delete(String(owner));            // nothing waits for a "yes" while it is off
+        return res.json({ ok: true, enabled: req.body.enabled });
+    } catch (e) { return fail(res, e, "Could not save."); }
 });
 
 // Which model answers: auto (cloud first until the in-house model has learned enough), local (in-house only) or cloud.
@@ -329,7 +342,12 @@ function hubsFor(owned, type) {
 }
 
 /** One sentence, from the page, the tablet's microphone or Telegram, to commands. Shared by the routes. */
+/** The Jarvis master switch (Jarvis page): off = Jarvis answers nowhere (tablet, website, laptop, phones). Telegram's own commands stay. */
+const jarvisOn = async (owner) => ((await automation.settingsOf(owner)).jarvis || {}).enabled !== false;
+const JARVIS_OFF = "Jarvis is switched off. Turn it on again from the Jarvis page on the Stashr website.";
+
 async function runSentence(owner, sentence, opts = {}) {
+    if (!opts.noJarvis && !(await jarvisOn(owner))) return { reply: JARVIS_OFF, off: true, sent: [] };
     // Jarvis asked "Lock Papa's phone? Say yes": this "yes" / "no" is its answer, not a TV command ("stop", "ok").
     if (!opts.noJarvis && jarvis.answersPending(owner, sentence)) return askJarvis(owner, sentence, opts);
     // "Hey Jarvis, …": the rules below get the request without the name.
@@ -444,7 +462,7 @@ router.post("/home/laptop/poll", authenticate, async (req, res) => {
     try {
         const b = req.body || {};
         res.set("Cache-Control", "no-store");
-        return res.json({ commands: require("../utils/laptopLink").poll(req.rootUser._id, { battery: b.battery, charging: b.charging, visible: b.visible, name: b.name }) });
+        return res.json({ commands: require("../utils/laptopLink").poll(req.rootUser._id, { battery: b.battery, charging: b.charging, visible: b.visible, name: b.name }), jarvis: { enabled: await jarvisOn(req.rootUser._id) } });
     } catch (e) { return fail(res, e, "Could not check in."); }
 });
 
@@ -591,7 +609,9 @@ async function ingest(d, body, seenAt = new Date()) {
     if (out.length) await HomeDevice.updateOne({ _id: d._id }, { $set: { "commands.$[c].status": "sent", "commands.$[c].sentAt": new Date() } }, { arrayFilters: [{ "c.status": "pending", "c.id": { $in: out.map((c) => c.id) } }] });
     // The WhatsApp messages among them now count as "received by the tablet" on the sender's timeline.
     if (d.kind === "hub") await waSender.onDelivered(out.filter((c) => c.type === "send_wa").map((c) => c.id)).catch(() => {});
-    return { commands: out };
+    // Every device learns the Jarvis master switch from its check-in (the tablet stops listening for "Hey Jarvis" when off).
+    const jarvisEnabled = d.kind === "tv" ? undefined : await jarvisOn(d.owner).catch(() => true);
+    return { commands: out, ...(jarvisEnabled === undefined ? {} : { jarvis: { enabled: jarvisEnabled } }) };
 }
 
 const MAX_CHILDREN = 3;
@@ -687,7 +707,7 @@ router.post("/home/agent/report", agentLimiter, (req, res, next) => agentAuth(re
                 childCommands[key] = r.commands || [];
             }
         }
-        const out = { ok: true, commands: own.commands, childCommands, serverTime: new Date().toISOString() };
+        const out = { ok: true, commands: own.commands, childCommands, serverTime: new Date().toISOString(), ...(own.jarvis ? { jarvis: own.jarvis } : {}) };
         // The key for the tablet's local mode (tablet and TV talk to each other on the home Wi-Fi when the server is unreachable).
         if (d.kind === "hub" || d.kind === "tv") out.local = { key: await automation.localKeyOf(d.owner), port: 8765 };
         return res.json(out);

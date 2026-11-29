@@ -91,6 +91,20 @@ const authenticate = async (req, res, next) =>
 {
     try
     {
+        // Jarvis acting for the owner (utils/stashrSelf.js): a request from this same process, proven by a secret that exists
+        // only in this process's memory, accepted only from the loopback address. It gets exactly the owner's normal checks.
+        const self = require("../utils/stashrSelf");
+        const asOwner = self.ownerOf(req);
+        if (asOwner)
+        {
+            const projection = leanProjection(excludedFieldsFor(req));
+            const rootUser = await User.findOne({ _id: asOwner }, Object.keys(projection).length ? projection : undefined);
+            if (!rootUser) return res.status(401).json({ error: "Unauthorised user." });
+            req.rootUser = rootUser;
+            req.userId = rootUser._id;
+            req.viaJarvis = true;
+            return next();
+        }
         const tokens = readTokens(req);
         if (!tokens.length)
         {

@@ -82,3 +82,9 @@
 .jv-voices li.is-on { border-color: var(--primary, #2a78d6); }
 .jv-voices label { display: flex; gap: .6rem; align-items: center; cursor: pointer; }
 .jv-voices small { opacity: .7; }
+
+/* The master switch */
+.jv-headside { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.jv-master { display: inline-flex; align-items: center; gap: .45rem; font-weight: 600; cursor: pointer; }
+.jv-master input { width: 2.4rem; height: 1.3rem; accent-color: var(--accent, #4f46e5); cursor: pointer; }
+.jv-off { margin: .5rem 0 0; }
