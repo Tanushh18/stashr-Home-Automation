@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getJarvis, saveJarvisPhones, saveJarvisBrain, saveJarvisProactive, saveJarvisEnabled, getJarvisTraining, downloadJarvisTrainingFile, uploadJarvisTraining, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
+  getJarvis, saveJarvisPhones, saveJarvisBrain, saveJarvisProactive, getJarvisMac, pairJarvisMac, saveJarvisEnabled, getJarvisTraining, downloadJarvisTrainingFile, uploadJarvisTraining, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
   uploadJarvisVoice, uploadJarvisVoiceConfig, deleteJarvisVoiceModel, deleteJarvisVoiceAll, getJarvisVoices, saveJarvisVoiceChoice, speakJarvis
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
@@ -353,6 +353,26 @@ function Brain({ info, reload }) {
   );
 }
 
+/** The Mac agent: "Hey Jarvis, mute my Mac" from the tablet reaches this Mac instantly. */
+function MacLink() {
+  const [m, setM] = useState(null);
+  const [token, setToken] = useState("");
+  const load = useCallback(() => getJarvisMac().then(setM).catch(() => setM(null)), []);
+  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
+  const pair = async () => {
+    try { const r = await pairJarvisMac("Mac"); setToken(r.token); await load(); }
+    catch (e) { toast.error(errorMessage(e, "Could not pair.")); }
+  };
+  const cmd = token ? `bash mac-agent/install.sh ${token}` : "";
+  return (
+    <Section title="Your Mac" subtitle="Say “Hey Jarvis, open Spotify on my Mac”, “mute my laptop”, “lock my Mac”, “Mac battery” on the tablet: a small agent on the Mac runs it at once.">
+      <p>{m ? (m.online ? <b>● Connected{m.status && m.status.battery != null ? ` · battery ${m.status.battery}%` : ""}{m.status && m.status.front ? ` · ${m.status.front} in front` : ""}</b> : m.paired ? "Paired, but the agent is not running on the Mac right now." : "Not paired yet.") : "…"}</p>
+      <button type="button" className="sh-btn" onClick={pair}>{m && m.paired ? "Pair again (new key)" : "Pair this Mac"}</button>
+      {cmd ? <><p className="sh-dim">Run this once in Terminal, inside the Stashr folder (the key is shown only now):</p><pre className="jv-cmd">{cmd}</pre></> : null}
+    </Section>
+  );
+}
+
 /** Jarvis speaks first on the home tablet: alerts (servers down, bills due, low battery away) and the morning briefing. */
 function Proactive({ info, reload }) {
   const p = info?.proactive || { on: true, briefing: true, briefingAt: "09:00", quietFrom: "22:30", quietTo: "07:30" };
@@ -434,6 +454,7 @@ function Abilities({ info, reload }) {
     <>
       <Brain info={info} reload={reload} />
       <Proactive info={info} reload={reload} />
+      <MacLink />
       <MonthlyTraining />
       <Section title="What Jarvis can do" subtitle="Quick commands (“volume up”) are done at once by Stashr's rules; everything else goes to the brain picked above.">
         <ul className="jv-abilities">{(info?.tools || []).map((t) => (

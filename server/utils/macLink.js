@@ -1,0 +1,104 @@
+/**
+ * The Mac as a Jarvis device, controlled instantly: a small agent on the Mac (mac-agent/stashr-mac.js, started by launchd) keeps
+ * ONE open stream to the leader server (GET /home/mac/stream, Server-Sent Events). A command from Jarvis is written into that
+ * stream at once (no polling: ~100 ms from "Hey Jarvis, mute my Mac" to the Mac), the agent runs it from a fixed list (never
+ * arbitrary shell) and posts the result back, which Jarvis then says ("Your Mac is at 80 percent battery").
+ *
+ * Pairing: the Jarvis page (or the installer) asks POST /home/mac/pair for a token; only its hash is kept, in
+ * HomeSettings.jarvis.mac. Kept in memory: the open streams and the commands waiting for a result.
+ */
+const crypto = require("crypto");
+
+const streams = new Map();          // owner -> { res, name, since, status, seen }
+const waiting = new Map();          // command id -> { resolve, timer }
+
+/** What the Mac can do (the agent has the same list). `wait`: Jarvis waits for the Mac's own answer. */
+const COMMANDS = {
+    open_app: { say: "Open an app on the Mac (app: its name, e.g. Spotify, Safari, VS Code)" },
+    quit_app: { say: "Quit an app on the Mac (app)" },
+    open_url: { say: "Open a link on the Mac (url)" },
+    volume: { say: "Mac volume: set 0-100 (level), up, down, mute, unmute (action)", wait: true },
+    media: { say: "Music on the Mac (Spotify or Music): play, pause, next, previous (action)", wait: true },
+    lock: { say: "Lock the Mac's screen" },
+    sleep: { say: "Put the Mac to sleep" },
+    display_off: { say: "Turn the Mac's display off" },
+    screenshot: { say: "Take a screenshot on the Mac (saved to the Desktop)", wait: true },
+    battery: { say: "The Mac's battery and charging", wait: true },
+    status: { say: "The Mac's battery, volume, the app in front, Wi-Fi", wait: true },
+    say: { say: "Say something out loud on the Mac (text)" },
+    dark_mode: { say: "Mac dark mode on or off (on: true/false)", wait: true },
+    notify: { say: "Show a notification on the Mac (text)" },
+    empty_trash: { say: "Empty the Mac's trash", confirm: true },
+    brightness: { say: "Mac screen brightness up or down (action)" }
+};
+
+const hash = (t) => crypto.createHash("sha256").update(String(t)).digest("hex");
+const newToken = () => "mac_" + crypto.randomBytes(24).toString("hex");
+
+/** The owner a Mac token belongs to, or null. */
+async function ownerOfToken(token) {
+    if (!/^mac_[a-f0-9]{48}$/.test(String(token || ""))) return null;
+    const HomeSettings = require("../models/homeSettings");
+    const s = await HomeSettings.findOne({ "jarvis.mac.tokenHash": hash(token) }).select("owner jarvis.mac").lean();
+    return s ? { owner: String(s.owner), name: (s.jarvis.mac && s.jarvis.mac.name) || "Mac" } : null;
+}
+
+/** A new token for this owner (the old one stops working). */
+async function pair(owner, name = "Mac") {
+    const HomeSettings = require("../models/homeSettings");
+    await require("./homeAutomation").settingsOf(owner);
+    const token = newToken();
+    await HomeSettings.updateOne({ owner }, { $set: { "jarvis.mac": { tokenHash: hash(token), name: String(name).slice(0, 40), pairedAt: new Date() } } });
+    const s = streams.get(String(owner));
+    if (s) try { s.res.end(); } catch (e) { /* gone */ }
+    return token;
+}
+
+/** The agent's stream opened: keep it, ping it every 20 s so proxies keep it open. */
+function attach(owner, name, res, now = Date.now()) {
+    const k = String(owner);
+    const old = streams.get(k);
+    if (old && old.res !== res) try { old.res.end(); } catch (e) { /* gone */ }
+    const s = { res, name, since: now, seen: now, status: (old && old.status) || null };
+    streams.set(k, s);
+    const ping = setInterval(() => { try { res.write(": ping\n\n"); } catch (e) { /* closed */ } }, 20000);
+    res.on("close", () => { clearInterval(ping); if (streams.get(k) === s) streams.delete(k); });
+    return s;
+}
+
+function online(owner) { return streams.has(String(owner)); }
+
+/** Sends one command now. -> { ok, text } (text: the Mac's answer for `wait` commands), or { ok: false } when the Mac is offline. */
+function send(owner, type, args = {}, { waitMs = 5000 } = {}) {
+    const s = streams.get(String(owner));
+    if (!s || !COMMANDS[type]) return Promise.resolve({ ok: false, offline: !s });
+    const id = crypto.randomBytes(6).toString("hex");
+    try { s.res.write(`event: command\ndata: ${JSON.stringify({ id, type, args })}\n\n`); } catch (e) { return Promise.resolve({ ok: false, offline: true }); }
+    if (!COMMANDS[type].wait) return Promise.resolve({ ok: true, sent: true, id });
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => { waiting.delete(id); resolve({ ok: true, sent: true, id, late: true }); }, waitMs);
+        waiting.set(id, { resolve, timer });
+    });
+}
+
+/** The agent's answer to a command. */
+function result(owner, { id, ok, text, status } = {}) {
+    const s = streams.get(String(owner));
+    if (s) { s.seen = Date.now(); if (status && typeof status === "object") s.status = status; }
+    const w = waiting.get(String(id || ""));
+    if (!w) return false;
+    clearTimeout(w.timer); waiting.delete(String(id));
+    w.resolve({ ok: ok !== false, text: String(text || "").slice(0, 300) });
+    return true;
+}
+
+function report(owner, status) { const s = streams.get(String(owner)); if (s && status && typeof status === "object") { s.status = status; s.seen = Date.now(); } }
+
+function line(owner) {
+    const s = streams.get(String(owner));
+    if (!s) return "The Mac is not connected (its Stashr agent is not running).";
+    const st = s.status || {};
+    return `${s.name} is online${Number.isFinite(st.battery) ? `, battery ${st.battery} percent${st.charging ? ", charging" : ""}` : ""}${st.front ? `, ${st.front} in front` : ""}.`;
+}
+
+module.exports = { COMMANDS, hash, ownerOfToken, pair, attach, online, send, result, report, line, streams };

@@ -265,6 +265,39 @@ add("briefing", "Smart home", "The overall view: deadlines, bills due, money thi
     return require("./jarvisLive").briefing(c.owner, { phonesLine: async () => line });
 });
 
+/* ── The Mac (utils/macLink.js: an agent on the Mac with an open stream, so commands arrive instantly) ── */
+async function macDo(c, type, args, done) {
+    const mac = require("./macLink");
+    if (!mac.online(c.owner)) return "Your Mac isn't connected. On the Mac, run the Stashr Mac agent (Jarvis page, Mac section).";
+    const r = await mac.send(c.owner, type, args);
+    if (!r.ok) return r.offline ? "Your Mac just went offline." : `The Mac couldn't do that${r.text ? `: ${r.text}` : ""}.`;
+    return r.text || done;
+}
+const macWord = (v) => String(v || "").toLowerCase();
+add("mac_open_app", "Mac", "Open an app on the Mac (text: app name, e.g. Spotify, Safari, VS Code)", (c) => { const app = String(c.args.text || "").trim(); return app ? macDo(c, "open_app", { app }, `Opening ${app} on your Mac.`) : "Which app should I open on the Mac?"; });
+add("mac_quit_app", "Mac", "Quit an app on the Mac (text: app name)", (c) => { const app = String(c.args.text || "").trim(); return app ? macDo(c, "quit_app", { app }, `Closed ${app} on your Mac.`) : "Which app should I close?"; });
+add("mac_open_url", "Mac", "Open a link or website on the Mac (text: the address)", (c) => { let url = String(c.args.text || "").trim(); if (url && !/^https?:\/\//.test(url)) url = "https://" + url.replace(/\s+/g, ""); return /^https:\/\/[^ ]+\.[a-z]{2,}/i.test(url) ? macDo(c, "open_url", { url }, `Opening ${url.replace(/^https:\/\//, "")} on your Mac.`) : "Which website should I open?"; });
+add("mac_volume", "Mac", "Mac volume (value: 0-100, or up, down, mute, unmute)", (c) => {
+    const v = macWord(c.args.value || c.args.text), n = Number(String(v).replace(/[^\d]/g, ""));
+    const args = /\bunmute/.test(v) ? { action: "unmute" } : /\bmute|silent|chup/.test(v) ? { action: "mute" } : /\b(up|increase|louder|badhao|tez)\b/.test(v) ? { action: "up" } : /\b(down|decrease|lower|quieter|kam|dheere)\b/.test(v) ? { action: "down" } : Number.isFinite(n) && String(v).match(/\d/) ? { level: Math.max(0, Math.min(100, n)) } : null;
+    return args ? macDo(c, "volume", args, "Done.") : "Volume up, down, mute, or a number from 0 to 100?";
+});
+add("mac_media", "Mac", "Music on the Mac (Spotify or Apple Music): play, pause, next, previous (value)", (c) => {
+    const v = macWord(c.args.value || c.args.text);
+    const action = /\b(next|skip|agla)\b/.test(v) ? "next" : /\b(previous|prev|back|pichla)\b/.test(v) ? "previous" : /\b(pause|stop|ruko|band)\b/.test(v) ? "pause" : "play";
+    return macDo(c, "media", { action }, { next: "Next track.", previous: "Previous track.", pause: "Paused.", play: "Playing." }[action]);
+});
+add("mac_lock", "Mac", "Lock the Mac's screen", (c) => macDo(c, "lock", {}, "Your Mac is locked."));
+add("mac_sleep", "Mac", "Put the Mac to sleep", (c) => macDo(c, "sleep", {}, "Putting your Mac to sleep."), { confirm: true });
+add("mac_display_off", "Mac", "Turn the Mac's display off", (c) => macDo(c, "display_off", {}, "Mac display off."));
+add("mac_screenshot", "Mac", "Take a screenshot on the Mac (saved to the Desktop)", (c) => macDo(c, "screenshot", {}, "Screenshot saved on your Mac's Desktop."));
+add("mac_status", "Mac", "The Mac's battery, charging, volume and the app in front", (c) => macDo(c, "status", {}, require("./macLink").line(c.owner)));
+add("mac_say", "Mac", "Say something out loud on the Mac (text)", (c) => { const text = String(c.args.text || "").trim().slice(0, 300); return text ? macDo(c, "say", { text }, "Said it on your Mac.") : "What should the Mac say?"; });
+add("mac_notify", "Mac", "Show a notification on the Mac (text)", (c) => { const text = String(c.args.text || "").trim().slice(0, 200); return text ? macDo(c, "notify", { text }, "Shown on your Mac.") : "What should the notification say?"; });
+add("mac_dark_mode", "Mac", "Mac dark mode on or off (value: on/off)", (c) => { const on = !/\b(off|light|band)\b/.test(macWord(c.args.value || c.args.text)); return macDo(c, "dark_mode", { on }, `Dark mode ${on ? "on" : "off"}.`); });
+add("mac_brightness", "Mac", "Mac screen brightness up or down (value)", (c) => { const up = !/\b(down|lower|kam|dim)\b/.test(macWord(c.args.value || c.args.text)); return macDo(c, "brightness", { action: up ? "up" : "down" }, `Brightness ${up ? "up" : "down"}.`); });
+add("mac_empty_trash", "Mac", "Empty the Mac's trash", (c) => macDo(c, "empty_trash", {}, "Trash emptied."), { confirm: true });
+
 /* ── Jarvis itself ── */
 add("jarvis_off", "Jarvis", "Turn Jarvis OFF on every device (the master switch)", async (c) => {
     const r = await c.call("PUT", "/home/jarvis/enabled", { enabled: false });
@@ -288,7 +321,8 @@ const AREA_WORDS = {
     Servers: /\b(servers?|site|sites|website|websites|down|incidents?|cpu|memory|leader|deploy|ping|load|admin|panel)\b/,
     Telegram: /\b(telegram)\b/,
     Jarvis: /\b(jarvis|voice|awaaz|memory)\b/,
-    Phones: /\b(phones?|mobile|sync|syncing)\b/
+    Phones: /\b(phones?|mobile|sync|syncing)\b/,
+    Mac: /\b(mac|macbook|laptop|computer)\b/
 };
 /** The same areas in Devanagari (speech recognition often writes Hindi this way); \b does not work for Devanagari, so substrings. */
 const AREA_HINDI = {
@@ -305,7 +339,8 @@ const AREA_HINDI = {
     Servers: ["सर्वर", "वेबसाइट", "साइट"],
     Telegram: ["टेलीग्राम"],
     Jarvis: ["जार्विस", "वॉइस"],
-    Phones: ["फोन", "फ़ोन", "मोबाइल"]
+    Phones: ["फोन", "फ़ोन", "मोबाइल"],
+    Mac: ["मैक", "लैपटॉप"]
 };
 const norm = (t) => String(t || "").toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s-]/gu, " ");
 

@@ -317,7 +317,7 @@ describe("jarvis: clear requests are decided by their words (the real test on th
     });
 
     test("a question about the laptop never becomes a TV command, even when the model picks the home tool", async () => {
-        for (const q of ["mera laptop ka battery kitna hai", "laptop band karo", "what is the capital of France"]) {
+        for (const q of ["laptop band karo", "what is the capital of France"]) {
             const w = world('{"tool":"home","args":{"command":"volume down"}}');
             const out = await jarvis.think("o1", q, w.deps);
             expect(w.log.filter((l) => l[0] === "rules")).toHaveLength(0);
@@ -326,8 +326,9 @@ describe("jarvis: clear requests are decided by their words (the real test on th
         const w = world('{"tool":"home","args":{"command":"volume down"}}');
         await jarvis.think("o1", "tv ki awaaz thodi kam karo", w.deps);
         expect(w.log.filter((l) => l[0] === "rules")).toHaveLength(1);
-        expect(jarvis.intentOf("mera laptop ka battery kitna hai", { phones: [papa, mukta] })).toBeNull();
-        expect(jarvis.intentOf("mera laptop ka battery kitna hai", { phones: [papa, mukta], aliases: { mera: "Tanush" } })).toBeNull();
+        // The laptop's battery is the Mac agent's answer, never a phone's.
+        expect(jarvis.intentOf("mera laptop ka battery kitna hai", { phones: [papa, mukta] }).args.action).toBe("mac_status");
+        expect(jarvis.intentOf("mera laptop ka battery kitna hai", { phones: [papa, mukta], aliases: { mera: "Tanush" } }).args.action).toBe("mac_status");
         expect(jarvis.intentOf("papa ka laptop on hai kya", { phones: [papa, mukta] })).toBeNull();
         expect(jarvis.intentOf("kal Gurgaon mein barish hogi kya", {}).args).toEqual({ city: "gurgaon", day: "tomorrow" });
         expect(jarvis.intentOf("aaj ka mausam", {}).args.day).toBe("today");

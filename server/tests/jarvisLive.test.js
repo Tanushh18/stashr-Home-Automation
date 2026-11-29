@@ -31,3 +31,23 @@ describe("jarvis live and proactive", () => {
         assert.strictEqual(live.ampm("18:00"), "6 PM");
     });
 });
+
+describe("jarvis controls the Mac", () => {
+    const t = (q) => { const r = jarvis.intentOf(q, { phones: [], aliases: {} }); return r && [r.args.action, r.args.text || r.args.value || ""]; };
+    test("Mac commands by their words", () => {
+        assert.deepStrictEqual(t("lock my mac"), ["mac_lock", ""]);
+        assert.deepStrictEqual(t("mute the laptop"), ["mac_volume", "mute"]);
+        assert.deepStrictEqual(t("set mac volume to 30"), ["mac_volume", "30"]);
+        assert.deepStrictEqual(t("open spotify on my mac"), ["mac_open_app", "spotify"]);
+        assert.deepStrictEqual(t("close chrome on my laptop"), ["mac_quit_app", "chrome"]);
+        assert.deepStrictEqual(t("open github.com on my mac"), ["mac_open_url", "github.com"]);
+        assert.deepStrictEqual(t("take a screenshot on my mac"), ["mac_screenshot", ""]);
+        assert.deepStrictEqual(t("say hello sir on my mac"), ["mac_say", "hello sir"]);
+        assert.strictEqual(t("play arijit songs on my laptop"), null);          // music tools find the video first
+    });
+    test("an offline Mac says how to connect it", async () => {
+        const acts = require("../utils/jarvisActions");
+        const out = await acts.ACTION.mac_lock.run({ owner: "nobody", args: {} });
+        assert.match(out, /isn't connected/);
+    });
+});

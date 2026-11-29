@@ -257,6 +257,38 @@ function messageText(text, aliases = {}, names = []) {
     return t ? t[0].toUpperCase() + t.slice(1) : "";
 }
 
+/**
+ * "Lock my Mac", "mute the laptop", "open Spotify on my Mac", "Mac battery": instant Mac commands by their words (utils/macLink.js).
+ * YouTube and songs stay with the music tools (they find the video first). Pure. -> { tool, args } | null
+ */
+function macIntent(n, text) {
+    const act = (action, extra = {}) => ({ tool: "stashr_do", args: { action, ...extra } });
+    if (/\b(youtube|video|song|songs|gaana|gaane)\b/.test(n) && !/\b(pause|next|previous|skip|resume)\b/.test(n)) return null;
+    if (/\bunlock\b/.test(n)) return null;
+    if (/\block\b/.test(n)) return act("mac_lock");
+    if (/\b(screenshot|screen shot|screen capture)\b/.test(n)) return act("mac_screenshot");
+    if (/\b(display|screen) (off|band)\b|\bturn off the (display|screen)\b/.test(n)) return act("mac_display_off");
+    if (/\b(sleep|so ja|sula do)\b/.test(n)) return act("mac_sleep");
+    if (/\b(battery|charging|charge|status)\b/.test(n)) return act("mac_status");
+    if (/\b(mute|unmute|volume|louder|quieter|awaaz)\b/.test(n)) {
+        const num = /\b(\d{1,3})\b/.exec(n);
+        return act("mac_volume", { value: /\bunmute\b/.test(n) ? "unmute" : /\bmute\b/.test(n) ? "mute" : num ? num[1] : /\b(up|increase|louder|badhao|tez|zyada)\b/.test(n) ? "up" : "down" });
+    }
+    if (/\b(next|previous|skip|pause|resume|play)\b/.test(n) && /\b(song|track|music|spotify|gaana|play|pause|resume)\b/.test(n)) return act("mac_media", { value: n });
+    if (/\b(dark mode|light mode)\b/.test(n)) return act("mac_dark_mode", { value: /\blight mode\b|\boff\b/.test(n) ? "off" : "on" });
+    if (/\bbrightness\b/.test(n)) return act("mac_brightness", { value: n });
+    if (/\bempty (the )?(trash|bin)\b/.test(n)) return act("mac_empty_trash");
+    const say = /\b(?:say|bolo|announce)\s+(.+?)\s+(?:on|par|pe)\s+(?:my |the )?(?:mac|macbook|laptop|computer)\b/.exec(n);
+    if (say) return act("mac_say", { text: say[1] });
+    const site = /\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|io|org|net|dev|app|ai|co)(?:\/\S*)?)/.exec(String(text || "").toLowerCase());
+    if (site && /\b(open|khol\w*|go to|launch)\b/.test(n)) return act("mac_open_url", { text: site[1] });
+    const quit = /\b(?:quit|close|band karo|band kar do|kill)\s+([a-z0-9 .+-]{2,30}?)(?:\s+(?:on|in|par|pe)\s+(?:my |the )?(?:mac|macbook|laptop|computer)\b|$)/.exec(n);
+    if (quit && !/\b(mac|laptop|computer)\b/.test(quit[1])) return act("mac_quit_app", { text: quit[1].trim() });
+    const open = /\b(?:open|launch|start|khol\w*|chalu karo|chala do)\s+([a-z0-9 .+-]{2,30}?)(?:\s+(?:on|in|par|pe)\s+(?:my |the )?(?:mac|macbook|laptop|computer)\b|$)/.exec(n);
+    if (open && !/\b(mac|laptop|computer)\b/.test(open[1])) return act("mac_open_app", { text: open[1].trim() });
+    return null;
+}
+
 /** What Jarvis says straight away while a slow live check runs ("Checking every server now."), or "". Pure. */
 function ackFor(call, ctx = {}) {
     const a = call.tool === "stashr_do" ? call.args.action : call.tool;
@@ -292,7 +324,7 @@ function intentOf(text, ctx = {}) {
     const area = (a) => ({ tool: "stashr", args: { area: a } });
     // The laptop is not a family phone: "laptop ki battery" must not become a phone's location (the model answers instead).
     // ("mera laptop", "papa ka laptop": a person named, but still not their phone.)
-    if (/\b(laptop|macbook|mac)\b/.test(n) && !/\b(phone|fone|mobile|mobail)\b/.test(n)) return null;
+    if (/\b(laptop|macbook|mac|computer)\b/.test(n) && !/\b(phone|fone|mobile|mobail)\b/.test(n)) return macIntent(n, text);
 
     // Live checks, answered in finished sentences (utils/jarvisLive.js): the overall view, a ping, the automations, the servers.
     const act = (action, text = "") => ({ tool: "stashr_do", args: { action, text } });
@@ -697,10 +729,18 @@ function realDeps(owner, { rules } = {}) {
             const HomeDevice = require("../models/homeDevice"), home = require("./home"), now = Date.now();
             const ds = await HomeDevice.find({ owner: o, kind: { $in: ["hub", "tv"] } }).select("kind online lastSeen status").lean();
             const live = (k) => ds.some((d) => d.kind === k && d.online !== false && home.isOnline(d, now));
-            return { tablet: live("hub"), tv: live("tv"), laptop: require("./laptopLink").status(o, now).online };
+            return { tablet: live("hub"), tv: live("tv"), laptop: require("./laptopLink").status(o, now).online || require("./macLink").online(o) };
         },
         laptop: async (q, { music = false } = {}) => {
             const link = require("./laptopLink");
+            const mac = require("./macLink");
+            // The Mac agent opens it at once; the website tab only on its next check-in.
+            if (mac.online(owner)) {
+                const video = await require("./homeYoutube").firstVideo(q, { music }).catch(() => null);
+                const url = video ? video.url : `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
+                const r = await mac.send(owner, "open_url", { url });
+                if (r.ok) return { reply: video && video.exact ? `Playing “${video.title}” on your Mac.` : `Opening YouTube for “${q}” on your Mac.`, sent: [{ device: "Mac", type: "open_url" }] };
+            }
             if (!link.status(owner).online) return { reply: "Your laptop is not connected: open the Stashr website on it (any page, signed in) and ask again." };
             const video = await require("./homeYoutube").firstVideo(q, { music }).catch(() => null);
             const url = video ? video.url : `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
@@ -708,7 +748,7 @@ function realDeps(owner, { rules } = {}) {
             if (!c) return { reply: "Your laptop just went offline. Open the Stashr website on it and ask again." };
             return { reply: video && video.exact ? `Playing “${video.title}” on your laptop.` : `Opening YouTube for “${q}” on your laptop.`, sent: [{ device: "Laptop", id: c.id, type: "open_url" }] };
         },
-        laptopLine: () => require("./laptopLink").line(owner),
+        laptopLine: () => (require("./macLink").online(owner) ? require("./macLink").line(owner) : require("./laptopLink").line(owner)),
         youtube: async (q) => {
             const HomeDevice = require("../models/homeDevice");
             const tv = await HomeDevice.findOne({ owner, kind: "tv" }).lean();
@@ -840,4 +880,4 @@ async function localStatus(fetchImpl) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { ackFor, localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { macIntent, ackFor, localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
