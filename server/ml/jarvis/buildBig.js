@@ -312,11 +312,16 @@ async function partIntents() {
  *  smart-home commands (Apache-2.0: teaches asking back), voice-search queries (Apache-2.0). Labelled by Groq for Stashr. ── */
 async function partKaggle() {
     const K = path.join(os.homedir(), "stashr-jarvis", "kaggle");
-    const lines = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").filter(Boolean) : []);
+    const lines = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8").split(/\r?\n/).filter(Boolean) : []);
     const csvCol = (f, col) => { const L = lines(f); const head = (L[0] || "").split(","); const i = head.indexOf(col); return i < 0 ? [] : L.slice(1).map((l) => l.split(",")[i]).filter(Boolean); };
     const home = shuffle([...new Set(csvCol(path.join(K, "smart-home-commands-dataset", "dataset.csv"), "Sentence"))]).slice(0, 150);
     const vague = shuffle([...new Set(lines(path.join(K, "on-device-vcu-llm-vague-smart-home-commands", "dataset", "home_assistant_train_after_filter.jsonl")).map((l) => {
-        try { const u = (JSON.parse(l).conversations || []).find((c) => c.from === "user"); const m = u && /User command:\s*(.+?)\n/.exec(u.value); return m ? m[1].trim() : ""; } catch { return ""; }
+        try {
+            const u = (JSON.parse(l).conversations || []).find((c) => c.from === "user");
+            const v = String((u && u.value) || "");
+            const m = /User command:\s*(.+?)(\n|$)/.exec(v);
+            return m ? m[1].trim() : v.length < 200 && !v.includes("\n") ? v.trim() : "";
+        } catch { return ""; }
     }).filter(Boolean))]).slice(0, 250);
     const voice = [...new Set(csvCol(path.join(K, "voice-search-1500-conversational-queries-2025", "voice_search_query_captures.csv"), "query_text"))];
     const picked = [...home, ...vague, ...voice].filter((q) => q.length > 3 && q.length < 250);
