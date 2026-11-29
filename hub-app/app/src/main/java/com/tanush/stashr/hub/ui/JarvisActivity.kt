@@ -64,6 +64,7 @@ class JarvisActivity : Activity() {
     private var replyDone = true
     private var emptyListens = 0
     private var turnPrivate = false
+    private var offlineOk = false                                     // prefer on-device recognition (off: the pack may be missing)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -490,6 +491,7 @@ class JarvisActivity : Activity() {
             }
             override fun onError(error: Int) {
                 stopListening()
+                if (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE || error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED) offlineOk = false
                 val silent = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 // Talk mode keeps listening (until "bas / stop / bye", the End button, or leaving the screen); errors retry too.
                 if (conversation) { emptyListens++; main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, if (silent) 150L else 800L); return }
@@ -509,8 +511,9 @@ class JarvisActivity : Activity() {
             putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-GB", "en-US"))
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-            // Quicker turns: on-device recognition when the tablet has it, and the question ends after ~0.7 s of silence.
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            // The question ends after ~0.7 s of silence. On-device recognition only once it is known to work here: without the
+            // offline English pack Google's recognizer answers LANGUAGE_PACK_ERROR (13) and nothing is ever heard.
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offlineOk)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
         })

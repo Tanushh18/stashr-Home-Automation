@@ -346,7 +346,7 @@ class DashboardActivity : Activity() {
         cameraSwitch = switch("Camera alerts: send a photo when someone comes into view", prefs.cameraArmed) { on ->
             if (on) CameraWatch.arm() else CameraWatch.disarm()
         }
-        voiceSwitch = switch("Listen for “Hey Stashr”", prefs.voiceOn) { on ->
+        voiceSwitch = switch("Listen for “Hey Jarvis” (always on, on this tablet)", prefs.voiceOn) { on ->
             prefs.voiceOn = on
             if (on) VoiceListener.start(this@DashboardActivity) else VoiceListener.stop()
         }
