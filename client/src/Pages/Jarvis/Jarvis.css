@@ -92,3 +92,9 @@
 /* Monthly training */
 .jv-dl { display: inline-flex; gap: .4rem; flex-wrap: wrap; margin-left: .3rem; }
 .jv-log-pre { white-space: pre-wrap; font-size: .75rem; max-height: 12rem; overflow: auto; }
+
+/* Jarvis speaks first */
+.jv-check { display: flex; align-items: center; gap: 10px; margin: 6px 0; cursor: pointer; }
+.jv-times { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 10px; }
+.jv-time { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--sh-dim, inherit); }
+.jv-time input { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--sh-line, #ccc); background: transparent; color: inherit; }

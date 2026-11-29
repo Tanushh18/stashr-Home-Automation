@@ -467,6 +467,7 @@ export const getJarvisTraining = () => instance.get("/home/jarvis/training").the
 export const downloadJarvisTrainingFile = (what) => instance.get(what === "notebook" ? "/home/jarvis/training/notebook" : what === "current" ? "/home/jarvis/training/current" : `/home/jarvis/training/dataset?part=${what}`, { responseType: "blob", timeout: 600000 }).then((r) => r.data);
 export const uploadJarvisTraining = (file, onUploadProgress) => instance.put("/home/jarvis/training/adapter", file, { headers: { "Content-Type": "application/zip" }, timeout: 900000, onUploadProgress }).then((r) => r.data);
 export const saveJarvisEnabled = (enabled) => instance.put("/home/jarvis/enabled", { enabled }).then((r) => r.data);
+export const saveJarvisProactive = (patch) => instance.put("/home/jarvis/proactive", patch).then((r) => r.data);
 export const saveJarvisBrain = (mode) => instance.put("/home/jarvis/brain", { mode }).then((r) => r.data);
 export const saveJarvisPhones = (ids) => instance.put("/home/jarvis/phones", { ids }).then((r) => r.data);
 export const askJarvis = (text) => instance.post("/home/jarvis/ask", { text }, { timeout: 90000 }).then((r) => r.data);

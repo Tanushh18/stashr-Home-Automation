@@ -280,6 +280,7 @@ router.get("/home/jarvis", authenticate, async (req, res) => {
             enabled: (s.jarvis || {}).enabled !== false,
             model: await jarvis.modelStatus(),
             brain: require("../utils/jarvisBrain").status(s),
+            proactive: require("../utils/jarvisProactive").settingsOf(s),
             phones: phones.map((p) => ({ id: String(p._id), name: p.name, person: p.person || "", app: (p.status || {}).agent === "stashr-where" ? "Stashr Location" : "Stashr app", picked: picked.has(String(p._id)), push: Boolean(p.fcmSet), syncPaused: Boolean(p.syncPaused), lastSeen: p.syncPaused ? null : p.lastSeen || null })),
             tools: jarvis.TOOLS.map((t) => ({ name: t.name, use: t.use, confirm: Boolean(t.confirm), phone: Boolean(t.phone) }))
         });

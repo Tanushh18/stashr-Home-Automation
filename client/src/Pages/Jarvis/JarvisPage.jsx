@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getJarvis, saveJarvisPhones, saveJarvisBrain, saveJarvisEnabled, getJarvisTraining, downloadJarvisTrainingFile, uploadJarvisTraining, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
+  getJarvis, saveJarvisPhones, saveJarvisBrain, saveJarvisProactive, saveJarvisEnabled, getJarvisTraining, downloadJarvisTrainingFile, uploadJarvisTraining, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
   uploadJarvisVoice, uploadJarvisVoiceConfig, deleteJarvisVoiceModel, deleteJarvisVoiceAll, getJarvisVoices, saveJarvisVoiceChoice, speakJarvis
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
@@ -353,6 +353,28 @@ function Brain({ info, reload }) {
   );
 }
 
+/** Jarvis speaks first on the home tablet: alerts (servers down, bills due, low battery away) and the morning briefing. */
+function Proactive({ info, reload }) {
+  const p = info?.proactive || { on: true, briefing: true, briefingAt: "09:00", quietFrom: "22:30", quietTo: "07:30" };
+  const [busy, setBusy] = useState(false);
+  const save = async (patch) => {
+    setBusy(true);
+    try { await saveJarvisProactive(patch); await reload(); toast.success("Saved."); }
+    catch (e) { toast.error(errorMessage(e, "Could not save.")); }
+    finally { setBusy(false); }
+  };
+  const time = (key, label) => (
+    <label className="jv-time">{label}<input type="time" value={p[key]} disabled={busy} onChange={(e) => e.target.value && save({ [key]: e.target.value })} /></label>
+  );
+  return (
+    <Section title="Jarvis speaks first" subtitle="On the home tablet: a server or website goes down or comes back, the Oracle server runs hot, a bill is due, a phone is low on battery away from home, and a morning briefing.">
+      <label className="jv-check"><input type="checkbox" checked={p.on} disabled={busy} onChange={(e) => save({ on: e.target.checked })} /> Spoken alerts on the tablet</label>
+      <label className="jv-check"><input type="checkbox" checked={p.briefing} disabled={busy || !p.on} onChange={(e) => save({ briefing: e.target.checked })} /> Morning briefing</label>
+      <div className="jv-times">{time("briefingAt", "Briefing at")}{time("quietFrom", "Quiet from")}{time("quietTo", "Quiet until")}</div>
+    </Section>
+  );
+}
+
 const fmtDay = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
 
 /** Monthly training on Google Colab: when it is due, the notebook and dataset, and the upload of the result. */
@@ -411,6 +433,7 @@ function Abilities({ info, reload }) {
   return (
     <>
       <Brain info={info} reload={reload} />
+      <Proactive info={info} reload={reload} />
       <MonthlyTraining />
       <Section title="What Jarvis can do" subtitle="Quick commands (“volume up”) are done at once by Stashr's rules; everything else goes to the brain picked above.">
         <ul className="jv-abilities">{(info?.tools || []).map((t) => (
