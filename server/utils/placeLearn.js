@@ -328,10 +328,14 @@ async function tickAll(now = Date.now()) {
         const tz = s.timezone || "Asia/Kolkata";
         const day = model.dayKey(now, tz), hour = Number(new Date(now).toLocaleString("en-GB", { timeZone: tz, hour: "2-digit", hour12: false })) % 24;
         const done = s.placeLearning && s.placeLearning.lastTrainDay === day;
-        let go = hour === 3 && !done;
-        if (!go && !done) {
-            const have = await LearnedPlace.findOne({ owner: s.owner }).select("trainedAt").lean();
-            if (!have || !have.trainedAt) {
+        if (done) continue;
+        // 03:00, or (when that run was missed: the server restarting for a deploy, a run that failed) each later hour until the 8 am report.
+        const night = hour >= 3 && hour < 8;
+        const have = await LearnedPlace.findOne({ owner: s.owner }).select("trainedAt").lean();
+        const first = !have || !have.trainedAt;
+        let go = night;
+        if (!go) {
+            if (first) {
                 if (now - (lastTry.get(String(s.owner)) || 0) > 6 * 3600 * 1000) {
                     lastTry.set(String(s.owner), now);
                     const n = await PlaceSample.countDocuments({ owner: s.owner });
@@ -342,12 +346,14 @@ async function tickAll(now = Date.now()) {
         }
         if (!go) continue;
         // Every server runs this sweep: only the one that wins this claim trains for this account today.
-        if (!(await require("./homeAutomation").claim(`places:train:${s.owner}:${day}:${hour === 3 ? "night" : "first" + Math.floor(now / (6 * 3600000))}`).catch(() => false))) continue;
+        // One try an hour at most (a run that kills the server is not repeated every minute).
+        if (!(await require("./homeAutomation").claim(`places:train:${s.owner}:${day}:${night ? "night" + hour : "first" + Math.floor(now / (6 * 3600000))}`).catch(() => false))) continue;
         try {
+            const r = await train(s.owner, { now, notify: first });                       // the nightly one is quiet: the 8 am report says what it learned
+            // Marked done only once it finished, so a run cut short is tried again the next hour.
             await HomeSettings.updateOne({ owner: s.owner }, { $set: { "placeLearning.lastTrainDay": day } });
-            const r = await train(s.owner, { now, notify: hour !== 3 });                 // the nightly one is quiet: the 8 am report says what it learned
             if (r) console.log(`[places] trained ${s.owner}: ${r.places} places from ${r.samples} samples`);
-        } catch (e) { console.log("[places] training failed:", e.message); }
+        } catch (e) { console.log("[places] training failed (tried again next hour until 08:00):", e.message); }
         return;                                       // one account a minute at most
     }
 }

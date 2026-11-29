@@ -135,6 +135,30 @@ describe("learning from a month", () => {
         await learn.tickAll(at(41, "15:00"));
         assert.ok((await LearnedPlace.findOne({ owner }).lean()).trainedAt);
     });
+
+    test("a missed or failed 3 am run is tried again the next hour, until the 8 am report; a finished one is not repeated", async () => {
+        await PlaceSample.insertMany(rowsOf(early, phone._id));
+        await learn.train(owner, { now: at(44, "03:00") });                                      // a model already exists
+        const trainedAt = async () => new Date((await LearnedPlace.findOne({ owner }).lean()).trainedAt).getTime();
+        const lastDay = async () => ((await HomeSettings.findOne({ owner }).lean()).placeLearning || {}).lastTrainDay || "";
+        // 03:00 of day 45: the run fails (the database errors), so the day is not marked done
+        const realFind = PlaceSample.find;
+        PlaceSample.find = () => { throw new Error("boom"); };
+        try { await learn.tickAll(at(45, "03:00")); } finally { PlaceSample.find = realFind; }
+        assert.equal(await lastDay(), "");
+        await learn.tickAll(at(45, "03:01"));                                                    // the same hour is not tried twice
+        assert.equal(await trainedAt(), at(44, "03:00"));
+        await learn.tickAll(at(45, "04:00"));                                                    // the next hour catches up
+        assert.equal(await trainedAt(), at(45, "04:00"));
+        assert.ok(await lastDay());
+        await learn.tickAll(at(45, "05:00"));                                                    // done for the day
+        assert.equal(await trainedAt(), at(45, "04:00"));
+        // a night the server was down for 03:00–07:59 is left to the next night (not trained in the day)
+        await learn.tickAll(at(46, "09:00"));
+        assert.equal(await trainedAt(), at(45, "04:00"));
+        await learn.tickAll(at(47, "03:00"));
+        assert.equal(await trainedAt(), at(47, "03:00"));
+    });
 });
 
 describe("arriving, leaving, naming", () => {
