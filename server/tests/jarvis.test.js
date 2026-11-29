@@ -595,3 +595,10 @@ describe("jarvis: which device plays it", () => {
         expect(jarvis.deviceWord("macbook pe chalao")).toBe("laptop");
     });
 });
+
+describe("jarvis: Stashr areas always reach Jarvis (not the quick TV rules)", () => {
+    test("a sender's status is not the home status", () => {
+        for (const q of ["whatsapp sender ka status batao", "sms sending band karo", "naukri on karo", "telegram test bhejo", "camera se photo lo"]) expect(jarvis.wantsJarvis(q)).toBe(true);
+        expect(jarvis.wantsJarvis("tv ki awaaz kam karo")).toBe(false);
+    });
+});

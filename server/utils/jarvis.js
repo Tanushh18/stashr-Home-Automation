@@ -638,7 +638,7 @@ const stripWake = (t) => String(t || "").replace(/^\s*(hey|hi|ok|okay|hello)?\s*
 /** About a family phone ("papa ka phone bajao", "lock mukta's mobile", "mukta ko bolo …"): Jarvis, not the TV and music rules. */
 const PHONE_WORDS = /\b(phone|fone|mobile|mobail)\b|\b(ring|lock)\b|\bko (bolo|bol do|batao|bata do|message|msg|likho)\b|\b(message|msg) (karo|bhejo|send)\b/;
 // Stashr data and reminders ("is mahine kitna kharch hua", "koi bill due hai", "papa ko kal 9 baje yaad dilana"): also Jarvis.
-const DATA_WORDS = /\b(kharch|kharcha|spend|spent|spending|expenses?|salary|balance|bills?|reminders?|remind|yaad dila\w*|linkedin|jobs?|servers?|websites?|deploy|whatsapp report)\b/;
+const DATA_WORDS = /\b(kharch|kharcha|spend|spent|spending|expenses?|salary|balance|bills?|reminders?|remind|yaad dila\w*|linkedin|naukri|jobs?|servers?|websites?|deploy|whatsapp|watsapp|sms|sender|telegram|incidents?|camera|speed test|scenes?|share link|live link|voice|awaaz badlo)\b/;
 // The laptop ("mac pe gaana chalao", "laptop ki battery") is Jarvis's: the TV and tablet rules would take the song.
 const wantsJarvis = (sentence) => PHONE_WORDS.test(norm(sentence)) || DATA_WORDS.test(norm(sentence)) || /\b(laptop|mac|macbook)\b/.test(norm(sentence));
 
