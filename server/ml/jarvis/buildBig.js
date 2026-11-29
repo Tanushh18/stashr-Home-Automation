@@ -306,6 +306,30 @@ async function partIntents() {
     return out;
 }
 
+/* ── 13. Kaggle (downloaded to ~/stashr-jarvis/kaggle with the owner's Kaggle token): smart-home commands (CC0), vague
+ *  smart-home commands (Apache-2.0: teaches asking back), voice-search queries (Apache-2.0). Labelled by Groq for Stashr. ── */
+async function partKaggle() {
+    const K = path.join(os.homedir(), "stashr-jarvis", "kaggle");
+    const lines = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").filter(Boolean) : []);
+    const csvCol = (f, col) => { const L = lines(f); const head = (L[0] || "").split(","); const i = head.indexOf(col); return i < 0 ? [] : L.slice(1).map((l) => l.split(",")[i]).filter(Boolean); };
+    const home = shuffle([...new Set(csvCol(path.join(K, "smart-home-commands-dataset", "dataset.csv"), "Sentence"))]).slice(0, 150);
+    const vague = shuffle([...new Set(lines(path.join(K, "on-device-vcu-llm-vague-smart-home-commands", "dataset", "home_assistant_train_after_filter.jsonl")).map((l) => {
+        try { const u = (JSON.parse(l).conversations || []).find((c) => c.from === "user"); const m = u && /User command:\s*(.+?)\n/.exec(u.value); return m ? m[1].trim() : ""; } catch { return ""; }
+    }).filter(Boolean))]).slice(0, 250);
+    const voice = [...new Set(csvCol(path.join(K, "voice-search-1500-conversational-queries-2025", "voice_search_query_captures.csv"), "query_text"))];
+    const picked = [...home, ...vague, ...voice].filter((q) => q.length > 3 && q.length < 250);
+    const got = await mapLimit(picked, PARALLEL(), (q) => teacher("k-" + hash(q), q));
+    const out = [];
+    picked.forEach((q, i) => {
+        const t = got[i]; if (!t) return;
+        const tools = require("../../utils/jarvis").schemasFor(q);
+        if (t.name && !tools.some((x) => x.function.name === t.name)) return;
+        out.push({ part: "kaggle", expect: t.name === "stashr_do" ? (t.args || {}).action : t.name || "answer", ex: example(q, t.name ? { call: { name: t.name, args: t.args } } : { text: t.text }, { tools }) });
+    });
+    console.log(`kaggle: ${out.length} (home ${home.length}, vague ${vague.length}, voice ${voice.length})`);
+    return out;
+}
+
 /* ── 6. Real conversations ── */
 async function partReal() {
     require("dotenv").config({ path: path.join(__dirname, "../../config.env"), quiet: true });
@@ -321,11 +345,11 @@ async function main() {
     fs.mkdirSync(CACHE, { recursive: true });
     require("dotenv").config({ path: path.join(__dirname, "../../config.env"), quiet: true });
     const parts = [await partStashr(), await partHowto(), await partPersona(), await partGeneral(), await partTools(), await partReal(),
-        await partMassive(), await partHinglish(), await partUltra(), await partContrast(), await partFollowups(), await partIntents()];
+        await partMassive(), await partHinglish(), await partUltra(), await partContrast(), await partFollowups(), await partIntents(), await partKaggle()];
     const all = parts.flat();
     const train = [], test = [];
     for (const it of all) {
-        if (["stashr", "contrast", "massive", "intents"].includes(it.part) && it.expect && parseInt(hash(JSON.stringify(it.ex.messages[1])).slice(0, 6), 16) % 10 === 0) {
+        if (["stashr", "contrast", "massive", "intents", "kaggle"].includes(it.part) && it.expect && parseInt(hash(JSON.stringify(it.ex.messages[1])).slice(0, 6), 16) % 10 === 0) {
             test.push({ messages: it.ex.messages.slice(0, -1), tools: it.ex.tools, expect: it.expect });
         } else train.push(it.ex);
     }
@@ -344,7 +368,7 @@ async function main() {
     w("focused.jsonl", shuffle(focused));
     console.log(`focused set: ${focused.length}`);
     w("test-cases.jsonl", test);
-    const counts = Object.fromEntries(["stashr", "howto", "persona", "general", "tools", "real", "massive", "hinglish", "ultra", "contrast", "followup", "intents"].map((p) => [p, all.filter((x) => x.part === p).length]));
+    const counts = Object.fromEntries(["stashr", "howto", "persona", "general", "tools", "real", "massive", "hinglish", "ultra", "contrast", "followup", "intents", "kaggle"].map((p) => [p, all.filter((x) => x.part === p).length]));
     // What is new since the first sets (for the next training round on top of run 2).
     w("more.jsonl", shuffle(train.filter((ex) => !["stashr", "howto", "persona", "general", "tools", "real"].includes((all.find((x) => x.ex === ex) || {}).part))));
     fs.writeFileSync(path.join(OUT, "summary.json"), JSON.stringify({ at: new Date().toISOString(), train: train.length, focused: focused.length, test: test.length, counts }, null, 2));
