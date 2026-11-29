@@ -37,15 +37,31 @@ def decision(txt):
 
 
 def score(tag, limit=600):
+    """Same choice as Groq on the held-back questions. The prompts share their start (system message + the fixed tool list),
+    so that part is read ONCE and reused for every question (~10x faster than reading each whole prompt)."""
+    import copy
     cases = [json.loads(l) for l in open("/content/round-test.jsonl") if l.strip()][:limit]
+    ids_of = lambda x: x["input_ids"] if hasattr(x, "keys") else x
+    all_ids = [list(ids_of(tok.apply_chat_template(c["messages"], tools=c.get("tools") or None, add_generation_prompt=True, tokenize=True, return_dict=False))) for c in cases]
+    first = all_ids[0]; L = len(first)
+    for ids in all_ids[1:]:
+        n = 0
+        while n < min(L, len(ids)) and ids[n] == first[n]:
+            n += 1
+        L = n
+    L = max(0, L - 1)                              # at least one token of each question is still read with the question
     model.eval(); right = 0; by = collections.Counter(); ok = collections.Counter(); mistakes = []; t0 = time.time()
     with torch.no_grad():
-        for i, c in enumerate(cases):
-            ids = tok.apply_chat_template(c["messages"], tools=c.get("tools") or None, add_generation_prompt=True, tokenize=True, return_dict=False)
-            ids = ids["input_ids"] if hasattr(ids, "keys") else ids
-            x = torch.tensor([ids], device="cuda")
+        pre = None
+        if L > 16:
             with torch.autocast("cuda", dtype=torch.float16):
-                g = model.generate(x, max_new_tokens=60, do_sample=False, use_cache=True, pad_token_id=tok.eos_token_id)
+                pre = model(input_ids=torch.tensor([first[:L]], device="cuda"), use_cache=True).past_key_values
+        print(f"{tag}: {len(cases)} questions, shared start {L} tokens read once", flush=True)
+        for i, (c, ids) in enumerate(zip(cases, all_ids)):
+            x = torch.tensor([ids], device="cuda")
+            kw = {"past_key_values": copy.deepcopy(pre)} if pre is not None and ids[:L] == first[:L] else {}
+            with torch.autocast("cuda", dtype=torch.float16):
+                g = model.generate(x, max_new_tokens=60, do_sample=False, use_cache=True, pad_token_id=tok.eos_token_id, **kw)
             txt = tok.decode(g[0][len(ids):], skip_special_tokens=False).split("<|im_end|>")[0]
             got = decision(txt); exp = c["expect"]; by[exp] += 1
             if got == exp:
@@ -54,7 +70,7 @@ def score(tag, limit=600):
                 q = next((m["content"] for m in reversed(c["messages"]) if m.get("role") == "user"), "")
                 mistakes.append({"q": q[:300], "expect": exp, "got": got, "said": txt[:200]})
             if (i + 1) % 100 == 0:
-                print(f"{tag}: scored {i+1}/{len(cases)}, right so far {right/(i+1):.1%}", flush=True)
+                print(f"{tag}: scored {i+1}/{len(cases)}, right so far {right/(i+1):.1%} ({(time.time()-t0)/60:.1f} min)", flush=True)
     res = {"tag": tag, "right": right, "of": len(cases), "agree": round(right / max(1, len(cases)), 4), "minutes": round((time.time() - t0) / 60, 1),
            "worst": sorted(((e, by[e], ok[e]) for e in by), key=lambda r: r[2] / r[1])[:25], "mistakes": mistakes}
     json.dump(res, open(f"/content/{tag}-score.json", "w"), ensure_ascii=False, indent=1)
