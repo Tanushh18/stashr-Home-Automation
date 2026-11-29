@@ -3,25 +3,6 @@ const expect = require("./expect");
 const tts = require("../utils/jarvisTts");
 
 describe("jarvis voice (natural speech made on the server)", () => {
-    test("the Edge service's time token: same within 5 minutes, new after", () => {
-        const t = Date.UTC(2026, 10, 29, 10, 0, 0);
-        expect(tts.edgeGec(t)).toMatch(/^[0-9A-F]{64}$/);
-        expect(tts.edgeGec(t + 60 * 1000)).toBe(tts.edgeGec(t));
-        expect(tts.edgeGec(t + 5 * 60 * 1000)).not.toBe(tts.edgeGec(t));
-    });
-
-    test("the SSML is escaped; audio is taken out of a binary frame", () => {
-        const m = tts.edgeSsml("Papa & Mukta <home>", "en-IN-NeerjaNeural", "r1", new Date(0));
-        expect(m).toContain("Path:ssml");
-        expect(m).toContain("<voice name='en-IN-NeerjaNeural'>");
-        expect(m).toContain("Papa &amp; Mukta &lt;home&gt;");
-        const head = Buffer.from("X-RequestId:r1\r\nContent-Type:audio/mpeg\r\nPath:audio\r\n");
-        const frame = Buffer.concat([Buffer.from([0, head.length]), head, Buffer.from("MP3DATA")]);
-        expect(tts.edgeAudioOf(frame).toString()).toBe("MP3DATA");
-        const other = Buffer.concat([Buffer.from([0, 9]), Buffer.from("Path:x\r\n\r"), Buffer.from("z")]);
-        expect(tts.edgeAudioOf(other)).toBeNull();
-    });
-
     test("symbols are said as words", () => {
         expect(tts.speakable("Battery 54% 🔋, “₹499” **due**")).toBe("Battery 54 percent , rupees 499 due");
     });

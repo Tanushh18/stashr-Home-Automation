@@ -97,8 +97,8 @@ router.get("/home/jarvis/voices", authenticate, async (req, res) => {
     try {
         res.set("Cache-Control", "no-store");
         const own = (await voice.status(ownerOf(req))).voice.ready;
-        const kokoro = tts.kokoroReady();
-        return res.json({ chosen: await voiceChoice(req.rootUser._id), voices: tts.VOICES.map((v) => ({ ...v, available: v.engine === "kokoro" ? kokoro : v.engine === "own" ? own : true })) });
+        const kokoro = tts.kokoroReady(), helper = tts.helperReady();
+        return res.json({ chosen: await voiceChoice(req.rootUser._id), voices: tts.VOICES.map((v) => ({ ...v, available: v.engine === "kokoro" ? kokoro : v.engine === "edge" ? helper : v.engine === "own" ? own : true })) });
     } catch (e) { return fail(res, e, "Could not load the voices."); }
 });
 
