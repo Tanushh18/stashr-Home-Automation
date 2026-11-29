@@ -2,7 +2,8 @@
 Installs an add-on trained AND tested on Colab as the live in-house Jarvis model (no training or scoring on the server).
   python install_adapter.py <adapter dir> [--name stashr-jarvis] [--template-from qwen2.5:3b-instruct]
 Steps: merge the add-on into Qwen2.5-3B-Instruct -> GGUF (llama.cpp's converter in ~/llamacpp-src) -> `ollama create`.
-The previous Ollama model is kept as <name>-prev, so a bad round can be undone with: ollama cp <name>-prev <name>.
+The previous Ollama model is kept as <name>-prev (undo: ollama cp <name>-prev <name>). Every add-on is kept for ever under
+~/stashr-jarvis/rounds/ (a test score only decides what is live, it never removes a model); any of them can be installed again.
 """
 import argparse, glob, json, os, re, shutil, subprocess, sys, time
 import torch
@@ -63,7 +64,9 @@ if r.returncode:
 # The nightly run (ml/qwen/nightly.sh) continues from this add-on with the newest conversations.
 live = os.path.join(a.work, "adapter")
 if os.path.abspath(a.adapter) != os.path.abspath(live):
-    shutil.rmtree(live, ignore_errors=True)
+    # Never delete a model: the add-on that was live (and may have learned at night) is kept under rounds/.
+    if os.path.isdir(live):
+        shutil.move(live, os.path.join(a.work, "rounds", "replaced-" + time.strftime("%Y%m%d-%H%M%S")))
     os.makedirs(live)
     for f in ("adapter_model.safetensors", "adapter_config.json"):
         shutil.copy(os.path.join(a.adapter, f), live)

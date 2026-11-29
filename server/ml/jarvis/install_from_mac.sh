@@ -5,7 +5,8 @@
 set -euo pipefail
 J="$HOME/stashr-jarvis"; Q="$HOME/stashr-qwen"; SRV="$HOME/stashr/server"
 [ -f "$J/from-mac/adapter_model.safetensors" ] || { echo "no add-on in $J/from-mac"; exit 1; }
-rm -rf "$J/adapter.before-mac"; [ -d "$J/adapter" ] && mv "$J/adapter" "$J/adapter.before-mac"
+# Never delete a model: the add-on that was live is kept under rounds/ (any of them can be installed again).
+mkdir -p "$J/rounds"; [ -d "$J/adapter" ] && mv "$J/adapter" "$J/rounds/before-mac-$(date +%Y%m%d-%H%M%S)"
 cp -r "$J/from-mac" "$J/adapter"
 # The big set's held-out questions score it (with a fresh 'seen' list: the Mac already trained on everything else).
 mkdir -p "$J/data"; cp "$J/big/test-cases.jsonl" "$J/data/test-cases.jsonl"

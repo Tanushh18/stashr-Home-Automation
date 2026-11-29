@@ -24,6 +24,8 @@ nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$Q/data"
 # Colab once a month; the Jarvis page shows when it is due. Here: ~2 h, a 20-question check, installed only if not worse.
 J="$HOME/stashr-jarvis"
 if [ -f "$J/adapter/adapter_config.json" ]; then
+  # Never delete a model: tonight's starting point is kept (a worse score only means it is not installed, nothing is removed).
+  mkdir -p "$J/rounds" && cp -r "$J/adapter" "$J/rounds/nightly-$(date +%Y%m%d)-start"
   set +e
   node "$SRV/ml/jarvis/buildData.js" "$J/data" >> "$J/train.log" 2>&1
   BUILT=$?
