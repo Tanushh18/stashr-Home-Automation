@@ -105,10 +105,14 @@ for ex in order:
     ids, labels = encode(ex)
     if (labels != -100).sum() == 0:
         continue
-    out = model(input_ids=ids, labels=labels)
-    out.loss.backward()
+    # Scores (logits) over the 150k-word vocabulary only where an answer token is predicted: the full-length logits of a long
+    # Jarvis prompt (tools + conversation) need several GB and ran the 3B model out of memory.
+    target = (labels[0, 1:] != -100).nonzero().flatten()
+    out = model(input_ids=ids, logits_to_keep=target)
+    loss = torch.nn.functional.cross_entropy(out.logits[0].float(), labels[0, 1:][target])
+    loss.backward()
     opt.step(); opt.zero_grad()
-    trained += 1; state["steps"] += 1; loss_sum += out.loss.item()
+    trained += 1; state["steps"] += 1; loss_sum += loss.item()
     seen.add(key(ex))
     if trained % 10 == 0:
         log(f"step {state['steps']}: loss {loss_sum / 10:.3f}"); loss_sum = 0.0
@@ -208,8 +212,8 @@ if a.template_from:                  # Jarvis: the base model's own template, wh
         log("could not read the template of", a.template_from); sys.exit(1)
     open(mf, "w").write(re.sub(r"^FROM .*$", "FROM ./merged", shown, count=1, flags=re.M))
 else:
-    shutil.copy(os.path.join(here, "Modelfile"), mf)
-    open(mf, "w").write(re.sub(r"^FROM .*$", "FROM ./merged", open(mf).read(), flags=re.M))
+    text = open(os.path.join(here, "Modelfile")).read()          # read first: open(mf, "w") empties the file
+    open(mf, "w").write(re.sub(r"^FROM .*$", "FROM ./merged", text, flags=re.M))
 r = subprocess.run(["ollama", "create", a.name, "-q", "q4_K_M", "-f", "Modelfile"], cwd=a.work, capture_output=True, text=True)
 shutil.rmtree(merged, ignore_errors=True)
 if r.returncode != 0:
