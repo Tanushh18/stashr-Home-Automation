@@ -396,7 +396,7 @@ describe("jarvis: the agent (any question, several tools, memory, streaming)", (
         w.deps.mail = async () => "2 mails: Bank: statement; Rahul: dinner?";
         w.deps.brain = async (o) => { seen.push([o.privateOnly, o.tools.length]); return seen.length === 1 ? { content: "", toolCalls: [{ id: "m", name: "read_mail", args: {} }] } : { content: "Two mails.", toolCalls: [] }; };
         await jarvis.think("o1", "mails padho", w.deps);
-        expect(seen).toEqual([[false, jarvis.TOOLS.length], [true, 0]]);
+        expect(seen).toEqual([[false, jarvis.schemasFor("mails padho").length], [true, 0]]);     // only the tools its words need
         // Gmail not connected: nothing private came back, so the turn may stay on any brain
         const n = world(""); const seen2 = [];
         n.deps.mail = async () => "Gmail is not connected.";
@@ -609,5 +609,16 @@ describe("jarvis: commands are actions, questions are status", () => {
         expect(jarvis.intentOf("linkedin auto apply on karo", {})).toBeNull();
         expect(jarvis.intentOf("aaj whatsapp par kitne message gaye", {}).args.area).toBe("whatsapp");
         expect(jarvis.intentOf("linkedin ka status", {}).args.area).toBe("linkedin");
+    });
+});
+
+describe("jarvis: each sentence gets only its tools", () => {
+    test("phones for people, media for music, always web search and Stashr actions; Hindi script too", () => {
+        const names = (q) => jarvis.schemasFor(q).map((t) => t.function.name);
+        expect(names("papa kahan hai").includes("where_is")).toBe(true);
+        expect(names("पापा कहाँ हैं").includes("where_is")).toBe(true);
+        expect(names("arijit ke gaane chalao").includes("play_music")).toBe(true);
+        expect(names("capital of japan kya hai")).toEqual(["weather", "web_search", "recall", "stashr_do"]);
+        expect(names("mails padho").includes("read_mail")).toBe(true);
     });
 });

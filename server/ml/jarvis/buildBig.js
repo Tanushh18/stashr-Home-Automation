@@ -195,9 +195,21 @@ async function main() {
     }
     const w = (f, list) => fs.writeFileSync(path.join(OUT, f), list.map((x) => JSON.stringify(x)).join("\n") + "\n");
     w("train.jsonl", shuffle(train));
+    // The focused set for the first (Mac) training: every Stashr function a few ways, some how-to, general and persona, all real
+    // conversations. The full set stays for the server's nightly training.
+    const held = new Set(test.map((t) => JSON.stringify(t.messages[1])));
+    const perFn = {}, cap = { howto: 150, general: 150, persona: 100, tools: 0 }, taken = {};
+    const focused = all.filter((it) => {
+        if (held.has(JSON.stringify(it.ex.messages[1]))) return false;
+        if (it.part === "stashr") return (perFn[it.expect] = (perFn[it.expect] || 0) + 1) <= 8;
+        if (it.part === "real") return true;
+        return (taken[it.part] = (taken[it.part] || 0) + 1) <= (cap[it.part] ?? 0);
+    }).map((it) => it.ex);
+    w("focused.jsonl", shuffle(focused));
+    console.log(`focused set: ${focused.length}`);
     w("test-cases.jsonl", test);
     const counts = Object.fromEntries(["stashr", "howto", "persona", "general", "tools", "real"].map((p) => [p, all.filter((x) => x.part === p).length]));
-    fs.writeFileSync(path.join(OUT, "summary.json"), JSON.stringify({ at: new Date().toISOString(), train: train.length, test: test.length, counts }, null, 2));
+    fs.writeFileSync(path.join(OUT, "summary.json"), JSON.stringify({ at: new Date().toISOString(), train: train.length, focused: focused.length, test: test.length, counts }, null, 2));
     console.log(`DONE train ${train.length}, held out ${test.length}`, counts);
     process.exit(0);
 }

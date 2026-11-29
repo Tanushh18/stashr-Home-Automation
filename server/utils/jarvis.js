@@ -13,7 +13,7 @@ const CONFIRM_MS = 2 * 60 * 1000;
 const MAX_TEXT = 500;
 const MAX_ROUNDS = 3;
 
-const norm = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+const norm = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s]/gu, " ").replace(/\s+/g, " ").trim();
 const YES = /^(yes|y|haan|han|ha|haa|hanji|haan ji|ji haan|ok|okay|confirm|kar do|karo|do it|send|send it|lock|lock it|bhej do|theek hai|thik hai|sure)$/;
 const NO = /^(no|n|nahi|nhi|na|cancel|mat karo|rehne do|stop|ruko|chhodo)$/;
 
@@ -57,10 +57,38 @@ const onLaptop = (text) => /\b(laptop|mac|macbook|computer pe|computer par)\b/.t
 const HOME_WORDS = /\b(tv|television|volume|awaaz|awaz|aawaz|sound|mute|unmute|pause|resume|play|chala\w*|band|bandh|stop|next|previous|skip|song|songs|gaana|gana|gaane|music|playlist|youtube|yt|netflix|prime|hotstar|jiocinema|spotify|app|open|khol\w*|tablet|tab|screen|brightness|scene|movie|video|channel|wake|jagao|uthao|computer|pc|light|lights|fan|ac|on|off|up|down|kam|zyada|tez|dheere|dhire|louder|quieter)\b/;
 
 /** The tools in the OpenAI / Ollama function-calling format. */
-/** The tools for one sentence: the fixed ones, and only the Stashr actions its words are about (a short prompt). */
+/**
+ * Which tools a sentence gets: the ones its words are about, plus a few that are always there. A short tool list keeps the
+ * in-house model fast (it reads every tool on every question) and makes its training ~2x quicker; Groq gets the same list.
+ */
+const PEOPLE = /\b(papa|papaji|dad|daddy|mummy|mumma|mom|maa|mukta|parveen|tanush|sab|sabka|sabhi|everyone|family|ghar|home|kaun|who|kahan|kaha|where|location|battery|phone|mobile|ring|bajao|lock|message|msg|aaya|aayi|gaya|gayi|nikla|nikli|pahunch\w*|reach\w*)\b/;
+const MEDIA = /\b(gaana|gaane|gana|song|songs|music|play|chalao|chala|bajao|youtube|yt|video|tv|volume|awaaz|aawaz|pause|next|previous|mute|netflix|prime|hotstar|open|khol\w*|scene|wake|tablet|tab|laptop|mac|movie)\b/;
+const TOOL_WHEN = {
+    where_is: PEOPLE, family_status: PEOPLE, refresh_location: PEOPLE, ring_phone: PEOPLE, message_phone: PEOPLE, lock_phone: PEOPLE, history: PEOPLE,
+    play_music: MEDIA, play_youtube: MEDIA, media: MEDIA, home: MEDIA, home_status: /\b(tv|tablet|ghar|home|devices?|status)\b/,
+    laptop_status: /\b(laptop|mac|macbook|computer)\b/,
+    news: /\b(news|khabar|khabre|headlines?|samachar)\b/,
+    read_mail: /\b(mails?|e-?mails?|inbox|gmail)\b/,
+    stashr: /\b(kharch\w*|spend\w*|expenses?|money|paisa|paise|bills?|reminders?|linkedin|naukri|jobs?|whatsapp|servers?|websites?)\b/,
+    add_reminder: /\b(remind\w*|yaad dila\w*|reminder)\b/,
+    remember: /\b(remember|yaad rakh\w*|note kar\w*)\b/, forget: /\b(forget|bhool\w*|bhul\w*)\b/
+};
+const HINDI_WHEN = {
+    PEOPLE: ["पापा", "मम्मी", "माँ", "कहां", "कहाँ", "फोन", "फ़ोन", "बैटरी", "घर", "कौन"],
+    MEDIA: ["गाना", "गाने", "बजाओ", "चलाओ", "वीडियो", "टीवी", "आवाज", "आवाज़", "यूट्यूब"]
+};
+const ALWAYS = new Set(["web_search", "weather", "recall", "stashr_do"]);
 function schemasFor(text) {
+    const n = norm(text);
+    const hindi = (re) => (re === PEOPLE ? HINDI_WHEN.PEOPLE : re === MEDIA ? HINDI_WHEN.MEDIA : []).some((w) => n.includes(w));
     const t = require("./jarvisActions").schemaFor(text);
-    return TOOL_SCHEMAS.map((x) => (x.function.name === "stashr_do" ? { type: "function", function: { name: t.name, description: t.use, parameters: { type: "object", properties: t.params, required: ["action"] } } } : x));
+    const out = [];
+    for (const x of TOOL_SCHEMAS) {
+        const name = x.function.name, when = TOOL_WHEN[name];
+        if (name === "stashr_do") out.push({ type: "function", function: { name: t.name, description: t.use, parameters: { type: "object", properties: t.params, required: ["action"] } } });
+        else if (ALWAYS.has(name) || (when && (when.test(n) || hindi(when)))) out.push(x);
+    }
+    return out;
 }
 const TOOL_SCHEMAS = TOOLS.map((t) => ({ type: "function", function: { name: t.name, description: t.use, parameters: { type: "object", properties: t.params, required: [] } } }));
 

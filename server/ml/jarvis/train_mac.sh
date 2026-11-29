@@ -9,7 +9,8 @@ set -euo pipefail
 M="$HOME/stashr-mlx"; KEY="$HOME/Desktop/Tanush/oracle-stashr-server.key"; VM="ubuntu@130.210.11.74"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$M/data"
-scp -q -i "$KEY" "$VM:stashr-jarvis/big/train.jsonl" "$M/data/all.jsonl"
+# The focused set (every Stashr function, some general): ~3-4 h on an 8 GB M1. FULL=1 takes the whole set instead.
+scp -q -i "$KEY" "$VM:stashr-jarvis/big/$([ "${FULL:-0}" = 1 ] && echo train || echo focused).jsonl" "$M/data/all.jsonl"
 scp -q -i "$KEY" "$VM:stashr-jarvis/big/test-cases.jsonl" "$M/data/test-cases.jsonl"
 # 2% for MLX's own validation loss; the real score (same tool as Groq) is the server's, on test-cases.jsonl.
 "$M/.venv/bin/python" - "$M/data" <<'PY'
