@@ -79,12 +79,12 @@ function startHelper() {
     p.on("exit", () => { helper = null; for (const w of waiting.values()) w.reject(new Error("Kokoro stopped")); waiting.clear(); });
     helper = p;
     // Idle for 15 minutes: the helper exits and gives its memory back (it starts again in ~3 s on the next sentence).
-    helper.idle = setTimeout(() => stopHelper(), 15 * 60 * 1000);
+    helper.idle = setTimeout(() => stopHelper(), HELPER_IDLE_MS);
     return p;
 }
 
 /** Starts the helper ahead of the first sentence (the Jarvis page or a talk opened): the first answer is then not ~10 s late. */
-function warm() { try { if (helperReady()) { const p = startHelper(); clearTimeout(p.idle); p.idle = setTimeout(() => stopHelper(), 15 * 60 * 1000); } } catch { /* speaking still works, only slower */ } }
+function warm() { try { if (helperReady()) { const p = startHelper(); clearTimeout(p.idle); p.idle = setTimeout(() => stopHelper(), HELPER_IDLE_MS); } } catch { /* speaking still works, only slower */ } }
 
 function stopHelper() { if (helper) { try { helper.kill(); } catch { /* gone */ } helper = null; } }
 
@@ -92,7 +92,7 @@ function helperSay(engine, text, voice, lang, { timeoutMs = 30000 } = {}) {
     if (!helperReady()) return Promise.reject(new Error("The voice helper is not installed on this server"));
     if (engine === "kokoro" && !kokoroReady()) return Promise.reject(new Error("Kokoro is not installed on this server"));
     const p = startHelper();
-    clearTimeout(p.idle); p.idle = setTimeout(() => stopHelper(), 15 * 60 * 1000);
+    clearTimeout(p.idle); p.idle = setTimeout(() => stopHelper(), HELPER_IDLE_MS);
     const id = ++seq;
     return new Promise((resolve, reject) => {
         const timer = setTimeout(() => { waiting.delete(id); reject(new Error("Kokoro timed out")); }, timeoutMs);
@@ -107,6 +107,8 @@ const kokoroSpeak = (text, voice, lang) => helperSay("kokoro", text, voice, lang
 
 const cache = new Map();
 const MAX_CACHE = 300;
+// The voice helper stays loaded (restarting it costs ~5 s on the next answer); it is stopped only after a long quiet spell.
+const HELPER_IDLE_MS = Number(process.env.JARVIS_VOICE_IDLE_MS) || 12 * 3600 * 1000;
 
 /**
  * Says `text` in the chosen voice. A private answer never goes to Microsoft (Kokoro or the own voice instead); when Microsoft

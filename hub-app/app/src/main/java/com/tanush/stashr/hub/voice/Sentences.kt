@@ -9,10 +9,18 @@ class Sentences(private val maxLen: Int = 180, private val onSentence: (String) 
     private val end = Regex("""([.!?।]+)(\s+)(?=\S)""")
     private val shortForms = Regex("""\b(Rs|Mr|Mrs|Dr|vs|No|St)$""")
 
+    private var first = true
+
     fun push(piece: String) {
         buf.append(piece)
         while (true) {
             val s = buf.toString()
+            // The very first piece is spoken as soon as it makes sense (at a comma after a few words), so Jarvis starts talking
+            // while the rest of the sentence is still being written.
+            if (first) {
+                val c = s.indexOf(", ", 25)
+                if (c in 25..120) { emit(s.substring(0, c + 1)); buf.delete(0, c + 2); continue }
+            }
             var cut = -1
             var skip = 0
             for (m in end.findAll(s)) {
@@ -35,7 +43,7 @@ class Sentences(private val maxLen: Int = 180, private val onSentence: (String) 
 
     fun flush() { emit(buf.toString()); buf.clear() }
 
-    private fun emit(s: String) { val t = s.replace(Regex("""\s+"""), " ").trim(); if (t.isNotEmpty()) onSentence(t) }
+    private fun emit(s: String) { val t = s.replace(Regex("""\s+"""), " ").trim(); if (t.isNotEmpty()) { first = false; onSentence(t) } }
 }
 
 /**
