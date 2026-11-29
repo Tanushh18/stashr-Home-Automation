@@ -530,12 +530,29 @@ function realDeps(owner, { rules } = {}) {
         fmtWhen: (ms) => { const r = require("./reminders"); return r.fmtWhen(ms, r.DEFAULT_TZ); },
         weather: async (settings, city = "", day = "today") => {
             const w = require("./homeWeather");
-            const place = city ? await w.geocode(city).catch(() => null) : settings.weather;
+            const place = !city || isHomeCity(city, settings.weather) ? settings.weather : await bestPlace(city).catch(() => null);
             if (!place || !Number.isFinite(place.lat)) return "";
             const f = await w.forecast(place, settings.timezone).catch(() => null);
             return f ? w.line(f, day) : "";
         }
     };
+}
+
+/** "gurgaon" for a home saved as "Gurugram, Haryana" (old and new names count): home's own coordinates are used then. Pure. */
+const CITY_TWINS = [["gurgaon", "gurugram"], ["bombay", "mumbai"], ["calcutta", "kolkata"], ["madras", "chennai"], ["bangalore", "bengaluru"], ["delhi", "new delhi"]];
+function isHomeCity(city, home) {
+    const c = norm(city), h = norm(home && home.city);
+    if (!c || !h) return false;
+    if (h.split(" ").includes(c) || h.startsWith(c)) return true;
+    return CITY_TWINS.some((pair) => pair.includes(c) && pair.some((x) => h.startsWith(x)));
+}
+
+/** A city by name, the most populated match (open-meteo's first hit for "Gurgaon" is a village in Maharashtra). */
+async function bestPlace(city, fetchImpl = fetch) {
+    const r = await fetchImpl(`https://geocoding-api.open-meteo.com/v1/search?count=8&language=en&format=json&name=${encodeURIComponent(String(city).slice(0, 80))}`, { signal: AbortSignal.timeout(10000) });
+    const hits = ((await r.json()).results || []).sort((a, b) => (b.population || 0) - (a.population || 0) || (a.country_code === "IN" ? -1 : 1));
+    const h = hits[0];
+    return h ? { city: [h.name, h.admin1, h.country].filter(Boolean).join(", ").slice(0, 80), lat: h.latitude, lon: h.longitude } : null;
 }
 
 /**
@@ -617,4 +634,4 @@ async function localStatus(fetchImpl) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };

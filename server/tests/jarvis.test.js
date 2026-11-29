@@ -425,6 +425,17 @@ describe("jarvis: the agent (any question, several tools, memory, streaming)", (
     });
 });
 
+describe("jarvis: weather places", () => {
+    test("the home city by its old or new name uses home's own place; another city takes its most populated match", async () => {
+        const home = { city: "Gurugram, Haryana, India", lat: 28.46, lon: 77.03 };
+        expect(jarvis.isHomeCity("gurgaon", home)).toBe(true);
+        expect(jarvis.isHomeCity("Gurugram", home)).toBe(true);
+        expect(jarvis.isHomeCity("mumbai", home)).toBe(false);
+        const fetchImpl = async () => ({ json: async () => ({ results: [{ name: "Gurgaon", admin1: "Maharashtra", country: "India", latitude: 19, longitude: 73, population: 900 }, { name: "Gurugram", admin1: "Haryana", country: "India", latitude: 28.46, longitude: 77.03, population: 876000 }] }) });
+        expect((await jarvis.bestPlace("gurgaon", fetchImpl)).city).toBe("Gurugram, Haryana, India");
+    });
+});
+
 describe("jarvis: the laptop", () => {
     const link = require("../utils/laptopLink");
     test("the tab checks in, Jarvis queues a video for it, the next check-in takes it; old commands and offline laptops are refused", () => {

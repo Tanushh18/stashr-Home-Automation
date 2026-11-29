@@ -47,7 +47,9 @@ function Talk({ info }) {
     engine.current = createTalk({
       onState: setState,
       onLevel: (l) => { levelRef.current = l; },
-      onHeard: (t, final) => { if (final) { setHeard(""); setChat((c) => [...c.slice(-60), { who: "me", text: t }, { who: "jarvis", text: "", live: true }]); } else setHeard(t); },
+      onHeard: (t, final) => { if (final) setHeard(""); else setHeard(t); },
+      // The question and Jarvis's (still empty) answer appear when that question is really being answered.
+      onAsk: (t) => setChat((c) => [...c.slice(-60), { who: "me", text: t }, { who: "jarvis", text: "", live: true }]),
       onPiece: (p) => setChat((c) => { const n = c.slice(); const i = n.length - 1; if (n[i] && n[i].live) n[i] = { ...n[i], text: n[i].text + p }; else n.push({ who: "jarvis", text: p, live: true }); return n; }),
       onDone: (d) => { setLast(d); setChat((c) => { const n = c.slice(); const i = n.length - 1; if (n[i] && n[i].live) n[i] = { who: "jarvis", text: n[i].text || d.reply || "Done.", by: d.by, routed: d.routed, tools: d.tools, bad: d.error }; return n; }); },
       onError: (m) => toast.error(m)
@@ -69,7 +71,6 @@ function Talk({ info }) {
     const q = (t ?? text).trim();
     if (!q) return;
     setText("");
-    setChat((c) => [...c.slice(-60), { who: "me", text: q }, { who: "jarvis", text: "", live: true }]);
     eng.send(q);
   };
   const fresh = async () => { eng.stop(); setChat([]); setLast(null); try { await newJarvisTalk(); } catch { /* the next turn starts fresh anyway after 30 min */ } };

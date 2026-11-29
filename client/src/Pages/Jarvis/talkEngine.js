@@ -13,7 +13,7 @@ import { Recognition, canSpeak } from "./jarvisSpeech";
  *        onError(message)
  */
 export function createTalk(hooks = {}) {
-  const h = { onState() {}, onLevel() {}, onHeard() {}, onPiece() {}, onDone() {}, onError() {}, ...hooks };
+  const h = { onState() {}, onLevel() {}, onHeard() {}, onAsk() {}, onPiece() {}, onDone() {}, onError() {}, ...hooks };
   let lang = "hi-IN";
   let active = false, state = "idle";
   let rec = null, stream = null, ctx = null, analyser = null, raf = 0;
@@ -23,6 +23,8 @@ export function createTalk(hooks = {}) {
   let floor = 0.01, loudSince = 0;
   let empties = 0;
   let muted = false;
+  let asking = false;
+  const later = [];                         // questions typed while one is being answered: asked in order, one at a time
 
   const set = (s) => { state = s; h.onState(s); };
 
@@ -101,6 +103,9 @@ export function createTalk(hooks = {}) {
 
   /* ── answering ── */
   async function ask(text) {
+    if (asking) { later.push(text); return; }
+    asking = true;
+    h.onAsk(text);
     set("thinking");
     abort = new AbortController();
     replyDone = false;
@@ -125,7 +130,9 @@ export function createTalk(hooks = {}) {
       enqueue(msg);
     } finally {
       replyDone = true;
-      if (!speaking && !queue.length && active) listen();
+      asking = false;
+      if (later.length) ask(later.shift());
+      else if (!speaking && !queue.length) { if (active) listen(); else set("idle"); }
     }
   }
 
@@ -140,7 +147,7 @@ export function createTalk(hooks = {}) {
 
   async function playNext() {
     const item = queue.shift();
-    if (!item) { speaking = false; if (replyDone && active) listen(); return; }
+    if (!item) { speaking = false; if (replyDone && !asking) { if (active) listen(); else set("idle"); } return; }
     speaking = true;
     set("speaking");
     const wav = item.audio ? await item.audio : null;
@@ -169,6 +176,8 @@ export function createTalk(hooks = {}) {
   /** Stop talking (and stop waiting for the answer) and listen at once. */
   function interrupt() {
     abort?.abort();
+    later.length = 0;
+    asking = false;
     replyDone = true;
     hush();
     if (active) listen();
@@ -185,6 +194,8 @@ export function createTalk(hooks = {}) {
 
   function stop() {
     active = false;
+    later.length = 0;
+    asking = false;
     abort?.abort();
     stopRec();
     hush();
@@ -197,7 +208,7 @@ export function createTalk(hooks = {}) {
   function send(text) {
     if (!text.trim()) return;
     if (!active) { checkVoice().then(() => ask(text.trim())); return; }      // typed, not in voice mode: answer, then stay quiet
-    stopRec(); hush(); ask(text.trim());
+    stopRec(); if (!asking) hush(); ask(text.trim());
   }
 
   return { start, stop, interrupt, send, setLang: (l) => { lang = l; }, setMuted: (m) => { muted = m; if (m) hush(); }, get state() { return state; }, get active() { return active; } };
