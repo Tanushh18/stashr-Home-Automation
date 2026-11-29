@@ -86,7 +86,7 @@ async function partStashr() {
         const prompt = `Function: ${it.action || it.tool}\nWhat it does: ${it.what}\nArguments it can take: ${it.params.join(", ") || "none"}${it.action ? " (fill only the ones the sentence gives)" : ""}.\n\n` +
             `Write 24 different things a family member might SAY or TYPE to Jarvis that should run exactly this function: 10 in Hinglish (Hindi in Roman letters, like "papa ka phone bajao"), 8 in English, 6 in Hindi script (Devanagari). ` +
             `Make them natural and varied: short voice commands, polite requests, questions, a few with small typos; mention Stashr words (WhatsApp sender, tablet, bill, LinkedIn…) the way a person would. ` +
-            `Return {"items":[{"q":"the sentence","args":{"argument":"value from the sentence"}}]}`;
+            `Return {"items":[{"q":"the sentence","args":{${it.params.length ? it.params.map((p) => `"${p}":"…"`).join(",") : ""}}}]} using exactly these argument names, with only the ones the sentence gives (e.g. ${it.params[0] ? `"${it.params[0]}":"papa"` : "{}"}).`;
         const res = await groqJson("p2-" + it.key, MAKER, prompt);
         for (const row of (res && res.items) || []) {
             const q = String(row.q || "").trim();
