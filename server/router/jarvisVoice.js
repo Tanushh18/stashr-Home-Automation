@@ -120,4 +120,14 @@ router.post("/home/agent/jarvis/speak", speakLimiter, (req, res, next) => requir
     } catch (e) { return fail(res, e, "Could not speak."); }
 });
 
+// The tablet's Jarvis HUD tiles (utils/jarvisProactive.js hud): servers, phones, money, bills, the next reminder.
+const hudLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, message: "Too many requests." });
+router.get("/home/agent/jarvis/hud", hudLimiter, (req, res, next) => require("./home").agentAuth(req, res, next), async (req, res) => {
+    try {
+        if (req.device.kind !== "hub") return res.status(403).json({ error: "Only the tablet can do that." });
+        res.set("Cache-Control", "no-store");
+        return res.json(await require("../utils/jarvisProactive").hud(String(req.device.owner)));
+    } catch (e) { return fail(res, e, "Could not load the HUD."); }
+});
+
 module.exports = router;

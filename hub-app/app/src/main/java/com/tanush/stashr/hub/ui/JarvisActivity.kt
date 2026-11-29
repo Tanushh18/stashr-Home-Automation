@@ -39,6 +39,12 @@ class JarvisActivity : Activity() {
     private lateinit var ui: Ui
     private lateinit var orb: Reactor
     private lateinit var clock: TextView
+    private lateinit var tiles: LinearLayout
+    private lateinit var idleShade: FrameLayout
+    private lateinit var idleClock: TextView
+    private lateinit var idleLine: TextView
+    private var lastTouch = System.currentTimeMillis()
+    private var hudStatus = "ALL SYSTEMS NOMINAL"
     private lateinit var state: TextView
     private lateinit var log: LinearLayout
     private lateinit var scroll: ScrollView
@@ -80,34 +86,47 @@ class JarvisActivity : Activity() {
         top.addView(handsPill)
         top.addView(Hud.button(this, "Close", Hud.DIM) { finish() })
         col.addView(top)
+        // Below the header: live tiles on the left, the core and the conversation on the right.
+        val body = ui.row(20).apply { gravity = Gravity.TOP }
+        tiles = ui.column(12)
+        val tileScroll = ScrollView(this).apply { addView(tiles); isVerticalScrollBarEnabled = false }
+        body.addView(tileScroll, LinearLayout.LayoutParams(ui.dp(290), -1))
+        val mainCol = ui.column(14)
+        body.addView(mainCol, LinearLayout.LayoutParams(0, -1, 1f))
+        col.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         main.post(object : Runnable { override fun run() {
             clock.text = java.text.SimpleDateFormat("HH:mm:ss  ·  EEE d MMM", java.util.Locale.ENGLISH).format(java.util.Date()).uppercase()
+            idleClock.text = java.text.SimpleDateFormat("HH:mm", java.util.Locale.ENGLISH).format(java.util.Date())
+            idleLine.text = hudStatus
+            val quiet = !conversation && !busy && !speakingNow && System.currentTimeMillis() - lastTouch > 90_000
+            if (quiet && idleShade.visibility != View.VISIBLE) idleShade.visibility = View.VISIBLE
+            if ((System.currentTimeMillis() / 1000) % 30 == 0L) refreshHud()
             if (!isFinishing) main.postDelayed(this, 1000)
         } })
 
         // The reactor and what Jarvis is doing
         orb = Reactor(this).apply { setOnClickListener { tapOrb() }; isFocusable = false }
         val orbBox = FrameLayout(this).apply { addView(orb, FrameLayout.LayoutParams(ui.dp(250), ui.dp(250), Gravity.CENTER)) }
-        col.addView(orbBox, LinearLayout.LayoutParams(-1, ui.dp(256)))
+        mainCol.addView(orbBox, LinearLayout.LayoutParams(-1, ui.dp(256)))
         state = Hud.label(this, "SAY \u201CHEY JARVIS\u201D OR TAP THE CORE", 15f, Hud.CYAN, 0.16f).apply { gravity = Gravity.CENTER }
-        col.addView(state)
+        mainCol.addView(state)
 
         // The conversation
         log = ui.column(10)
         scroll = ScrollView(this).apply { addView(log); isVerticalScrollBarEnabled = false; isFillViewport = true }
-        col.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        mainCol.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         confirmRow = ui.row(12).apply { visibility = View.GONE; gravity = Gravity.CENTER }
         confirmRow.addView(Hud.button(this, "Yes, do it", Hud.TEAL) { ask("yes") })
         confirmRow.addView(Hud.button(this, "No", Hud.DIM) { ask("no") })
-        col.addView(confirmRow)
+        mainCol.addView(confirmRow)
 
         // Ideas, then typing
         val chips = ui.row(8)
         listOf("Where is Papa?", "Is everyone home?", "Ring Mukta's phone", "Turn the TV volume down", "Play some music",
             "What's the weather today?", "How much did I spend this month?", "Any bills due?", "LinkedIn status?", "Are the servers okay?")
             .forEach { s -> chips.addView(Hud.button(this, s, Hud.DIM) { ask(s) }.apply { isAllCaps = false; text = s; letterSpacing = 0.04f }) }
-        col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
+        mainCol.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
         val inputRow = ui.row(10).apply { gravity = Gravity.CENTER_VERTICAL }
         val input = ui.input("Type a command…").apply {
             imeOptions = EditorInfo.IME_ACTION_SEND
@@ -120,8 +139,20 @@ class JarvisActivity : Activity() {
         }
         inputRow.addView(ui.fill(input))
         inputRow.addView(Hud.button(this, "Send") { val t = input.text.toString(); input.setText(""); ask(t) })
-        col.addView(inputRow)
+        mainCol.addView(inputRow)
+        // Idle: after a quiet minute and a half the screen dims to the core, the clock and one status line.
+        idleShade = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(200, 0, 0, 0)); visibility = View.GONE; isClickable = true
+            setOnClickListener { wakeUp() }
+            addView(Hud.label(this@JarvisActivity, "", 64f, Hud.CYAN, 0.1f).also { idleClock = it }.apply { gravity = Gravity.CENTER },
+                FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { bottomMargin = ui.dp(60) })
+            addView(Hud.label(this@JarvisActivity, "", 16f, Hud.DIM, 0.18f).also { idleLine = it }.apply { gravity = Gravity.CENTER },
+                FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { topMargin = ui.dp(70) })
+        }
+        root.addView(idleShade, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
+        refreshHud()
+        poke()
         // The on-screen keyboard takes half the tablet's height: the core steps aside so the answers and the text box stay in view.
         root.viewTreeObserver.addOnGlobalLayoutListener {
             val typing = root.height in 1 until (resources.displayMetrics.heightPixels * 0.7).toInt()
@@ -305,7 +336,62 @@ class JarvisActivity : Activity() {
         else setState(IDLE_TEXT, Reactor.IDLE)
     }
 
-    private fun setState(s: String, mode: Int) { state.text = s.uppercase(); orb.mode = mode }
+    private fun setState(s: String, mode: Int) { state.text = s.uppercase(); orb.mode = mode; if (mode != Reactor.IDLE) poke() }
+
+    /** Something happened: the screen stays bright for another minute and a half. */
+    private fun poke() { lastTouch = System.currentTimeMillis(); if (::idleShade.isInitialized && idleShade.visibility == View.VISIBLE) idleShade.visibility = View.GONE }
+    private fun wakeUp() { poke() }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean { poke(); return super.dispatchTouchEvent(ev) }
+
+    /* ───────── live tiles ───────── */
+
+    private fun refreshHud() {
+        val app = applicationContext
+        thread {
+            val h = try { Api(app).get("/home/agent/jarvis/hud") } catch (e: Exception) { null } ?: return@thread
+            main.post { if (!isFinishing) drawTiles(h) }
+        }
+    }
+
+    private fun tile(title: String, value: String, accent: Int, lines: List<String>): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = Hud.panel(this@JarvisActivity, accent)
+        setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(12))
+        addView(Hud.label(this@JarvisActivity, title, 10f, accent, 0.25f))
+        if (value.isNotEmpty()) addView(Hud.label(this@JarvisActivity, value, 24f, Hud.TEXT, 0.04f).apply { setPadding(0, ui.dp(4), 0, ui.dp(2)); setTypeface(Hud.MONO, android.graphics.Typeface.BOLD) })
+        lines.filter { it.isNotBlank() }.forEach { addView(ui.text(it, 13f, Hud.DIM).apply { setPadding(0, ui.dp(2), 0, 0) }) }
+    }
+
+    private fun drawTiles(h: JSONObject) {
+        tiles.removeAllViews()
+        val rupees = { n: Long -> java.text.NumberFormat.getIntegerInstance(java.util.Locale("en", "IN")).format(n) }
+        h.optJSONObject("servers")?.let { s ->
+            val up = s.optInt("up"); val total = s.optInt("total"); val down = s.optJSONArray("down")
+            val o = s.optJSONObject("oracle")
+            val bad = up < total
+            hudStatus = if (bad) "${total - up} SYSTEM${if (total - up > 1) "S" else ""} DOWN" else "ALL SYSTEMS NOMINAL"
+            tiles.addView(tile("SYSTEMS", "$up / $total UP", if (bad) Hud.AMBER else Hud.TEAL, listOfNotNull(
+                o?.let { "Oracle  CPU ${it.optInt("cpu")}%  ·  MEM ${it.optInt("mem")}%" },
+                if (down != null && down.length() > 0) "Down: " + (0 until down.length()).joinToString(", ") { down.optString(it) } else "Every server answered")))
+        } ?: tiles.addView(tile("SYSTEMS", "CHECKING…", Hud.DIM, listOf("First check runs in the background")))
+        h.optJSONArray("phones")?.let { arr ->
+            val lines = (0 until arr.length()).map { i -> arr.getJSONObject(i) }.map { p ->
+                val where = when (p.optString("state")) { "home" -> "home"; "coming" -> "coming home"; else -> p.optString("place").ifEmpty { if (p.isNull("km")) "away" else "${p.optDouble("km")} km away" } }
+                val bat = if (p.isNull("battery")) "" else "  ·  ${p.optInt("battery")}%${if (p.optBoolean("charging")) "⚡" else ""}"
+                "${p.optString("person")}: $where$bat"
+            }
+            if (lines.isNotEmpty()) tiles.addView(tile("FAMILY", "", Hud.CYAN, lines))
+        }
+        h.optJSONObject("money")?.let { m ->
+            tiles.addView(tile("MONEY · THIS MONTH", "₹" + rupees(m.optLong("out")), Hud.CYAN, listOf("Out ₹${rupees(m.optLong("out"))}  ·  In ₹${rupees(m.optLong("in"))}")))
+        }
+        h.optString("bills").takeIf { it.isNotBlank() }?.let { b -> tiles.addView(tile("BILLS", "", if (b.startsWith("No bills")) Hud.DIM else Hud.AMBER, listOf(b))) }
+        h.optJSONObject("reminder")?.let { r ->
+            val at = java.text.SimpleDateFormat("EEE h:mm a", java.util.Locale.ENGLISH).format(java.util.Date(java.time.Instant.parse(r.optString("at")).toEpochMilli()))
+            tiles.addView(tile("NEXT REMINDER", "", Hud.CYAN, listOf("$at  →  ${r.optString("to")}", r.optString("text"))))
+        }
+    }
 
     private fun greeting(): String { val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY); return if (h < 12) "morning" else if (h < 17) "afternoon" else "evening" }
 
@@ -374,6 +460,7 @@ class JarvisActivity : Activity() {
                 if (done?.optBoolean("off") == true) { com.tanush.stashr.hub.core.Prefs(this).jarvisOn = false; if (conversation) endConversation(OFF_TEXT) }
                 if (done?.optString("open") == "today") startActivity(Intent(this, TodayActivity::class.java))
                 confirmRow.visibility = if (done?.has("confirm") == true) View.VISIBLE else View.GONE
+                refreshHud()
                 if (!speakingNow && speakQueue.isEmpty()) afterAnswer()
             }
         }

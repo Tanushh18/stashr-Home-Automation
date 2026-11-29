@@ -18,6 +18,8 @@ android {
         versionName = hubVersionName
         // A side-by-side test copy (e.g. -PhubIdSuffix=.litest) that can be installed next to the real, release-signed app.
         (project.findProperty("hubIdSuffix") as String?)?.let { applicationIdSuffix = it }
+        // Tablets are ARM: the wake word's ONNX Runtime ships for every CPU, which would make the app ~120 MB.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
                 buildConfigField("String", "DEFAULT_SERVER", "\"https://password-manager-server-xxdr.onrender.com\"")
                 buildConfigField("String", "DEFAULT_SERVER2", "\"https://password-manager-server-g305.onrender.com\"")
         buildConfigField("String", "DEFAULT_SERVERS", "\"https://api.130-210-11-74.sslip.io,https://password-manager-server-xxdr.onrender.com,https://password-manager-server-g305.onrender.com,https://password-manager-server-10od.onrender.com,https://stashr-home-automation.onrender.com,https://stashr-home-automation-gk9p.onrender.com\"")
@@ -44,6 +46,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // "Hey Jarvis" on the device: openWakeWord's models run with ONNX Runtime (voice/WakeWord.kt).
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
     implementation("androidx.camera:camera-core:$camerax")
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")

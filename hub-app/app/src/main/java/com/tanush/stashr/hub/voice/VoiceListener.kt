@@ -29,6 +29,14 @@ object VoiceListener {
         "hey jarves", "hey travis", "a jarvis", "jarvis", "jervis", "jarvish", "जार्विस", "हे जार्विस", "hey stashr", "hey stasher", "hey stash", "hi stashr", "hi stasher", "stashr", "stasher", "stash", "स्टैशर", "स्टेशर", "स्टाशर", "हे स्टैशर")
 
     private val main = Handler(Looper.getMainLooper())
+    private var wake: WakeWord? = null
+
+    /** "Hey Jarvis" heard by the on-device detector: a short tone, then the Jarvis screen opens and listens. */
+    private fun onWakeWord() {
+        if (!active) return
+        try { android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 70).startTone(android.media.ToneGenerator.TONE_PROP_ACK, 150) } catch (_: Exception) {}
+        openJarvis("")
+    }
     private var app: Context? = null
     private var recognizer: SpeechRecognizer? = null
     @Volatile private var active = false
@@ -46,6 +54,9 @@ object VoiceListener {
             if (!SpeechRecognizer.isRecognitionAvailable(c)) { lastStatus = "not available"; return@post }
             if (active) return@post
             active = true
+            // The on-device "Hey Jarvis" detector first; Android's recognizer loop only when it cannot run on this tablet.
+            val w = wake ?: try { WakeWord(c) { main.post { onWakeWord() } }.also { wake = it } } catch (e: Throwable) { null }
+            if (w != null && w.start()) { lastStatus = "on"; return@post }
             lastStatus = "on"
             listen()
         }
@@ -54,6 +65,7 @@ object VoiceListener {
     fun stop() {
         main.post {
             active = false
+            wake?.stop()
             main.removeCallbacksAndMessages(null)
             try { recognizer?.cancel(); recognizer?.destroy() } catch (e: Exception) { }
             recognizer = null
