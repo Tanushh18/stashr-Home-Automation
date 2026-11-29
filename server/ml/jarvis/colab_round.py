@@ -61,7 +61,7 @@ def score(tag, limit=600):
             x = torch.tensor([ids], device="cuda")
             kw = {"past_key_values": copy.deepcopy(pre)} if pre is not None and ids[:L] == first[:L] else {}
             with torch.autocast("cuda", dtype=torch.float16):
-                g = model.generate(x, max_new_tokens=60, do_sample=False, use_cache=True, pad_token_id=tok.eos_token_id, **kw)
+                g = model.generate(x, max_new_tokens=32, do_sample=False, use_cache=True, pad_token_id=tok.eos_token_id, **kw)   # the tool and action are in the first ~30 tokens
             txt = tok.decode(g[0][len(ids):], skip_special_tokens=False).split("<|im_end|>")[0]
             got = decision(txt); exp = c["expect"]; by[exp] += 1
             if got == exp:
