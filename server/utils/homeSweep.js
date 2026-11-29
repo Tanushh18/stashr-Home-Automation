@@ -55,6 +55,7 @@ function startHomeSweep() {
         require("./homeFeed").tickAll().catch((e) => console.log("[home] quiet note failed:", e.message));
         require("./dailyModelStore").tickAll().catch((e) => console.log("[daily] tick failed:", e.message));
         require("./jarvisTraining").tickAll().catch((e) => console.log("[jarvis] training note failed:", e.message));
+        require("./jarvisProactive").tickAll().catch((e) => console.log("[jarvis] proactive failed:", e.message));
     }, 60 * 1000);
     if (typeof timer.unref === "function") timer.unref();
 }

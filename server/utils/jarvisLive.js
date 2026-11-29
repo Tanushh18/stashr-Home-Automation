@@ -70,33 +70,45 @@ async function stashrServers() {
 
 const serverName = (s) => (/sslip\.io|130\.210/.test(s.url) ? "the Oracle server" : nice(hostOf(s.url).split(".")[0]).replace(/ [a-z0-9]{4}$/i, ""));
 
-/** One spoken report of every server and site, all checked just now. */
-async function servers(owner, { deps = {} } = {}) {
+/** Every server and site checked now, as numbers (the HUD tiles, proactive alerts and the spoken report all use this). */
+const lastServers = new Map();
+async function serversData(owner, { deps = {} } = {}) {
     const [own, sites] = await Promise.all([(deps.stashrServers || stashrServers)(), (deps.sitesOf || sitesOf)(owner)]);
     const checks = await Promise.all(sites.map(async (s) => ({ ...s, ...(await (deps.hit || hit)(s.url)) })));
-    const up = own.filter((s) => s.up && !s.suspended), live = own.filter((s) => !s.suspended);
-    const parked = own.length - live.length;
-    const parts = [`I just checked everything. Stashr servers: ${up.length} of ${live.length} answered OK${parked ? ` (${parked} more are suspended on Render)` : ""}.`];
-    const downOwn = live.filter((s) => !s.up);
-    if (downOwn.length) parts.push(`Not answering: ${listSay(downOwn.map(serverName))}.`);
-    // Load: the busiest of the servers that report their machine.
+    const live = own.filter((s) => !s.suspended);
     const loads = own.map((s) => ({ s, sys: s.stats && s.stats.system && s.stats.system.now })).filter((x) => x.sys);
     const oracle = loads.find((x) => /sslip\.io|130\.210/.test(x.s.url));
-    if (oracle) {
-        const c = oracle.sys.cpu, m = oracle.sys.mem && oracle.sys.mem.pct;
-        parts.push(`The Oracle server is at ${Math.round(c)} percent CPU and ${Math.round(m)} percent memory${c > 85 || m > 90 ? ", which is high" : ", comfortable"}.`);
-    }
-    const hot = loads.filter((x) => x !== oracle && ((x.sys.cpu || 0) > 85 || ((x.sys.mem || {}).pct || 0) > 90));
-    if (hot.length) parts.push(`Under heavy load: ${listSay(hot.map((x) => serverName(x.s)))}.`);
-    if (checks.length) {
-        const good = checks.filter((c) => c.ok), bad = checks.filter((c) => !c.ok);
-        parts.push(bad.length ? `Websites: ${good.length} of ${checks.length} are up.` : `All ${checks.length} websites are up.`);
-        if (bad.length) parts.push(`Down: ${listSay(bad.slice(0, 5).map((b) => `${b.name} (${b.status ? `error ${b.status}` : b.error})`))}.`);
-        const slow = good.filter((c) => c.ms > 4000);
-        if (slow.length) parts.push(`Slow but up: ${listSay(slow.slice(0, 3).map((c) => c.name))}.`);
+    const data = {
+        at: Date.now(),
+        own: { up: live.filter((s) => s.up).length, total: live.length, parked: own.length - live.length, down: live.filter((s) => !s.up).map(serverName) },
+        oracle: oracle ? { cpu: Math.round(oracle.sys.cpu || 0), mem: Math.round((oracle.sys.mem && oracle.sys.mem.pct) || 0) } : null,
+        hot: loads.filter((x) => x !== oracle && ((x.sys.cpu || 0) > 85 || ((x.sys.mem || {}).pct || 0) > 90)).map((x) => serverName(x.s)),
+        sites: {
+            up: checks.filter((c) => c.ok).length, total: checks.length,
+            down: checks.filter((c) => !c.ok).map((c) => ({ name: c.name, why: c.status ? `error ${c.status}` : c.error })),
+            slow: checks.filter((c) => c.ok && c.ms > 4000).map((c) => c.name)
+        }
+    };
+    lastServers.set(String(owner), data);
+    return data;
+}
+
+/** The spoken report from serversData. Pure. */
+function sayServers(d) {
+    const parts = [`I just checked everything. Stashr servers: ${d.own.up} of ${d.own.total} answered OK${d.own.parked ? ` (${d.own.parked} more are suspended on Render)` : ""}.`];
+    if (d.own.down.length) parts.push(`Not answering: ${listSay(d.own.down)}.`);
+    if (d.oracle) parts.push(`The Oracle server is at ${d.oracle.cpu} percent CPU and ${d.oracle.mem} percent memory${d.oracle.cpu > 85 || d.oracle.mem > 90 ? ", which is high" : ", comfortable"}.`);
+    if (d.hot.length) parts.push(`Under heavy load: ${listSay(d.hot)}.`);
+    if (d.sites.total) {
+        parts.push(d.sites.down.length ? `Websites: ${d.sites.up} of ${d.sites.total} are up.` : `All ${d.sites.total} websites are up.`);
+        if (d.sites.down.length) parts.push(`Down: ${listSay(d.sites.down.slice(0, 5).map((b) => `${b.name} (${b.why})`))}.`);
+        if (d.sites.slow.length) parts.push(`Slow but up: ${listSay(d.sites.slow.slice(0, 3))}.`);
     }
     return parts.join(" ");
 }
+
+/** One spoken report of every server and site, all checked just now. */
+async function servers(owner, opts = {}) { return sayServers(await serversData(owner, opts)); }
 
 /** "ping ggnhome", "check we three api", "ping example.com" -> one live check. */
 async function ping(owner, target, { deps = {} } = {}) {
@@ -233,4 +245,4 @@ async function briefing(owner, { read = (a) => require("./jarvisData").read(owne
     return [`${hello}. It's ${time}.`, short(bills, 2), short(money, 2), short(reminders, 1), short(srv, 3), short(phones, 3), short(jobs, 1)].filter(Boolean).join(" ");
 }
 
-module.exports = { hit, sitesOf, stashrServers, servers, ping, where, together, automations, briefing, metres, areaName, ampm };
+module.exports = { lastServers, serversData, sayServers, hit, sitesOf, stashrServers, servers, ping, where, together, automations, briefing, metres, areaName, ampm };

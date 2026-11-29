@@ -257,6 +257,21 @@ function messageText(text, aliases = {}, names = []) {
     return t ? t[0].toUpperCase() + t.slice(1) : "";
 }
 
+/** What Jarvis says straight away while a slow live check runs ("Checking every server now."), or "". Pure. */
+function ackFor(call, ctx = {}) {
+    const a = call.tool === "stashr_do" ? call.args.action : call.tool;
+    if (a === "servers_check_now") return "Checking every server now.";
+    if (a === "ping_server") return "Pinging it.";
+    if (a === "briefing") return "One moment, pulling it all together.";
+    if (a === "where_is") {
+        const p = (call.args.person || "").trim();
+        const phone = p && (ctx.phones || []).length ? matchPhone(ctx.phones, p, ctx.aliases || {}) : null;
+        if (!(ctx.phones || []).length) return "";
+        return phone ? `Locating ${roleLabel(phone, ctx.aliases || {})} now.` : p ? "" : "Locating everyone now.";
+    }
+    return "";
+}
+
 /** A server COMMAND (restart, deploy, turn off) is for the model, not a status check. Pure. */
 const command0 = (n) => /\b(restart|redeploy|deploy karo|band karo|off karo|on karo|turn (on|off)|start|stop|suspend|resume|add|set up|setup|create|banao|delete|hatao)\b/.test(n);
 
@@ -621,7 +636,17 @@ async function think(owner, sentence, deps, { now = Date.now(), onText = null } 
 
     // Clear requests never depend on a model: the words decide the tool. Instant, and the same answer every time.
     const sure = intentOf(text, ctx);
-    if (sure) return keep(say({ ...(await runTool(owner, sure, ctx, deps, { now })), by: "jarvis", tool: sure.tool, routed: true }));
+    if (sure) {
+        // A live check takes a few seconds: say so at once, like a person would, then the answer.
+        const ack = ackFor(sure, ctx);
+        if (ack && onText) {
+            onText(ack + " ");
+            const out = await runTool(owner, sure, ctx, deps, { now });
+            onText(out.reply);
+            return keep({ ...out, reply: `${ack} ${out.reply}`, streamed: true, by: "jarvis", tool: sure.tool, routed: true });
+        }
+        return keep(say({ ...(await runTool(owner, sure, ctx, deps, { now })), by: "jarvis", tool: sure.tool, routed: true }));
+    }
 
     try {
         let streamed = false;
@@ -815,4 +840,4 @@ async function localStatus(fetchImpl) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { ackFor, localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };

@@ -311,6 +311,27 @@ router.put("/home/jarvis/brain", authenticate, writeLimiter, async (req, res) =>
     } catch (e) { return fail(res, e, "Could not save."); }
 });
 
+// The tablet's Jarvis HUD: live tiles (servers from the last 5-minute check, phones now, money this month, bills, next reminder).
+router.get("/home/jarvis/hud", authenticate, async (req, res) => {
+    try { res.set("Cache-Control", "no-store"); return res.json(await require("../utils/jarvisProactive").hud(req.rootUser._id)); }
+    catch (e) { return fail(res, e, "Could not load the HUD."); }
+});
+
+// Jarvis speaking first on the tablet: on/off, the morning briefing and its time, quiet hours.
+router.put("/home/jarvis/proactive", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const b = req.body || {}, set = {};
+        const hhmm = (v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ""));
+        for (const k of ["on", "briefing"]) if (typeof b[k] === "boolean") set[`jarvis.proactive.${k}`] = b[k];
+        for (const k of ["briefingAt", "quietFrom", "quietTo"]) if (b[k] !== undefined) { if (!hhmm(b[k])) return res.status(400).json({ error: `${k} must be HH:MM.` }); set[`jarvis.proactive.${k}`] = b[k]; }
+        if (!Object.keys(set).length) return res.status(400).json({ error: "Nothing to change." });
+        const owner = req.rootUser._id;
+        await automation.settingsOf(owner);
+        await HomeSettings.updateOne({ owner }, { $set: set });
+        return res.json({ ok: true, proactive: require("../utils/jarvisProactive").settingsOf(await automation.settingsOf(owner)) });
+    } catch (e) { return fail(res, e, "Could not save."); }
+});
+
 // The phones Jarvis may use: only this account's own phones are kept.
 router.put("/home/jarvis/phones", authenticate, writeLimiter, async (req, res) => {
     try {

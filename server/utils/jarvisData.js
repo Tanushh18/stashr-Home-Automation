@@ -48,22 +48,33 @@ async function userOf(owner, fields = "dataKey") {
     return user;
 }
 
+/** This month's money in numbers: { month, totals: { debit, credit, byCategory, flagged }, uncategorized }. Kept 3 minutes. */
+const moneyKept = new Map();
+async function moneyTotals(owner) {
+    const k = String(owner), hit = moneyKept.get(k);
+    if (hit && Date.now() - hit.at < 3 * 60 * 1000) return hit.value;
+    const ex = require("./expenses");
+    const router = require("../router/expenses");
+    const user = await userOf(owner);
+    const s = await router.settingsOf(owner);
+    const { st } = await router.storeFor({ rootUser: user }, s);
+    const all = await st.list();
+    const month = ex.ist(Date.now()).slice(0, 7);
+    const { hidden } = ex.reversedPairs(all);
+    const rows = all.filter((t) => t.month === month && !hidden.has(t.index));
+    const value = { month, totals: ex.summarize(rows), uncategorized: rows.filter((t) => !ex.DOUBTFUL.includes(t.status) && t.category === "Uncategorized").length };
+    moneyKept.set(k, { value, at: Date.now() });
+    return value;
+}
+
 /** Answers that are slow to work out are kept a few minutes (money: ~5 s to decrypt the month; servers: asks Render). */
 const cache = new Map();
 const TTL = { money: 3 * 60 * 1000, servers: 5 * 60 * 1000, bills: 3 * 60 * 1000 };
 
 const READERS = {
     async money(owner) {
-        const ex = require("./expenses");
-        const router = require("../router/expenses");
-        const user = await userOf(owner);
-        const s = await router.settingsOf(owner);
-        const { st } = await router.storeFor({ rootUser: user }, s);
-        const all = await st.list();
-        const month = ex.ist(Date.now()).slice(0, 7);
-        const { hidden } = ex.reversedPairs(all);
-        const rows = all.filter((t) => t.month === month && !hidden.has(t.index));
-        return moneyLine(month, ex.summarize(rows), rows.filter((t) => !ex.DOUBTFUL.includes(t.status) && t.category === "Uncategorized").length);
+        const t = await moneyTotals(owner);
+        return moneyLine(t.month, t.totals, t.uncategorized);
     },
     async bills(owner) {
         const bills = require("./bills");
@@ -144,4 +155,4 @@ function whenText(raw, now = Date.now(), tz = "Asia/Kolkata") {
     return `${pad(day.getUTCDate())}/${pad(day.getUTCMonth() + 1)}/${day.getUTCFullYear()} ${pad(h)}:${pad(mi)}`;
 }
 
-module.exports = { cache, AREAS, read, moneyLine, billsLine, plain, reminderContact, whenText };
+module.exports = { cache, AREAS, read, moneyTotals, moneyLine, billsLine, plain, reminderContact, whenText };
