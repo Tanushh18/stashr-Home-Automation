@@ -401,9 +401,9 @@ describe("jarvis: the agent (any question, several tools, memory, streaming)", (
 
     test("weather for a named city goes to that city", () => {
         const ctx = { phones: [], aliases: {} };
-        expect(jarvis.intentOf("weather in mumbai today", ctx)).toEqual({ tool: "weather", args: { city: "mumbai" } });
-        expect(jarvis.intentOf("delhi ka mausam kaisa hai", ctx)).toEqual({ tool: "weather", args: { city: "delhi" } });
-        expect(jarvis.intentOf("aaj mausam kaisa hai", ctx)).toEqual({ tool: "weather", args: { city: "" } });
+        expect(jarvis.intentOf("weather in mumbai today", ctx)).toEqual({ tool: "weather", args: { city: "mumbai", day: "today" } });
+        expect(jarvis.intentOf("delhi ka mausam kaisa hai", ctx)).toEqual({ tool: "weather", args: { city: "delhi", day: "today" } });
+        expect(jarvis.intentOf("aaj mausam kaisa hai", ctx)).toEqual({ tool: "weather", args: { city: "", day: "today" } });
     });
 });
 
