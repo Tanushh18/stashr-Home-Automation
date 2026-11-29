@@ -18,6 +18,6 @@ json.dump(s, open(p, "w"))
 PY
 echo "Qwen/Qwen2.5-3B-Instruct" > "$J/base.txt"
 # --minutes == --eval-minutes: no extra training now, only the score and (when good) the install.
-nice -n 10 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$J/data" --work "$J" --minutes 60 --eval-minutes 60 \
+nice -n 10 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$J/data" --work "$J" --minutes 150 --eval-minutes 150 \
   --threads "$(( $(nproc) - 1 ))" --base Qwen/Qwen2.5-3B-Instruct --name stashr-jarvis --template-from qwen2.5:3b-instruct \
-  --score jarvis --max-len 6000 --eval-limit 120
+  --score jarvis --max-len 6000 --eval-limit 600

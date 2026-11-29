@@ -141,6 +141,7 @@ def fits(ans, c):
 
 
 right = wrong = 0
+mistakes = []
 
 
 def decision(txt):
@@ -176,7 +177,11 @@ with torch.no_grad():
         gen = model.generate(ids, max_new_tokens=60, do_sample=False, pad_token_id=tok.eos_token_id)
         txt = tok.decode(gen[0][ids.shape[1]:], skip_special_tokens=False).split("<|im_end|>")[0]
         if a.score == "jarvis":
-            right += int(decision(txt) == c["expect"])
+            got = decision(txt)
+            right += int(got == c["expect"])
+            if got != c["expect"]:            # every mistake is kept, to make the next lessons about exactly these
+                q = next((m["content"] for m in reversed(c["messages"]) if m.get("role") == "user"), "")
+                mistakes.append({"q": q[:300], "expect": c["expect"], "got": got, "said": txt[:300]})
             continue
         m = re.search(r"\{[\s\S]*\}", txt)
         try:
@@ -200,6 +205,10 @@ with torch.no_grad():
         right += int(ok)
 points = right - 2 * wrong
 agree = right / len(cases) if cases else 0.0
+if a.score == "jarvis":
+    with open(os.path.join(a.work, "eval-mistakes.jsonl"), "w") as f:
+        for m in mistakes:
+            f.write(json.dumps(m, ensure_ascii=False) + "\n")
 log(f"score: {right}/{len(cases)} right, {wrong} confidently wrong -> {points} points, agree {agree:.2f} (live: {state['live']})")
 
 # ---- promote only when at least as good ----
