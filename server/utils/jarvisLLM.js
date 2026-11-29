@@ -168,4 +168,29 @@ async function warm({ fetchImpl = fetch } = {}) {
     } catch { return false; }
 }
 
-module.exports = { warm, cooling, groqModels, chat, brains, groqKeys, toolCallsOf, readStream, localModel, groqModel };
+/**
+ * Live web research for questions that need fresh or expert facts (travel times, routes, news, prices, plans, comparisons):
+ * gpt-oss-120b with Groq's built-in browser search, keys rotated. The answer is streamed to onText with markdown taken out.
+ * -> { content, provider: "groq-research" } ; throws when every key failed (the caller falls back to the normal agent).
+ */
+async function research({ messages, onText = null, fetchImpl = fetch }) {
+    const keys = groqKeys();
+    if (!keys.length) throw new Error("no Groq key");
+    const start = Math.floor(Math.random() * keys.length);
+    const clean = (t) => String(t).replace(/\*\*|__|`/g, "").replace(/^\s*[-*•]\s+/gm, "").replace(/^#+\s*/gm, "");
+    let last = null;
+    for (let i = 0; i < keys.length; i++) {
+        const key = keys[(start + i) % keys.length];
+        try {
+            const r = await fetchImpl(GROQ_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30000),
+                body: JSON.stringify({ model: process.env.JARVIS_RESEARCH_MODEL || "openai/gpt-oss-120b", reasoning_effort: "low", temperature: 0.3, max_tokens: 900, stream: Boolean(onText), tools: [{ type: "browser_search" }], messages }) });
+            if (!r.ok) { last = new Error(`research HTTP ${r.status}`); if (r.status === 429 || r.status >= 500) continue; throw last; }
+            if (onText) { const out = await readStream(r.body, (d) => onText(clean(d))); return { content: clean(out.content), provider: "groq-research" }; }
+            const j = await r.json();
+            return { content: clean((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || ""), provider: "groq-research" };
+        } catch (e) { last = e; }
+    }
+    throw last || new Error("research failed");
+}
+
+module.exports = { research, warm, cooling, groqModels, chat, brains, groqKeys, toolCallsOf, readStream, localModel, groqModel };

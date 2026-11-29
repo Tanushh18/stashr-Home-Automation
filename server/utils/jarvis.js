@@ -304,6 +304,22 @@ function ackFor(call, ctx = {}) {
     return "";
 }
 
+/** Questions that need live facts or expert detail, not Stashr's own data. Pure. */
+function needsResearch(text) {
+    const n = norm(text);
+    if (/\b(my|mera|meri|mere|our|hamara)\b.*\b(bill|bills|money|kharch|server|servers|phone|reminder|whatsapp|linkedin|mac|laptop|tv|tablet)\b/.test(n)) return false;
+    if (/\b(papa|mummy|parveen|mukta|tanush)\b/.test(n)) return false;
+    return /\b(travel|trip|itinerary|route|routes|drive|driving|flight|flights|train|trains|bus|distance|how long (will|does|to)|how far|traffic|hotel|hotels|visit|plan (a|my)|best time to|weather in|news|latest|today s|current|currently|right now|price of|cost of|how much (is|does) (a|the)|stock|share price|score|match|compare|vs|versus|difference between|which is better|recommend|suggest|review|best \w+ (in|for|under)|how to|how do i|explain|guide|steps to|what happened)\b/.test(n) && n.split(" ").length >= 3;
+}
+
+function researchSystem(ctx, now) {
+    const when = new Date(now).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    return [`You are Jarvis, Tanush's personal assistant. It is ${when} (India time).${ctx.home ? ` Home is in ${ctx.home}.` : ""}`,
+        "Search the web for current facts before answering. Give an expert, specific answer: real names, routes, numbers, times and prices as of today, and the best option with a reason.",
+        "Your answer is spoken aloud and shown on a screen: plain English sentences, no markdown, no bullet points or tables, no links; about 4 to 8 sentences unless asked for more.",
+        "Never ask for or repeat passwords, PINs or card numbers."].join("\n");
+}
+
 /** A server COMMAND (restart, deploy, turn off) is for the model, not a status check. Pure. */
 const command0 = (n) => /\b(restart|redeploy|deploy karo|band karo|off karo|on karo|turn (on|off)|start|stop|suspend|resume|add|set up|setup|create|banao|delete|hatao)\b/.test(n);
 
@@ -710,6 +726,16 @@ async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = nu
         return keep(say({ ...(await runTool(owner, sure, ctx, deps, { now })), by: "jarvis", tool: sure.tool, routed: true, learned }));
     }
 
+    // Fresh or expert questions (travel, routes, news, prices, plans, comparisons, "now"): live web research with Groq's browser
+    // search, said with a quick "Let me look that up." first. Anything about Stashr itself stays with the agent and its tools.
+    if (deps.research && needsResearch(text)) {
+        try {
+            if (onText) onText("Let me look that up. ");
+            const mem = deps.memory ? await deps.memory.load(owner, now).catch(() => ({ turns: [] })) : { turns: [] };
+            const out = await deps.research({ messages: [{ role: "system", content: researchSystem(ctx, now) }, ...(mem.turns || []).slice(-6), { role: "user", content: text }], onText });
+            if (out.content) return keep({ reply: out.content, by: "jarvis", tool: "research", provider: out.provider, streamed: Boolean(onText) });
+        } catch (e) { /* the agent below answers instead */ }
+    }
     try {
         let streamed = false;
         const out = await agent(owner, text, ctx, deps, { now, onText: onText ? (piece) => { streamed = true; onText(piece); } : null });
@@ -801,6 +827,7 @@ function realDeps(owner, { rules } = {}) {
         history: (q) => require("./homeAsk").answer(owner, q).catch(() => null),
         data: (area) => require("./jarvisData").read(owner, area),
         learned: (text) => require("./jarvisLearn").match(owner, text),
+        research: (opts) => require("./jarvisLLM").research(opts),
         checkReminder: (f, now) => { const r = require("./reminders"); return r.checkFields(f, now, r.DEFAULT_TZ); },
         addReminder: (f, now) => require("./reminders").createScheduled(owner, f, "Jarvis", "jarvis", now),
         fmtWhen: (ms) => { const r = require("./reminders"); return r.fmtWhen(ms, r.DEFAULT_TZ); },
@@ -911,4 +938,4 @@ async function localStatus(fetchImpl) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { speed, timings, HOME_WORDS, macIntent, ackFor, localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { needsResearch, speed, timings, HOME_WORDS, macIntent, ackFor, localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };

@@ -92,3 +92,10 @@ describe("jarvis learns instant rules from its own answers", () => {
         assert.ok(L.undoneTexts([t]).has("mute it"));
     });
 });
+
+describe("jarvis researches fresh questions on the web", () => {
+    test("travel, plans, news and comparisons go to research; Stashr and family questions do not", () => {
+        for (const q of ["How long will it take to drive from Gurgaon to Dehradun if I leave now", "plan a 3 day trip to Rishikesh", "best phones under 30000", "what is the latest news on India"]) assert.strictEqual(jarvis.needsResearch(q), true, q);
+        for (const q of ["how much did I spend this month", "where is papa", "tell me a joke", "are my servers down"]) assert.strictEqual(jarvis.needsResearch(q), false, q);
+    });
+});
