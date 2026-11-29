@@ -1,11 +1,12 @@
 # One improvement round on Colab, run inside the training notebook's session (it reuses its `model`, `tok`, `train`):
 #   %run -i /content/colab_round.py
-# Needs /content/more.jsonl(.gz) (the new lessons) and /content/test-cases.jsonl(.gz) (held-back questions, never trained on).
+# Needs /content/round-train.jsonl(.gz) and /content/round-test.jsonl(.gz) (ml/jarvis/roundData.js: the in-house model's fixed
+# prompt form; the test questions are held back, never trained on).
 # 1. scores the model as it is now   2. trains on the new lessons   3. scores again   4. saves the add-on + every mistake.
 import gzip, json, os, re, shutil, time, collections, torch
 
 ROUND = os.environ.get("JARVIS_ROUND", "jarvis-run3")
-for f in ["more.jsonl", "test-cases.jsonl"]:
+for f in ["round-train.jsonl", "round-test.jsonl"]:
     gz = f"/content/{f}.gz"
     if os.path.exists(gz):
         with gzip.open(gz, "rb") as a, open(f"/content/{f}", "wb") as b:
@@ -36,7 +37,7 @@ def decision(txt):
 
 
 def score(tag, limit=600):
-    cases = [json.loads(l) for l in open("/content/test-cases.jsonl") if l.strip()][:limit]
+    cases = [json.loads(l) for l in open("/content/round-test.jsonl") if l.strip()][:limit]
     model.eval(); right = 0; by = collections.Counter(); ok = collections.Counter(); mistakes = []; t0 = time.time()
     with torch.no_grad():
         for i, c in enumerate(cases):
@@ -63,6 +64,6 @@ def score(tag, limit=600):
 
 
 before = score(ROUND + "-before")
-train("/content/more.jsonl", ROUND)              # saves /content/<ROUND>.zip (the add-on)
+train("/content/round-train.jsonl", ROUND)              # saves /content/<ROUND>.zip (the add-on)
 after = score(ROUND + "-after")
 print(f"\nROUND DONE: {before['agree']:.1%} -> {after['agree']:.1%}")
