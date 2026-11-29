@@ -16,7 +16,20 @@ scp -q -i "$KEY" "$VM:stashr-jarvis/big/test-cases.jsonl" "$M/data/test-cases.js
 "$M/.venv/bin/python" - "$M/data" <<'PY'
 import json, sys, random
 d = sys.argv[1]
-rows = [l for l in open(f"{d}/all.jsonl") if l.strip()]
+from transformers import AutoTokenizer
+tok = AutoTokenizer.from_pretrained(f"{d}/../base-3b-4bit")
+def fits(line):
+    # A lesson longer than the limit loses its answer when cut: nothing to learn, and the loss turns into NaN.
+    ex = json.loads(line)
+    try:
+        r = tok.apply_chat_template(ex["messages"], tools=ex.get("tools"), tokenize=True, return_dict=False)
+        n = len(r["input_ids"] if hasattr(r, "keys") else r)
+    except Exception:
+        return False
+    return n <= 2000 and any(m.get("role") == "assistant" and (m.get("content") or m.get("tool_calls")) for m in ex["messages"][-1:])
+allrows = [l for l in open(f"{d}/all.jsonl") if l.strip()]
+rows = [l for l in allrows if fits(l)]
+print(f"kept {len(rows)} of {len(allrows)} (the rest are longer than 2000 tokens or have no answer)")
 random.seed(7); random.shuffle(rows)
 n = max(20, len(rows) // 50)
 open(f"{d}/valid.jsonl", "w").writelines(rows[:n]); open(f"{d}/train.jsonl", "w").writelines(rows[n:])
