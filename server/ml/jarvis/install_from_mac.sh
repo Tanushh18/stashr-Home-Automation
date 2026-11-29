@@ -14,10 +14,11 @@ import json, os, sys
 p = sys.argv[1]
 s = json.load(open(p)) if os.path.exists(p) else {"steps": 0, "seen": [], "live": None}
 s["seen"] = []; s["mac"] = True
+s["live"] = None          # the real score (600 held-back questions) is taken on Colab's GPU; here only a quick sanity check
 json.dump(s, open(p, "w"))
 PY
 echo "Qwen/Qwen2.5-3B-Instruct" > "$J/base.txt"
-# --minutes == --eval-minutes: no extra training now, only the score and (when good) the install.
-nice -n 10 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$J/data" --work "$J" --minutes 150 --eval-minutes 150 \
+# --minutes == --eval-minutes: no extra training now; a 20-question check (CPU: ~2 min a question), then the install.
+nice -n 10 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$J/data" --work "$J" --minutes 60 --eval-minutes 60 \
   --threads "$(( $(nproc) - 1 ))" --base Qwen/Qwen2.5-3B-Instruct --name stashr-jarvis --template-from qwen2.5:3b-instruct \
-  --score jarvis --max-len 6000 --eval-limit 600
+  --score jarvis --max-len 6000 --eval-limit 20
