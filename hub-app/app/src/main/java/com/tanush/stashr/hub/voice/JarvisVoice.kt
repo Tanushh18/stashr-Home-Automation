@@ -54,6 +54,35 @@ object JarvisVoice {
         }
     }
 
+    /**
+     * Plays a sentence while the server is still making it (the first words after ~0.5 s). Falls back to the finished file, then to
+     * the device's voice, when streaming fails. `done` on the main thread.
+     */
+    fun playStream(ctx: Context, text: String, private: Boolean, done: (() -> Unit)?) {
+        val app = ctx.applicationContext
+        val t = SpeechText.clean(text)
+        if (t.isEmpty() || TabletLock.linkedInActive || TabletLock.whatsappWants()) { done?.let { main.post(it) }; return }
+        main.post {
+            player?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
+            player = null
+            speaking = true
+            var finished = false
+            val finish = { if (!finished) { finished = true; speaking = false; done?.invoke() }; Unit }
+            val fallback = { thread { val wav = fetch(app, t, private); main.post { if (wav != null && wav.size > 100) playWav(app, wav, finish) else speakTts(app, t, finish) } }; Unit }
+            try {
+                val (uri, headers) = Api(app).speakStream(t, private)
+                player = MediaPlayer().apply {
+                    setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    setDataSource(app, uri, headers)
+                    setOnPreparedListener { it.start() }
+                    setOnCompletionListener { it.release(); if (player === it) player = null; finish() }
+                    setOnErrorListener { mp, _, _ -> mp.release(); if (player === mp) player = null; if (!finished) fallback(); true }
+                    prepareAsync()
+                }
+            } catch (e: Exception) { fallback() }
+        }
+    }
+
     fun say(ctx: Context, text: String, private: Boolean, done: (() -> Unit)?) {
         val app = ctx.applicationContext
         val t = SpeechText.clean(text)
@@ -113,8 +142,10 @@ object JarvisVoice {
         tts = TextToSpeech(app) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) {
-                val hi = Locale("hi", "IN")
-                if (tts?.isLanguageAvailable(hi) ?: TextToSpeech.LANG_NOT_SUPPORTED >= TextToSpeech.LANG_AVAILABLE) tts?.language = hi
+                // Jarvis speaks English: a British voice when the device has one, else Indian English.
+                val gb = Locale("en", "GB")
+                tts?.language = if ((tts?.isLanguageAvailable(gb) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE) gb else Locale("en", "IN")
+                tts?.setSpeechRate(1.08f)
                 main.post { go() }
             } else main.post { finish() }
         }

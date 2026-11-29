@@ -51,6 +51,10 @@ class Prefs(ctx: Context) {
     var jarvisOn: Boolean
         get() = p.getBoolean("jarvisOn", true)
         set(v) = p.edit().putBoolean("jarvisOn", v).apply()
+    /** Jarvis is the tablet's main screen (the Home button opens it); the dashboard is one tap away. */
+    var jarvisHome: Boolean
+        get() = p.getBoolean("jarvisHome", true)
+        set(v) = p.edit().putBoolean("jarvisHome", v).apply()
     var voiceOn: Boolean
         get() = p.getBoolean("voiceOn", true)
         set(v) = p.edit().putBoolean("voiceOn", v).apply()

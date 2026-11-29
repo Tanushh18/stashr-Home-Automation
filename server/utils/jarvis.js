@@ -330,6 +330,7 @@ function intentOf(text, ctx = {}) {
     if (/^\s*(when(ever)?|jab|as soon as)\b/.test(n) && /\b(reach\w*|arrive\w*|gets (to|home)|comes (to|home)|leave\w*|pahunch\w*|nikl\w*|nikal\w*)\b/.test(n) && !/\bremind\b/.test(n))
         return { tool: "stashr_do", args: { action: "rule_add", text } };
     if (/\b(my|jarvis|your|the)?\s*rules?\b/.test(n) && /\b(list|show|what|which|kya|batao)\b/.test(n)) return { tool: "stashr_do", args: { action: "rules_list" } };
+    if (/\b(who s|who is|who all|who are|whos|kaun kaun|kaun)\b.*\b(home|ghar)\b|\b(is )?every(one|body) (at )?home\b|\bsab ghar (pe|par) (hai|hain)\b/.test(n) && !/\b(remind|when|jab)\b/.test(n)) return { tool: "stashr_do", args: { action: "who_home" } };
     if (/^\s*(what s the time|what is the time|whats the time|what time is it|time kya hua|kitne baje|kya time hai|time batao|what s the date|what is the date|what day is it|aaj kya date hai|aaj kaun sa din hai)\b/.test(n)) return { tool: "stashr_do", args: { action: "time_now" } };
     // Live checks, answered in finished sentences (utils/jarvisLive.js): the overall view, a ping, the automations, the servers.
     const act = (action, text = "") => ({ tool: "stashr_do", args: { action, text } });
@@ -356,6 +357,9 @@ function intentOf(text, ctx = {}) {
         const city = said && !/^(aaj|kal|abhi|ghar|home|yahan|bahar)$/.test(said) ? said : "";
         return { tool: "weather", args: { city, day: /\b(kal|tomorrow|parso)\b/.test(n) ? "tomorrow" : "today" } };
     }
+    // Clear TV / music controls go straight to the TV rules (no model round): "pause the movie", "TV ki volume badhao".
+    if (/\b(pause|resume|unpause|mute|unmute|volume|awaaz|aawaz|awaz|next|previous|skip|louder|quieter|badhao|badha|kam karo|band karo|off karo|on karo|turn (on|off))\b/.test(n) && /\b(tv|television|movie|film|video|song|music|gaana|gaane|netflix|youtube|show)\b/.test(n) && !/\b(phone|mobile|laptop|mac)\b/.test(n))
+        return { tool: "home", args: { command: text } };
     // Family phones
     if (/\block\b/.test(n) && (named || /\b(phone|mobile)\b/.test(n))) return { tool: "lock_phone", args: { person } };
     if (/\b(bajao|baja do|bajaao|ring|ringing|dhundo|dhoondo|dhoondho|find|kho gaya|nahi mil raha|mil nahi raha)\b/.test(n) && (named || /\b(phone|mobile)\b/.test(n))) return { tool: "ring_phone", args: { person } };
@@ -691,7 +695,9 @@ async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = nu
     if (YES.test(n) || NO.test(n)) return say({ reply: "Okay.", by: "jarvis" });
 
     // Clear requests never depend on a model: the words decide the tool. Instant, and the same answer every time.
-    const sure = intentOf(text, ctx);
+    // The built-in rules first, then the rules Jarvis learned from its own past answers (utils/jarvisLearn.js).
+    let sure = intentOf(text, ctx), learned = false;
+    if (!sure && deps.learned) { const call = await deps.learned(text).catch(() => null); if (call) { sure = { tool: call.tool, args: call.args || {} }; learned = true; } }
     if (sure) {
         // A live check takes a few seconds: say so at once, like a person would, then the answer.
         const ack = ackFor(sure, ctx);
@@ -701,7 +707,7 @@ async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = nu
             onText(out.reply);
             return keep({ ...out, reply: `${ack} ${out.reply}`, streamed: true, by: "jarvis", tool: sure.tool, routed: true });
         }
-        return keep(say({ ...(await runTool(owner, sure, ctx, deps, { now })), by: "jarvis", tool: sure.tool, routed: true }));
+        return keep(say({ ...(await runTool(owner, sure, ctx, deps, { now })), by: "jarvis", tool: sure.tool, routed: true, learned }));
     }
 
     try {
@@ -794,6 +800,7 @@ function realDeps(owner, { rules } = {}) {
         rules: rules || (async () => ({ reply: "I can't control the devices from here." })),
         history: (q) => require("./homeAsk").answer(owner, q).catch(() => null),
         data: (area) => require("./jarvisData").read(owner, area),
+        learned: (text) => require("./jarvisLearn").match(owner, text),
         checkReminder: (f, now) => { const r = require("./reminders"); return r.checkFields(f, now, r.DEFAULT_TZ); },
         addReminder: (f, now) => require("./reminders").createScheduled(owner, f, "Jarvis", "jarvis", now),
         fmtWhen: (ms) => { const r = require("./reminders"); return r.fmtWhen(ms, r.DEFAULT_TZ); },

@@ -75,3 +75,20 @@ describe("jarvis rules made by talking", () => {
         assert.strictEqual(jarvis.intentOf("When Papa reaches Office, tell Mummy he reached", { phones: [], aliases: {} }).args.action, "rule_add");
     });
 });
+
+describe("jarvis learns instant rules from its own answers", () => {
+    const L = require("../utils/jarvisLearn");
+    const turn = (text, name, args, at = new Date()) => ({ messages: [{ role: "system", content: "x" }, { role: "user", content: text }], toolCalls: [{ name, args }], at });
+    test("a phrasing that led to the same action twice becomes a rule", () => {
+        const rules = L.build([turn("Hey Jarvis, band kar do TV", "media", { action: "pause" }), turn("band kar do tv!", "media", { action: "pause" }), turn("what is 2+2", "web_search", { query: "2+2" }), turn("what is 2+2", "web_search", { query: "2+2" })]);
+        assert.deepStrictEqual(rules.map((r) => [r.text, r.call.tool, r.hits]), [["band kar do tv", "media", 2]]);
+    });
+    test("information tools and one-off phrasings are not learned", () => {
+        assert.deepStrictEqual(L.build([turn("servers?", "stashr_do", { action: "servers_all" }), turn("servers?", "stashr_do", { action: "servers_all" })]), []);
+        assert.deepStrictEqual(L.build([turn("lock my mac now please", "stashr_do", { action: "mac_lock" })]), []);
+    });
+    test("an undone sentence is never learned", () => {
+        const t = { messages: [{ role: "user", content: "mute it" }, { role: "assistant", content: "ok" }, { role: "user", content: "no, wrong" }], toolCalls: [] };
+        assert.ok(L.undoneTexts([t]).has("mute it"));
+    });
+});

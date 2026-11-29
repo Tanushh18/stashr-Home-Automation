@@ -320,6 +320,18 @@ add("rule_remove", "Smart home", "Delete one of Jarvis's rules (text: words from
 }, { confirm: true });
 
 /* ── Instant answers that never need the model ── */
+add("who_home", "Smart home", "Who is at home right now and who is out", async (c) => {
+    const settings = await require("./homeAutomation").settingsOf(c.owner);
+    const ph = (await require("./dailyModelStore").phonesNow(c.owner, { settings, tz: settings.timezone || "Asia/Kolkata" })).filter((p) => p.state !== "paused");
+    const names = (xs) => xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+    const home = ph.filter((p) => p.state === "home").map((p) => p.person.replace(/\s+[A-Z]\d+$/, ""));
+    const out = ph.filter((p) => p.state !== "home");
+    if (!ph.length) return "I can't see any family phone right now.";
+    const away = out.map((p) => `${p.person.replace(/\s+[A-Z]\d+$/, "")} is ${p.state === "coming" ? "on the way home" : p.place ? `at ${p.place}` : Number.isFinite(p.distanceKm) ? `${p.distanceKm} kilometres away` : "out"}`);
+    if (!out.length) return `Everyone is home: ${names(home)}.`;
+    return `${home.length ? `${names(home)} ${home.length > 1 ? "are" : "is"} home. ` : "Nobody is home. "}${away.join(". ")}.`;
+});
+
 add("time_now", "Jarvis", "The time and date now", () => {
     const d = new Date();
     const time = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true }).format(d).replace(/\s?(am|pm)/i, (m) => " " + m.trim().toUpperCase());

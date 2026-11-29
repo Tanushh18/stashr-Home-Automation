@@ -87,7 +87,8 @@ class JarvisActivity : Activity() {
         top.addView(clock)
         handsPill = Hud.button(this, "Start talking") { toggleConversation() }
         top.addView(handsPill)
-        top.addView(Hud.button(this, "Close", Hud.DIM) { finish() })
+        top.addView(Hud.button(this, "Apps", Hud.CYAN) { startActivity(Intent(this, LauncherActivity::class.java)) })
+        top.addView(Hud.button(this, "Dashboard", Hud.DIM) { startActivity(Intent(this, DashboardActivity::class.java).putExtra(DashboardActivity.EXTRA_STAY, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) })
         col.addView(top)
         // Below the header: live tiles on the left, the core and the conversation on the right.
         val body = ui.row(20).apply { gravity = Gravity.TOP }
@@ -252,8 +253,20 @@ class JarvisActivity : Activity() {
     private fun enqueue(sentence: String) {
         val priv = turnPrivate
         val app = applicationContext
+        // Nothing is playing: this sentence is streamed (it starts while the server is still making it). Later sentences are
+        // fetched in the background, so each is ready the moment the one before ends.
+        if (!speakingNow && speakQueue.isEmpty()) { speakStreamed(sentence, priv); return }
         speakQueue.add(sentence to fetcher.submit<ByteArray?> { JarvisVoice.fetch(app, sentence, priv) })
         if (!speakingNow) speakNext()
+    }
+
+    private fun speakStreamed(sentence: String, priv: Boolean) {
+        speakingNow = true
+        spokenNow = (spokenNow + " " + sentence).takeLast(600)
+        setState("Speaking… talk to interrupt", Reactor.SPEAKING)
+        if (conversation && bargeRecognizer == null) bargeListen()
+        val myTurn = turn
+        JarvisVoice.playStream(this, sentence, priv) { if (myTurn == turn && !isFinishing) speakNext() }
     }
 
     private fun speakNext() {
@@ -303,7 +316,7 @@ class JarvisActivity : Activity() {
                 if (bargeRecognizer !== rec) return
                 stopBarge()
                 val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (isOwner(heard)) { val cmd = VoiceListener.afterWake(heard)?.ifEmpty { null } ?: heard; if (isEnd(cmd)) endConversation("Okay. Say \u201CHey Jarvis\u201D when you need me.") else ask(cmd) }
+                if (isOwner(heard)) { val cmd = VoiceListener.afterWake(heard)?.ifEmpty { null } ?: heard; if (isEnd(cmd)) sayBye() else ask(cmd) }
                 else if (speakingNow && conversation) bargeListen()
             }
         })
@@ -332,7 +345,32 @@ class JarvisActivity : Activity() {
     }
 
     /** "bas", "stop", "bye", "that's all": ends talk mode. */
-    private fun isEnd(cmd: String) = Regex("""^\s*(bas|bas karo|stop|bye|bye jarvis|that'?s all|thank you jarvis|thanks jarvis|ruk jao|band karo)\s*[.!]?\s*$""", RegexOption.IGNORE_CASE).matches(cmd)
+    /** "ok bye", "end", "stop listening", "that's all", "bas": ends talk mode and closes the microphone. Pure. */
+    private fun isEnd(cmd: String) = Regex("""^\s*(?:ok(?:ay)?\s+|alright\s+)?(bas|bas karo|stop|stop listening|bye|bye bye|bye jarvis|good ?bye|end|end it|end chat|end the chat|exit|that'?s all|that'?s it|thank you|thank you jarvis|thanks|thanks jarvis|nothing|never ?mind|no thanks|ruk jao|band karo|chup|chup raho)(?:\s+jarvis)?\s*[.!]?\s*$""", RegexOption.IGNORE_CASE).matches(cmd.trim())
+
+    /** "good night", "shubh ratri": say good night, end talk mode, dim and switch the screen off. Pure. */
+    private fun isGoodNight(cmd: String) = Regex("""\b(good ?night|shubh ratri|so ja(?:o)?|sleep mode|night mode)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cmd)
+
+    private fun goodNight() {
+        turn++; busy = false; interruptSpeech(); stopListening()
+        conversation = false; handsPill.text = "START TALKING"
+        bubble("Good night. Turning the screen off.", mine = false)
+        setState("Good night", Reactor.IDLE)
+        JarvisVoice.playStream(this, "Good night. Sleep well.", false) {
+            window.attributes = window.attributes.apply { screenBrightness = 0.01f }
+            main.postDelayed({
+                try { com.tanush.stashr.hub.core.ScreenGuard.lockNow() } catch (e: Exception) { }
+                window.attributes = window.attributes.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+                wakeLoop(true)
+            }, 600)
+        }
+    }
+
+    /** Ends talk mode with a short spoken goodbye; the microphone closes (only the on-device "Hey Jarvis" detector keeps listening). */
+    private fun sayBye() {
+        endConversation("Okay. Say \u201CHey Jarvis\u201D when you need me.")
+        JarvisVoice.playStream(this, "Okay, goodbye.", false) {}
+    }
 
     private fun afterAnswer() {
         if (isFinishing) return
@@ -430,7 +468,8 @@ class JarvisActivity : Activity() {
         replyDone = false
         stopListening()
         interruptSpeech()
-        if (isEnd(t) && conversation) { endConversation("Okay. Say \u201CHey Jarvis\u201D when you need me."); return }
+        if (isEnd(t)) { if (conversation) sayBye() else endConversation(); return }
+        if (isGoodNight(t)) { bubble(t, mine = true); goodNight(); return }
         confirmRow.visibility = View.GONE
         bubble(t, mine = true)
         val live = liveBubble()
@@ -500,7 +539,12 @@ class JarvisActivity : Activity() {
                 }
                 val silent = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 // Talk mode keeps listening (until "bas / stop / bye", the End button, or leaving the screen); errors retry too.
-                if (conversation) { emptyListens++; main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, if (silent) 150L else 800L); return }
+                if (conversation) {
+                    emptyListens++
+                    // Follow-up mode, like Alexa: after an answer the microphone stays open for a follow-up, then closes by itself.
+                    if (silent && emptyListens >= FOLLOW_UP_TRIES) { endConversation("Say \u201CHey Jarvis\u201D when you need me."); return }
+                    main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, if (silent) 150L else 800L); return
+                }
                 if (conversation) endConversation(if (silent) "I didn't catch that." else IDLE_TEXT)
                 else setState(IDLE_TEXT, Reactor.IDLE)
             }
@@ -534,6 +578,7 @@ class JarvisActivity : Activity() {
     companion object {
         const val EXTRA_ASK = "ask"
         const val EXTRA_LISTEN = "listen"
+        const val FOLLOW_UP_TRIES = 2                 // two quiet listens (~10 s) after an answer: the microphone closes
         const val IDLE_TEXT = "Say \u201CHey Jarvis\u201D or tap the core"
         const val OFF_TEXT = "Jarvis is off (turn it on from the Stashr website)"
         fun open(ctx: Context, listen: Boolean = false, ask: String? = null) {

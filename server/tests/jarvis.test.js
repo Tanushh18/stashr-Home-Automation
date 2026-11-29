@@ -308,7 +308,11 @@ describe("jarvis: clear requests are decided by their words (the real test on th
     test("everything else is left to the model", () => {
         expect(t("hello jarvis kaise ho")).toBeNull();
         expect(t("what is 15 times 12")).toBeNull();
-        expect(t("TV ki awaaz kam karo")).toBeNull();
+    });
+
+    test("clear TV controls go straight to the TV rules", () => {
+        expect(jarvis.intentOf("TV ki awaaz kam karo", ctx)).toEqual({ tool: "home", args: { command: "TV ki awaaz kam karo" } });
+        expect(jarvis.intentOf("pause the movie", ctx).tool).toBe("home");
     });
 
     test("an answer only in Devanagari is not used (the voice reads English letters)", async () => {

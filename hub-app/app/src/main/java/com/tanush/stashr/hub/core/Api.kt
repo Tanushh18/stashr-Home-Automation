@@ -113,6 +113,13 @@ class Api(ctx: Context) {
     }
 
     /** Jarvis's answer in the owner's own voice (Piper on the server); null when it is not trained yet. */
+    /** The streamed voice of one sentence (GET, played by MediaPlayer as it arrives) and the header it needs. */
+    fun speakStream(text: String, private: Boolean = false): Pair<android.net.Uri, Map<String, String>> {
+        val server = prefs.servers.firstOrNull() ?: prefs.server
+        val uri = android.net.Uri.parse(server + "/home/agent/jarvis/speak.mp3").buildUpon().appendQueryParameter("text", text.take(600)).apply { if (private) appendQueryParameter("private", "1") }.build()
+        return uri to mapOf("Authorization" to "Bearer " + prefs.token)
+    }
+
     fun jarvisSpeak(text: String, private: Boolean = false): ByteArray? = postBytes("/home/agent/jarvis/speak", JSONObject().put("text", text.take(600)).put("private", private))
 
     /** POST /home/agent/pair: the 8-letter code in, the device token out. */

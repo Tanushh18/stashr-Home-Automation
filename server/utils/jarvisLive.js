@@ -161,7 +161,7 @@ const fixOf = (p) => { const l = (p.status || {}).location; return l && Number.i
  * Asks the phones for a fresh location and waits (up to `waitMs`) for them to answer, then says where each one is now.
  * `phones`: the HomeDevice rows to ask; `deps.push(phone, data)` sends the wake-up (utils/jarvis.js realDeps).
  */
-async function where(owner, phones, deps, { waitMs = 12000, now = Date.now(), aliasOf = (p) => p.person || p.name } = {}) {
+async function where(owner, phones, deps, { waitMs = 6000, now = Date.now(), aliasOf = (p) => p.person || p.name } = {}) {
     if (!phones.length) return "No family phone is ticked for Jarvis yet.";
     const asked = await Promise.all(phones.map((p) => deps.push(p, { type: "now" }).catch(() => false)));
     const ids = phones.map((p) => p._id);

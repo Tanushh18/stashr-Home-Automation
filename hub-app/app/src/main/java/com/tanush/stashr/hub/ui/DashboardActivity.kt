@@ -125,6 +125,7 @@ class DashboardActivity : Activity() {
         ui = Ui(this, dark = true)
         HubService.start(this)
         setContentView(build())
+        if (openJarvisAsHome(intent)) { /* Jarvis is the main screen; this page stays underneath */ }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(voiceReceiver, IntentFilter(VoiceListener.ACTION_VOICE), Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -350,6 +351,7 @@ class DashboardActivity : Activity() {
             prefs.voiceOn = on
             if (on) VoiceListener.start(this@DashboardActivity) else VoiceListener.stop()
         }
+        val homeSwitch = switch("Jarvis is the main screen (the Home button opens it)", prefs.jarvisHome) { on -> prefs.jarvisHome = on }
         val darkSwitch = switch("Keep the screen off (saves battery): it sleeps by itself and goes back to sleep after a WhatsApp message or announcement. Camera, voice and live view keep working.", prefs.screenOffAfter) { on ->
             prefs.screenOffAfter = on
             applyPower()
@@ -358,7 +360,7 @@ class DashboardActivity : Activity() {
             prefs.batterySaver = on
             applyPower()
         }
-        sw.addView(cameraSwitch); sw.addView(voiceSwitch); sw.addView(darkSwitch); sw.addView(saverSwitch)
+        sw.addView(cameraSwitch); sw.addView(voiceSwitch); sw.addView(homeSwitch); sw.addView(darkSwitch); sw.addView(saverSwitch)
         r.addView(sw)
 
         two.addView(l, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f))
@@ -814,7 +816,15 @@ class DashboardActivity : Activity() {
         }
     }
     /** The Home button while this is the home app: back to the first page. */
-    override fun onNewIntent(intent: Intent?) { super.onNewIntent(intent); if (pages.isNotEmpty()) select(0) }
+    override fun onNewIntent(intent: Intent?) { super.onNewIntent(intent); if (pages.isNotEmpty()) select(0); openJarvisAsHome(intent) }
+
+    /** The Home button (or the tablet starting) opens Jarvis, the main screen, unless the dashboard itself was asked for. */
+    private fun openJarvisAsHome(i: Intent?): Boolean {
+        if (i == null || i.getBooleanExtra(EXTRA_STAY, false) || !prefs.jarvisHome || !prefs.jarvisOn) return false
+        if (i.action != Intent.ACTION_MAIN || i.categories?.contains(Intent.CATEGORY_HOME) != true) return false
+        JarvisActivity.open(this)
+        return true
+    }
 
     /** A home screen has nowhere to go back to. */
     @Deprecated("Deprecated in Java")
@@ -836,5 +846,5 @@ class DashboardActivity : Activity() {
         return when { s < 45 -> "just now"; s < 3600 -> "${s / 60} min ago"; s < 86400 -> "${s / 3600} h ago"; else -> "${s / 86400} d ago" }
     }
 
-    companion object { private const val REQ_PERMS = 7 }
+    companion object { private const val REQ_PERMS = 7; const val EXTRA_STAY = "stay" }
 }
