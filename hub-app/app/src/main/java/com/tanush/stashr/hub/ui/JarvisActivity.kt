@@ -64,7 +64,9 @@ class JarvisActivity : Activity() {
     private var replyDone = true
     private var emptyListens = 0
     private var turnPrivate = false
-    private var offlineOk = false                                     // prefer on-device recognition (off: the pack may be missing)
+    // On-device first: Google's offline English (US) pack is installed on the tablet (there is no offline English (India) or
+    // Hindi pack), so most questions never wait on the network. A missing pack (error 12/13) switches to online English (India).
+    private var offlineOk = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -307,9 +309,10 @@ class JarvisActivity : Activity() {
         })
         rec.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (offlineOk) "en-US" else "en-IN")
             putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-GB", "en-US"))
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offlineOk)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
         })
     }
@@ -491,7 +494,10 @@ class JarvisActivity : Activity() {
             }
             override fun onError(error: Int) {
                 stopListening()
-                if (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE || error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED) offlineOk = false
+                if (offlineOk && (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE || error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_SERVER)) {
+                    offlineOk = false                                   // the offline pack is missing here: online from now on, at once
+                    if (conversation) { main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 150); return }
+                }
                 val silent = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 // Talk mode keeps listening (until "bas / stop / bye", the End button, or leaving the screen); errors retry too.
                 if (conversation) { emptyListens++; main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, if (silent) 150L else 800L); return }
@@ -507,7 +513,7 @@ class JarvisActivity : Activity() {
         })
         rec.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (offlineOk) "en-US" else "en-IN")
             putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-GB", "en-US"))
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
