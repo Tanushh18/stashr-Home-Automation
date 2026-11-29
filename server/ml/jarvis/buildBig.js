@@ -186,6 +186,108 @@ async function partTools() {
     return out;
 }
 
+/** Groq answering with Jarvis's real tool list (the teacher): -> { name, args } | { text } | null. Cached. */
+async function teacher(key, q) {
+    const file = path.join(CACHE, key + ".json");
+    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
+    const llm = require("../../utils/jarvisLLM");
+    const tools = require("../../utils/jarvis").schemasFor(q);
+    for (let attempt = 0; attempt < 6; attempt++) {
+        try {
+            const r = await llm.chat({ messages: [{ role: "system", content: systemFor() }, { role: "user", content: q }], tools, mode: "cloud", maxTokens: 300 });
+            if (r.provider !== "groq") throw new Error("not groq");
+            const c = (r.toolCalls || [])[0];
+            const out = c ? { name: c.name, args: c.args || {} } : (r.content ? { text: String(r.content).trim() } : null);
+            fs.writeFileSync(file, JSON.stringify(out)); return out;
+        } catch { await sleep(3000 * (attempt + 1)); }
+    }
+    return null;
+}
+
+/* ── 7. Voice-assistant commands (Amazon MASSIVE, English + Hindi; Apache-2.0), labelled by Groq with Jarvis's tools ── */
+async function partMassive() {
+    const KEEP = /^(weather_query|news_query|play_music|music_query|email_query|email_querycontact|qa_factoid|qa_definition|qa_maths|qa_currency|general_quirky|general_joke|datetime_query|recommendation_|social_query|transport_query|iot_|calendar_query|lists_query|play_podcasts|play_radio|audio_volume)/;
+    const out = [];
+    for (const lang of ["hi", "en"]) {
+        const rows = await hfRows("mteb/amazon_massive_intent", lang, "train", 4000);
+        const picked = shuffle(rows.filter((r) => KEEP.test(r.label_text))).slice(0, Number(process.env.JARVIS_MASSIVE || 350));
+        const got = await mapLimit(picked, PARALLEL(), (r) => teacher("m-" + lang + "-" + hash(r.text), r.text));
+        picked.forEach((r, i) => {
+            const t = got[i];
+            if (!t) return;
+            const tools = require("../../utils/jarvis").schemasFor(r.text);
+            if (t.name && !tools.some((x) => x.function.name === t.name)) return;
+            out.push({ part: "massive", expect: t.name === "stashr_do" ? (t.args || {}).action : t.name || "answer", ex: example(r.text, t.name ? { call: { name: t.name, args: t.args } } : { text: t.text }, { tools }) });
+        });
+    }
+    console.log(`massive: ${out.length}`);
+    return out;
+}
+
+/* ── 8. Hinglish chat (DSMJ910/hinglish-instruct-10k, Apache-2.0): short answers only, as they are ── */
+async function partHinglish() {
+    const rows = await hfRows("DSMJ910/hinglish-instruct-10k", "default", "train", 3000);
+    const out = shuffle(rows.filter((r) => r.user_message && r.assistant_response && r.assistant_response.length < 500 && !/[\u0900-\u097F]/.test(r.assistant_response)))
+        .slice(0, Number(process.env.JARVIS_HINGLISH || 400))
+        .map((r) => ({ part: "hinglish", ex: example(r.user_message, { text: r.assistant_response }, { tools: require("../../utils/jarvis").schemasFor(r.user_message) }) }));
+    console.log(`hinglish: ${out.length}`);
+    return out;
+}
+
+/* ── 9. General conversation (HuggingFaceH4/ultrachat_200k, MIT): first questions, answered short by Groq as Jarvis ── */
+async function partUltra() {
+    const rows = await hfRows("HuggingFaceH4/ultrachat_200k", "default", "train_sft", 1500);
+    const qs = shuffle(rows.map((r) => String(r.prompt || "")).filter((q) => q.length > 15 && q.length < 300)).slice(0, Number(process.env.JARVIS_ULTRA || 300));
+    const starts = []; for (let i = 0; i < qs.length; i += 10) starts.push(i);
+    const got = await mapLimit(starts, PARALLEL(), (i) => groqJson("p3-ultra-" + i, MAKER, `Answer each question as Jarvis would SAY it: correct, helpful, warm, 2-5 short sentences, no lists or markdown.\n\n${JSON.stringify(qs.slice(i, i + 10))}\n\nReturn {"items":[{"q":"…","a":"…"}]}`));
+    const out = [];
+    for (const res of got) for (const row of (res && res.items) || []) if (row.q && row.a) out.push({ part: "ultra", ex: example(String(row.q), { text: row.a }, { tools: require("../../utils/jarvis").schemasFor(String(row.q)) }) });
+    console.log(`ultra: ${out.length}`);
+    return out;
+}
+
+/* ── 10. Precision: look-alike requests per area (status vs on vs off, tablet vs TV vs Mac, papa vs mummy) and asking back ── */
+async function partContrast() {
+    const acts = require("../../utils/jarvisActions");
+    const j = require("../../utils/jarvis");
+    const areas = [...new Set(acts.ACTIONS.map((a) => a.area))];
+    const groups = [...areas.map((area) => ({ key: "area-" + area, list: acts.ACTIONS.filter((a) => a.area === area).map((a) => ({ id: a.name, what: a.say })) })),
+        { key: "phones", list: j.TOOLS.filter((t) => /where_is|refresh_location|ring_phone|message_phone|lock_phone|family_status|history|call_from_phone|open_on_phone/.test(t.name)).map((t) => ({ id: t.name, what: t.use })) },
+        { key: "media", list: j.TOOLS.filter((t) => /play_music|play_youtube|media|home$|home_status|laptop_status/.test(t.name)).map((t) => ({ id: t.name, what: t.use })) }];
+    const got = await mapLimit(groups, PARALLEL(), (g) => groqJson("p3-contrast-" + g.key, MAKER, `These Jarvis functions are easy to confuse:\n${g.list.map((x) => `- ${x.id}: ${x.what}`).join("\n")}\n\nWrite 40 short requests (Hinglish, English, a few Hindi script) that a person would say, where each one clearly needs exactly ONE of these functions — make neighbouring requests differ by one word (status vs on vs off, papa vs mummy, tablet vs TV vs Mac). Also add 6 requests that are missing needed information (e.g. "message bhejo" without whom); for those the right answer is a short question back (id "ask", and give "a": the question in the same language).\n\nReturn {"items":[{"q":"…","id":"<function id or ask>","args":{…},"a":"only for ask"}]}`));
+    const out = [];
+    groups.forEach((g, gi) => {
+        for (const row of (got[gi] && got[gi].items) || []) {
+            const q = String(row.q || "").trim(); if (!q) continue;
+            const tools = j.schemasFor(q);
+            if (row.id === "ask") { if (row.a) out.push({ part: "contrast", expect: "answer", ex: example(q, { text: row.a }, { tools }) }); continue; }
+            const isAction = acts.ACTION[row.id];
+            if (isAction) {
+                if (!acts.actionsFor(q).some((a) => a.name === row.id)) continue;
+                out.push({ part: "contrast", expect: row.id, ex: example(q, { call: { name: "stashr_do", args: { action: row.id, ...(row.args || {}) } } }, { tools }) });
+            } else if (tools.some((x) => x.function.name === row.id)) {
+                out.push({ part: "contrast", expect: row.id, ex: example(q, { call: { name: row.id, args: row.args || {} } }, { tools }) });
+            }
+        }
+    });
+    console.log(`contrast: ${out.length}`);
+    return out;
+}
+
+/* ── 11. Follow-ups: a second question that only makes sense after the first ("aur mummy?") ── */
+async function partFollowups() {
+    const res = await groqJson("p3-followups", MAKER, `Write 60 two-turn conversations with Jarvis where the SECOND user message only makes sense after the first (Hinglish mostly). Use only these functions: where_is(person), weather(city, day), play_music(query, where), stashr_do(action) with actions bills_due, whatsapp_status, jobs_status, sms_status, reminders_list, servers_overview. Example: "papa kahan hai?" -> where_is {person:"papa"}; Jarvis says "Papa office mein hain."; then "aur mummy?" -> where_is {person:"mummy"}.\n\nReturn {"items":[{"q1":"…","call1":{"name":"…","args":{}},"reply1":"what Jarvis said","q2":"…","call2":{"name":"…","args":{}}}]}`, { maxTokens: 6000 });
+    const out = [];
+    for (const it of (res && res.items) || []) {
+        if (!it.q1 || !it.q2 || !it.call2 || !it.call2.name || !it.reply1) continue;
+        const tools = require("../../utils/jarvis").schemasFor(it.q1 + " " + it.q2);
+        if (!tools.some((x) => x.function.name === it.call2.name)) continue;
+        out.push({ part: "followup", ex: { messages: [{ role: "system", content: systemFor() }, { role: "user", content: it.q1 }, { role: "assistant", content: String(it.reply1) }, { role: "user", content: it.q2 }, { role: "assistant", content: "", tool_calls: [{ type: "function", function: { name: it.call2.name, arguments: it.call2.args || {} } }] }], tools } });
+    }
+    console.log(`followups: ${out.length}`);
+    return out;
+}
+
 /* ── 6. Real conversations ── */
 async function partReal() {
     require("dotenv").config({ path: path.join(__dirname, "../../config.env"), quiet: true });
@@ -200,11 +302,12 @@ async function partReal() {
 async function main() {
     fs.mkdirSync(CACHE, { recursive: true });
     require("dotenv").config({ path: path.join(__dirname, "../../config.env"), quiet: true });
-    const parts = [await partStashr(), await partHowto(), await partPersona(), await partGeneral(), await partTools(), await partReal()];
+    const parts = [await partStashr(), await partHowto(), await partPersona(), await partGeneral(), await partTools(), await partReal(),
+        await partMassive(), await partHinglish(), await partUltra(), await partContrast(), await partFollowups()];
     const all = parts.flat();
     const train = [], test = [];
     for (const it of all) {
-        if (it.part === "stashr" && parseInt(hash(JSON.stringify(it.ex.messages[1])).slice(0, 6), 16) % 10 === 0) {
+        if (["stashr", "contrast", "massive"].includes(it.part) && it.expect && parseInt(hash(JSON.stringify(it.ex.messages[1])).slice(0, 6), 16) % 10 === 0) {
             test.push({ messages: it.ex.messages.slice(0, -1), tools: it.ex.tools, expect: it.expect });
         } else train.push(it.ex);
     }
@@ -223,7 +326,9 @@ async function main() {
     w("focused.jsonl", shuffle(focused));
     console.log(`focused set: ${focused.length}`);
     w("test-cases.jsonl", test);
-    const counts = Object.fromEntries(["stashr", "howto", "persona", "general", "tools", "real"].map((p) => [p, all.filter((x) => x.part === p).length]));
+    const counts = Object.fromEntries(["stashr", "howto", "persona", "general", "tools", "real", "massive", "hinglish", "ultra", "contrast", "followup"].map((p) => [p, all.filter((x) => x.part === p).length]));
+    // What is new since the first sets (for the next training round on top of run 2).
+    w("more.jsonl", shuffle(train.filter((ex) => !["stashr", "howto", "persona", "general", "tools", "real"].includes((all.find((x) => x.ex === ex) || {}).part))));
     fs.writeFileSync(path.join(OUT, "summary.json"), JSON.stringify({ at: new Date().toISOString(), train: train.length, focused: focused.length, test: test.length, counts }, null, 2));
     console.log(`DONE train ${train.length}, held out ${test.length}`, counts);
     process.exit(0);
