@@ -88,7 +88,8 @@ class JarvisActivity : Activity() {
         handsPill = Hud.button(this, "Start talking") { toggleConversation() }
         top.addView(handsPill)
         top.addView(Hud.button(this, "Apps", Hud.CYAN) { startActivity(Intent(this, LauncherActivity::class.java)) })
-        top.addView(Hud.button(this, "Dashboard", Hud.DIM) { startActivity(Intent(this, DashboardActivity::class.java).putExtra(DashboardActivity.EXTRA_STAY, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) })
+        // Jarvis is the only screen: the old dashboard (settings, switches) opens with a long press on the J.A.R.V.I.S. title.
+        titles.setOnLongClickListener { startActivity(Intent(this, DashboardActivity::class.java).putExtra(DashboardActivity.EXTRA_STAY, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)); true }
         col.addView(top)
         // Below the header: live tiles on the left, the core and the conversation on the right.
         val body = ui.row(20).apply { gravity = Gravity.TOP }
@@ -204,6 +205,10 @@ class JarvisActivity : Activity() {
 
     /** Listen after the wake listener has let go of the microphone. */
     private fun listenSoon() = main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 350)
+
+    /** Jarvis is the home screen: Back ends a conversation but never leaves it. */
+    @Deprecated("Back handling for API 26+")
+    override fun onBackPressed() { if (conversation) endConversation() else if (!com.tanush.stashr.hub.core.Prefs(this).jarvisHome) super.onBackPressed() }
 
     override fun onDestroy() { main.removeCallbacksAndMessages(null); stopBarge(); fetcher.shutdownNow(); orb.stop(); super.onDestroy() }
 
