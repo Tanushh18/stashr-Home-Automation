@@ -25,19 +25,23 @@ const hash = (s) => crypto.createHash("sha1").update(String(s)).digest("hex").sl
 let rnd = 11; const random = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
 const shuffle = (a) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 
+const GROQ_MODELS = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b"];
+let turn = 0;
 /** One Groq call with a JSON answer, cached by its prompt. Waits and retries through rate limits. */
 async function groqJson(key, system, prompt, { maxTokens = 3000 } = {}) {
     const file = path.join(CACHE, key + ".json");
     if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
     const ai = require("../../utils/aiAssistant");
-    for (let attempt = 0; attempt < 6; attempt++) {
+    for (let attempt = 0; attempt < 9; attempt++) {
+        // Groq's free limits are per model: taking the models in turn triples how fast the set is written.
+        process.env.GROQ_MODEL = GROQ_MODELS[turn++ % GROQ_MODELS.length];
         const r = await ai.complete(system, prompt, { maxTokens, exclude: "local" }).catch(() => null);
         const text = r && r.text;
         const m = text && text.match(/\{[\s\S]*\}/);
         if (m) {
-            try { const j = JSON.parse(m[0]); fs.writeFileSync(file, JSON.stringify(j)); await sleep(2500); return j; } catch { /* retry */ }
+            try { const j = JSON.parse(m[0]); fs.writeFileSync(file, JSON.stringify(j)); await sleep(800); return j; } catch { /* retry */ }
         }
-        await sleep(15000 * (attempt + 1));          // limited or bad JSON: wait and try again
+        await sleep(attempt < GROQ_MODELS.length ? 2000 : 20000 * attempt);   // limited or bad JSON: the next model, then wait
     }
     return null;
 }
