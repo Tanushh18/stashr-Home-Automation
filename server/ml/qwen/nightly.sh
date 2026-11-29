@@ -15,7 +15,8 @@ CORES=$(nproc); THREADS=$(( CORES > 1 ? CORES - 1 : 1 ))
 MEM_GB=$(awk '/MemTotal/ {printf "%d", $2/1048576}' /proc/meminfo)
 BASE="Qwen/Qwen2.5-0.5B-Instruct"; [ "$MEM_GB" -ge 16 ] && BASE="Qwen/Qwen2.5-1.5B-Instruct"
 # A change of base starts a new adapter (an adapter only fits the base it was trained on).
-[ -f "$Q/base.txt" ] && [ "$(cat "$Q/base.txt")" != "$BASE" ] && rm -rf "$Q/adapter" "$Q/state.json"
+# (never deleted: the old add-on and its state are kept under rounds/)
+[ -f "$Q/base.txt" ] && [ "$(cat "$Q/base.txt")" != "$BASE" ] && mkdir -p "$Q/rounds" && K="$Q/rounds/base-change-$(date +%Y%m%d-%H%M%S)" && mkdir -p "$K" && { [ -d "$Q/adapter" ] && mv "$Q/adapter" "$K/"; [ -f "$Q/state.json" ] && mv "$Q/state.json" "$K/"; true; }
 echo "$BASE" > "$Q/base.txt"
 nice -n 19 "$Q/.venv/bin/python" "$SRV/ml/qwen/train_server.py" --data "$Q/data" --work "$Q" --minutes "$MIN" --threads "$THREADS" --base "$BASE" || echo "linkedin training failed" >> "$Q/train.log"
 
