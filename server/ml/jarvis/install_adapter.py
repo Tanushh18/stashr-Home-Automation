@@ -35,11 +35,22 @@ model = AutoModelForCausalLM.from_pretrained(a.base, dtype=torch.float16)
 model = PeftModel.from_pretrained(model, a.adapter).merge_and_unload()
 model.save_pretrained(merged, safe_serialization=True); tok.save_pretrained(merged)
 del model
-r = subprocess.run([sys.executable, os.path.join(lc[-1], "convert_hf_to_gguf.py"), merged, "--outfile", gguf, "--outtype", "q8_0"],
+# 16-bit GGUF first, then 4-bit (Q4_0: the format llama.cpp runs fastest on ARM CPUs) with llama.cpp's own quantize tool,
+# built once on the server (build/bin/llama-quantize). Without the tool: 8-bit, which works but answers about 2x slower.
+qbin = os.path.join(lc[-1], "build", "bin", "llama-quantize")
+quant = os.environ.get("JARVIS_QUANT", "Q4_0")
+r = subprocess.run([sys.executable, os.path.join(lc[-1], "convert_hf_to_gguf.py"), merged, "--outfile", gguf + ".f16" if os.path.exists(qbin) else gguf,
+                    "--outtype", "f16" if os.path.exists(qbin) else "q8_0"],
                    env={**os.environ, "PYTHONPATH": os.path.join(lc[-1], "gguf-py")}, capture_output=True, text=True)
 shutil.rmtree(merged, ignore_errors=True)
 if r.returncode:
     log("GGUF conversion failed:", r.stderr[-400:]); sys.exit(1)
+if os.path.exists(qbin):
+    r = subprocess.run([qbin, gguf + ".f16", gguf, quant, str(max(1, (os.cpu_count() or 2) - 1))], capture_output=True, text=True,
+                       env={**os.environ, "LD_LIBRARY_PATH": os.path.dirname(qbin)})
+    os.remove(gguf + ".f16")
+    if r.returncode:
+        log("quantize failed:", r.stderr[-400:]); sys.exit(1)
 shown = subprocess.run(["ollama", "show", a.template_from, "--modelfile"], capture_output=True, text=True).stdout
 if "TEMPLATE" not in shown:
     log("could not read the template of", a.template_from); sys.exit(1)
