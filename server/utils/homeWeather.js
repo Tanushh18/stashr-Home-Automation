@@ -28,18 +28,26 @@ async function geocode(city) {
 async function forecast(w, timezone = "Asia/Kolkata") {
     if (!w || !Number.isFinite(w.lat) || !Number.isFinite(w.lon)) return null;
     const p = new URLSearchParams({
-        latitude: String(w.lat), longitude: String(w.lon), timezone, forecast_days: "1",
+        latitude: String(w.lat), longitude: String(w.lon), timezone, forecast_days: "2",
         current: "temperature_2m,apparent_temperature,weather_code",
-        daily: "temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+        daily: "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"
     });
     const j = await getJson(`https://api.open-meteo.com/v1/forecast?${p}`);
     const c = j.current || {}, d = j.daily || {};
+    const day = (i) => ({ max: Math.round((d.temperature_2m_max || [])[i]), min: Math.round((d.temperature_2m_min || [])[i]), rainChance: (d.precipitation_probability_max || [])[i] ?? null, text: describe((d.weather_code || [])[i]) });
+    const today = day(0), tomorrow = (d.temperature_2m_max || []).length > 1 ? day(1) : null;
     return {
         city: w.city || "", temp: Math.round(c.temperature_2m), feels: Math.round(c.apparent_temperature), text: describe(c.weather_code),
-        max: Math.round((d.temperature_2m_max || [])[0]), min: Math.round((d.temperature_2m_min || [])[0]), rainChance: (d.precipitation_probability_max || [])[0] ?? null
+        max: today.max, min: today.min, rainChance: today.rainChance, tomorrow
     };
 }
 
-const line = (f) => (f ? `${f.city ? f.city + ": " : ""}${f.temp}°C (feels ${f.feels}°C), ${f.text}. Today ${f.min}–${f.max}°C${f.rainChance != null ? `, ${f.rainChance}% chance of rain` : ""}.` : "");
+/** One spoken line: now and today, or (`when` "tomorrow") tomorrow's forecast. */
+const line = (f, when = "today") => {
+    if (!f) return "";
+    const rain = (r) => (r != null ? `, ${r}% chance of rain` : "");
+    if (when === "tomorrow" && f.tomorrow) return `${f.city ? f.city + ": " : ""}tomorrow ${f.tomorrow.min}–${f.tomorrow.max}°C, ${f.tomorrow.text}${rain(f.tomorrow.rainChance)}.`;
+    return `${f.city ? f.city + ": " : ""}${f.temp}°C (feels ${f.feels}°C), ${f.text}. Today ${f.min}–${f.max}°C${rain(f.rainChance)}.`;
+};
 
 module.exports = { geocode, forecast, describe, line };

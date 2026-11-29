@@ -35,7 +35,7 @@ const TOOLS = [
     { name: "home", final: true, use: "Any other TV or tablet command: open an app on the TV, a scene (movie night), wake a computer, camera, speed test.", params: { command: str("the request as a short English command, e.g. open netflix") } },
     { name: "home_status", use: "The state of the TV, the tablet and who is home.", params: {} },
     { name: "history", use: "What happened earlier at home: when someone left or came back, where they went yesterday.", params: { question: str("the question") } },
-    { name: "weather", use: "Weather now and today's forecast, for home or a named city.", params: { city: str("a city; empty for home") } },
+    { name: "weather", use: "Weather now and today's forecast, or tomorrow's, for home or a named city.", params: { city: str("a city; empty for home"), day: str("today or tomorrow") } },
     { name: "web_search", use: "Search the web for fresh facts: news, scores, prices, people, anything you are not sure about.", params: { query: str("search words") } },
     { name: "read_mail", private: true, use: "The owner's recent or unread e-mails (sender and subject), or mails matching words.", params: { query: str("words to search, or empty for unread mail today") } },
     { name: "stashr", use: "Stashr data: money (spending this month), bills (due soon), reminders (waiting), linkedin (job applications), whatsapp (messages sent today), servers (websites up or down).", params: { area: { type: "string", enum: ["money", "bills", "reminders", "linkedin", "whatsapp", "servers"] } } },
@@ -179,7 +179,8 @@ function intentOf(text, ctx = {}) {
     const named = Boolean(who) || Object.keys(aliases).some((w) => new RegExp(`\\b${w}\\b`).test(n)) || phones.some((p) => n.includes(norm(labelOf(p))));
     const area = (a) => ({ tool: "stashr", args: { area: a } });
     // The laptop is not a family phone: "laptop ki battery" must not become a phone's location (the model answers instead).
-    if (/\b(laptop|macbook|mac)\b/.test(n) && !named) return null;
+    // ("mera laptop", "papa ka laptop": a person named, but still not their phone.)
+    if (/\b(laptop|macbook|mac)\b/.test(n) && !/\b(phone|fone|mobile|mobail)\b/.test(n)) return null;
 
     // Reminders first: "mummy ko kal 9 baje bolo dawai le lo", "papa ko 2 ghante baad yaad dilana"
     if (/\b(yaad dila\w*|remind me|remind|reminder (bhejo|lagao|set|daal\w*|banao|karo))\b/.test(n) || (TIME_WORDS.test(n) && /\bko\b/.test(n) && /\b(bolo|bol do|batao|bhejo|message)\b/.test(n)))
@@ -191,9 +192,10 @@ function intentOf(text, ctx = {}) {
     if (/\bwhatsapp\b/.test(n) && !/\bko\b/.test(n)) return area("whatsapp");
     if (/\b(servers?|websites?|site|sites|deploy\w*|downtime)\b/.test(n)) return area("servers");
     if (/\b(mausam|weather|baarish|barish|rain|temperature|tapman|garmi|thand|thandi)\b/.test(n)) {
-        const c = /\b(?:in|at|of)\s+([a-z][a-z ]{2,30}?)\s*(?:$|\b(?:today|aaj|kal|tomorrow|now|abhi)\b)/.exec(n) || /^([a-z][a-z ]{2,30}?)\s+(?:ka|ki|me|mein|mai)\s+(?:mausam|weather|temperature|tapman)/.exec(n);
-        const city = c && !/^(aaj|kal|abhi|ghar|home|yahan|bahar)$/.test(c[1].trim()) ? c[1].trim() : "";
-        return { tool: "weather", args: { city } };
+        const c = /\b(?:in|at|of)\s+([a-z][a-z ]{2,30}?)\s*(?:$|\b(?:today|aaj|kal|tomorrow|now|abhi)\b)/.exec(n) || /^([a-z][a-z ]{2,30}?)\s+(?:ka|ki|me|mein|mai)\s+(?:mausam|weather|temperature|tapman|barish|baarish|rain)/.exec(n);
+        const said = c ? c[1].trim().replace(/^(aaj|kal|parso|abhi|today|tomorrow)\s+/, "") : "";
+        const city = said && !/^(aaj|kal|abhi|ghar|home|yahan|bahar)$/.test(said) ? said : "";
+        return { tool: "weather", args: { city, day: /\b(kal|tomorrow|parso)\b/.test(n) ? "tomorrow" : "today" } };
     }
     // Family phones
     if (/\block\b/.test(n) && (named || /\b(phone|mobile)\b/.test(n))) return { tool: "lock_phone", args: { person } };
@@ -286,7 +288,8 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
             return { reply: r.text, area: r.area };
         }
         case "weather": {
-            const line = await deps.weather(ctx.settings, String(args.city || "").trim());
+            const day = /tomorrow|kal/i.test(String(args.day || "")) ? "tomorrow" : "today";
+            const line = await deps.weather(ctx.settings, String(args.city || "").trim(), day);
             return { reply: line || (args.city ? `I could not find the weather for ${args.city}.` : "Set your city on the Stashr website (Smart home → Settings → Weather) first.") };
         }
         case "family_status": {
@@ -478,12 +481,12 @@ function realDeps(owner, { rules } = {}) {
         checkReminder: (f, now) => { const r = require("./reminders"); return r.checkFields(f, now, r.DEFAULT_TZ); },
         addReminder: (f, now) => require("./reminders").createScheduled(owner, f, "Jarvis", "jarvis", now),
         fmtWhen: (ms) => { const r = require("./reminders"); return r.fmtWhen(ms, r.DEFAULT_TZ); },
-        weather: async (settings, city = "") => {
+        weather: async (settings, city = "", day = "today") => {
             const w = require("./homeWeather");
             const place = city ? await w.geocode(city).catch(() => null) : settings.weather;
             if (!place || !Number.isFinite(place.lat)) return "";
             const f = await w.forecast(place, settings.timezone).catch(() => null);
-            return f ? w.line(f) : "";
+            return f ? w.line(f, day) : "";
         }
     };
 }

@@ -307,6 +307,10 @@ describe("jarvis: clear requests are decided by their words (the real test on th
         await jarvis.think("o1", "tv ki awaaz thodi kam karo", w.deps);
         expect(w.log.filter((l) => l[0] === "rules")).toHaveLength(1);
         expect(jarvis.intentOf("mera laptop ka battery kitna hai", { phones: [papa, mukta] })).toBeNull();
+        expect(jarvis.intentOf("mera laptop ka battery kitna hai", { phones: [papa, mukta], aliases: { mera: "Tanush" } })).toBeNull();
+        expect(jarvis.intentOf("papa ka laptop on hai kya", { phones: [papa, mukta] })).toBeNull();
+        expect(jarvis.intentOf("kal Gurgaon mein barish hogi kya", {}).args).toEqual({ city: "gurgaon", day: "tomorrow" });
+        expect(jarvis.intentOf("aaj ka mausam", {}).args.day).toBe("today");
     });
 
     test("a bare yes or no with nothing waiting", async () => {
