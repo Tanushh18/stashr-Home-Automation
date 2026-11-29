@@ -72,6 +72,35 @@ router.get("/home/jarvis/training/dataset", authenticate, (req, res) => {
     })().catch(() => gz.destroy());
 });
 
+/*
+ * Colab -> server directly (no browser download): a one-time key written on the server by the owner's admin
+ * (~/stashr-jarvis/upload-key: "<key> <unix-ms expiry>"). The key can only SAVE an add-on under rounds/ (never install, never
+ * read anything); it works once and is deleted at first use.  curl -T jarvis-run2.zip "https://<api>/home/jarvis/training/drop?key=…&name=run2"
+ */
+router.put("/home/jarvis/training/drop", express.raw({ type: "*/*", limit: "200mb" }), async (req, res) => {
+    const file = path.join(training.DIR(), "upload-key");
+    let ok = false;
+    try {
+        const [key, exp] = fs.readFileSync(file, "utf8").trim().split(/\s+/);
+        const crypto = require("crypto");
+        const got = Buffer.from(String(req.query.key || "")), want = Buffer.from(key || "");
+        ok = key && got.length === want.length && crypto.timingSafeEqual(got, want) && Date.now() < Number(exp);
+    } catch { ok = false; }
+    if (!ok) return res.status(403).json({ error: "No valid upload key." });
+    fs.unlinkSync(file);                                                    // one use only
+    const buf = req.body;
+    if (!Buffer.isBuffer(buf) || buf.length < 1000 || buf.readUInt32LE(0) !== 0x04034b50) return res.status(400).json({ error: "Not a zip." });
+    const name = String(req.query.name || "drop").replace(/[^a-z0-9-]/gi, "").slice(0, 40) || "drop";
+    const dir = path.join(training.DIR(), "rounds", name + "-" + Date.now());
+    fs.mkdirSync(dir, { recursive: true });
+    const zip = path.join(dir, "upload.zip");
+    fs.writeFileSync(zip, buf);
+    const unpack = `import zipfile,sys,os\nz=zipfile.ZipFile(sys.argv[1])\nfor n in z.namelist():\n  b=os.path.basename(n)\n  if b in ("adapter_model.safetensors","adapter_config.json","colab-score.json"):\n    open(os.path.join(sys.argv[2],b),"wb").write(z.read(n))`;
+    await new Promise((resolve) => spawn(PY(), ["-c", unpack, zip, dir]).on("exit", resolve));
+    fs.unlinkSync(zip);
+    return res.json({ ok: true, saved: path.basename(dir), files: fs.readdirSync(dir) });
+});
+
 router.put("/home/jarvis/training/adapter", authenticate, writeLimiter, express.raw({ type: "*/*", limit: "200mb" }), async (req, res) => {
     try {
         if (installing) return res.status(409).json({ error: `An install is running (${installing.name}). Wait for it to finish.` });
