@@ -86,7 +86,7 @@ object VoiceListener {
 
     private fun retry(delayMs: Long? = null) {
         if (!active) return
-        val wait = delayMs ?: (minOf(30_000L, 500L shl minOf(failures, 6)))
+        val wait = delayMs ?: (minOf(5_000L, 500L shl minOf(failures, 4)))   // never deaf for long: at most 5 s between tries
         main.postDelayed({ listen() }, wait)
     }
 

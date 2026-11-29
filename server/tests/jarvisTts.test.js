@@ -4,7 +4,11 @@ const tts = require("../utils/jarvisTts");
 
 describe("jarvis voice (natural speech made on the server)", () => {
     test("symbols are said as words", () => {
-        expect(tts.speakable("Battery 54% 🔋, “₹499” **due**")).toBe("Battery 54 percent , rupees 499 due");
+        expect(tts.speakable("Battery 54% 🔋, “₹499” **due**")).toBe("Battery 54 percent, rupees 499 due");
+        // spoken like a person: no #, _, links or ISO dates read out character by character
+        expect(tts.speakable("## Bills\n- Electricity due on 2026-12-05 (₹1,240)")).toBe("Bills Electricity due on 5 December 2026 (rupees 1,240)");
+        expect(tts.speakable("Turned whatsapp_off at 2026-11-29T06:07:34Z → done & saved")).toBe("Turned whatsapp off at 29 November 2026 at 06:07 to done and saved");
+        expect(tts.speakable("See https://stashr.example/x | `code` #tag")).toBe("See a link code tag");
     });
 
     test("the chosen voice speaks; Microsoft down -> Kokoro; private -> never Microsoft; device -> the device; repeats are cached", async () => {

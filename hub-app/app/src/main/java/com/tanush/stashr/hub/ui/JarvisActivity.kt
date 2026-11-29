@@ -53,7 +53,11 @@ class JarvisActivity : Activity() {
     private var conversation = false
     private var busy = false
     private var turn = 0                                   // answers of an interrupted turn are ignored
-    private val speakQueue = java.util.ArrayDeque<String>()
+    // Each sentence with its audio already being fetched, so the next one is ready the moment the previous ends (no gaps).
+    private val speakQueue = java.util.ArrayDeque<Pair<String, java.util.concurrent.Future<ByteArray?>>>()
+    private val fetcher = java.util.concurrent.Executors.newFixedThreadPool(3)
+    private var bargeRecognizer: SpeechRecognizer? = null           // listens while Jarvis speaks, to be interrupted
+    private var spokenNow = ""                                       // what Jarvis is saying (its own echo is ignored)
     private var speakingNow = false
     private var replyDone = true
     private var emptyListens = 0
@@ -140,7 +144,7 @@ class JarvisActivity : Activity() {
         super.onPause()
     }
 
-    override fun onDestroy() { main.removeCallbacksAndMessages(null); orb.stop(); super.onDestroy() }
+    override fun onDestroy() { main.removeCallbacksAndMessages(null); stopBarge(); fetcher.shutdownNow(); orb.stop(); super.onDestroy() }
 
     private fun toggleConversation() { if (conversation) endConversation() else startConversation() }
 
@@ -174,25 +178,98 @@ class JarvisActivity : Activity() {
     }
 
     private fun interruptSpeech() {
+        speakQueue.forEach { it.second.cancel(true) }
         speakQueue.clear()
         speakingNow = false
+        spokenNow = ""
+        stopBarge()
         JarvisVoice.stop()
     }
 
-    /** One finished sentence of the answer: spoken now, or after the one being spoken. */
+    /** One finished sentence of the answer: its audio is fetched right away; it is spoken now, or after the one being spoken. */
     private fun enqueue(sentence: String) {
-        speakQueue.add(sentence)
+        val priv = turnPrivate
+        val app = applicationContext
+        speakQueue.add(sentence to fetcher.submit<ByteArray?> { JarvisVoice.fetch(app, sentence, priv) })
         if (!speakingNow) speakNext()
     }
 
     private fun speakNext() {
-        val s = speakQueue.poll()
-        if (s == null) { speakingNow = false; if (replyDone) afterAnswer(); return }
+        val item = speakQueue.poll()
+        if (item == null) { speakingNow = false; spokenNow = ""; stopBarge(); if (replyDone) afterAnswer(); return }
         speakingNow = true
-        setState("Speaking… (tap to interrupt)", Orb.SPEAKING)
+        spokenNow = (spokenNow + " " + item.first).takeLast(600)
+        setState("Speaking… (talk to interrupt)", Orb.SPEAKING)
+        if (conversation && bargeRecognizer == null) bargeListen()
         val myTurn = turn
-        JarvisVoice.say(this, s, turnPrivate) { if (myTurn == turn && !isFinishing) speakNext() }
+        thread {
+            val audio = try { item.second.get(25, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { null }
+            main.post {
+                if (myTurn != turn || isFinishing) return@post
+                JarvisVoice.play(this, item.first, audio) { if (myTurn == turn && !isFinishing) speakNext() }
+            }
+        }
     }
+
+    /*
+     * Talking over Jarvis: while it speaks (talk mode), the microphone keeps listening. What the tablet hears of its own voice is
+     * ignored (most of its words are in what Jarvis is saying); anything else stops Jarvis and becomes the next question.
+     */
+    private fun bargeListen() {
+        if (!conversation || isFinishing || !SpeechRecognizer.isRecognitionAvailable(this)) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        stopBarge()
+        val rec = SpeechRecognizer.createSpeechRecognizer(this)
+        bargeRecognizer = rec
+        rec.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+            override fun onPartialResults(partial: Bundle?) {
+                val heard = partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (isOwner(heard)) { JarvisVoice.stop(); setState("“$heard”", Orb.LISTENING) }      // stop talking at once, keep listening
+            }
+            override fun onError(error: Int) {
+                if (bargeRecognizer !== rec) return
+                stopBarge()
+                if (speakingNow && conversation) main.postDelayed({ if (speakingNow && conversation && bargeRecognizer == null) bargeListen() }, 200)
+            }
+            override fun onResults(results: Bundle?) {
+                if (bargeRecognizer !== rec) return
+                stopBarge()
+                val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (isOwner(heard)) { val cmd = VoiceListener.afterWake(heard)?.ifEmpty { null } ?: heard; if (isEnd(cmd)) endConversation("Okay. Tap the orb to talk again.") else ask(cmd) }
+                else if (speakingNow && conversation) bargeListen()
+            }
+        })
+        rec.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+            putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-IN"))
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+        })
+    }
+
+    private fun stopBarge() {
+        bargeRecognizer?.let { try { it.cancel(); it.destroy() } catch (_: Exception) {} }
+        bargeRecognizer = null
+    }
+
+    /** True when what the microphone heard is the owner talking, not Jarvis's own voice coming back. Pure apart from spokenNow. */
+    private fun isOwner(heard: String): Boolean {
+        val words = heard.lowercase().split(Regex("""[^\p{L}\p{N}]+""")).filter { it.length > 1 }
+        if (words.size < 2) return false
+        val said = spokenNow.lowercase().split(Regex("""[^\p{L}\p{N}]+""")).toSet()
+        val echo = words.count { it in said }
+        return echo * 2 < words.size                       // most of the words are not Jarvis's own
+    }
+
+    /** "bas", "stop", "bye", "that's all": ends talk mode. */
+    private fun isEnd(cmd: String) = Regex("""^\s*(bas|bas karo|stop|bye|bye jarvis|that'?s all|thank you jarvis|thanks jarvis|ruk jao|band karo)\s*[.!]?\s*$""", RegexOption.IGNORE_CASE).matches(cmd)
 
     private fun afterAnswer() {
         if (isFinishing) return
@@ -227,6 +304,7 @@ class JarvisActivity : Activity() {
         replyDone = false
         stopListening()
         interruptSpeech()
+        if (isEnd(t) && conversation) { endConversation("Okay. Tap the orb to talk again."); return }
         confirmRow.visibility = View.GONE
         bubble(t, mine = true)
         val live = liveBubble()
@@ -302,8 +380,8 @@ class JarvisActivity : Activity() {
             override fun onError(error: Int) {
                 stopListening()
                 val silent = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                // Two quiet listens in a row end the conversation, so the tablet never keeps listening to the room.
-                if (conversation && silent && ++emptyListens < 2) { main.postDelayed({ if (conversation && !busy && !isFinishing) listen() }, 300); return }
+                // Talk mode keeps listening (until "bas / stop / bye", the End button, or leaving the screen); errors retry too.
+                if (conversation) { emptyListens++; main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, if (silent) 150L else 800L); return }
                 if (conversation) endConversation(if (silent) "I didn't hear anything. Tap the orb to talk again." else "Tap the orb and talk")
                 else setState("Tap the orb and talk", Orb.IDLE)
             }

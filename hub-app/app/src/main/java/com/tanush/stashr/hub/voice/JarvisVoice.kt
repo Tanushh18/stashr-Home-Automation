@@ -30,9 +30,33 @@ object JarvisVoice {
     /** Says `text`; `done` runs on the main thread when it has finished (or could not speak). */
     fun say(ctx: Context, text: String, done: (() -> Unit)? = null) = say(ctx, text, false, done)
 
+    /** The audio for `text` from the server (MP3/WAV), or null: call off the main thread. Used to fetch the next sentence early. */
+    fun fetch(ctx: Context, text: String, private: Boolean): ByteArray? {
+        val t = SpeechText.clean(text)
+        if (t.isEmpty()) return null
+        return try { Api(ctx.applicationContext).jarvisSpeak(t, private) } catch (e: Exception) { null }
+    }
+
+    /**
+     * Plays audio fetched earlier (or the device's voice for `text` when there is none); `done` on the main thread.
+     * Unlike say(), it does not pause the "Hey Jarvis" listener: the Jarvis screen manages the microphone itself.
+     */
+    fun play(ctx: Context, text: String, audio: ByteArray?, done: (() -> Unit)?) {
+        val app = ctx.applicationContext
+        val t = SpeechText.clean(text)
+        if (t.isEmpty() || TabletLock.linkedInActive || TabletLock.whatsappWants()) { done?.let { main.post(it) }; return }
+        main.post {
+            player?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
+            player = null
+            speaking = true
+            val finish = { speaking = false; done?.invoke(); Unit }
+            if (audio != null && audio.size > 100) playWav(app, audio, finish) else speakTts(app, t, finish)
+        }
+    }
+
     fun say(ctx: Context, text: String, private: Boolean, done: (() -> Unit)?) {
         val app = ctx.applicationContext
-        val t = text.trim()
+        val t = SpeechText.clean(text)
         if (t.isEmpty() || TabletLock.linkedInActive || TabletLock.whatsappWants()) { done?.let { main.post(it) }; return }
         stop()
         speaking = true

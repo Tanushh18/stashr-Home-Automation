@@ -32,10 +32,24 @@ const DEFAULT_VOICE = "edge:en-IN-NeerjaNeural";
 const PRIVATE_FALLBACK = "kokoro:af_heart";
 const voiceOf = (id) => VOICES.find((v) => v.id === id) || VOICES.find((v) => v.id === DEFAULT_VOICE);
 
-/** What can be said aloud: no emoji, symbols as words, at most 600 characters. Pure. */
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/**
+ * What can be said aloud, the way a person would say it. Pure.
+ * No emoji, markdown, #, _, `, |, links or brackets; "2026-11-29" -> "29 November 2026"; "06:07:34Z" / "14:30:00" -> "14:30";
+ * whatsapp_off -> "whatsapp off"; ₹ -> rupees; % -> percent; & -> and; -> -> to. At most 600 characters.
+ */
 function speakable(text) {
-    return String(text || "").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, "").replace(/₹\s?/g, "rupees ").replace(/%/g, " percent")
-        .replace(/[“”"*_#`]/g, "").replace(/\s+/g, " ").trim().slice(0, 600);
+    return String(text || "")
+        .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, "")
+        .replace(/https?:\/\/\S+/g, "a link").replace(/\bwww\.\S+/g, "a link")
+        .replace(/\b(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?Z?)?/g, (m, y, mo, d, h, mi) =>
+            `${Number(d)} ${MONTHS[Number(mo) - 1] || mo} ${y}${h ? ` at ${h}:${mi}` : ""}`)
+        .replace(/\b(\d{1,2}):(\d{2}):\d{2}(?:\.\d+)?Z?\b/g, "$1:$2")
+        .replace(/₹\s?/g, "rupees ").replace(/%/g, " percent").replace(/&/g, " and ").replace(/\s*(->|→|=>)\s*/g, " to ")
+        .replace(/\b([a-z]+)_(?=[a-z])/gi, "$1 ").replace(/_/g, " ")
+        .replace(/^\s*(#+|[-*•]|\d+[.)])\s+/gm, "")
+        .replace(/[“”"*#`|~<>\[\]{}\\^]/g, " ")
+        .replace(/\s+([,.!?])/g, "$1").replace(/\s+/g, " ").trim().slice(0, 600);
 }
 
 /* ───────── the voice helper on this server (ml/voice/voice_server.py: Edge voices through edge-tts, and Kokoro) ───────── */

@@ -37,3 +37,27 @@ class Sentences(private val maxLen: Int = 180, private val onSentence: (String) 
 
     private fun emit(s: String) { val t = s.replace(Regex("""\s+"""), " ").trim(); if (t.isNotEmpty()) onSentence(t) }
 }
+
+/**
+ * Text made fit to be read aloud by the tablet's own voice (the server cleans its own the same way, utils/jarvisTts.js speakable):
+ * no markdown, #, _, `, |, links or brackets; ISO dates as "29 November 2026", times without seconds; ₹ and % as words. Pure.
+ */
+object SpeechText {
+    private val months = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+    fun clean(text: String): String {
+        var t = text
+        t = t.replace(Regex("""[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}\x{FE0F}\x{200D}]"""), "")
+        t = t.replace(Regex("""https?://\S+|\bwww\.\S+"""), "a link")
+        t = Regex("""\b(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?Z?)?""").replace(t) { m ->
+            val (y, mo, d, h, mi) = m.destructured
+            "${d.toInt()} ${months.getOrElse(mo.toInt() - 1) { mo }} $y" + (if (h.isNotEmpty()) " at $h:$mi" else "")
+        }
+        t = t.replace(Regex("""\b(\d{1,2}):(\d{2}):\d{2}(?:\.\d+)?Z?\b"""), "$1:$2")
+        t = t.replace(Regex("""₹\s?"""), "rupees ").replace("%", " percent").replace("&", " and ")
+        t = t.replace(Regex("""\s*(->|→|=>)\s*"""), " to ")
+        t = t.replace(Regex("""(?m)^\s*(#+|[-*•]|\d+[.)])\s+"""), "")
+        t = t.replace(Regex("""[_“”"*#`|~<>\[\]{}\\^]"""), " ")
+        t = t.replace(Regex("""\s+([,.!?])"""), "$1").replace(Regex("""\s+"""), " ").trim()
+        return if (t.length > 600) t.substring(0, 600) else t
+    }
+}
