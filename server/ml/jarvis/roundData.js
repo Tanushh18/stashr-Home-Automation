@@ -25,10 +25,15 @@ const nCalls = Math.min(calls.length, Math.round(MAX * 0.7));
 const picked = shuffle([...real, ...calls.slice(0, nCalls), ...words.slice(0, Math.max(0, MAX - nCalls - real.length))]).map(convert);
 const test = read(path.join(bigDir, "test-cases.jsonl")).map(convert);
 
+// The rest: every lesson not in this round (incl. the public function-calling ones), for the next round, so nothing is left out.
+const key = (ex) => JSON.stringify(ex.messages.slice(1));
+const inRound = new Set(picked.map(key));
+const rest = shuffle(read(path.join(bigDir, "train.jsonl")).map(convert).filter((ex) => !inRound.has(key(ex))));
+
 fs.mkdirSync(outDir, { recursive: true });
-for (const [name, rows] of [["round-train.jsonl", picked], ["round-test.jsonl", test]]) {
+for (const [name, rows] of [["round-train.jsonl", picked], ["round-test.jsonl", test], ["round-rest.jsonl", rest]]) {
     const text = rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
     fs.writeFileSync(path.join(outDir, name), text);
     fs.writeFileSync(path.join(outDir, name + ".gz"), zlib.gzipSync(text, { level: 9 }));
 }
-console.log(`round data: train ${picked.length} (calls ${nCalls}, real ${real.length}), test ${test.length} -> ${outDir}`);
+console.log(`round data: train ${picked.length} (calls ${nCalls}, real ${real.length}), rest ${rest.length}, test ${test.length} -> ${outDir}`);
