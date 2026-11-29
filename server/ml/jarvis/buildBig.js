@@ -288,6 +288,24 @@ async function partFollowups() {
     return out;
 }
 
+/* ── 12. CLINC150 (CC-BY-3.0): assistant requests incl. "out of scope" ones, and SNIPS (Apache-2.0): voice commands.
+ *  Groq labels each with Jarvis's real tools, so an out-of-scope request teaches "answer, do not fire an action". ── */
+async function partIntents() {
+    const clinc = await hfRows("clinc/clinc_oos", "plus", "train", 4000);
+    const snips = (await hfRows("benayas/snips", "default", "train", 4000)).filter((r) => /GetWeather|PlayMusic|SearchCreativeWork|AddToPlaylist/.test(r.category));
+    const picked = [...shuffle(clinc).slice(0, Number(process.env.JARVIS_CLINC || 400)), ...shuffle(snips).slice(0, Number(process.env.JARVIS_SNIPS || 200))].map((r) => String(r.text || "")).filter((t) => t.length > 3);
+    const got = await mapLimit(picked, PARALLEL(), (q) => teacher("i-" + hash(q), q));
+    const out = [];
+    picked.forEach((q, i) => {
+        const t = got[i]; if (!t) return;
+        const tools = require("../../utils/jarvis").schemasFor(q);
+        if (t.name && !tools.some((x) => x.function.name === t.name)) return;
+        out.push({ part: "intents", expect: t.name === "stashr_do" ? (t.args || {}).action : t.name || "answer", ex: example(q, t.name ? { call: { name: t.name, args: t.args } } : { text: t.text }, { tools }) });
+    });
+    console.log(`intents: ${out.length}`);
+    return out;
+}
+
 /* ── 6. Real conversations ── */
 async function partReal() {
     require("dotenv").config({ path: path.join(__dirname, "../../config.env"), quiet: true });
@@ -303,11 +321,11 @@ async function main() {
     fs.mkdirSync(CACHE, { recursive: true });
     require("dotenv").config({ path: path.join(__dirname, "../../config.env"), quiet: true });
     const parts = [await partStashr(), await partHowto(), await partPersona(), await partGeneral(), await partTools(), await partReal(),
-        await partMassive(), await partHinglish(), await partUltra(), await partContrast(), await partFollowups()];
+        await partMassive(), await partHinglish(), await partUltra(), await partContrast(), await partFollowups(), await partIntents()];
     const all = parts.flat();
     const train = [], test = [];
     for (const it of all) {
-        if (["stashr", "contrast", "massive"].includes(it.part) && it.expect && parseInt(hash(JSON.stringify(it.ex.messages[1])).slice(0, 6), 16) % 10 === 0) {
+        if (["stashr", "contrast", "massive", "intents"].includes(it.part) && it.expect && parseInt(hash(JSON.stringify(it.ex.messages[1])).slice(0, 6), 16) % 10 === 0) {
             test.push({ messages: it.ex.messages.slice(0, -1), tools: it.ex.tools, expect: it.expect });
         } else train.push(it.ex);
     }
@@ -326,7 +344,7 @@ async function main() {
     w("focused.jsonl", shuffle(focused));
     console.log(`focused set: ${focused.length}`);
     w("test-cases.jsonl", test);
-    const counts = Object.fromEntries(["stashr", "howto", "persona", "general", "tools", "real", "massive", "hinglish", "ultra", "contrast", "followup"].map((p) => [p, all.filter((x) => x.part === p).length]));
+    const counts = Object.fromEntries(["stashr", "howto", "persona", "general", "tools", "real", "massive", "hinglish", "ultra", "contrast", "followup", "intents"].map((p) => [p, all.filter((x) => x.part === p).length]));
     // What is new since the first sets (for the next training round on top of run 2).
     w("more.jsonl", shuffle(train.filter((ex) => !["stashr", "howto", "persona", "general", "tools", "real"].includes((all.find((x) => x.ex === ex) || {}).part))));
     fs.writeFileSync(path.join(OUT, "summary.json"), JSON.stringify({ at: new Date().toISOString(), train: train.length, focused: focused.length, test: test.length, counts }, null, 2));
