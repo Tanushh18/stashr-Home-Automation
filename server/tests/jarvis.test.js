@@ -29,7 +29,8 @@ function world(said, phones = [papa, mukta]) {
             mail: async (q) => `mail: ${q || "unread"}`,
             youtube: async (q) => ({ reply: `youtube: ${q}`, sent: [{ device: "TV", type: "open_url" }] }),
             whereIs: (s, p) => (p._id === "a1" ? { state: "away", distanceKm: 4.2 } : { state: "home" }),
-            push: async (p, data) => { log.push(["push", p._id, data.type]); return true; },
+            push: async (p, data) => { log.push(["push", p._id, data.type]); log.push(["pushdata", p._id, data]); return true; },
+            contact: async (to) => (/mummy|mukta/i.test(to) ? { phone: "919811946056", name: "Mukta" } : /^\+?[\d\s]{10,16}$/.test(to) ? { phone: to.replace(/\D/g, ""), name: to.replace(/\D/g, "") } : null),
             notice: async (p, text) => { log.push(["notice", p._id, text]); return { id: "n1" }; },
             note: async () => {},
             rules: async (command) => { log.push(["rules", command]); return { reply: "Turning the TV volume up.", sent: [{ device: "TV", type: "volume" }] }; },
@@ -609,6 +610,73 @@ describe("jarvis: commands are actions, questions are status", () => {
         expect(jarvis.intentOf("linkedin auto apply on karo", {})).toBeNull();
         expect(jarvis.intentOf("aaj whatsapp par kitne message gaye", {}).args.area).toBe("whatsapp");
         expect(jarvis.intentOf("linkedin ka status", {}).args.area).toBe("linkedin");
+    });
+});
+
+describe("jarvis: a call or a link on a family phone", () => {
+    const pushed = (w) => w.log.filter((l) => l[0] === "pushdata").map((l) => [l[1], l[2]]);
+
+    test("call_from_phone asks first, then pushes the number to the phone that makes the call", async () => {
+        const w = world('{"tool":"call_from_phone","args":{"who":"papa","to":"mummy"}}');
+        const ask = await jarvis.think("o1", "papa ke phone se mummy ko call karo", w.deps);
+        expect(ask.reply).toBe("Make Papa's phone call Mukta? Say “yes” to confirm.");
+        expect(pushed(w)).toEqual([]);
+        const done = await jarvis.think("o1", "haan", w.deps);
+        expect(done.reply).toContain("opens the dialer to call Mukta");
+        expect(pushed(w)).toEqual([["a1", { type: "call", number: "919811946056", name: "Mukta" }]]);
+    });
+
+    test("a plain number works; no target or a bad number is asked about and nothing is sent", async () => {
+        const w = world('{"tool":"call_from_phone","args":{"who":"mukta","to":"+91 98999 00011"}}');
+        expect((await jarvis.think("o1", "mukta ke phone se +91 98999 00011 call karo", w.deps)).reply).toBe("Make Mukta's phone call 919899900011? Say “yes” to confirm.");
+        await jarvis.think("o1", "yes", w.deps);
+        expect(pushed(w)).toEqual([["b2", { type: "call", number: "919899900011", name: "919899900011" }]]);
+
+        const none = world('{"tool":"call_from_phone","args":{"who":"papa","to":"the plumber"}}');
+        expect((await jarvis.think("o1", "papa ke phone se plumber ko call karo", none.deps)).reply).toContain("Whom should Papa's phone call");
+        expect(jarvis.answersPending("o1", "yes")).toBe(false);
+        const nobody = world('{"tool":"call_from_phone","args":{"who":"papa"}}');
+        expect((await jarvis.think("o1", "papa ke phone se call karo", nobody.deps)).reply).toContain("Whom should Papa's phone call");
+        expect(pushed(none).length + pushed(nobody).length).toBe(0);
+    });
+
+    test("only a ticked phone can make the call", async () => {
+        const w = world('{"tool":"call_from_phone","args":{"who":"nani","to":"mummy"}}');
+        expect((await jarvis.think("o1", "nani ke phone se call karo", w.deps)).reply).toContain("Which phone?");
+        const n = world('{"tool":"call_from_phone","args":{"who":"papa","to":"mummy"}}', []);
+        expect((await jarvis.think("o1", "papa ke phone se mummy ko call karo", n.deps)).reply).toContain("No family phone is ticked");
+        expect(pushed(w).length + pushed(n).length).toBe(0);
+    });
+
+    test("open_on_phone: https only, asks first, then pushes the link; no cancels", async () => {
+        const w = world('{"tool":"open_on_phone","args":{"person":"mukta","url":"https://maps.google.com/?q=Gurgaon"}}');
+        expect((await jarvis.think("o1", "mukta ke phone par yeh link kholo", w.deps)).reply).toBe("Open maps.google.com on Mukta's phone? Say “yes” to confirm.");
+        await jarvis.think("o1", "yes", w.deps);
+        expect(pushed(w)).toEqual([["b2", { type: "open_url", url: "https://maps.google.com/?q=Gurgaon" }]]);
+
+        const http = world('{"tool":"open_on_phone","args":{"person":"mukta","url":"http://example.com"}}');
+        expect((await jarvis.think("o1", "mukta ke phone par link kholo", http.deps)).reply).toBe("I can only open https links on a phone.");
+        const js = world('{"tool":"open_on_phone","args":{"person":"mukta","url":"javascript:alert(1)"}}');
+        expect((await jarvis.think("o1", "mukta ke phone par link kholo", js.deps)).reply).toBe("I can only open https links on a phone.");
+        const c = world('{"tool":"open_on_phone","args":{"person":"papa","url":"https://example.com"}}');
+        await jarvis.think("o1", "papa ke phone par link kholo", c.deps);
+        expect((await jarvis.think("o1", "nahi", c.deps)).reply).toBe("Okay, cancelled.");
+        expect(pushed(http).length + pushed(js).length + pushed(c).length).toBe(0);
+    });
+
+    test("the phone commands and their push data are checked", () => {
+        const home = require("../utils/home");
+        const pc = require("../utils/phoneCommands");
+        expect(home.cleanCommand("phone", "call", { number: "98111 22334" })).toEqual({ type: "call", args: { number: "9811122334" } });
+        expect(home.cleanCommand("phone", "call", { number: "123456789" })).toBeNull();          // 9 digits
+        expect(home.cleanCommand("phone", "call", { number: "12345678901234" })).toBeNull();     // 14 digits
+        expect(home.cleanCommand("phone", "call", { number: "98111x22334" })).toBeNull();
+        expect(home.cleanCommand("phone", "open_url", { url: "https://example.com/a" })).toEqual({ type: "open_url", args: { url: "https://example.com/a" } });
+        for (const url of ["http://example.com", "intent://x#Intent;end", "https://user:pw@example.com", "https://exa mple.com", "file:///sdcard/x"]) expect(home.cleanCommand("phone", "open_url", { url })).toBeNull();
+        expect(pc.pushData({ type: "call", args: { number: "919811946056", name: "Mukta" } })).toEqual({ type: "call", number: "919811946056", name: "Mukta" });
+        expect(pc.pushData({ type: "notice", args: { text: "hi" } })).toBeNull();               // a notice goes through the queue, not a push
+        expect(jarvis.schemasFor("papa ke phone se mummy ko call karo").map((t) => t.function.name).includes("call_from_phone")).toBe(true);
+        expect(jarvis.schemasFor("mukta ke phone par yeh link kholo").map((t) => t.function.name).includes("open_on_phone")).toBe(true);
     });
 });
 

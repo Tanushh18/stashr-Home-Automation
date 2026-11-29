@@ -246,6 +246,19 @@ describe("home: commands", () => {
         expect((await post({ type: "sync_now" })).status).toBe(429);
     });
 
+    test("a call or a link for a family phone is checked and pushed, never queued", async () => {
+        const auth = await signUp();
+        const user = await User.findOne({ email: "ana@example.com" }).lean();
+        const phone = await HomeDevice.create({ owner: user._id, name: "Papa's Pixel", kind: "phone", person: "Papa", tokenHash: home.hashToken(home.newToken()) });
+        const post = (body) => request(app).post(`/home/devices/${phone._id}/commands`).set(auth).send(body);
+        expect((await post({ type: "call", args: { number: "12" } })).status).toBe(400);
+        expect((await post({ type: "open_url", args: { url: "http://example.com" } })).status).toBe(400);
+        // No Firebase key in tests: the phone cannot be reached, and nothing waits in its queue.
+        expect((await post({ type: "call", args: { number: "9811946056" } })).status).toBe(409);
+        expect((await post({ type: "open_url", args: { url: "https://example.com" } })).status).toBe(409);
+        expect(((await HomeDevice.findById(phone._id).lean()).commands || []).length).toBe(0);
+    });
+
     test("a command nobody answers is failed by the sweep after ten minutes", async () => {
         const auth = await signUp();
         const { device } = (await addDevice(auth)).body;

@@ -179,6 +179,12 @@ router.post("/home/devices/:id/commands", authenticate, writeLimiter, async (req
         if (!device) return res.status(404).json({ error: "Device not found." });
         const command = home.cleanCommand(device.kind, String((req.body && req.body.type) || ""), req.body && req.body.args);
         if (!command) return res.status(400).json({ error: "That command is not allowed for this device." });
+        // A call or a link for a family phone goes as a Firebase push (Stashr Location shows a notification to tap); it is not queued.
+        if (device.kind === "phone" && home.PUSH_ONLY.has(command.type)) {
+            const ok = await require("../utils/phoneCommands").pushCommand(device, command);
+            await record({ owner: req.rootUser._id, device: device._id, deviceName: device.name, kind: "command", text: `Sent to ${device.name}: ${command.type}` });
+            return ok ? res.status(202).json({ pushed: true }) : res.status(409).json({ error: "Could not reach that phone (no push address; open Stashr Location on it once)." });
+        }
         // Asking twice to remove the same movie does not queue it twice.
         const twin = home.DURABLE.has(command.type) && (device.commands || []).find((c) => c.type === command.type && (c.args || {}).name === command.args.name && (c.status === "pending" || c.status === "sent"));
         if (twin) return res.status(202).json({ id: twin.id, queued: true, online: home.isOnline(device) });

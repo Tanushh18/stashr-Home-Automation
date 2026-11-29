@@ -82,9 +82,22 @@ const COMMANDS = {
     },
     phone: {
         report_now: () => ({}),
-        notice: (a) => (okText(a.text, 200) ? { text: a.text.trim() } : null)
+        notice: (a) => (okText(a.text, 200) ? { text: a.text.trim() } : null),
+        // Jarvis "papa ke phone se mummy ko call karo": the phone shows a notification whose tap opens the dialer with this number
+        // (Stashr Location; no call is placed by itself). Digits only, 10-13 of them; a "+", spaces and dashes are allowed around them.
+        call: (a) => {
+            const raw = String(a.number ?? "").trim();
+            if (!/^\+?[\d\s-]{10,20}$/.test(raw)) return null;
+            const number = raw.replace(/\D/g, "");
+            if (number.length < 10 || number.length > 13) return null;
+            return { number, ...(okText(a.name, 60) ? { name: a.name.trim() } : {}) };
+        },
+        // A notification on the phone whose tap opens this link (https only).
+        open_url: (a) => (okHttps(a.url) ? { url: String(a.url).trim() } : null)
     }
 };
+// Phone commands that reach the phone as a Firebase push (Stashr Location acts on the push), never through the command queue.
+const PUSH_ONLY = new Set(["call", "open_url"]);
 
 /** A command that goes to the tablet, the TV or a family phone; used by the page, the assistant and schedules. */
 const KINDS = Object.keys(COMMANDS);
@@ -100,6 +113,16 @@ const risksOf = (ports) => (Array.isArray(ports) ? ports : []).filter((p) => RIS
 function okMac(m) { return /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(String(m || "").trim()); }
 function normMac(m) { return String(m).trim().toLowerCase().replace(/-/g, ":"); }
 function okText(t, max) { return typeof t === "string" && t.trim().length > 0 && t.length <= max && !/[\u0000-\u001f]/.test(t); }
+
+/** An https link a phone may open: https only, no user:password part, at most 500 characters. Pure. */
+function okHttps(u) {
+    const s = String(u || "").trim();
+    if (!s || s.length > 500 || /[\u0000-\u001f\s]/.test(s)) return false;
+    try {
+        const x = new URL(s);
+        return x.protocol === "https:" && Boolean(x.hostname) && !x.username && !x.password;
+    } catch { return false; }
+}
 
 function okYoutube(u) {
     try {
@@ -400,6 +423,6 @@ function inWindow(minutes, from, to) {
 }
 
 module.exports = {
-    ONLINE_MS, LAN_GONE_MS, MAX_COMMANDS, DURABLE, DURABLE_MAX_MS, COMMANDS, KINDS, TAGS, RISKY_PORTS, hashToken, newToken, cleanCommand, cleanStatus,
+    ONLINE_MS, LAN_GONE_MS, MAX_COMMANDS, DURABLE, PUSH_ONLY, okHttps, DURABLE_MAX_MS, COMMANDS, KINDS, TAGS, RISKY_PORTS, hashToken, newToken, cleanCommand, cleanStatus,
     cleanHealth, batteryOf, isOnline, onlineWindowMs, ONLINE_ON_BATTERY_MS, lanKey, mergeLan, diffMovies, risksOf, presence, distM, FIX_FRESH_MS, PHONE_WIFI_MS, inWindow, okMac, normMac, slug
 };

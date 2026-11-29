@@ -29,6 +29,8 @@ const TOOLS = [
     { name: "ring_phone", phone: true, final: true, use: "Ring a family phone loudly so it can be found.", params: { person: str("whose phone") } },
     { name: "message_phone", phone: true, confirm: true, final: true, use: "Show a message on a family member's phone (asks the owner first).", params: { person: str("whose phone"), text: str("the message") } },
     { name: "lock_phone", phone: true, confirm: true, final: true, use: "Lock a family member's phone screen (asks the owner first).", params: { person: str("whose phone") } },
+    { name: "call_from_phone", phone: true, confirm: true, final: true, use: "Make a family phone start a call: it shows a notification that opens the dialer with the number (asks the owner first).", params: { who: str("whose phone makes the call"), to: str("whom to call: mummy, papa, me, or a phone number") } },
+    { name: "open_on_phone", phone: true, confirm: true, final: true, use: "Open an https link on a family member's phone (asks the owner first).", params: { person: str("whose phone"), url: str("the https link") } },
     { name: "play_music", final: true, use: "Play songs: an artist, a song or a mood. Fill where only when the user named the device; else Jarvis asks.", params: { query: str("what to play"), where: { type: "string", enum: ["tablet", "tv", "laptop"] } } },
     { name: "play_youtube", final: true, use: "Play a YouTube video (of a person, topic or show) on the TV or the laptop/Mac. Fill where only when the user named the device; else Jarvis asks.", params: { query: str("what to search on YouTube"), where: { type: "string", enum: ["tv", "laptop"] } } },
     { name: "media", final: true, use: "Control what is playing on the TV: pause, play, next, previous, volume up, volume down, mute.", params: { action: { type: "string", enum: ["pause", "play", "next", "previous", "volume up", "volume down", "mute"] } } },
@@ -64,6 +66,8 @@ const HOME_WORDS = /\b(tv|television|volume|awaaz|awaz|aawaz|sound|mute|unmute|p
 const PEOPLE = /\b(papa|papaji|dad|daddy|mummy|mumma|mom|maa|mukta|parveen|tanush|sab|sabka|sabhi|everyone|family|ghar|home|kaun|who|kahan|kaha|where|location|battery|phone|mobile|ring|bajao|lock|message|msg|aaya|aayi|gaya|gayi|nikla|nikli|pahunch\w*|reach\w*)\b/;
 const MEDIA = /\b(gaana|gaane|gana|song|songs|music|play|chalao|chala|bajao|youtube|yt|video|tv|volume|awaaz|aawaz|pause|next|previous|mute|netflix|prime|hotstar|open|khol\w*|scene|wake|tablet|tab|laptop|mac|movie)\b/;
 const TOOL_WHEN = {
+    call_from_phone: /\b(call|calls|dial|ring up|phone (karo|kar do|lagao|milao)|call (karo|kar do|lagao|milao))\b/,
+    open_on_phone: /\b(https?|www|link|url|website|site|open|khol\w*)\b/,
     where_is: PEOPLE, family_status: PEOPLE, refresh_location: PEOPLE, ring_phone: PEOPLE, message_phone: PEOPLE, lock_phone: PEOPLE, history: PEOPLE,
     play_music: MEDIA, play_youtube: MEDIA, media: MEDIA, home: MEDIA, home_status: /\b(tv|tablet|ghar|home|devices?|status)\b/,
     laptop_status: /\b(laptop|mac|macbook|computer)\b/,
@@ -293,14 +297,14 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
     const def = TOOL[call.tool];
     const args = { ...(call.args || {}) };
     // A small model sometimes writes {"papa": "khana ready hai"}: a ticked name as the key means person = key, text = value.
-    if (def.phone && !args.person && !args.name) {
+    if (def.phone && !args.person && !args.who && !args.name) {
         const key = Object.keys(args).find((k) => matchPhone(ctx.phones, k, ctx.aliases) && norm(k));
         if (key) { args.person = key; if (!args.text && typeof args[key] === "string") args.text = args[key]; }
     }
     let phone = null;
     if (def.phone) {
         if (!ctx.phones.length) return { reply: "No family phone is ticked for Jarvis yet. On the Stashr website open Jarvis → Phones and tick the phones Jarvis may use." };
-        const name = String(args.person || args.name || "");
+        const name = String(args.person || args.who || args.name || "");
         if (call.tool === "where_is" && !name.trim()) {
             return { reply: ctx.phones.map((p) => phoneLine(p, deps.whereIs(ctx.settings, p, now), now, ctx.aliases)).join(" "), data: { phones: ctx.phones.map((p) => String(p._id)) } };
         }
@@ -309,6 +313,7 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
         if (!phone) return { reply: `Which phone? Jarvis can use: ${ctx.phones.map(labelOf).join(", ")}.` };
     }
     if (call.tool === "add_reminder") return reminderTool(owner, args, ctx, deps, confirmed, now);
+    if (call.tool === "call_from_phone" || call.tool === "open_on_phone") return phoneCommandTool(owner, call.tool, args, phone, deps, confirmed, now);
     if (def.confirm && !confirmed) {
         const text = call.tool === "message_phone" ? String(args.text || args.message || "").trim().slice(0, 200) : "";
         if (call.tool === "message_phone" && !text) return { reply: `What should the message to ${labelOf(phone)} say?` };
@@ -431,6 +436,42 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
         }
         default: return { reply: "I can't do that yet." };
     }
+}
+
+/**
+ * "Papa ke phone se mummy ko call karo" / "open this link on Mukta's phone": checked, then "yes", then one push to that phone
+ * (Stashr Location shows a notification; its tap opens the dialer or the link). Whom to call: a family contact or 10-13 digits.
+ */
+async function phoneCommandTool(owner, tool, args, phone, deps, confirmed, now) {
+    const pc = require("./phoneCommands");
+    const label = labelOf(phone);
+    let data, ask, done;
+    if (tool === "call_from_phone") {
+        const to = String(args.to || args.number || args.contact || "").trim();
+        const target = to ? await deps.contact(to) : null;
+        if (!target) return { reply: `Whom should ${label}'s phone call: Mummy, Papa, you, or a number?` };
+        data = pc.pushData({ type: "call", args: { number: target.phone, name: target.name } });
+        if (!data) return { reply: "That number does not look right: say 10 to 13 digits." };
+        const who = data.name || data.number;
+        ask = `Make ${label}'s phone call ${who}? Say “yes” to confirm.`;
+        done = `Sent to ${label}'s phone: a notification there opens the dialer to call ${who}. (It needs Stashr Location 1.20 or newer.)`;
+        args = { ...args, to };
+    } else {
+        const url = String(args.url || args.link || "").trim();
+        data = pc.pushData({ type: "open_url", args: { url } });
+        if (!data) return { reply: url ? "I can only open https links on a phone." : `Which link should I open on ${label}'s phone?` };
+        const host = new URL(data.url).hostname;
+        ask = `Open ${host} on ${label}'s phone? Say “yes” to confirm.`;
+        done = `Sent to ${label}'s phone: a notification there opens ${host}. (It needs Stashr Location 1.20 or newer.)`;
+        args = { ...args, url };
+    }
+    if (!confirmed) {
+        pending.set(String(owner), { tool, args, phoneId: String(phone._id), at: now, ask });
+        return { reply: ask, confirm: { tool, person: label } };
+    }
+    const ok = await deps.push(phone, data);
+    if (ok && deps.note) await deps.note(owner, phone, `Jarvis sent ${data.type === "call" ? `a call to ${data.name || data.number}` : `a link (${new URL(data.url).hostname})`} to ${phone.name}`);
+    return { reply: ok ? done : `Could not reach ${label}'s phone right now (no push address; open Stashr Location on it once).`, sent: ok ? [{ device: phone.name, type: data.type }] : [] };
 }
 
 /** A reminder: checked, then "yes", then created (it is sent later by Stashr's reminder system to that person). */
@@ -599,6 +640,8 @@ function realDeps(owner, { rules } = {}) {
             if (r.dead) await require("../models/homeDevice").updateOne({ _id: phone._id }, { $set: { fcmToken: "", fcmSet: false } }).catch(() => {});
             return Boolean(r.ok);
         },
+        // Whom a phone should call: a family contact ("mummy", "papa", "me") or digits. -> { phone, name } | null
+        contact: (to) => { const c = require("./jarvisActions").phoneOf(to); return c && c.phone ? c : null; },
         notice: (phone, text) => automation.queue(phone, "notice", { text }, { note: `Jarvis: message to ${phone.name}` }),
         note: (o, phone, text) => require("./homeEvents").record({ owner: o, device: phone._id, deviceName: phone.name, kind: "command", text }).catch(() => {}),
         rules: rules || (async () => ({ reply: "I can't control the devices from here." })),
