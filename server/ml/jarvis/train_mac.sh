@@ -32,11 +32,11 @@ adapter_path: "$M/adapters"
 fine_tune_type: lora
 batch_size: 1
 iters: $N
-num_layers: 16
+num_layers: 8
 learning_rate: 1.0e-4
 mask_prompt: true
 grad_checkpoint: true
-max_seq_length: 3072
+max_seq_length: 2048
 steps_per_report: 25
 steps_per_eval: 1000
 val_batches: 20

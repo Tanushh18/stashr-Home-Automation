@@ -25,7 +25,7 @@ const hash = (s) => crypto.createHash("sha1").update(String(s)).digest("hex").sl
 let rnd = 11; const random = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
 const shuffle = (a) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 
-const GROQ_MODELS = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b"];
+const GROQ_MODELS = (process.env.JARVIS_DATA_MODELS || "openai/gpt-oss-120b,openai/gpt-oss-20b").split(",").map((m) => m.trim()).filter(Boolean);
 let turn = 0;
 /** One Groq call with a JSON answer, cached by its prompt. Waits and retries through rate limits. */
 async function groqJson(key, system, prompt, { maxTokens = 3000 } = {}) {
@@ -127,13 +127,16 @@ async function partHowto() {
 
 /* ── 3. Persona ── */
 async function partPersona() {
+    // Rewritten by code (no Groq calls): the answers keep their meaning, the maker becomes Tanush and the app Stashr.
     const rows = await hfRows("Anant1/Jarvis-Training-Data", "default", "train", 600);
-    const out = [];
-    for (let i = 0; i < rows.length; i += 20) {
-        const batch = rows.slice(i, i + 20).map((r) => ({ q: [r.instruction, r.input].filter(Boolean).join("\n"), a: r.output }));
-        const res = await groqJson("p2-persona-" + i, MAKER, `Rewrite these assistant answers so they come from Stashr's Jarvis: made by Tanush for his family's home app Stashr, warm and short (1-3 sentences), never claiming to be made by anyone else, no made-up abilities beyond: answering questions, the family's phones and locations, the home tablet and TV, music and YouTube, WhatsApp/SMS senders, job auto-apply, money, bills, reminders, servers. Keep the question as it is; also add a Hinglish version of each question with a Hinglish answer.\n\n${JSON.stringify(batch)}\n\nReturn {"items":[{"q":"…","a":"…"}]}`);
-        for (const row of (res && res.items) || []) if (row.q && row.a) out.push({ part: "persona", ex: example(String(row.q), { text: row.a }) });
-    }
+    const fix = (t) => String(t || "")
+        .replace(/Anant\s*Sharma|Anant/gi, "Tanush")
+        .replace(/Virtual Artificial Intelligence|J\.?A\.?R\.?V\.?I\.?S\.?(?=[\s,.])/g, "Jarvis")
+        .replace(/OpenAI|Google|Microsoft|Meta/g, "Tanush")
+        .replace(/\s+,/g, ",").replace(/\s{2,}/g, " ").trim();
+    const out = rows.map((r) => ({ q: [r.instruction, r.input].filter(Boolean).join("\n"), a: fix(r.output) }))
+        .filter((x) => x.q && x.a && x.a.length < 600 && !/terabyte|training data|parameters/i.test(x.a))
+        .map((x) => ({ part: "persona", ex: example(x.q, { text: x.a }) }));
     console.log(`persona: ${out.length} (from ${rows.length})`);
     return out;
 }
@@ -141,7 +144,7 @@ async function partPersona() {
 /* ── 4. General questions ── */
 async function partGeneral() {
     const rows = await hfRows("databricks/databricks-dolly-15k", "default", "train", 3000);
-    const qs = shuffle(rows.filter((r) => ["open_qa", "general_qa", "brainstorming", "classification", "creative_writing"].includes(r.category) && !r.context && String(r.instruction).length < 220)).slice(0, 700);
+    const qs = shuffle(rows.filter((r) => ["open_qa", "general_qa", "brainstorming", "classification", "creative_writing"].includes(r.category) && !r.context && String(r.instruction).length < 220)).slice(0, Number(process.env.JARVIS_GENERAL || 150));
     const out = [];
     for (let i = 0; i < qs.length; i += 10) {
         const batch = qs.slice(i, i + 10).map((r) => r.instruction);
@@ -198,10 +201,10 @@ async function main() {
     // The focused set for the first (Mac) training: every Stashr function a few ways, some how-to, general and persona, all real
     // conversations. The full set stays for the server's nightly training.
     const held = new Set(test.map((t) => JSON.stringify(t.messages[1])));
-    const perFn = {}, cap = { howto: 150, general: 150, persona: 100, tools: 0 }, taken = {};
+    const perFn = {}, cap = { howto: 120, general: 120, persona: 80, tools: 0 }, taken = {};
     const focused = all.filter((it) => {
         if (held.has(JSON.stringify(it.ex.messages[1]))) return false;
-        if (it.part === "stashr") return (perFn[it.expect] = (perFn[it.expect] || 0) + 1) <= 8;
+        if (it.part === "stashr") return (perFn[it.expect] = (perFn[it.expect] || 0) + 1) <= 6;
         if (it.part === "real") return true;
         return (taken[it.part] = (taken[it.part] || 0) + 1) <= (cap[it.part] ?? 0);
     }).map((it) => it.ex);
