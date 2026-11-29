@@ -217,9 +217,11 @@ function intentOf(text, ctx = {}) {
     if (/\breminders?\b/.test(n)) return area("reminders");
     if (/\b(kharch|kharcha|kharche|spend|spent|spending|expenses?|salary|balance|paise|paisa|income)\b/.test(n)) return area("money");
     if (/\bbills?\b/.test(n)) return area("bills");
-    if (/\b(linkedin|naukri|jobs?|applications?)\b/.test(n)) return area("linkedin");
-    if (/\bwhatsapp\b/.test(n) && !/\bko\b/.test(n)) return area("whatsapp");
-    if (/\b(servers?|websites?|site|sites|deploy\w*|downtime)\b/.test(n)) return area("servers");
+    // A WhatsApp/LinkedIn/server COMMAND (band karo, on karo, bhejo, limit…) is an action for the model, not the status report.
+    const command = /\b(band|bandh|off|on|chalu|shuru|start|stop|rok\w*|pause|resume|bhejo|bhej|send|limit|test|mode|kar do|karo)\b/.test(n);
+    if (/\b(linkedin|naukri|jobs?|applications?)\b/.test(n) && !command) return area("linkedin");
+    if (/\bwhatsapp\b/.test(n) && !/\bko\b/.test(n) && !command) return area("whatsapp");
+    if (/\b(servers?|websites?|site|sites|deploy\w*|downtime)\b/.test(n) && !command) return area("servers");
     if (/\b(mausam|weather|baarish|barish|rain|temperature|tapman|garmi|thand|thandi)\b/.test(n)) {
         const c = /\b(?:in|at|of)\s+([a-z][a-z ]{2,30}?)\s*(?:$|\b(?:today|aaj|kal|tomorrow|now|abhi)\b)/.exec(n) || /^([a-z][a-z ]{2,30}?)\s+(?:ka|ki|me|mein|mai)\s+(?:mausam|weather|temperature|tapman|barish|baarish|rain)/.exec(n);
         const said = c ? c[1].trim().replace(/^(aaj|kal|parso|abhi|today|tomorrow)\s+/, "") : "";

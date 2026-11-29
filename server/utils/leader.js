@@ -55,6 +55,8 @@ const isOpen = (p) => OPEN.some((re) => re.test(String(p || "/").split("?")[0]))
 
 function middleware(req, res, next) {
     if (!state.url || isOpen(req.path) || req.method === "OPTIONS") return next();
+    // Jarvis acting inside this same server (utils/stashrSelf.js) is already on the server that answered the person.
+    if (require("./stashrSelf").ownerOf(req)) return next();
     const role = roleFor(req);
     if (role !== "standby") return next();
     if (state.down && state.failOpen) { res.set("X-Stashr-Leader-Down", "1"); return next(); }

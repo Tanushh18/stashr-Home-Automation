@@ -602,3 +602,12 @@ describe("jarvis: Stashr areas always reach Jarvis (not the quick TV rules)", ()
         expect(jarvis.wantsJarvis("tv ki awaaz kam karo")).toBe(false);
     });
 });
+
+describe("jarvis: commands are actions, questions are status", () => {
+    test("band karo / on karo go to the model; a plain question gets the status", () => {
+        expect(jarvis.intentOf("whatsapp sending band karo", {})).toBeNull();
+        expect(jarvis.intentOf("linkedin auto apply on karo", {})).toBeNull();
+        expect(jarvis.intentOf("aaj whatsapp par kitne message gaye", {}).args.area).toBe("whatsapp");
+        expect(jarvis.intentOf("linkedin ka status", {}).args.area).toBe("linkedin");
+    });
+});
