@@ -61,7 +61,17 @@ object SpeechText {
             "${d.toInt()} ${months.getOrElse(mo.toInt() - 1) { mo }} $y" + (if (h.isNotEmpty()) " at $h:$mi" else "")
         }
         t = t.replace(Regex("""\b(\d{1,2}):(\d{2}):\d{2}(?:\.\d+)?Z?\b"""), "$1:$2")
-        t = t.replace(Regex("""₹\s?"""), "rupees ").replace("%", " percent").replace("&", " and ")
+        // Times, money and maths the way a person says them (same rules as the server's speakable()).
+        t = Regex("""\b0?(\d{1,2}):00\s?([AaPp])\.?[Mm]\.?""").replace(t) { m -> "${m.groupValues[1]} ${m.groupValues[2].uppercase()}M" }
+        t = t.replace(Regex("""\b0(\d):(\d{2})\b"""), "$1:$2")
+        t = t.replace(Regex("""(?:₹|\bRs\.?|\bINR)\s?(\d{1,3}(?:,\d{2,3})*(?:\.\d+)?|\d+(?:\.\d+)?)"""), "$1 rupees").replace(Regex("""₹\s?"""), "rupees ")
+        t = t.replace(Regex("""(\d)\s*[x×*]\s*(\d)"""), "$1 times $2").replace(Regex("""\s\+\s|(?<=\w)\+(?=\w)"""), " plus ").replace(Regex("""\s=\s"""), " equals ")
+        t = Regex("""\b(\d{1,2})/(\d{1,2})/(\d{4})\b""").replace(t) { m -> "${m.groupValues[1].toInt()} ${months.getOrElse(m.groupValues[2].toInt() - 1) { m.groupValues[2] }} ${m.groupValues[3]}" }
+        t = t.replace(Regex("""(?<![\d/])(\d{1,4})/(\d{1,4})(?![\d/])"""), "$1 of $2")
+        t = t.replace(Regex("""(\d)\s?ms\b"""), "$1 milliseconds").replace(Regex("""(\d)\s?km\b"""), "$1 kilometres").replace(Regex("""(\d)\s?°\s?C\b"""), "$1 degrees").replace("°", " degrees")
+        t = t.replace(Regex("""(?i)\be\.g\."""), "for example").replace(Regex("""(?i)\bi\.e\."""), "that is").replace(Regex("""(?i)\betc\."""), "and so on")
+        t = t.replace(Regex("""\s*[—–]\s*"""), ", ")
+        t = t.replace("%", " percent").replace("&", " and ")
         t = t.replace(Regex("""\s*(->|→|=>)\s*"""), " to ")
         t = t.replace(Regex("""(?m)^\s*(#+|[-*•]|\d+[.)])\s+"""), "")
         t = t.replace(Regex("""[_“”"*#`|~<>\[\]{}\\^]"""), " ")

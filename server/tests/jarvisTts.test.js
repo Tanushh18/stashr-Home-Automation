@@ -10,6 +10,7 @@ describe("jarvis voice (natural speech made on the server)", () => {
         expect(tts.speakable("Turned whatsapp_off at 2026-11-29T06:07:34Z → done & saved")).toBe("Turned whatsapp off at 29 November 2026 at 6:07 to done and saved");
         expect(tts.speakable("See https://stashr.example/x | `code` #tag")).toBe("See a link code tag");
         expect(tts.speakable("It is 12:00 PM, 7/7 servers answered 200 OK in 340ms. x + y = 3 x 4; due 29/11/2026")).toBe("It is 12 PM, 7 of 7 servers answered 200 OK in 340 milliseconds. x plus y equals 3 times 4; due 29 November 2026");
+        expect(tts.speakable("Money in was ₹7,320, money out ₹33,147. LinkedIn — off")).toBe("Money in was 7,320 rupees, money out 33,147 rupees. LinkedIn, off");
     });
 
     test("the chosen voice speaks; Microsoft down -> Kokoro; private -> never Microsoft; device -> the device; repeats are cached", async () => {
