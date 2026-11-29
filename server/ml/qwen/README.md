@@ -26,7 +26,7 @@ Installs Ollama (starts with the plain 0.5B model so suggestions work from day o
 ## Files
 - `buildData.js`: training / validation / held-out data in the server's exact prompt format (`--server li-train.json` adds your answers).
 - `train_server.py`: the trainer (CPU, LoRA, time budget, resume, score, promote).
-- `nightly.sh`, `setup-vm.sh`, `Modelfile` (Stashr's chat format for Ollama).
+- `nightly.sh`, `setup-vm.sh`, `Modelfile` (Stashr's chat format for Ollama). New models reach Ollama as GGUF files made with llama.cpp's converter (`~/llamacpp-src`): Ollama 0.40+ no longer imports Qwen safetensors or LoRA adapters.
 - `evaluate.py`: scores a model with MLX (for experiments on a Mac; not used by the server).
 
 ## Scores so far (held-out questions)

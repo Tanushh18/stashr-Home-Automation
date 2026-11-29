@@ -205,17 +205,30 @@ shutil.rmtree(merged, ignore_errors=True)
 model.merge_and_unload().save_pretrained(merged, safe_serialization=True)
 tok.save_pretrained(merged)
 here = os.path.dirname(os.path.abspath(__file__))
+# Ollama 0.40+ no longer imports Qwen safetensors (nor LoRA adapters): the merged model becomes a GGUF file with llama.cpp's
+# converter (~/llamacpp-src, set up by setup-vm.sh), which Ollama loads as it is.
+import glob
+lc = sorted(glob.glob(os.path.expanduser("~/llamacpp-src/*/vendor/llama.cpp")))
+if not lc:
+    log("llama.cpp converter missing (run setup-vm.sh)"); shutil.rmtree(merged, ignore_errors=True); sys.exit(1)
+gguf = os.path.join(a.work, "model.gguf")
+r = subprocess.run([sys.executable, os.path.join(lc[-1], "convert_hf_to_gguf.py"), merged, "--outfile", gguf, "--outtype", "q8_0"],
+                   env={**os.environ, "PYTHONPATH": os.path.join(lc[-1], "gguf-py")}, capture_output=True, text=True)
+shutil.rmtree(merged, ignore_errors=True)
+if r.returncode != 0:
+    log("GGUF conversion failed:", r.stderr[-400:]); sys.exit(1)
 mf = os.path.join(a.work, "Modelfile")
 if a.template_from:                  # Jarvis: the base model's own template, which knows tool calling
     shown = subprocess.run(["ollama", "show", a.template_from, "--modelfile"], capture_output=True, text=True).stdout
     if "TEMPLATE" not in shown:
         log("could not read the template of", a.template_from); sys.exit(1)
-    open(mf, "w").write(re.sub(r"^FROM .*$", "FROM ./merged", shown, count=1, flags=re.M))
+    open(mf, "w").write(re.sub(r"^FROM .*$", "FROM ./model.gguf", shown, count=1, flags=re.M))
 else:
     text = open(os.path.join(here, "Modelfile")).read()          # read first: open(mf, "w") empties the file
-    open(mf, "w").write(re.sub(r"^FROM .*$", "FROM ./merged", text, flags=re.M))
-r = subprocess.run(["ollama", "create", a.name, "-q", "q4_K_M", "-f", "Modelfile"], cwd=a.work, capture_output=True, text=True)
-shutil.rmtree(merged, ignore_errors=True)
+    open(mf, "w").write(re.sub(r"^FROM .*$", "FROM ./model.gguf", text, flags=re.M))
+r = subprocess.run(["ollama", "create", a.name, "-f", "Modelfile"], cwd=a.work, capture_output=True, text=True)
+if os.path.exists(gguf):
+    os.remove(gguf)
 if r.returncode != 0:
     log("ollama create failed:", r.stderr[-400:]); sys.exit(1)
 state["live"] = {"points": points, "right": right, "wrong": wrong, "of": len(cases), "agree": round(agree, 3), "steps": state["steps"], "at": time.strftime("%F %T")}
