@@ -392,12 +392,13 @@ function MonthlyTraining() {
         {t.installing ? <><dt>Now</dt><dd><b>Installing {t.installing.name}…</b></dd></> : null}
       </dl>
       <ol className="jv-howto">
-        <li>Download the notebook and both data files: <span className="jv-dl">
+        <li>Download the notebook, the current model and both data files (training always continues the current model, it never starts a new one): <span className="jv-dl">
           <button type="button" className="sh-btn" disabled={Boolean(busy)} onClick={() => save("notebook", "stashr_jarvis_monthly.ipynb")}>{busy === "notebook" ? "…" : "Notebook"}</button>
+          <button type="button" className="sh-btn" disabled={Boolean(busy)} onClick={() => save("current", "jarvis-current.zip")}>{busy === "current" ? "…" : "Current model"}</button>
           <button type="button" className="sh-btn" disabled={Boolean(busy)} onClick={() => save("train", "jarvis-train.jsonl.gz")}>{busy === "train" ? "Preparing…" : "Training data"}</button>
           <button type="button" className="sh-btn" disabled={Boolean(busy)} onClick={() => save("test", "jarvis-test.jsonl.gz")}>{busy === "test" ? "…" : "Test questions"}</button>
         </span></li>
-        <li>Open <a href="https://colab.research.google.com" target="_blank" rel="noreferrer">colab.research.google.com</a> → File → Upload notebook → Runtime → Change runtime type → <b>T4 GPU</b> → Runtime → <b>Run all</b>, and upload the two data files when it asks.</li>
+        <li>Open <a href="https://colab.research.google.com" target="_blank" rel="noreferrer">colab.research.google.com</a> → File → Upload notebook → Runtime → Change runtime type → <b>T4 GPU</b> → Runtime → <b>Run all</b>, and upload the model and the two data files when it asks.</li>
         <li>Keep the tab open (~2-3 h). It makes <b>jarvis-monthly.zip</b> (if it does not download by itself: folder icon → right-click → Download).</li>
         <li>Upload it here: <input ref={fileRef} type="file" accept=".zip" disabled={Boolean(busy) || Boolean(t.installing)} onChange={(e) => upload(e.target.files && e.target.files[0])} aria-label="Upload jarvis-monthly.zip" /> {pct != null ? `${pct}%` : null}</li>
       </ol>

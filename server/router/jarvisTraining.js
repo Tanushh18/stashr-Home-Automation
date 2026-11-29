@@ -4,6 +4,7 @@
  *
  *   GET  /home/jarvis/training                 status: due date, lessons since the last round, rounds, nightly, log
  *   GET  /home/jarvis/training/notebook        the Colab notebook (.ipynb)
+ *   GET  /home/jarvis/training/current         the live add-on (zip): each round continues from it, never a new model
  *   GET  /home/jarvis/training/dataset?part=   train (default; gzip of every lesson) or test (held-back questions)
  *   PUT  /home/jarvis/training/adapter         the jarvis-*.zip from Colab (raw body, up to 200 MB) -> installed in the background
  */
@@ -31,6 +32,18 @@ router.get("/home/jarvis/training", authenticate, async (req, res) => {
 
 router.get("/home/jarvis/training/notebook", authenticate, (req, res) => {
     res.download(path.join(__dirname, "..", "ml", "jarvis", "colab_monthly.ipynb"), "stashr_jarvis_monthly.ipynb");
+});
+
+// The live add-on (the model every round continues from: training never starts a new one).
+router.get("/home/jarvis/training/current", authenticate, async (req, res) => {
+    const live = path.join(training.DIR(), "adapter");
+    if (!fs.existsSync(path.join(live, "adapter_model.safetensors"))) return res.status(404).json({ error: "No in-house model is installed yet." });
+    const zip = path.join(os.tmpdir(), `jarvis-current-${Date.now()}.zip`);
+    const code = `import zipfile,sys,os\nz=zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED)\nfor f in ("adapter_model.safetensors","adapter_config.json"):\n  z.write(os.path.join(sys.argv[1],f),f)\nz.close()`;
+    try {
+        await new Promise((ok, bad) => spawn(PY(), ["-c", code, live, zip]).on("exit", (c) => (c === 0 ? ok() : bad(new Error("zip failed")))));
+        res.download(zip, "jarvis-current.zip", () => fs.unlink(zip, () => {}));
+    } catch (e) { return res.status(500).json({ error: "Could not pack the model." }); }
 });
 
 router.get("/home/jarvis/training/dataset", authenticate, (req, res) => {
