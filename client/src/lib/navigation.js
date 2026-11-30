@@ -29,21 +29,34 @@ export function navGroups(profile) {
         ...(on(f, "smartHome") ? [{ to: "/whatsapp", label: "WhatsApp sender", icon: "send" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/sms", label: "SMS sender", icon: "sms" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/linkedin", label: "Job auto-apply", icon: "work" }] : []),
-        ...(on(f, "smartHome") ? [{ to: "/ggnhome-admin", label: "ggnHome admin", icon: "folder" }] : []),
         ...(on(f, "money") ? [{ to: "/money", label: "Money", icon: "rupee" }] : []),
         ...(on(f, "money") ? [{ to: "/bills", label: "My bills", icon: "clock" }] : []),
       ],
     },
     {
+      // The products Tanush runs: each keeps its own admin pages here instead of being spread over Workspace and Admin.
+      id: "products",
+      label: "Products",
+      items: [
+        ...(admin ? [{ to: "/media", label: "ShineOne Estate", icon: "image" }] : []),
+        ...(admin ? [{ to: "/deal-model", label: "Deal Radar", icon: "chart", end: true }, { to: "/deal-model/groq", label: "Deal Radar · Groq limits", icon: "chart" }] : []),
+        ...(on(f, "smartHome") ? [{ to: "/ggnhome-admin", label: "ggnHome", icon: "folder" }] : []),
+      ],
+    },
+    {
       id: "infra",
       label: "Infrastructure",
-      items: infra
-        ? [
-            ...(on(f, "servers") ? [{ to: "/render", label: "Control Center", icon: "tower" }] : []),
-            ...(on(f, "services") ? [{ to: "/services", label: "Usage", icon: "chart", end: true }, { to: "/services/map", label: "Service map", icon: "map" }] : []),
-            ...(on(f, "cron") ? [{ to: "/cron", label: "Cron & alerts", icon: "clock" }] : []),
-          ]
-        : [],
+      items: [
+        ...(infra
+          ? [
+              ...(on(f, "servers") ? [{ to: "/render", label: "Control Center", icon: "tower" }] : []),
+              ...(on(f, "services") ? [{ to: "/services", label: "Usage", icon: "chart", end: true }, { to: "/services/map", label: "Service map", icon: "map" }] : []),
+              ...(on(f, "cron") ? [{ to: "/cron", label: "Cron & alerts", icon: "clock" }] : []),
+            ]
+          : []),
+        // every server set up from a project's Servers tab, in one place
+        ...(on(f, "projects") ? [{ to: "/project-servers", label: "Project servers", icon: "server" }] : []),
+      ],
     },
     {
       id: "admin",
@@ -53,9 +66,6 @@ export function navGroups(profile) {
             ...(f.adminPanel ? [{ to: "/admin", label: "Admin panel", icon: "users" }] : []),
             { to: "/servers", label: "Server URLs", icon: "server" },
             { to: "/server-manager", label: "Server Manager", icon: "server" },
-            { to: "/deal-model", label: "Deal model", icon: "chart", end: true },
-            { to: "/deal-model/groq", label: "Groq limits", icon: "chart" },
-            { to: "/media", label: "ShineOne Estate Manager", icon: "image" },
             { to: "/security", label: "Security scans", icon: "scan" },
           ]
         : [],

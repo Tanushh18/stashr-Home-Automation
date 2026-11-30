@@ -1,4 +1,5 @@
 process.env.ALLOW_SIGNUP = "true";
+process.env.REGISTRY_ADMINS = "ana@example.com";
 process.env.SECRET_KEY = "test-secret";
 process.env.CRYPTO_SECRET_KEY = "test-crypto-secret";
 process.env.RATE_LIMIT_MAX = "5000";
@@ -179,6 +180,17 @@ describe("the page", () =>
     {
         expect((await request(app).get("/deal-ml/overview")).status).toBe(401);
         expect((await request(app).post("/deal-ml/control").send({ action: "pause", what: "crawl" })).status).toBe(401);
+    });
+
+    test("only the admin may read or change it: another signed-in user gets 403 on every route", async () =>
+    {
+        await request(app).post("/register").send({ name: "Bob", email: "bob@example.com", password: "master-pass", cpassword: "master-pass" });
+        const bob = (await request(app).post("/login").send({ email: "bob@example.com", password: "master-pass", client: "mobile" })).body.token;
+        const h = { Authorization: `Bearer ${bob}` };
+        expect((await request(app).get("/deal-ml/overview").set(h)).status).toBe(403);
+        expect((await request(app).post("/deal-ml/control").set(h).send({ action: "pause", what: "label" })).status).toBe(403);
+        expect((await request(app).get("/deal-ml/groq").set(h)).status).toBe(403);
+        expect((await request(app).post("/deal-ml/groq/refresh").set(h)).status).toBe(403);
     });
 
     test("overview shows crawl, labels, runs, live comparison and examples", async () =>

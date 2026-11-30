@@ -16,6 +16,7 @@
 const crypto = require("crypto");
 const express = require("express");
 const authenticate = require("../middlewares/authenticate");
+const { isAdminEmail } = require("../utils/registryDefaults");
 const rateLimit = require("../middlewares/rateLimit");
 const baseline = require("../utils/dealml/baseline");
 const T = require("../utils/dealml/text");
@@ -42,6 +43,9 @@ function requireKey(req, res, next) {
     if (!keyOk(req)) return res.status(401).json({ error: "Invalid key." });
     return next();
 }
+
+// The page, its controls (they spend Groq quota) and the Groq numbers are for the owner/admin only, like Server URLs and ShineOne.
+const adminOnly = [authenticate, (req, res, next) => (isAdminEmail(req.rootUser && req.rootUser.email) ? next() : res.status(403).json({ error: "Not allowed." }))];
 
 const round = (n, d = 3) => (n == null ? null : Math.round(n * 10 ** d) / 10 ** d);
 const numOrNull = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
@@ -151,7 +155,7 @@ async function overview() {
     };
 }
 
-router.get("/deal-ml/overview", authenticate, async (req, res) => {
+router.get("/deal-ml/overview", adminOnly, async (req, res) => {
     try {
         res.set("Cache-Control", "no-store");
         if (Date.now() - cache.at < 2500 && cache.body) return res.json(cache.body);
@@ -163,7 +167,7 @@ router.get("/deal-ml/overview", authenticate, async (req, res) => {
 });
 
 // Groq limits and usage: the numbers Groq itself reported, plus this server's own per-day count (utils/dealml/groqStore.js)
-router.get("/deal-ml/groq", authenticate, async (req, res) => {
+router.get("/deal-ml/groq", adminOnly, async (req, res) => {
     try {
         res.set("Cache-Control", "no-store");
         return res.json({ ...(await groqStore.overview()), configured: labeler.configured(), refreshing });
@@ -174,7 +178,7 @@ router.get("/deal-ml/groq", authenticate, async (req, res) => {
 
 let refreshing = false;
 // Groq has no limits endpoint: the numbers arrive with answers. This asks every key/model one 1-token question to read them now.
-router.post("/deal-ml/groq/refresh", authenticate, rateLimit({ windowMs: 60 * 1000, max: 3, message: "Refresh at most 3 times a minute." }), async (req, res) => {
+router.post("/deal-ml/groq/refresh", adminOnly, rateLimit({ windowMs: 60 * 1000, max: 3, message: "Refresh at most 3 times a minute." }), async (req, res) => {
     if (!labeler.configured()) return res.status(400).json({ error: "No Groq key is configured." });
     if (refreshing) return res.json({ ok: true, running: true });
     refreshing = true;
@@ -182,7 +186,7 @@ router.post("/deal-ml/groq/refresh", authenticate, rateLimit({ windowMs: 60 * 10
     return res.json({ ok: true, running: true });
 });
 
-router.post("/deal-ml/control", authenticate, rateLimit({ windowMs: 60 * 1000, max: 30, message: "Too many requests." }), async (req, res) => {
+router.post("/deal-ml/control", adminOnly, rateLimit({ windowMs: 60 * 1000, max: 30, message: "Too many requests." }), async (req, res) => {
     try {
         const b = req.body || {};
         const st = await store.getState();

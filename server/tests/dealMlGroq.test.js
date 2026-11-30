@@ -1,3 +1,4 @@
+process.env.REGISTRY_ADMINS = "ana@example.com";
 process.env.SECRET_KEY = "test-secret";
 process.env.CRYPTO_SECRET_KEY = "test-crypto-secret";
 process.env.RATE_LIMIT_MAX = "5000";
