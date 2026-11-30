@@ -28,6 +28,8 @@ const server = app.listen(PORT, () =>
     startScheduler();
     startHomeSweep();
     // Deal-post model: crawls public deal channels, asks Groq for labels, trains and serves /deal-ml/parse (utils/dealml/runner.js)
+    // The Groq pool: which service may use which key, and the limits per service (utils/groqPool.js), read from the database
+    require("./utils/groqPool").start();
     require("./utils/dealml/runner").start();
     // The in-house Jarvis model reads its fixed prompt once now, so the first question is fast (utils/jarvisLLM.js warm).
     setTimeout(() => require("./utils/jarvisLLM").warm().catch(() => {}), 60 * 1000).unref();

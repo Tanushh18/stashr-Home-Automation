@@ -16,7 +16,7 @@ export function buildEntries({ items = [], projects = [], profile = null, signed
     { label: "Settings", to: "/settings" },
     { label: "Apps and extension", to: "/apps" },
     ...(features.photos ? [{ label: "Photo Cloud", to: "/photos" }] : []),
-    ...(profile?.isAdmin ? [{ label: "Servers", to: "/servers" }, { label: "Stashr Server Manager", to: "/server-manager" }, { label: "ShineOne Estate Manager", to: "/media" }, { label: "Deal Radar (deal model)", to: "/deal-model" }, { label: "Groq limits and usage", to: "/deal-model/groq" }, { label: "Security", to: "/security" }] : []),
+    ...(profile?.isAdmin ? [{ label: "Servers", to: "/servers" }, { label: "Stashr Server Manager", to: "/server-manager" }, { label: "ShineOne Estate Manager", to: "/media" }, { label: "Deal Radar (deal model)", to: "/deal-model" }, { label: "Groq pool (keys, limits, usage)", to: "/groq" }, { label: "Security", to: "/security" }] : []),
     ...(features.smartHome ? [{ label: "ggnHome admin", to: "/ggnhome-admin" }] : []),
     { label: "Project servers", to: "/project-servers" },
   ].map((p) => ({ ...p, kind: "Page", hint: p.to }));

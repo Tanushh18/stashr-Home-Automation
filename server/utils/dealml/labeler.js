@@ -8,6 +8,7 @@
  *   sanitize(item, text)              one answer -> a label, or null when it cannot be trusted (not in the post)
  */
 const T = require("./text");
+const pool = require("../groqPool");
 
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 // The chat models this Groq account lists as usable for answering (limits seen: 30 requests/min, 1K requests/day, 8K tokens/min,
@@ -57,7 +58,11 @@ function parseLimitError(message) {
 // somebody (utils/dealml/groqStore.js) wants every response: the page's Groq limits and usage
 let sink = null;
 const setSink = (fn) => { sink = fn; };
-const emit = (evt) => { try { if (sink) Promise.resolve(sink({ at: Date.now(), ...evt })).catch(() => {}); } catch { /* the page's numbers never break labelling */ } };
+const emit = (evt) => {
+    try { if (sink) Promise.resolve(sink({ at: Date.now(), ...evt })).catch(() => {}); } catch { /* the page's numbers never break labelling */ }
+    // every real call counts against Deal Radar's share of Groq (the probe that reads limits does not)
+    if (!evt.probe && !evt.network) { const u = evt.usage || {}; pool.record("dealradar", { requests: 1, tokens: (u.prompt || 0) + (u.completion || 0) }); }
+};
 
 const cooling = new Map();            // "key|model" -> time it may be tried again (after a 429)
 const memLimits = new Map();         // "key|model" -> what Groq last said is left: { remTok, remReq, tokAt, reqAt }
@@ -99,7 +104,7 @@ const keyStat = (key) => { const id = keyId(key); if (!perKey.has(id)) perKey.se
 /** One row per configured key for the page: how it is doing, and until when each model is cooling down on it. */
 function keyStatus(env = process.env) {
     const now = Date.now();
-    return keys(env).map((k) => {
+    return allKeys(env).map((k) => {
         const s = keyStat(k);
         const cooling = Object.entries(s.until).filter(([, t]) => t > now).map(([m, t]) => ({ model: m, seconds: Math.ceil((t - now) / 1000) }));
         return { id: s.id, calls: s.calls, ok: s.ok, limited: s.limited, failed: s.failed, lastError: s.lastError, cooling };
@@ -107,10 +112,10 @@ function keyStatus(env = process.env) {
 }
 const stats = { calls: 0, ok: 0, rateLimited: 0, failed: 0, promptTokens: 0, completionTokens: 0, lastError: "", lastModel: "", byModel: {} };
 
-function keys(env = process.env) {
-    const raw = [env.GROQ_API_KEY, ...[2, 3, 4, 5].map((n) => env[`GROQ_API_KEY_${n}`]), ...String(env.GROQ_API_KEYS || "").split(",")];
-    return [...new Set(raw.map((k) => String(k || "").trim()).filter(Boolean))];
-}
+/** The keys Deal Radar may use right now (the Groq page decides which keys, and its limits); [] when it is off or over its limit. */
+function keys(env = process.env) { return pool.keysFor("dealradar", env); }
+/** Every Groq key in the environment, whoever may use it (the Groq page lists them all). */
+const allKeys = (env = process.env) => pool.envKeys(env);
 const models = (env = process.env) => String(env.DEAL_ML_GROQ_MODELS || DEFAULT_MODELS).split(",").map((m) => m.trim()).filter((m) => m && !NOT_FOR_LABELLING.test(m));
 const configured = (env = process.env) => keys(env).length > 0;
 
@@ -167,7 +172,10 @@ async function callGroq({ key, model, posts, fetchImpl, timeoutMs }) {
 async function labelBatch(posts, { fetchImpl = fetch, timeoutMs = 45000, env = process.env } = {}) {
     const ks = keys(env), ms = models(env);
     const out = { labels: new Map(), model: "", usage: { prompt: 0, completion: 0 }, errors: [] };
-    if (!ks.length || !posts.length) { if (!ks.length) out.errors.push("no_groq_key"); return out; }
+    if (!ks.length || !posts.length) {
+        if (!ks.length) { out.errors.push(allKeys(env).length ? "groq_blocked" : "no_groq_key"); if (allKeys(env).length) pool.noteBlocked("dealradar"); }
+        return out;
+    }
     const start = turn++ % ks.length;
     const order = [...ks.slice(start), ...ks.slice(0, start)];
     for (const model of ms) {
@@ -222,7 +230,7 @@ async function labelBatch(posts, { fetchImpl = fetch, timeoutMs = 45000, env = p
  */
 async function probe({ fetchImpl = fetch, env = process.env, timeoutMs = 20000, pauseMs = 250 } = {}) {
     const rows = [];
-    for (const key of keys(env)) {
+    for (const key of allKeys(env)) {
         for (const model of models(env)) {
             const body = { model, max_tokens: 16, temperature: 0, messages: [{ role: "user", content: "Reply with: ok" }] };
             if (/gpt-oss/.test(model)) body.reasoning_effort = "low";
@@ -250,4 +258,4 @@ async function probe({ fetchImpl = fetch, env = process.env, timeoutMs = 20000, 
 /** Forget every cooling-down and remembered limit (tests). */
 const reset = () => { cooling.clear(); memLimits.clear(); };
 
-module.exports = { reset, coolSeconds, parseContent, estimateTokens, probe, parseDuration, parseHeaders, parseLimitError, setSink, keyId, labelBatch, sanitize, keys, models, configured, stats, keyStatus, SYSTEM, userPrompt };
+module.exports = { allKeys, reset, coolSeconds, parseContent, estimateTokens, probe, parseDuration, parseHeaders, parseLimitError, setSink, keyId, labelBatch, sanitize, keys, models, configured, stats, keyStatus, SYSTEM, userPrompt };

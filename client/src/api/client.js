@@ -466,6 +466,9 @@ export const getDealModel = () => instance.get("/deal-ml/overview").then((r) => 
 export const dealModelControl = (body) => instance.post("/deal-ml/control", body).then((r) => r.data);
 export const getGroqLimits = () => instance.get("/deal-ml/groq").then((r) => r.data);
 export const refreshGroqLimits = () => instance.post("/deal-ml/groq/refresh").then((r) => r.data);
+/* The Groq pool (server/utils/groqPool.js): which service may use which key, and the limits per service. */
+export const getGroqPool = () => instance.get("/groq-pool").then((r) => r.data);
+export const saveGroqPool = (body) => instance.put("/groq-pool", body).then((r) => r.data);
 
 /* Jarvis (server/utils/jarvis.js): the model on the Stashr server can take a while, hence the long wait. */
 export const getJarvis = () => instance.get("/home/jarvis").then((r) => r.data);

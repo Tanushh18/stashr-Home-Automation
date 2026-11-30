@@ -57,10 +57,12 @@ test("ShineOne Estate, Deal Radar and ggnHome sit together under one Products gr
   const groups = navGroups({ isAdmin: true, features: {} });
   const products = groups.find((g) => g.id === "products");
   assert.equal(products.label, "Products");
-  assert.deepEqual(products.items.map((i) => i.to), ["/media", "/deal-model", "/deal-model/groq", "/ggnhome-admin"]);
+  assert.deepEqual(products.items.map((i) => i.to), ["/media", "/deal-model", "/ggnhome-admin"]);
   // they no longer sit in Workspace or Admin
   assert.ok(!groups.find((g) => g.id === "workspace").items.some((i) => i.to === "/ggnhome-admin"));
-  assert.ok(!groups.find((g) => g.id === "admin").items.some((i) => ["/media", "/deal-model", "/deal-model/groq"].includes(i.to)));
+  assert.ok(!groups.find((g) => g.id === "admin").items.some((i) => ["/media", "/deal-model", "/groq"].includes(i.to)));
+  // the Groq pool (shared by every service, not only Deal Radar) sits under Infrastructure, admin only
+  assert.ok(groups.find((g) => g.id === "infra").items.some((i) => i.to === "/groq" && i.label === "Groq pool"));
   // the order: Workspace, Products, Infrastructure, Admin
   assert.deepEqual(groups.map((g) => g.id), ["vault", "workspace", "products", "infra", "admin"]);
 });
@@ -69,7 +71,7 @@ test("Products keeps each page's own access rule: ShineOne and Deal Radar need t
   const member = navGroups({ features: {} }).find((g) => g.id === "products");
   assert.deepEqual(member.items.map((i) => i.to), ["/ggnhome-admin"]);
   const noHome = navGroups({ isAdmin: true, features: { smartHome: false } }).find((g) => g.id === "products");
-  assert.deepEqual(noHome.items.map((i) => i.to), ["/media", "/deal-model", "/deal-model/groq"]);
+  assert.deepEqual(noHome.items.map((i) => i.to), ["/media", "/deal-model"]);
   assert.ok(!navGroups({ features: { smartHome: false } }).some((g) => g.id === "products"));          // an empty group disappears
 });
 
@@ -84,6 +86,11 @@ test("Project servers is under Infrastructure and follows the Projects feature",
 test("the deal-model pages light the Deal Radar entry, the Groq page its own", () => {
   const groups = navGroups({ isAdmin: true, features: {} });
   assert.equal(activeEntry(groups, "/deal-model").to, "/deal-model");
-  assert.equal(activeEntry(groups, "/deal-model/groq").to, "/deal-model/groq");
+  assert.equal(activeEntry(groups, "/groq").to, "/groq");
   assert.equal(activeEntry(groups, "/project-servers").to, "/project-servers");
+});
+
+test("the Groq pool entry is for the admin only", () => {
+  assert.ok(!labels(navGroups({ features: {} })).includes("Groq pool"));
+  assert.ok(labels(navGroups({ isAdmin: true, features: {} })).includes("Groq pool"));
 });

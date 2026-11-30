@@ -31,7 +31,7 @@ async function mapLimit(items, limit, fn) {
     await Promise.all(Array.from({ length: Math.max(1, limit) }, async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); } }));
     return out;
 }
-const PARALLEL = () => Math.max(1, require("../../utils/aiAssistant").keysOf({ key: "GROQ_API_KEY" }).length);
+const PARALLEL = () => Math.max(1, require("../../utils/groqPool").envKeys().length);
 const GROQ_MODELS = (process.env.JARVIS_DATA_MODELS || "openai/gpt-oss-120b,openai/gpt-oss-20b").split(",").map((m) => m.trim()).filter(Boolean);
 let turn = 0;
 /** One Groq call with a JSON answer, cached by its prompt. Waits and retries through rate limits. */
@@ -42,7 +42,7 @@ async function groqJson(key, system, prompt, { maxTokens = 3000 } = {}) {
     for (let attempt = 0; attempt < 9; attempt++) {
         // Groq's free limits are per model: taking the models in turn triples how fast the set is written.
         process.env.GROQ_MODEL = GROQ_MODELS[turn++ % GROQ_MODELS.length];
-        const r = await ai.complete(system, prompt, { maxTokens, exclude: "local" }).catch(() => null);
+        const r = await ai.complete(system, prompt, { maxTokens, exclude: "local", consumer: "jarvis" }).catch(() => null);
         const text = r && r.text;
         const m = text && text.match(/\{[\s\S]*\}/);
         if (m) {

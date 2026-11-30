@@ -18,10 +18,8 @@ const LOCAL_TIMEOUT = 60000;
  */
 const BUDGET = { chat: 220, tools: 400, complex: 900 };
 
-function groqKeys() {
-    const raw = [process.env.GROQ_API_KEY, ...[2, 3, 4, 5].map((n) => process.env[`GROQ_API_KEY_${n}`]), ...String(process.env.GROQ_API_KEYS || "").split(",")];
-    return [...new Set(raw.map((k) => String(k || "").trim()).filter(Boolean))];
-}
+// The keys Jarvis may use: the Groq page (utils/groqPool.js) decides which keys and how much; [] when Jarvis is off or over its limit.
+function groqKeys() { return require("./groqPool").keysFor("jarvis"); }
 let turnAt = 0;
 function keyOrder() {
     const ks = groqKeys();
@@ -115,7 +113,8 @@ async function readGroq(r, model, onText) {
     if (onText) return readStream(r.body, onText);
     const j = await r.json();
     const m = j.choices && j.choices[0] && j.choices[0].message;
-    return { content: (m && m.content) || "", toolCalls: toolCallsOf(m) };
+    const used = j && j.usage ? (j.usage.total_tokens || (j.usage.prompt_tokens || 0) + (j.usage.completion_tokens || 0)) : 0;
+    return { content: (m && m.content) || "", toolCalls: toolCallsOf(m), tokens: used };
 }
 
 async function callLocal({ messages: given, tools: offered, finalRound, onText, maxTokens, fetchImpl, timeoutMs = LOCAL_TIMEOUT }) {
@@ -156,9 +155,15 @@ async function chat({ messages, tools = [], finalRound = false, privateOnly = fa
                 for (const key of keyOrder()) {
                     const k = key.slice(-6) + "|" + model;
                     if ((cooling.get(k) || 0) > now()) continue;
-                    try { return done({ ...(await callGroq(key, model, { messages, tools, finalRound, onText: onT, maxTokens, fetchImpl })), provider: "groq", model }, t0); }
+                    try {
+                        const out = await callGroq(key, model, { messages, tools, finalRound, onText: onT, maxTokens, fetchImpl });
+                        // streamed answers carry no usage: about 4 characters a token, the question plus the answer
+                        require("./groqPool").record("jarvis", { requests: 1, tokens: out.tokens || Math.ceil((JSON.stringify(messages).length + String(out.content || "").length) / 4) });
+                        return done({ ...out, provider: "groq", model }, t0);
+                    }
                     catch (e) {
                         last = e;
+                        require("./groqPool").record("jarvis", { requests: 1 });       // a refused / limited call is still a call
                         if (wrote) throw e;                       // half an answer was already spoken: never start it again
                         // Limited: rest this key for this model (Groq says how long), and try the next key / model at once.
                         if (e.status === 429) { cooling.set(k, now() + Math.min(Math.max(e.retryAfter || 20, 5), 120) * 1000); continue; }
@@ -207,9 +212,11 @@ async function research({ messages, onText = null, fetchImpl = fetch }) {
         try {
             const r = await fetchImpl(GROQ_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30000),
                 body: JSON.stringify({ model: process.env.JARVIS_RESEARCH_MODEL || "openai/gpt-oss-120b", reasoning_effort: "low", temperature: 0.3, max_tokens: 900, stream: Boolean(onText), tools: [{ type: "browser_search" }], messages }) });
+            require("./groqPool").record("jarvis", { requests: 1 });
             if (!r.ok) { last = new Error(`research HTTP ${r.status}`); if (r.status === 429 || r.status >= 500) continue; throw last; }
-            if (onText) { const out = await readStream(r.body, (d) => onText(clean(d))); return { content: clean(out.content), provider: "groq-research" }; }
+            if (onText) { const out = await readStream(r.body, (d) => onText(clean(d))); require("./groqPool").record("jarvis", { requests: 0, tokens: Math.ceil((JSON.stringify(messages).length + String(out.content || "").length) / 4) }); return { content: clean(out.content), provider: "groq-research" }; }
             const j = await r.json();
+            require("./groqPool").record("jarvis", { requests: 0, tokens: (j.usage && j.usage.total_tokens) || 0 });
             return { content: clean((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || ""), provider: "groq-research" };
         } catch (e) { last = e; }
     }

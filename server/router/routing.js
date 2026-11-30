@@ -378,6 +378,7 @@ router.use(require("./homeRoom"));
 router.use(require("./wa"));
 router.use(require("./linkedin"));
 router.use(require("./dealMl"));
+router.use(require("./groqPool"));
 router.use(require("./sms"));
 router.use(require("./ggnadmin"));
 router.use(require("./expenses"));

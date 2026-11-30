@@ -172,7 +172,7 @@ export default function DealModel() {
         <div className={`dm-stage ${rt.step === "label" ? "is-active" : ""}`}>
           <span>2 · Groq checks them</span>
           <b>{(o.rate?.labelsLastHour ?? 0).toLocaleString()}<em>/h</em></b>
-          <small>{!labelOn ? "turned off: nothing is sent to Groq · " : ""}{o.labels.pending.toLocaleString()} waiting · {rt.groq?.parallel || 1} request{(rt.groq?.parallel || 1) > 1 ? "s" : ""} at a time ({rt.groq?.keys || 0} key{rt.groq?.keys === 1 ? "" : "s"}) · <Link to="/deal-model/groq">limits &amp; usage</Link></small>
+          <small>{!labelOn ? "turned off: nothing is sent to Groq · " : ""}{o.labels.pending.toLocaleString()} waiting · {rt.groq?.parallel || 1} request{(rt.groq?.parallel || 1) > 1 ? "s" : ""} at a time ({rt.groq?.keys || 0} key{rt.groq?.keys === 1 ? "" : "s"}) · <Link to="/groq">Groq pool</Link></small>
         </div>
         <i className="dm-arrow">→</i>
         <div className={`dm-stage ${rt.training || rt.step === "train" ? "is-active" : ""}`}>
@@ -252,7 +252,7 @@ export default function DealModel() {
             {!(rt.groq?.keyList || []).length && <tr><td colSpan="5" className="dm-dim">No Groq key on this server.</td></tr>}
           </tbody>
         </table>
-        <p className="dm-dim">Add more keys as <code>GROQ_API_KEY_2</code> … <code>_5</code> or <code>GROQ_API_KEYS=a,b,c</code>: each key labels its own batch at the same time, so labelling gets faster. <Link to="/deal-model/groq">Limits and usage per key and model →</Link></p>
+        <p className="dm-dim">Add more keys as <code>GROQ_API_KEY_2</code> … <code>_5</code> or <code>GROQ_API_KEYS=a,b,c</code>: each key labels its own batch at the same time, so labelling gets faster. <Link to="/groq">Groq pool: who uses which key, limits and usage →</Link></p>
       </section>
 
       <section className="dm-card">

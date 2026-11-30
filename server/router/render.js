@@ -301,8 +301,12 @@ router.post("/render/ops/diagnose", async (req, res) => {
   if (req.body?.allowExternalProcessing !== true) {
     return res.status(400).json({ error: "Explicit consent is required before sending redacted logs to the optional AI provider." });
   }
-  const apiKey = process.env.GROQ_API_KEY || "";
-  if (!apiKey) return res.status(503).json({ error: "AI diagnosis is not configured. Set GROQ_API_KEY on the server, or use the built-in rule-based diagnosis." });
+  const pool = require("../utils/groqPool");
+  const apiKey = pool.keysFor("diagnosis")[0] || "";          // the Groq page decides which key (and how much) AI diagnosis may use
+  if (!apiKey) {
+    if (pool.envKeys().length) pool.noteBlocked("diagnosis");
+    return res.status(503).json({ error: pool.envKeys().length ? "AI diagnosis has no Groq key to use right now (off, over its limit, or all keys are assigned to other services: see the Groq page). Use the built-in rule-based diagnosis." : "AI diagnosis is not configured. Set GROQ_API_KEY on the server, or use the built-in rule-based diagnosis." });
+  }
   const rawLogs = Array.isArray(req.body?.logs) ? req.body.logs.join("\n") : String(req.body?.logs || "");
   if (!rawLogs.trim() || rawLogs.length > 20000) return res.status(400).json({ error: "Provide 1–20,000 characters of logs." });
   const serviceName = String(req.body?.serviceName || "Render service").replace(/[\r\n]/g, " ").slice(0, 120);
@@ -328,6 +332,7 @@ router.post("/render/ops/diagnose", async (req, res) => {
       signal: AbortSignal.timeout(20000)
     });
     const payload = await response.json().catch(() => ({}));
+    pool.record("diagnosis", { requests: 1, tokens: (payload && payload.usage && payload.usage.total_tokens) || 0 });
     if (!response.ok) return res.status(502).json({ error: "The AI provider rejected the request. Check provider quota/model configuration." });
     const diagnosis = payload?.choices?.[0]?.message?.content;
     if (typeof diagnosis !== "string" || !diagnosis.trim()) return res.status(502).json({ error: "The AI provider returned no diagnosis." });
