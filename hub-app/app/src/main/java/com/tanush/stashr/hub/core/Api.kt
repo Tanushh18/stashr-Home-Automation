@@ -87,13 +87,16 @@ class Api(ctx: Context) {
      * One Jarvis talk turn as a stream of JSON lines (POST /home/agent/jarvis/talk): onLine gets {"t":"text","text":…} while the
      * answer is written and {"t":"done",…} at the end. Returns the "done" line. 90 s: a long answer can take a while to finish.
      */
-    fun jarvisTalk(text: String, onLine: (JSONObject) -> Unit): JSONObject? = failover {
+    /** `alts`: the recogniser's other guesses for the same words; the server's rules may find the request in one of them. */
+    fun jarvisTalk(text: String, alts: List<String> = emptyList(), onLine: (JSONObject) -> Unit): JSONObject? = failover {
         val c = open("/home/agent/jarvis/talk", "POST", true, 90000)
         try {
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
             c.setRequestProperty("Accept", "application/x-ndjson")
-            c.outputStream.use { it.write(JSONObject().put("text", text.take(500)).toString().toByteArray()) }
+            val body = JSONObject().put("text", text.take(500))
+            if (alts.isNotEmpty()) body.put("alts", org.json.JSONArray(alts.take(3).map { it.take(300) }))
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = c.responseCode
             if (code !in 200..299) { read(c); null }
             else {
@@ -118,6 +121,12 @@ class Api(ctx: Context) {
         val server = prefs.servers.firstOrNull() ?: prefs.server
         val uri = android.net.Uri.parse(server + "/home/agent/jarvis/speak.mp3").buildUpon().appendQueryParameter("text", text.take(600)).apply { if (private) appendQueryParameter("private", "1") }.build()
         return uri to mapOf("Authorization" to "Bearer " + prefs.token)
+    }
+
+    /** The last picture of the Mac's screen ("show my laptop screen"), or null when there is none. */
+    fun macScreen(): ByteArray? = failover {
+        val c = open("/home/agent/jarvis/screen.jpg", "GET", true, 20000)
+        try { if (c.responseCode in 200..299) c.inputStream.use { it.readBytes() } else null } finally { c.disconnect() }
     }
 
     fun jarvisSpeak(text: String, private: Boolean = false): ByteArray? = postBytes("/home/agent/jarvis/speak", JSONObject().put("text", text.take(600)).put("private", private))

@@ -41,6 +41,8 @@ class Prefs(ctx: Context) {
 
     /** The always-there "Hello, connected to your home" notification (on unless the person turns it off). */
     var statusOn: Boolean get() = p.getBoolean("statusOn", true); set(v) = p.edit().putBoolean("statusOn", v).apply()
+    /** "Share notifications with Jarvis" (work/NoticeWatch.kt): off until this phone's user turns it on. */
+    var shareNotices: Boolean get() = p.getBoolean("shareNotices", false); set(v) = p.edit().putBoolean("shareNotices", v).apply()
 
     /** Always-on mode: a foreground service keeps location working in the background. On by default for every phone; the person can switch it off on this phone only. */
     var alwaysOn: Boolean get() = p.getBoolean("alwaysOn", true); set(v) = p.edit().putBoolean("alwaysOn", v).apply()

@@ -29,8 +29,13 @@ const COMMANDS = {
     dark_mode: { say: "Mac dark mode on or off (on: true/false)", wait: true },
     notify: { say: "Show a notification on the Mac (text)" },
     empty_trash: { say: "Empty the Mac's trash", confirm: true },
-    brightness: { say: "Mac screen brightness up or down (action)" }
+    brightness: { say: "Mac screen brightness up or down (action)" },
+    search: { say: "Search the web in a browser on the Mac (url: the search address, browser: e.g. Google Chrome)", wait: true },
+    screen: { say: "Send a picture of the Mac's screen now (POST /home/mac/screen), so the tablet or website can show it", wait: true }
 };
+const screens = new Map();          // owner -> { buf, at, type } the last picture of the Mac's screen (kept 10 minutes)
+const SCREEN_MS = 10 * 60 * 1000;
+const MAX_SCREEN = 4 * 1024 * 1024;
 
 const hash = (t) => crypto.createHash("sha256").update(String(t)).digest("hex");
 const newToken = () => "mac_" + crypto.randomBytes(24).toString("hex");
@@ -94,6 +99,32 @@ function result(owner, { id, ok, text, status } = {}) {
 
 function report(owner, status) { const s = streams.get(String(owner)); if (s && status && typeof status === "object") { s.status = status; s.seen = Date.now(); } }
 
+/** The Mac sent a picture of its screen (JPEG or PNG). -> true when kept. */
+function saveScreen(owner, buf, type = "image/jpeg", now = Date.now()) {
+    if (!Buffer.isBuffer(buf) || buf.length < 100 || buf.length > MAX_SCREEN) return false;
+    const jpeg = buf[0] === 0xff && buf[1] === 0xd8, png = buf[0] === 0x89 && buf[1] === 0x50;
+    if (!jpeg && !png) return false;
+    screens.set(String(owner), { buf, at: now, type: png ? "image/png" : "image/jpeg" });
+    return true;
+}
+/** The last screen picture of this Mac (10 minutes at most), or null. */
+function screen(owner, now = Date.now()) {
+    const s = screens.get(String(owner));
+    if (!s || now - s.at > SCREEN_MS) { screens.delete(String(owner)); return null; }
+    return s;
+}
+
+/** Forgets this owner's Mac: the token stops working and the open stream is closed. */
+async function unpair(owner) {
+    const HomeSettings = require("../models/homeSettings");
+    await HomeSettings.updateOne({ owner }, { $unset: { "jarvis.mac": "" } });
+    const s = streams.get(String(owner));
+    if (s) try { s.res.end(); } catch (e) { /* gone */ }
+    streams.delete(String(owner));
+    screens.delete(String(owner));
+    return true;
+}
+
 function line(owner) {
     const s = streams.get(String(owner));
     if (!s) return "The Mac is not connected (its Stashr agent is not running).";
@@ -101,4 +132,4 @@ function line(owner) {
     return `${s.name} is online${Number.isFinite(st.battery) ? `, battery ${st.battery} percent${st.charging ? ", charging" : ""}` : ""}${st.front ? `, ${st.front} in front` : ""}.`;
 }
 
-module.exports = { COMMANDS, hash, ownerOfToken, pair, attach, online, send, result, report, line, streams };
+module.exports = { COMMANDS, hash, ownerOfToken, pair, unpair, attach, online, send, result, report, line, streams, saveScreen, screen };

@@ -144,6 +144,7 @@ class MainActivity : Activity() {
         body.addView(permissionsCard())
 
         body.addView(remoteLockCard())
+        body.addView(noticesCard())
 
         val room = ui.card("Room Lab", "Kamre ki pehchan: har kamre mein khade hoke phone ko sikhao, phir Stashr bata sakta hai ki aap kaun se kamre mein ho.")
         room.addView(ui.primary("Room Lab kholo") { startActivity(Intent(this, RoomLabActivity::class.java)) })
@@ -164,11 +165,25 @@ class MainActivity : Activity() {
         body.addView(help)
 
         val privacy = ui.card("Private by design")
-        privacy.addView(ui.dim("Only your location (latitude, longitude, accuracy, speed), battery level and Wi-Fi connected yes/no are sent, only to your Stashr server. No passwords, contacts or messages. The only notification it keeps is a quiet “connected to your home” one, which you can switch off here. While a family TV shows the live map, your location is sent every few seconds until it is closed. The owner of your Stashr can turn on a location history (places and trips) on their own website; nothing from it is shown on this phone. If you turn on Room location (Room Lab), the Wi-Fi networks and Bluetooth devices this phone hears are sent too, as unreadable codes with their signal strength, so Stashr can tell which room you are in."))
+        privacy.addView(ui.dim("Only your location (latitude, longitude, accuracy, speed), battery level and Wi-Fi connected yes/no are sent, only to your Stashr server. No passwords, contacts or messages (notifications only if you turn on “Share notifications with Jarvis” above). The only notification it keeps is a quiet “connected to your home” one, which you can switch off here. While a family TV shows the live map, your location is sent every few seconds until it is closed. The owner of your Stashr can turn on a location history (places and trips) on their own website; nothing from it is shown on this phone. If you turn on Room location (Room Lab), the Wi-Fi networks and Bluetooth devices this phone hears are sent too, as unreadable codes with their signal strength, so Stashr can tell which room you are in."))
         body.addView(privacy)
 
         body.addView(ui.danger("Disconnect") { confirmDisconnect() })
         body.addView(ui.dim("Version ${BuildConfig.VERSION_NAME}"))
+    }
+
+    /** Share notifications with Jarvis: off by default; needs this switch and Android's Notification access. */
+    private fun noticesCard(): View {
+        val allowed = com.tanush.stashr.where.work.NoticeWatch.allowed(this)
+        val on = prefs.shareNotices && allowed
+        val card = ui.card("Share notifications with Jarvis", if (on) "ON: Jarvis can tell you what's new on this phone (“What notifications do I have?”)." else "OFF: Jarvis does not see this phone's notifications.")
+        card.addView(ui.dim("Only the app's name, the title and a short line are sent, and only to your Stashr server, where they are kept for a day. One-time codes and card numbers are taken out first; ongoing ones (music, maps, downloads) and ones hidden on the lock screen are never sent."))
+        when {
+            on -> card.addView(ui.quiet("Stop sharing") { prefs.shareNotices = false; render() })
+            prefs.shareNotices && !allowed -> card.addView(ui.primary("Allow Notification access") { open(com.tanush.stashr.where.work.NoticeWatch.settingsIntent()) })
+            else -> card.addView(ui.primary("Share with Jarvis") { prefs.shareNotices = true; if (!allowed) open(com.tanush.stashr.where.work.NoticeWatch.settingsIntent()); render() })
+        }
+        return card
     }
 
     /** Remote lock: the owner allows it here, once, through Android's own screen. Off by default. */

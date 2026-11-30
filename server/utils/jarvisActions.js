@@ -297,6 +297,69 @@ add("mac_notify", "Mac", "Show a notification on the Mac (text)", (c) => { const
 add("mac_dark_mode", "Mac", "Mac dark mode on or off (value: on/off)", (c) => { const on = !/\b(off|light|band)\b/.test(macWord(c.args.value || c.args.text)); return macDo(c, "dark_mode", { on }, `Dark mode ${on ? "on" : "off"}.`); });
 add("mac_brightness", "Mac", "Mac screen brightness up or down (value)", (c) => { const up = !/\b(down|lower|kam|dim)\b/.test(macWord(c.args.value || c.args.text)); return macDo(c, "brightness", { action: up ? "up" : "down" }, `Brightness ${up ? "up" : "down"}.`); });
 add("mac_empty_trash", "Mac", "Empty the Mac's trash", (c) => macDo(c, "empty_trash", {}, "Trash emptied."), { confirm: true });
+/** "Open Chrome and search for Azure tutorials", "search cheap flights on my laptop": a web search in a browser on the Mac. */
+const BROWSERS = { chrome: "Google Chrome", "google chrome": "Google Chrome", safari: "Safari", firefox: "Firefox", arc: "Arc", edge: "Microsoft Edge", brave: "Brave Browser" };
+add("mac_search", "Mac", "Search the web in a browser on the Mac (text: what to search; value: the browser, e.g. chrome, safari; to: youtube to search YouTube)", (c) => {
+    const q = String(c.args.text || "").replace(/\s+/g, " ").trim().slice(0, 200);
+    if (!q) return "What should I search for on the Mac?";
+    const browser = BROWSERS[macWord(c.args.value).trim()] || "";
+    const yt = /youtube/.test(macWord(c.args.to));
+    const url = yt ? `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}` : `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+    return macDo(c, "search", { url, browser }, `Searching ${yt ? "YouTube" : "Google"} for “${q}”${browser ? ` in ${browser}` : ""} on your Mac.`);
+});
+/** "Show my laptop screen": the Mac sends a picture of its screen; the tablet or the website shows it. */
+add("mac_screen", "Mac", "Show the Mac's screen right now (a live picture, shown on the tablet or the website)", async (c) => {
+    const mac = require("./macLink");
+    if (!mac.online(c.owner)) return "Your Mac isn't connected. On the Mac, run the Stashr Mac agent (Jarvis page, Mac section).";
+    const r = await mac.send(c.owner, "screen", {}, { waitMs: 12000 });
+    const shot = mac.screen(c.owner);
+    if (shot && Date.now() - shot.at < 20000) return { reply: "Here's your Mac's screen.", show: { kind: "mac_screen", at: shot.at } };
+    return r.text ? `The Mac couldn't send its screen: ${r.text}.` : "The Mac didn't send its screen in time. Allow Screen Recording for node in System Settings → Privacy & Security on the Mac.";
+});
+
+/* ── The tablet's own music and volume (it plays YouTube Music) ── */
+const TABLET_MEDIA = { pause: "pause", play: "play", resume: "play", next: "next", skip: "next", previous: "previous", back: "previous", stop: "pause", louder: "volume_up", up: "volume_up", quieter: "volume_down", down: "volume_down", mute: "mute", unmute: "unmute" };
+function tabletMediaOf(v) {
+    const s = macWord(v);
+    if (/\b(unmute)\b/.test(s)) return "unmute";
+    if (/\b(mute|chup)\b/.test(s)) return "mute";
+    if (/\b(volume|awaaz|awaz|aawaz|sound)\b/.test(s) && /\b(up|badhao|badha|tez|zyada|increase|louder|high)\b/.test(s)) return "volume_up";
+    if (/\b(volume|awaaz|awaz|aawaz|sound)\b/.test(s) && /\b(down|kam|dheere|decrease|lower|quieter|low)\b/.test(s)) return "volume_down";
+    if (/\b(next|skip|agla|agli)\b/.test(s)) return "next";
+    if (/\b(previous|prev|pichla|pichli|back)\b/.test(s)) return "previous";
+    if (/\b(pause|stop|ruko|roko|band)\b/.test(s)) return "pause";
+    if (/\b(play|resume|chalao|chala|continue|shuru)\b/.test(s)) return "play";
+    return TABLET_MEDIA[s.trim()] || "";
+}
+add("tablet_media", "Tablet", "Music on the home tablet: pause, play, next, previous, volume up, volume down, mute (value)", async (c) => {
+    const action = tabletMediaOf(c.args.value || c.args.text);
+    if (!action) return "Pause, play, next, previous or volume on the tablet?";
+    const said = { pause: "Paused on the tablet.", play: "Playing on the tablet.", next: "Next song.", previous: "Previous song.", volume_up: "Tablet volume up.", volume_down: "Tablet volume down.", mute: "Tablet muted.", unmute: "Tablet unmuted." }[action];
+    // Asked on the tablet itself: it does it at once (no queue round trip).
+    if (c.fromHub) return { reply: said, local: { type: "media", args: { action } } };
+    return deviceCommand(c, "hub", "media", { action }, said);
+});
+
+/* ── Every device, the notifications, a web page ── */
+add("devices_list", "Smart home", "Every connected device (tablet, TV, Mac, laptop, phones): online or offline, battery", async (c) => {
+    const d = require("./jarvisDevices");
+    return d.line(await d.list(c.owner));
+});
+add("notifications", "Phones", "What's new: notifications the phones shared, home alerts, bills due, today's reminders, servers down (a short summary; 'read full details' reads all)", async (c) => (await require("./jarvisNotices").summary(c.owner, { person: String(c.args.to || "").trim() })).reply);
+add("read_page", "Jarvis", "Read a web page and summarise it (text: the https address)", async (c) => {
+    let url = String(c.args.text || "").trim();
+    if (url && !/^https?:\/\//.test(url)) url = "https://" + url;
+    if (!/^https:\/\/[^\s/]+\.[a-z]{2,}/i.test(url)) return "Which page should I read? Say its address.";
+    const host = new URL(url).hostname;
+    const reading = require("./jarvisReading");
+    let html;
+    try { html = await reading.safeFetch(url); } catch (e) { const m = String(e.message || "I couldn't open that page"); return m.charAt(0).toUpperCase() + m.slice(1) + "."; }
+    const page = reading.pageText(html);
+    if (!page.text) return "I couldn't find readable text on that page.";
+    const sum = await reading.summarizeText(page.text, { title: page.title, brain: c.brain || null });
+    reading.keep(c.owner, page.title || host, page.text);
+    return `${page.title ? `${page.title}. ` : ""}${sum} Say “read full details” to hear the whole page.`;
+});
 
 /* ── Rules made by talking (utils/jarvisRules.js) ── */
 add("rule_add", "Smart home", "Make a rule: when someone reaches or leaves a place, do things (text: the whole sentence)", async (c) => {
@@ -352,7 +415,7 @@ const AREA_WORDS = {
     WhatsApp: /\b(whatsapp|wa|watsapp|message|msg|messages|bhejo|bhej|send|link|url|report|sender|daily limit)\b/,
     SMS: /\b(sms|text message|ggnhome)\b/,
     Jobs: /\b(jobs?|linkedin|naukri|apply|applying|applications?|recruiter|resume)\b/,
-    Tablet: /\b(tablet|tab|screen|camera|photo|clip|speed|wifi|wi-fi|scan|announce|bolo|update|map|room|today)\b/,
+    Tablet: /\b(tablet|tab|screen|camera|photo|clip|speed|wifi|wi-fi|scan|announce|bolo|update|map|room|today|song|songs|gaana|gaane|music)\b/,
     TV: /\b(tv|television|movie|film|volume)\b/,
     Bills: /\b(bills?|bijli|electricity|due|pay|paid|recharge|emi)\b/,
     Money: /\b(money|kharch\w*|spend\w*|expenses?|paisa|paise|balance|bank|salary|payment|rupees?|rs)\b/,
@@ -361,9 +424,9 @@ const AREA_WORDS = {
     "Smart home": /\b(home|ghar|scenes?|devices?|rooms?|dashboard|insights?|usage|brief|briefing|overview|overall|automations?|movie night|good night)\b/,
     Servers: /\b(servers?|site|sites|website|websites|down|incidents?|cpu|memory|leader|deploy|ping|load|admin|panel)\b/,
     Telegram: /\b(telegram)\b/,
-    Jarvis: /\b(jarvis|voice|awaaz|memory)\b/,
-    Phones: /\b(phones?|mobile|sync|syncing)\b/,
-    Mac: /\b(mac|macbook|laptop|computer)\b/
+    Jarvis: /\b(jarvis|voice|awaaz|memory|page|article|website|https?)\b/,
+    Phones: /\b(phones?|mobile|sync|syncing|notifications?|alerts?|updates?)\b/,
+    Mac: /\b(mac|macbook|laptop|computer|chrome|safari|browser|google karo|search)\b/
 };
 /** The same areas in Devanagari (speech recognition often writes Hindi this way); \b does not work for Devanagari, so substrings. */
 const AREA_HINDI = {
@@ -410,7 +473,7 @@ function schemaFor(text) {
 const TOOL = schemaFor("");
 
 /** Runs one action as the owner. -> { reply, confirm? } (confirm: ask first; `confirmed` skips the question). */
-async function run(owner, args, { confirmed = false, self = require("./stashrSelf") } = {}) {
+async function run(owner, args, { confirmed = false, self = require("./stashrSelf"), fromHub = false, brain = null } = {}) {
     const a = ACTION[String((args && args.action) || "")];
     if (!a) return { reply: "I can't do that in Stashr yet." };
     if (a.confirm && !confirmed && a.ask) {
@@ -420,11 +483,16 @@ async function run(owner, args, { confirmed = false, self = require("./stashrSel
     if (a.confirm && !confirmed) return { reply: `${a.say}${args.text ? `: “${String(args.text).slice(0, 120)}”` : ""}${args.to ? ` to ${args.to}` : ""}? Say “yes” to confirm.`, confirm: { tool: "stashr_do", action: a.name } };
     const HomeDevice = require("../models/homeDevice");
     const c = {
-        owner, args: args || {},
+        owner, args: args || {}, fromHub, brain,
         call: (method, path, body) => self.call(owner, method, path, body),
         device: async (kind) => (await HomeDevice.find({ owner, kind }).sort({ lastSeen: -1 }).limit(1).lean())[0] || null
     };
-    try { return { reply: await a.run(c), ...(a.info ? { info: true } : {}) }; } catch (e) { return { reply: `That did not work: ${e.message || "error"}.` }; }
+    try {
+        // An action answers with a sentence, or with { reply, show?, local? } (a picture to show, a command the tablet runs itself).
+        const out = await a.run(c);
+        const o = out && typeof out === "object" ? out : { reply: out };
+        return { ...o, reply: String(o.reply || ""), ...(a.info ? { info: true } : {}), area: a.area };
+    } catch (e) { return { reply: `That did not work: ${e.message || "error"}.`, failed: true, area: a.area }; }
 }
 
 module.exports = { ACTIONS: A, ACTION, TOOL, AREA_WORDS, run, phoneOf, compact, actionsFor, schemaFor };

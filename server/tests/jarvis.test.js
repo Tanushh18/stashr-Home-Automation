@@ -155,7 +155,7 @@ describe("jarvis: doing things", () => {
         const w = world("");
         const seen = [];
         w.deps.brain = async (o) => { seen.push(o.messages[o.messages.length - 1]); return o.messages[o.messages.length - 1].role === "tool" ? { content: "180", toolCalls: [] } : { content: "", toolCalls: [{ id: "x", name: "calculate", args: { a: 15 } }] }; };
-        expect((await jarvis.think("o1", "what is 15 times 12", w.deps)).reply).toBe("180");
+        expect((await jarvis.think("o1", "what is 15 times 12 today", w.deps)).reply).toBe("180");
         expect(seen[1].content).toBe("There is no such tool.");
     });
 
@@ -182,10 +182,10 @@ describe("jarvis: doing things", () => {
     });
 
     test("chat, weather, history; a silent model", async () => {
-        expect((await jarvis.think("o1", "hello", world('{"answer":"Namaste! Kya karna hai?"}').deps)).reply).toBe("Namaste! Kya karna hai?");
+        expect((await jarvis.think("o1", "tell me something nice", world('{"answer":"Namaste! Kya karna hai?"}').deps)).reply).toBe("Namaste! Kya karna hai?");
         expect((await jarvis.think("o1", "mausam?", world('{"tool":"weather","args":{}}').deps)).reply).toContain("21°C");
         expect((await jarvis.think("o1", "papa kal kab nikle", world('{"tool":"history","args":{"question":"papa kal kab nikle"}}').deps)).reply).toBe("history: papa kal kab nikle");
-        const quiet = await jarvis.think("o1", "hello", world(null).deps);
+        const quiet = await jarvis.think("o1", "tell me something nice", world(null).deps);
         expect(quiet.modelDown).toBe(true);
         expect(quiet.error).toBeUndefined();         // not an error for the routes: the reply explains it
     });
@@ -316,8 +316,8 @@ describe("jarvis: clear requests are decided by their words (the real test on th
     });
 
     test("an answer only in Devanagari is not used (the voice reads English letters)", async () => {
-        expect((await jarvis.think("o1", "kaise ho", world("मैं ठीक हूँ").deps)).reply).toBe("Sorry, I don't have an answer for that.");
-        expect((await jarvis.think("o1", "kaise ho", world('{"answer":"Main badhiya hoon!"}').deps)).reply).toBe("Main badhiya hoon!");
+        expect((await jarvis.think("o1", "kuch accha sunao", world("मैं ठीक हूँ").deps)).reply).toBe("Sorry, I don't have an answer for that.");
+        expect((await jarvis.think("o1", "kuch accha sunao", world('{"answer":"Main badhiya hoon!"}').deps)).reply).toBe("Main badhiya hoon!");
     });
 
     test("a question about the laptop never becomes a TV command, even when the model picks the home tool", async () => {
@@ -325,7 +325,9 @@ describe("jarvis: clear requests are decided by their words (the real test on th
             const w = world('{"tool":"home","args":{"command":"volume down"}}');
             const out = await jarvis.think("o1", q, w.deps);
             expect(w.log.filter((l) => l[0] === "rules")).toHaveLength(0);
-            expect(out.reply).toContain("Not done");          // handed back to the model, which answers in its own words
+            // The laptop question is handed back to the model by the home tool's guard; general knowledge gets no tools at all.
+            if (q.startsWith("laptop")) expect(out.reply).toContain("Not done");
+            else expect(w.log.find((l) => l[0] === "llm")[3]).toBe(0);
         }
         const w = world('{"tool":"home","args":{"command":"volume down"}}');
         await jarvis.think("o1", "tv ki awaaz thodi kam karo", w.deps);
@@ -409,13 +411,13 @@ describe("jarvis: the agent (any question, several tools, memory, streaming)", (
         const seen = [];
         w.deps.mail = async () => "2 mails: Bank: statement; Rahul: dinner?";
         w.deps.brain = async (o) => { seen.push([o.privateOnly, o.tools.length]); return seen.length === 1 ? { content: "", toolCalls: [{ id: "m", name: "read_mail", args: {} }] } : { content: "Two mails.", toolCalls: [] }; };
-        await jarvis.think("o1", "mails padho", w.deps);
-        expect(seen).toEqual([[false, jarvis.schemasFor("mails padho").length], [true, 0]]);     // only the tools its words need
+        await jarvis.think("o1", "rahul ke mails search karo", w.deps);
+        expect(seen).toEqual([[false, jarvis.schemasFor("rahul ke mails search karo").length], [true, 0]]);     // only the tools its words need
         // Gmail not connected: nothing private came back, so the turn may stay on any brain
         const n = world(""); const seen2 = [];
         n.deps.mail = async () => "Gmail is not connected.";
         n.deps.brain = async (o) => { seen2.push(o.privateOnly); return seen2.length === 1 ? { content: "", toolCalls: [{ id: "m", name: "read_mail", args: {} }] } : { content: "Not connected.", toolCalls: [] }; };
-        await jarvis.think("o1", "mails padho", n.deps);
+        await jarvis.think("o1", "rahul ke mails search karo", n.deps);
         expect(seen2).toEqual([false, false]);
     });
 
@@ -529,7 +531,7 @@ describe("jarvis: the brain connection", () => {
         } finally { process.env = env; llm.cooling.clear(); }
     });
 
-    test("Groq down (no connection, 5xx): straight to the local model, not every Groq model in turn", async () => {
+    test("Groq down (no connection, 5xx): one other Groq model is tried, then the local model, not every Groq model in turn", async () => {
         const env = { ...process.env };
         process.env.GROQ_API_KEY = "k1"; delete process.env.GROQ_API_KEY_2; process.env.OLLAMA_URL = "http://ollama"; delete process.env.JARVIS_GROQ_MODELS;
         llm.cooling.clear();
@@ -537,8 +539,8 @@ describe("jarvis: the brain connection", () => {
         const fetchImpl = async (url) => { asked.push(url.includes("groq") ? "groq" : "local"); if (url.includes("groq")) return { ok: false, status: 503 }; return { ok: true, json: async () => ({ message: { content: "local" } }) }; };
         try {
             expect((await llm.chat({ messages: [{ role: "user", content: "hi" }], fetchImpl })).provider).toBe("local");
-            expect(asked).toEqual(["groq", "local"]);
-        } finally { process.env = env; }
+            expect(asked).toEqual(["groq", "groq", "local"]);
+        } finally { process.env = env; llm.cooling.clear(); }
     });
 
     test("the last round keeps the tools listed but forbids calling them", async () => {

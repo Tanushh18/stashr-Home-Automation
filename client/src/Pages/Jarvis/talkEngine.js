@@ -52,9 +52,9 @@ export function createTalk(hooks = {}) {
       h.onLevel(Math.min(1, rms * 8));
       if (state === "listening") floor = floor * 0.98 + rms * 0.02;               // the room's quiet level
       if (state === "speaking") {
-        // Barge-in: clearly louder than the room for 300 ms while Jarvis talks.
-        const loud = rms > Math.max(0.05, floor * 4);
-        if (loud) { if (!loudSince) loudSince = performance.now(); else if (performance.now() - loudSince > 300) { loudSince = 0; interrupt(); } }
+        // Barge-in: clearly louder than the room for 600 ms while Jarvis talks (a TV or a cough in the room no longer cuts it off).
+        const loud = rms > Math.max(0.07, floor * 6);
+        if (loud) { if (!loudSince) loudSince = performance.now(); else if (performance.now() - loudSince > 600) { loudSince = 0; interrupt(); } }
         else loudSince = 0;
       }
       raf = requestAnimationFrame(tick);
@@ -80,10 +80,14 @@ export function createTalk(hooks = {}) {
     r.lang = lang;
     r.interimResults = true;
     r.continuous = false;                     // the recognizer ends the turn when you stop speaking
-    let finalText = "";
+    r.maxAlternatives = 3;                    // the other guesses go to the server: a clear rule in one of them wins
+    let finalText = "", alts = [];
     r.onresult = (e) => {
       const said = Array.from(e.results).map((x) => x[0].transcript).join(" ");
-      if (e.results[e.results.length - 1].isFinal) finalText = said;
+      if (e.results[e.results.length - 1].isFinal) {
+        finalText = said;
+        alts = e.results.length === 1 ? Array.from(e.results[0]).slice(1).map((a) => a.transcript.trim()).filter(Boolean) : [];
+      }
       h.onHeard(said, false);
     };
     r.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { h.onError("Allow the microphone for this site to talk to Jarvis."); stop(); } };
@@ -92,9 +96,10 @@ export function createTalk(hooks = {}) {
       rec = null;
       if (!active) return;
       const t = finalText.trim();
-      if (t) { empties = 0; h.onHeard(t, true); ask(t); }
-      else if (++empties < 6) setTimeout(listen, 150);         // silence: keep listening for a while
-      else { set("idle"); active = false; closeMic(); h.onError("I stopped listening. Tap the orb to talk again."); }
+      if (t) { empties = 0; h.onHeard(t, true); ask(t, alts); }
+      // Silence: one more listen, then the microphone closes by itself (it no longer stays open for half a minute).
+      else if (++empties < 2) setTimeout(listen, 150);
+      else { set("idle"); active = false; closeMic(); h.onError("Microphone off. Tap the orb to talk again."); }
     };
     try { r.start(); } catch { setTimeout(listen, 300); }
   }
@@ -102,7 +107,7 @@ export function createTalk(hooks = {}) {
   function stopRec() { if (rec) { const r = rec; rec = null; try { r.abort(); } catch { /* already stopped */ } } }
 
   /* ── answering ── */
-  async function ask(text) {
+  async function ask(text, alts = []) {
     if (asking) { later.push(text); return; }
     asking = true;
     h.onAsk(text);
@@ -114,7 +119,7 @@ export function createTalk(hooks = {}) {
     try {
       const done = await streamJarvisTalk(text, (line) => {
         if (line.t === "text") { streamed = true; h.onPiece(line.text); split.push(line.text); }
-      }, abort.signal);
+      }, abort.signal, alts);
       if (done && !streamed) {
         h.onPiece(done.reply || "");
         // A private answer (mail) is spoken by a voice on Stashr's own server, never sent to Microsoft.

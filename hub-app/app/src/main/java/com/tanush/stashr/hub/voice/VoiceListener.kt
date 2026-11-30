@@ -52,14 +52,25 @@ object VoiceListener {
             if (!Prefs(c).jarvisOn) { lastStatus = "Jarvis is switched off"; return@post }
             if (ContextCompat.checkSelfPermission(c, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { lastStatus = "no microphone permission"; return@post }
             if (!SpeechRecognizer.isRecognitionAvailable(c)) { lastStatus = "not available"; return@post }
+            if (Prefs(c).wakeScreenOnly && !screenOn) { lastStatus = "resting (screen off)"; return@post }
             if (active) return@post
             active = true
-            // The on-device "Hey Jarvis" detector first; Android's recognizer loop only when it cannot run on this tablet.
+            // The on-device "Hey Jarvis" detector first. Android's recognizer loop (always busy, beeps on some tablets) only when the
+            // detector cannot run here AND it was switched on in the dashboard; otherwise the core is tapped to talk.
             val w = wake ?: try { WakeWord(c) { main.post { onWakeWord() } }.also { wake = it } } catch (e: Throwable) { null }
             if (w != null && w.start()) { lastStatus = "on"; return@post }
+            if (!Prefs(c).wakeLoopFallback) { active = false; lastStatus = "wake word unavailable (tap the core to talk)"; return@post }
             lastStatus = "on"
             listen()
         }
+    }
+
+    @Volatile private var screenOn = true
+    /** The screen went off or on (HubService). With "only while the screen is on", the microphone follows the screen. */
+    fun screen(ctx: Context, on: Boolean) {
+        screenOn = on
+        if (!Prefs(ctx).wakeScreenOnly) return
+        if (on) start(ctx) else { stop(); main.post { lastStatus = "resting (screen off)" } }
     }
 
     fun stop() {

@@ -74,6 +74,15 @@ class HubService : LifecycleService() {
             registerReceiver(powerReceiver, powerFilter)
         }
         CameraWatch.start(this)
+        // "Hey Jarvis" follows the screen: with the screen off the microphone is off (Prefs.wakeScreenOnly).
+        val screenFilter = android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(screenReceiver, screenFilter)
+        }
+        VoiceListener.screen(this, getSystemService(PowerManager::class.java)?.isInteractive != false)
         VoiceListener.start(this)
         LocalServer.ensureStarted(this)
         lifecycleScope.launch { loop() }
@@ -89,8 +98,13 @@ class HubService : LifecycleService() {
         override fun onReceive(c: Context, i: Intent) { wake.trySend(Unit) }
     }
 
+    private val screenReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) { VoiceListener.screen(c, i.action == Intent.ACTION_SCREEN_ON) }
+    }
+
     override fun onDestroy() {
         try { unregisterReceiver(powerReceiver) } catch (e: Exception) { /* not registered */ }
+        try { unregisterReceiver(screenReceiver) } catch (e: Exception) { /* not registered */ }
         CameraWatch.stop()
         VoiceListener.stop()
         LocalServer.stop()
@@ -249,6 +263,7 @@ class HubService : LifecycleService() {
                     "check_update" -> Updater.check(this@HubService, manual = true)
                     "wake" -> withContext(Dispatchers.IO) { WakeOnLan.send(this@HubService, args.optString("mac")) }
                     "play_music" -> Music.play(this@HubService, args.optString("query"))
+                    "media" -> com.tanush.stashr.hub.core.TabletActions.media(this@HubService, args.optString("action"))
                     "camera" -> when (args.optString("action")) {
                         "arm" -> { CameraWatch.arm(); "Watching for movement" }
                         "disarm" -> { CameraWatch.disarm(); "Camera alerts off" }

@@ -25,6 +25,7 @@ import android.widget.TextView
 import com.tanush.stashr.hub.core.Api
 import com.tanush.stashr.hub.core.Ui
 import com.tanush.stashr.hub.voice.JarvisVoice
+import com.tanush.stashr.hub.voice.TalkWords
 import com.tanush.stashr.hub.voice.VoiceListener
 import org.json.JSONObject
 import kotlin.concurrent.thread
@@ -32,7 +33,9 @@ import kotlin.concurrent.thread
 /**
  * Jarvis, full screen on the tablet, in a robotic HUD look (JarvisHud.kt): say "Hey Jarvis" or tap the core and speak, or type. The answer comes from Stashr
  * (quick rules first, then Jarvis's model on the Oracle server) and is spoken in the owner's own voice once it is trained.
- * "Lock / message / reminder" answers show Yes and No buttons. Hands-free keeps listening after each answer.
+ * "Lock / message / reminder" answers show Yes and No buttons. After an answer the microphone stays open for ONE follow-up, then
+ * closes by itself (the header shows MIC ON / WAKE WORD ONLY / MIC OFF). While Jarvis speaks, only "ruko / pause", "stop / bas",
+ * "continue" and "Jarvis, …" count; the TV and other voices in the room no longer cut it off.
  */
 class JarvisActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
@@ -63,16 +66,28 @@ class JarvisActivity : Activity() {
     private var speakingNow = false
     private var replyDone = true
     private var emptyListens = 0
+    private var errorsInRow = 0
+    private var followUpListen = false                 // a listen after an answer (no wake word): stricter about what counts
     private var turnPrivate = false
-    // On-device first: Google's offline English (US) pack is installed on the tablet (there is no offline English (India) or
-    // Hindi pack), so most questions never wait on the network. A missing pack (error 12/13) switches to online English (India).
-    private var offlineOk = true
+    // What was left to say when "ruko / pause" was heard, and the turn it belongs to ("continue" says it).
+    private val paused = ArrayList<String>()
+    private var pausedTurn = -1
+    private var currentSentence = ""
+    private lateinit var micLabel: TextView
+    private lateinit var rootView: FrameLayout
+    // Online English (India) first: it understands Hinglish ("papa kahan hai") far better than the offline English (US) pack,
+    // which turned Hindi words into English ones. The offline pack is used for 3 minutes after a network error, so a Wi-Fi
+    // hiccup never leaves Jarvis deaf; a tablet without the pack (error 12/13) stays online.
+    private var offlineUntil = 0L
+    private var noOfflinePack = false
+    private val offlineOk get() = !noOfflinePack && System.currentTimeMillis() < offlineUntil
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ui = Ui(this, dark = true)
         val root = FrameLayout(this).apply { setBackgroundColor(Hud.BG) }
+        rootView = root
         root.addView(HudBackdrop(this), FrameLayout.LayoutParams(-1, -1))
         val col = ui.column(14).apply { setPadding(ui.dp(36), ui.dp(26), ui.dp(36), ui.dp(24)) }
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
@@ -85,6 +100,9 @@ class JarvisActivity : Activity() {
         top.addView(ui.fill(titles))
         clock = Hud.label(this, "", 13f, Hud.DIM, 0.15f)
         top.addView(clock)
+        // Always visible: whether the microphone is open right now.
+        micLabel = Hud.label(this, "", 11f, Hud.DIM, 0.15f).apply { setPadding(ui.dp(10), 0, ui.dp(10), 0) }
+        top.addView(micLabel)
         handsPill = Hud.button(this, "Start talking") { toggleConversation() }
         top.addView(handsPill)
         top.addView(Hud.button(this, "Apps", Hud.CYAN) { startActivity(Intent(this, LauncherActivity::class.java)) })
@@ -103,6 +121,9 @@ class JarvisActivity : Activity() {
             clock.text = java.text.SimpleDateFormat("HH:mm:ss  ·  EEE d MMM", java.util.Locale.ENGLISH).format(java.util.Date()).uppercase()
             idleClock.text = java.text.SimpleDateFormat("HH:mm", java.util.Locale.ENGLISH).format(java.util.Date())
             idleLine.text = hudStatus
+            val listening = recognizer != null || bargeRecognizer != null
+            micLabel.text = TalkWords.micLine(listening, VoiceListener.status() == "on")
+            micLabel.setTextColor(if (listening) Hud.AMBER else Hud.DIM)
             val quiet = !conversation && !busy && !speakingNow && System.currentTimeMillis() - lastTouch > 90_000
             if (quiet && idleShade.visibility != View.VISIBLE) idleShade.visibility = View.VISIBLE
             if ((System.currentTimeMillis() / 1000) % 30 == 0L) refreshHud()
@@ -177,7 +198,7 @@ class JarvisActivity : Activity() {
         super.onNewIntent(intent)
         val q = intent.getStringExtra(EXTRA_ASK)
         if (!q.isNullOrBlank()) { if (!conversation) { conversation = true; handsPill.text = "END" ; VoiceListener.stop() }; ask(q) }
-        else if (intent.getBooleanExtra(EXTRA_LISTEN, false)) { if (conversation) { turn++; busy = false; interruptSpeech(); listenSoon() } else startConversation() }
+        else if (intent.getBooleanExtra(EXTRA_LISTEN, false)) { if (conversation) { turn++; busy = false; interruptSpeech(); followUpListen = false; emptyListens = 0; listenSoon() } else startConversation() }
     }
 
     override fun onResume() {
@@ -220,6 +241,8 @@ class JarvisActivity : Activity() {
         if (jarvisOff()) { setState(OFF_TEXT, Reactor.IDLE); return }
         conversation = true
         emptyListens = 0
+        errorsInRow = 0
+        followUpListen = false
         handsPill.text = "END"
         handsPill.alpha = 1f
         wakeLoop(false)
@@ -239,6 +262,7 @@ class JarvisActivity : Activity() {
     /** The orb: start talking; while Jarvis thinks or speaks, interrupt it and listen; while listening, stop. */
     private fun tapOrb() {
         when {
+            paused.isNotEmpty() && !speakingNow && !busy -> resumeSpeech()
             speakingNow || busy -> { turn++; busy = false; replyDone = true; interruptSpeech(); if (conversation) listen() else setState(IDLE_TEXT, Reactor.IDLE) }
             recognizer != null -> endConversation()
             else -> startConversation()
@@ -267,6 +291,7 @@ class JarvisActivity : Activity() {
 
     private fun speakStreamed(sentence: String, priv: Boolean) {
         speakingNow = true
+        currentSentence = sentence
         spokenNow = (spokenNow + " " + sentence).takeLast(600)
         setState("Speaking… talk to interrupt", Reactor.SPEAKING)
         if (conversation && bargeRecognizer == null) bargeListen()
@@ -276,8 +301,9 @@ class JarvisActivity : Activity() {
 
     private fun speakNext() {
         val item = speakQueue.poll()
-        if (item == null) { speakingNow = false; spokenNow = ""; stopBarge(); if (replyDone) afterAnswer(); return }
+        if (item == null) { speakingNow = false; spokenNow = ""; currentSentence = ""; stopBarge(); if (replyDone) afterAnswer(); return }
         speakingNow = true
+        currentSentence = item.first
         spokenNow = (spokenNow + " " + item.first).takeLast(600)
         setState("Speaking… talk to interrupt", Reactor.SPEAKING)
         if (conversation && bargeRecognizer == null) bargeListen()
@@ -310,7 +336,12 @@ class JarvisActivity : Activity() {
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onPartialResults(partial: Bundle?) {
                 val heard = partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (isOwner(heard)) { JarvisVoice.stop(); setState("“$heard”", Reactor.LISTENING) }      // stop talking at once, keep listening
+                // Only "ruko / pause", "stop / bas" or the wake word cut Jarvis off; anything else (the TV, the room) is ignored.
+                when (TalkWords.control(heard)) {
+                    "pause" -> { if (bargeRecognizer === rec) pauseSpeech(); return }
+                    "stop" -> { if (bargeRecognizer === rec) stopSpeechAndListen(); return }
+                }
+                if (VoiceListener.afterWake(heard) != null && isOwner(heard)) { JarvisVoice.stop(); setState("“$heard”", Reactor.LISTENING) }
             }
             override fun onError(error: Int) {
                 if (bargeRecognizer !== rec) return
@@ -321,18 +352,76 @@ class JarvisActivity : Activity() {
                 if (bargeRecognizer !== rec) return
                 stopBarge()
                 val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (isOwner(heard)) { val cmd = VoiceListener.afterWake(heard)?.ifEmpty { null } ?: heard; if (isEnd(cmd)) sayBye() else ask(cmd) }
-                else if (speakingNow && conversation) bargeListen()
+                when (TalkWords.control(heard)) {
+                    "pause" -> { pauseSpeech(); return }
+                    "stop" -> { stopSpeechAndListen(); return }
+                }
+                val after = VoiceListener.afterWake(heard)
+                if (after != null && isOwner(heard)) {
+                    if (after.isEmpty()) stopSpeechAndListen() else if (isEnd(after)) sayBye() else ask(after)
+                } else if (speakingNow && conversation) bargeListen()
             }
         })
         rec.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (offlineOk) "en-US" else "en-IN")
-            putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-GB", "en-US"))
+            putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", if (offlineOk) arrayOf("en-GB") else arrayOf("hi-IN", "en-US"))
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offlineOk)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
         })
+    }
+
+    /** "Ruko / pause / wait": Jarvis stops mid-answer and keeps what was left; "continue" (or a tap on the core) says it. */
+    private fun pauseSpeech() {
+        val left = ArrayList<String>()
+        if (currentSentence.isNotEmpty()) left.add(currentSentence)
+        left.addAll(speakQueue.map { it.first })
+        pausedTurn = turn
+        turn++
+        busy = false; replyDone = true
+        interruptSpeech()
+        paused.clear(); paused.addAll(left)
+        setState("Paused · say \u201Ccontinue\u201D", Reactor.IDLE)
+        followUpListen = false; emptyListens = 0
+        if (conversation) main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 300)
+    }
+
+    private fun resumeSpeech() {
+        val left = paused.toList()
+        paused.clear(); pausedTurn = -1
+        if (left.isEmpty()) return
+        turn++
+        busy = false; replyDone = true
+        left.forEach { enqueue(it) }
+    }
+
+    /** "Stop / bas" while Jarvis talks: it stops and listens for what comes next (once). */
+    private fun stopSpeechAndListen() {
+        paused.clear(); pausedTurn = -1
+        turn++; busy = false; replyDone = true
+        interruptSpeech()
+        if (conversation) { followUpListen = true; emptyListens = 0; listenSoon() } else setState(IDLE_TEXT, Reactor.IDLE)
+    }
+
+    /** "Show my laptop screen": the Mac's picture, full screen over the HUD; a tap (or a minute) closes it. */
+    private fun showMacScreen() {
+        val app = applicationContext
+        thread {
+            val bytes = try { Api(app).macScreen() } catch (e: Exception) { null }
+            val bmp = bytes?.let { try { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) } catch (e: Exception) { null } }
+            main.post {
+                if (isFinishing || bmp == null) return@post
+                val view = android.widget.ImageView(this).apply {
+                    setImageBitmap(bmp); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                    setBackgroundColor(Color.argb(235, 0, 0, 0)); isClickable = true
+                    contentDescription = "Your Mac's screen"
+                }
+                view.setOnClickListener { rootView.removeView(view) }
+                rootView.addView(view, FrameLayout.LayoutParams(-1, -1))
+                main.postDelayed({ if (view.parent != null) rootView.removeView(view) }, 60_000)
+            }
+        }
     }
 
     private fun stopBarge() {
@@ -379,6 +468,8 @@ class JarvisActivity : Activity() {
 
     private fun afterAnswer() {
         if (isFinishing) return
+        followUpListen = true
+        emptyListens = 0
         if (conversation) main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 250)
         else setState(IDLE_TEXT, Reactor.IDLE)
     }
@@ -463,9 +554,10 @@ class JarvisActivity : Activity() {
 
     private fun bubble(text: String, mine: Boolean, note: String? = null) { panelLine(text, mine, note) }
 
-    private fun ask(raw: String) {
+    private fun ask(raw: String, alts: List<String> = emptyList()) {
         val t = raw.trim()
         if (t.isEmpty()) return
+        paused.clear(); pausedTurn = -1
         turn++
         val myTurn = turn
         busy = true
@@ -479,11 +571,12 @@ class JarvisActivity : Activity() {
         bubble(t, mine = true)
         val live = liveBubble()
         setState("Thinking…", Reactor.THINKING)
-        val split = com.tanush.stashr.hub.voice.Sentences { s -> main.post { if (myTurn == turn) enqueue(s) } }
+        // Sentences of a paused answer that arrive later are kept for "continue".
+        val split = com.tanush.stashr.hub.voice.Sentences { s -> main.post { if (myTurn == turn) enqueue(s) else if (myTurn == pausedTurn) paused.add(s) } }
         thread {
             var streamed = false
             val done = try {
-                Api(this).jarvisTalk(t) { line ->
+                Api(this).jarvisTalk(t, alts) { line ->
                     if (line.optString("t") == "text") {
                         val piece = line.optString("text")
                         streamed = true
@@ -500,7 +593,15 @@ class JarvisActivity : Activity() {
             if (!streamed) split.push(reply)
             split.flush()
             main.post {
-                if (myTurn != turn || isFinishing) return@post
+                if (isFinishing) return@post
+                // What the answer does on this tablet happens even when the talking was paused: the music, the Mac's screen.
+                if (myTurn == turn || myTurn == pausedTurn) {
+                    done?.optJSONObject("local")?.let { l ->
+                        try { com.tanush.stashr.hub.core.TabletActions.run(this, l.optString("type"), l.optJSONObject("args")?.optString("action").orEmpty()) } catch (e: Exception) { }
+                    }
+                    if (done?.optJSONObject("show")?.optString("kind") == "mac_screen") showMacScreen()
+                }
+                if (myTurn != turn) return@post
                 busy = false
                 replyDone = true
                 if (!streamed) live.text = reply
@@ -538,33 +639,56 @@ class JarvisActivity : Activity() {
             }
             override fun onError(error: Int) {
                 stopListening()
+                val again = { main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 150) }
                 if (offlineOk && (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE || error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_SERVER)) {
-                    offlineOk = false                                   // the offline pack is missing here: online from now on, at once
-                    if (conversation) { main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 150); return }
+                    noOfflinePack = true; offlineUntil = 0L             // the offline pack is missing here: online from now on, at once
+                    if (conversation) { again(); return }
+                }
+                if (!offlineOk && !noOfflinePack && TalkWords.isNetworkError(error)) {
+                    offlineUntil = System.currentTimeMillis() + 3 * 60_000L   // no network: the offline pack for a few minutes
+                    if (conversation) { again(); return }
                 }
                 val silent = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                // Talk mode keeps listening (until "bas / stop / bye", the End button, or leaving the screen); errors retry too.
                 if (conversation) {
-                    emptyListens++
-                    // Follow-up mode, like Alexa: after an answer the microphone stays open for a follow-up, then closes by itself.
-                    if (silent && emptyListens >= FOLLOW_UP_TRIES) { endConversation("Say \u201CHey Jarvis\u201D when you need me."); return }
-                    main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, if (silent) 150L else 800L); return
+                    // Follow-up mode, like Alexa: after an answer the microphone stays open for ONE follow-up, then closes by itself.
+                    if (silent) {
+                        emptyListens++
+                        if (emptyListens >= FOLLOW_UP_TRIES) { endConversation("Say \u201CHey Jarvis\u201D when you need me."); return }
+                        again(); return
+                    }
+                    // Other errors retry a little, never forever (a stuck recogniser used to keep the microphone open).
+                    if (++errorsInRow >= 3) { endConversation("I can't hear right now. Tap the core to try again."); return }
+                    main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 800L); return
                 }
-                if (conversation) endConversation(if (silent) "I didn't catch that." else IDLE_TEXT)
-                else setState(IDLE_TEXT, Reactor.IDLE)
+                setState(IDLE_TEXT, Reactor.IDLE)
             }
             override fun onResults(results: Bundle?) {
                 stopListening()
-                val said = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                errorsInRow = 0
+                val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                val said = TalkWords.accept(heard, scores, followUpListen).orEmpty()
                 val cmd = VoiceListener.afterWake(said)?.ifEmpty { null } ?: said
-                if (cmd.isNotBlank()) { emptyListens = 0; ask(cmd) } else if (conversation) listen() else setState(IDLE_TEXT, Reactor.IDLE)
+                if (cmd.isBlank()) {
+                    // Background talk (low confidence) after an answer counts as silence: the microphone closes.
+                    if (conversation) { if (++emptyListens >= FOLLOW_UP_TRIES) endConversation("Say \u201CHey Jarvis\u201D when you need me.") else listen() }
+                    else setState(IDLE_TEXT, Reactor.IDLE)
+                    return
+                }
+                if (paused.isNotEmpty()) when (TalkWords.control(cmd)) {
+                    "resume" -> { resumeSpeech(); return }
+                    "stop" -> { paused.clear(); pausedTurn = -1; endConversation("Okay."); return }
+                }
+                emptyListens = 0
+                ask(cmd, TalkWords.alternatives(heard).map { VoiceListener.afterWake(it)?.ifEmpty { null } ?: it })
             }
         })
         rec.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (offlineOk) "en-US" else "en-IN")
-            putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-GB", "en-US"))
+            putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", if (offlineOk) arrayOf("en-GB") else arrayOf("hi-IN", "en-US"))
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             // The question ends after ~0.7 s of silence. On-device recognition only once it is known to work here: without the
             // offline English pack Google's recognizer answers LANGUAGE_PACK_ERROR (13) and nothing is ever heard.
@@ -583,7 +707,7 @@ class JarvisActivity : Activity() {
     companion object {
         const val EXTRA_ASK = "ask"
         const val EXTRA_LISTEN = "listen"
-        const val FOLLOW_UP_TRIES = 2                 // two quiet listens (~10 s) after an answer: the microphone closes
+        const val FOLLOW_UP_TRIES = 1                 // one quiet (or background-noise) listen after an answer: the microphone closes
         const val IDLE_TEXT = "Say \u201CHey Jarvis\u201D or tap the core"
         const val OFF_TEXT = "Jarvis is off (turn it on from the Stashr website)"
         fun open(ctx: Context, listen: Boolean = false, ask: String? = null) {

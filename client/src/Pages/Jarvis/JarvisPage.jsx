@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
   getJarvis, saveJarvisPhones, saveJarvisBrain, saveJarvisProactive, getJarvisMac, pairJarvisMac, saveJarvisEnabled, getJarvisTraining, downloadJarvisTrainingFile, uploadJarvisTraining, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
-  uploadJarvisVoice, uploadJarvisVoiceConfig, deleteJarvisVoiceModel, deleteJarvisVoiceAll, getJarvisVoices, saveJarvisVoiceChoice, speakJarvis
+  uploadJarvisVoice, uploadJarvisVoiceConfig, deleteJarvisVoiceModel, deleteJarvisVoiceAll, getJarvisVoices, saveJarvisVoiceChoice, speakJarvis,
+  unpairJarvisMac, getJarvisDevices, getJarvisPermissions, saveJarvisPermissions, getJarvisActivity, getJarvisMacScreen
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
@@ -15,7 +16,7 @@ import "../Render/RenderDashboard.css";
 import "../SmartHome/SmartHome.css";
 import "./Jarvis.css";
 
-const TABS = [["talk", "Talk"], ["voice", "Your voice"], ["phones", "Phones"], ["abilities", "What Jarvis can do"]];
+const TABS = [["talk", "Talk"], ["devices", "Devices & permissions"], ["voice", "Your voice"], ["phones", "Phones"], ["abilities", "What Jarvis can do"]];
 const read = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch { /* only for now */ } };
 
@@ -24,7 +25,8 @@ const SUGGEST = [
   ["Anything", ["Aaj ki badi khabar kya hai?", "Delhi ka mausam kaisa hai?", "Ek joke sunao", "Mere naye mails?"]],
   ["Home", ["TV ki awaaz kam karo", "Arijit ke gaane chalao", "TV par Sandeep Maheshwari ka video chalao", "Kaun ghar par hai?"]],
   ["Money", ["Is mahine kitna kharch hua?", "Koi bill due hai?", "Mere reminders batao"]],
-  ["Work", ["LinkedIn ka status?", "Aaj WhatsApp par kitne message gaye?", "Servers theek chal rahe hain?"]]
+  ["Work", ["LinkedIn ka status?", "Aaj WhatsApp par kitne message gaye?", "Servers theek chal rahe hain?"]],
+  ["Devices", ["What notifications do I have?", "Which devices are online?", "Open Chrome and search for Azure tutorials", "Show my laptop screen", "Pause music on my tablet", "Send this to my phone"]]
 ];
 
 /* ───────── Talk (the core: a voice conversation, like a voice chat) ───────── */
@@ -39,6 +41,7 @@ function Talk({ info }) {
   const [lang, setLang] = useState(() => read("sh-voice-lang", "hi-IN"));
   const [voiceOn, setVoiceOn] = useState(() => read("jarvis-voice", "on") === "on");
   const [last, setLast] = useState(null);
+  const [screen, setScreen] = useState("");
   const levelRef = useRef(0);
   const logRef = useRef(null);
   const engine = useRef(null);
@@ -51,7 +54,10 @@ function Talk({ info }) {
       // The question and Jarvis's (still empty) answer appear when that question is really being answered.
       onAsk: (t) => setChat((c) => [...c.slice(-60), { who: "me", text: t }, { who: "jarvis", text: "", live: true }]),
       onPiece: (p) => setChat((c) => { const n = c.slice(); const i = n.length - 1; if (n[i] && n[i].live) n[i] = { ...n[i], text: n[i].text + p }; else n.push({ who: "jarvis", text: p, live: true }); return n; }),
-      onDone: (d) => { setLast(d); setChat((c) => { const n = c.slice(); const i = n.length - 1; if (n[i] && n[i].live) n[i] = { who: "jarvis", text: n[i].text || d.reply || "Done.", by: d.by, routed: d.routed, tools: d.tools, bad: d.error }; return n; }); },
+      onDone: (d) => {
+        // "Show my laptop screen": the Mac's picture, shown here.
+        if (d && d.show && d.show.kind === "mac_screen") getJarvisMacScreen().then((b) => setScreen((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(b); })).catch(() => toast.error("The Mac's screen picture is not here yet."));
+        setLast(d); setChat((c) => { const n = c.slice(); const i = n.length - 1; if (n[i] && n[i].live) n[i] = { who: "jarvis", text: n[i].text || d.reply || "Done.", by: d.by, routed: d.routed, tools: d.tools, bad: d.error }; return n; }); },
       onError: (m) => toast.error(m)
     });
   }
@@ -98,6 +104,12 @@ function Talk({ info }) {
             </li>
           ))}
         </ol>
+        {screen ? (
+          <figure className="jv-screen">
+            <img src={screen} alt="Your Mac's screen" />
+            <figcaption><button type="button" className="rd-btn rd-btn--quiet" onClick={() => { URL.revokeObjectURL(screen); setScreen(""); }}>Close</button></figcaption>
+          </figure>
+        ) : null}
         {last && last.confirm ? (
           <div className="sh-row jv-confirm">
             <button type="button" className="rd-btn rd-btn--primary" onClick={() => { setLast(null); typed("yes"); }}>Yes, do it</button>
@@ -366,6 +378,77 @@ function Speed({ info }) {
   );
 }
 
+/* ───────── Devices, permissions and the activity log ───────── */
+
+const KIND = { hub: "Tablet", tv: "TV", phone: "Phone", mac: "Mac", laptop: "Laptop tab" };
+
+function Devices() {
+  const [list, setList] = useState(null);
+  const load = useCallback(() => getJarvisDevices().then((r) => setList(r.devices || [])).catch(() => setList([])), []);
+  useEffect(() => { load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, [load]);
+  return (
+    <Section title="Your devices" subtitle="Everything Jarvis can reach, live. Say “play it on my laptop”, “pause the tablet”, “ring Papa's phone” from any of them.">
+      {!list ? <Skeleton /> : !list.length ? <p className="sh-dim">No devices are connected yet.</p> : (
+        <ul className="jv-devices">
+          {list.map((d) => (
+            <li key={d.id} className={d.online ? "is-on" : "is-off"}>
+              <b>{d.kind === "phone" ? `${d.person || d.name}` : d.name}</b>
+              <span className="jv-pill">{KIND[d.kind] || d.kind}</span>
+              <span>{d.online ? "● online" : `○ offline${d.lastSeen ? ` · ${ago(d.lastSeen)}` : ""}`}</span>
+              {d.battery != null ? <span>{d.battery}%{d.charging ? " ⚡" : ""}</span> : null}
+              {d.kind === "phone" && !d.jarvis ? <span className="sh-dim">not ticked for Jarvis</span> : null}
+              {d.front ? <span className="sh-dim">{d.front} in front</span> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function Permissions() {
+  const [list, setList] = useState(null);
+  const [busy, setBusy] = useState("");
+  const load = useCallback(() => getJarvisPermissions().then((r) => setList(r.permissions || [])).catch(() => setList([])), []);
+  useEffect(() => { load(); }, [load]);
+  const flip = async (key, on) => {
+    setBusy(key);
+    try { await saveJarvisPermissions({ [key]: on }); await load(); toast.success(on ? "Allowed." : "Switched off: Jarvis won't use it."); }
+    catch (e) { toast.error(errorMessage(e, "Could not save.")); }
+    finally { setBusy(""); }
+  };
+  return (
+    <Section title="Permissions" subtitle="What Jarvis may use. Sending messages, locking, calling, sleeping the Mac and other risky actions always ask you “yes?” first as well.">
+      {!list ? <Skeleton /> : list.map((p) => (
+        <label key={p.key} className="jv-check"><input type="checkbox" checked={p.on} disabled={Boolean(busy)} onChange={(e) => flip(p.key, e.target.checked)} /> {p.label}</label>
+      ))}
+    </Section>
+  );
+}
+
+function Activity() {
+  const [rows, setRows] = useState(null);
+  const load = useCallback(() => getJarvisActivity().then((r) => setRows(r.activity || [])).catch(() => setRows([])), []);
+  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
+  return (
+    <Section title="Activity log" subtitle="Every action Jarvis took for you (questions are not logged). Kept 60 days.">
+      {!rows ? <Skeleton /> : !rows.length ? <p className="sh-dim">Nothing yet.</p> : (
+        <ul className="jv-activity">
+          {rows.map((r, i) => (
+            <li key={i} className={r.ok ? "" : "is-bad"}>
+              <time>{new Date(r.at).toLocaleString()}</time>
+              <b>{r.action.replace(/_/g, " ")}</b>
+              {r.detail ? <span>{r.detail}</span> : null}
+              <span className="sh-dim">{[r.source, r.confirmed ? "you said yes" : "", r.ok ? "" : "failed"].filter(Boolean).join(" · ")}</span>
+              {r.result ? <small>{r.result}</small> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
 /** The Mac agent: "Hey Jarvis, mute my Mac" from the tablet reaches this Mac instantly. */
 function MacLink() {
   const [m, setM] = useState(null);
@@ -376,12 +459,20 @@ function MacLink() {
     try { const r = await pairJarvisMac("Mac"); setToken(r.token); await load(); }
     catch (e) { toast.error(errorMessage(e, "Could not pair.")); }
   };
+  const confirm = useConfirm();
+  const unpair = async () => {
+    if (!(await confirm.ask({ message: "Unpair the Mac? Its key stops working at once; Jarvis can't control it until you pair it again.", confirmLabel: "Unpair", danger: true }))) return;
+    try { await unpairJarvisMac(); setToken(""); await load(); toast.success("The Mac is unpaired."); }
+    catch (e) { toast.error(errorMessage(e, "Could not unpair.")); }
+  };
   const cmd = token ? `bash mac-agent/install.sh ${token}` : "";
   return (
     <Section title="Your Mac" subtitle="Say “Hey Jarvis, open Spotify on my Mac”, “mute my laptop”, “lock my Mac”, “Mac battery” on the tablet: a small agent on the Mac runs it at once.">
       <p>{m ? (m.online ? <b>● Connected{m.status && m.status.battery != null ? ` · battery ${m.status.battery}%` : ""}{m.status && m.status.front ? ` · ${m.status.front} in front` : ""}</b> : m.paired ? "Paired, but the agent is not running on the Mac right now." : "Not paired yet.") : "…"}</p>
       <button type="button" className="sh-btn" onClick={pair}>{m && m.paired ? "Pair again (new key)" : "Pair this Mac"}</button>
+      {m && m.paired ? <button type="button" className="sh-btn" onClick={unpair}>Unpair</button> : null}
       {cmd ? <><p className="sh-dim">Run this once in Terminal, inside the Stashr folder (the key is shown only now):</p><pre className="jv-cmd">{cmd}</pre></> : null}
+      {confirm.dialog}
     </Section>
   );
 }
@@ -528,6 +619,7 @@ export default function JarvisPage() {
         {TABS.map(([k, label]) => <button key={k} type="button" className={"sh-tab" + (tab === k ? " is-on" : "")} aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}>{label}</button>)}
       </nav>
       {tab === "talk" ? <Talk info={info} /> : null}
+      {tab === "devices" ? <><Devices /><Permissions /><MacLink /><Activity /></> : null}
       {tab === "voice" ? <><VoicePicker /><VoiceStudio /></> : null}
       {tab === "phones" ? <Phones info={info} reload={reload} /> : null}
       {tab === "abilities" ? <Abilities info={info} reload={reload} /> : null}

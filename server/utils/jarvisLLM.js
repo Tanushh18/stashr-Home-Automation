@@ -10,7 +10,13 @@
  */
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const TIMEOUT = 25000;
+const FIRST_BYTE_MS = Number(process.env.JARVIS_FIRST_BYTE_MS) || 6000;      // no answer headers by then: the next key/model
 const LOCAL_TIMEOUT = 60000;
+/**
+ * Token budgets per kind of question (the OpenJarvis complexity router idea, learning/routing/complexity.py, sized for speech):
+ * small talk needs a sentence or two, a tool turn a short answer, a "plan / explain / compare" more room.
+ */
+const BUDGET = { chat: 220, tools: 400, complex: 900 };
 
 function groqKeys() {
     const raw = [process.env.GROQ_API_KEY, ...[2, 3, 4, 5].map((n) => process.env[`GROQ_API_KEY_${n}`]), ...String(process.env.GROQ_API_KEYS || "").split(",")];
@@ -84,13 +90,24 @@ async function readStream(body, onText) {
     return { content, toolCalls: toolCallsOf({ tool_calls: calls.filter(Boolean) }) };
 }
 
-async function callGroq(key, model, { messages, tools, finalRound, onText, maxTokens, fetchImpl }) {
+async function callGroq(key, model, { messages, tools, finalRound, onText, maxTokens, fetchImpl, firstByteMs = FIRST_BYTE_MS }) {
     // The last round: tools stay listed (a conversation that already has tool calls needs them) but may not be called.
     const toolPart = tools && tools.length ? { tools, tool_choice: finalRound ? "none" : "auto" } : {};
     // gpt-oss models think before answering: "low" keeps a spoken answer quick (~0.4 s to the first word instead of ~0.6-1 s).
     const reasoning = /gpt-oss/.test(model) ? { reasoning_effort: process.env.JARVIS_REASONING || "low" } : {};
-    const body = { model, messages, temperature: 0.4, max_tokens: maxTokens, stream: Boolean(onText), ...reasoning, ...toolPart };
-    const r = await fetchImpl(GROQ_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT) });
+    const body = { model, messages, temperature: 0.5, max_tokens: maxTokens, stream: Boolean(onText), ...reasoning, ...toolPart };
+    // Two clocks: the answer must START within FIRST_BYTE_MS (a stuck key is left at once) and finish within TIMEOUT.
+    const ctl = new AbortController();
+    const slow = setTimeout(() => ctl.abort(Object.assign(new Error("no answer yet"), { slow: true })), firstByteMs);
+    const whole = setTimeout(() => ctl.abort(new Error("too slow")), TIMEOUT);
+    let r;
+    try { r = await fetchImpl(GROQ_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body), signal: ctl.signal }); }
+    catch (e) { clearTimeout(whole); throw Object.assign(new Error(`Groq ${model}: ${e.message}`), { network: true }); }
+    finally { clearTimeout(slow); }
+    try { return await readGroq(r, model, onText); } finally { clearTimeout(whole); }
+}
+
+async function readGroq(r, model, onText) {
     if (!r.ok) {
         const wait = Number((r.headers && r.headers.get && r.headers.get("retry-after")) || 0);
         throw Object.assign(new Error(`Groq ${model} answered HTTP ${r.status}`), { status: r.status, retryAfter: wait });
@@ -121,8 +138,9 @@ async function callLocal({ messages: given, tools: offered, finalRound, onText, 
     return { content, toolCalls: toolCallsOf(m) };
 }
 
-/** One model turn, trying the brains in order. Throws only when none answered. */
-async function chat({ messages, tools = [], finalRound = false, privateOnly = false, onText = null, maxTokens = 400, fetchImpl = fetch, mode = "auto", graduated = false, log = null, now = Date.now } = {}) {
+/** One model turn, trying the brains in order. Throws only when none answered. `tier` (chat / tools / complex) sets the budget. */
+async function chat({ messages, tools = [], finalRound = false, privateOnly = false, onText = null, maxTokens = 0, tier = "", fetchImpl = fetch, mode = "auto", graduated = false, log = null, now = Date.now } = {}) {
+    maxTokens = maxTokens || BUDGET[tier] || BUDGET.tools;
     let last = null;
     const list = brains({ privateOnly, mode, graduated });
     // Every answer is logged (models/jarvisTurn.js): Groq's are the lessons the in-house model learns from at night.
@@ -130,21 +148,26 @@ async function chat({ messages, tools = [], finalRound = false, privateOnly = fa
     for (const b of list) {
         const t0 = Date.now();
         if (b.id === "groq") {
-            let groqDown = false;
+            // A network error, a stuck key or a 5xx rests that key for this model and tries the next key (or model) once; a second
+            // such failure in the same turn counts as "Groq is down" and goes to the (much slower) in-house model.
+            let failures = 0, wrote = false;
+            const onT = onText ? (d) => { wrote = true; onText(d); } : null;
             for (const model of groqModels()) {
                 for (const key of keyOrder()) {
                     const k = key.slice(-6) + "|" + model;
                     if ((cooling.get(k) || 0) > now()) continue;
-                    try { return done({ ...(await callGroq(key, model, { messages, tools, finalRound, onText, maxTokens, fetchImpl })), provider: "groq", model }, t0); }
+                    try { return done({ ...(await callGroq(key, model, { messages, tools, finalRound, onText: onT, maxTokens, fetchImpl })), provider: "groq", model }, t0); }
                     catch (e) {
                         last = e;
+                        if (wrote) throw e;                       // half an answer was already spoken: never start it again
                         // Limited: rest this key for this model (Groq says how long), and try the next key / model at once.
-                        if (e.status === 429) cooling.set(k, now() + Math.min(Math.max(e.retryAfter || 20, 5), 120) * 1000);
-                        else if (e.status === 400 || e.status === 404) break;          // this model refuses the request: next model
-                        else { groqDown = true; break; }                               // Groq itself is down or unreachable: go local now
+                        if (e.status === 429) { cooling.set(k, now() + Math.min(Math.max(e.retryAfter || 20, 5), 120) * 1000); continue; }
+                        if (e.status === 400 || e.status === 404) break;                // this model refuses the request: next model
+                        cooling.set(k, now() + 30000);
+                        if (++failures >= 2) break;
                     }
                 }
-                if (groqDown) break;
+                if (failures >= 2) break;
             }
         } else {
             // In front of Groq (a graduated "auto"), the in-house model gets a short wait; Groq answers if it is slow right now.
@@ -193,4 +216,4 @@ async function research({ messages, onText = null, fetchImpl = fetch }) {
     throw last || new Error("research failed");
 }
 
-module.exports = { research, warm, cooling, groqModels, chat, brains, groqKeys, toolCallsOf, readStream, localModel, groqModel };
+module.exports = { research, warm, cooling, groqModels, chat, brains, groqKeys, toolCallsOf, readStream, localModel, groqModel, BUDGET };

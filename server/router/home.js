@@ -376,18 +376,26 @@ const jarvisOn = async (owner) => ((await automation.settingsOf(owner)).jarvis |
 const JARVIS_OFF = "Jarvis is switched off. Turn it on again from the Jarvis page on the Stashr website.";
 
 async function runSentence(owner, sentence, opts = {}) {
-    if (!opts.noJarvis && !(await jarvisOn(owner))) return { reply: JARVIS_OFF, off: true, sent: [] };
+    if (!opts.noJarvis) {
+        // The settings are read once here and handed to Jarvis (the on/off switch, the brain, the permissions all come from them).
+        const first = await automation.settingsOf(owner);
+        if ((first.jarvis || {}).enabled === false) return { reply: JARVIS_OFF, off: true, sent: [] };
+        opts = { ...opts, preload: { settings: first } };
+    }
     // Jarvis asked "Lock Papa's phone? Say yes": this "yes" / "no" is its answer, not a TV command ("stop", "ok").
     if (!opts.noJarvis && jarvis.answersPending(owner, sentence)) return askJarvis(owner, sentence, opts);
-    // "Hey Jarvis, …": the rules below get the request without the name.
-    const named = jarvis.stripWake(sentence);
+    // "Hey Jarvis, …": the rules below get the request without the name. What speech recognition mishears is put right first.
+    const named = jarvis.stripWake(jarvis.fixHeard(sentence));
     if (named !== String(sentence || "").trim()) sentence = named;
     if (!opts.noJarvis && jarvis.wantsJarvis(sentence)) return askJarvis(owner, sentence, opts);
-    // A question about the past ("Papa kab nikle kal?", "kal raat tablet kab band hua", "Papa kahan kahan gaya") is answered from the timeline.
-    const asked = await require("../utils/homeAsk").answer(owner, sentence).catch(() => null);
+    // A question about the past ("Papa kab nikle kal?", "kal raat tablet kab band hua", "Papa kahan kahan gaya") is answered from the
+    // timeline. The devices and settings the rules need are read at the same time (one round trip instead of three in a row).
+    const [asked, owned, settings] = await Promise.all([
+        require("../utils/homeAsk").answer(owner, sentence).catch(() => null),
+        HomeDevice.find({ owner }).lean(),
+        opts.preload && opts.preload.settings ? opts.preload.settings : automation.settingsOf(owner)
+    ]);
     if (asked) return { reply: asked, sent: [] };
-    const owned = await HomeDevice.find({ owner }).lean();
-    const settings = await automation.settingsOf(owner);
     const scenes = (settings.scenes && settings.scenes.length ? settings.scenes : automation.DEFAULT_SCENES);
     const devices = linkPhones(owned.map((d) => publicDevice(d)));
     const out = assistant.parse(sentence, devices, scenes);
@@ -451,7 +459,7 @@ async function runSentence(owner, sentence, opts = {}) {
  * (an announce), unless the tablet is busy with WhatsApp or LinkedIn right then (a screen popping up would break that run).
  */
 async function askJarvis(owner, sentence, opts = {}) {
-    const deps = jarvis.realDeps(owner, { rules: (command) => runSentence(owner, command, { ...opts, noJarvis: true }) });
+    const deps = jarvis.realDeps(owner, { preload: opts.preload || {}, rules: (command) => runSentence(owner, command, { ...opts, noJarvis: true, preload: undefined }) });
     const late = async (out) => {
         if (!out || !out.reply) return;
         const owned = await HomeDevice.find({ owner, kind: "hub" }).lean();
@@ -460,7 +468,7 @@ async function askJarvis(owner, sentence, opts = {}) {
         if (target && !busy) await automation.queue(target, "announce", { text: out.reply.slice(0, 200), speak: true });
     };
     const timed = opts.fromHub && !opts.onText;           // a streaming talk never needs the "answer later" path
-    const out = await jarvis.ask(owner, sentence, { deps, budgetMs: timed ? (opts.hubWaitMs || 17000) : 0, late: timed ? late : null, onText: opts.onText || null });
+    const out = await jarvis.ask(owner, sentence, { deps, budgetMs: timed ? (opts.hubWaitMs || 17000) : 0, late: timed ? late : null, onText: opts.onText || null, alts: opts.alts || [], source: opts.fromHub ? "tablet" : opts.source || "website" });
     return { sent: [], ...out };
 }
 
@@ -484,7 +492,45 @@ async function talkStream(res, owner, text, opts = {}) {
 }
 router.talkStream = talkStream;
 
-router.post("/home/jarvis/talk", authenticate, writeLimiter, (req, res) => talkStream(res, req.rootUser._id, req.body && req.body.text));
+/** The recogniser's other guesses for the same words (at most 3 short strings): a clear rule in one of them wins. Pure. */
+const altsOf = (body) => (Array.isArray(body && body.alts) ? body.alts.filter((a) => typeof a === "string" && a.trim()).slice(0, 3).map((a) => a.slice(0, 300)) : []);
+router.altsOf = altsOf;
+
+router.post("/home/jarvis/talk", authenticate, writeLimiter, (req, res) => talkStream(res, req.rootUser._id, req.body && req.body.text, { alts: altsOf(req.body), source: "website" }));
+
+// Every device in one list (utils/jarvisDevices.js): online or not, battery, what it can do.
+router.get("/home/jarvis/devices", authenticate, async (req, res) => {
+    try { res.set("Cache-Control", "no-store"); return res.json({ devices: await require("../utils/jarvisDevices").list(req.rootUser._id) }); }
+    catch (e) { return fail(res, e, "Could not load the devices."); }
+});
+
+// What Jarvis may use (devices and data), switched by the owner.
+router.get("/home/jarvis/permissions", authenticate, async (req, res) => {
+    try {
+        const D = require("../utils/jarvisDevices");
+        const p = D.permissionsOf(await automation.settingsOf(req.rootUser._id));
+        res.set("Cache-Control", "no-store");
+        return res.json({ permissions: D.PERMISSIONS.map(([key, label]) => ({ key, label, on: p[key] })) });
+    } catch (e) { return fail(res, e, "Could not load the permissions."); }
+});
+router.put("/home/jarvis/permissions", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const D = require("../utils/jarvisDevices");
+        const body = req.body || {};
+        const set = {};
+        for (const [key] of D.PERMISSIONS) if (typeof body[key] === "boolean") set[`jarvis.permissions.${key}`] = body[key];
+        if (!Object.keys(set).length) return res.status(400).json({ error: "Nothing to change." });
+        await automation.settingsOf(req.rootUser._id);
+        await HomeSettings.updateOne({ owner: req.rootUser._id }, { $set: set });
+        return res.json({ ok: true, permissions: D.permissionsOf(await automation.settingsOf(req.rootUser._id)) });
+    } catch (e) { return fail(res, e, "Could not save the permissions."); }
+});
+
+// Jarvis's activity log: the actions it took (the last 100).
+router.get("/home/jarvis/activity", authenticate, async (req, res) => {
+    try { res.set("Cache-Control", "no-store"); return res.json({ activity: await require("../utils/jarvisDevices").activity(req.rootUser._id, 100) }); }
+    catch (e) { return fail(res, e, "Could not load the activity."); }
+});
 
 // The laptop link (utils/laptopLink.js): the Stashr tab on the laptop checks in and takes its commands.
 router.post("/home/laptop/poll", authenticate, async (req, res) => {
