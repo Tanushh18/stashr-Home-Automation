@@ -1145,7 +1145,8 @@ async function mailItems(owner, query = "", fetchImpl = fetch) {
         const m = await (await fetchImpl(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(12000) })).json().catch(() => ({}));
         const h = Object.fromEntries(((m.payload && m.payload.headers) || []).map((x) => [x.name.toLowerCase(), x.value]));
         const from = String(h.from || "").replace(/<[^>]+>/, "").replace(/"/g, "").trim();
-        return { from: from || "someone", title: String(h.subject || "(no subject)").slice(0, 120), text: String(m.snippet || "").slice(0, 160), at: h.date ? new Date(h.date) : null };
+        // Sender and subject only: the mail's body (and Gmail's snippet of it) is never read.
+        return { from: from || "someone", title: String(h.subject || "(no subject)").slice(0, 120), at: h.date ? new Date(h.date) : null };
     }));
     return { items, text: `${items.length} mail${items.length > 1 ? "s" : ""}: ` + items.map((x) => `${x.from}: ${x.title}`).join("; ") };
 }
