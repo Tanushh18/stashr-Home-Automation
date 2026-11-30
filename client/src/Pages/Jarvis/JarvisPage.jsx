@@ -508,6 +508,38 @@ function MasterSwitch({ info, reload }) {
   );
 }
 
+const QUICK_BRAINS = [
+  ["auto", "Auto", "Groq answers first; your in-house model takes over once it agrees with Groq on 90% of the test questions", "Auto: Groq first."],
+  ["cloud", "Groq", "Always the fast cloud model (about 1 s); your in-house model only when Groq is down", "Groq only."],
+  ["local", "In-house", "Only your own model on the Oracle server: nothing leaves it, answers take several seconds", "In-house model only: nothing leaves your server, answers take a few seconds."]
+];
+
+/** The quick brain switch in the header. The same setting as What Jarvis can do → Which brain answers (it saves through the same call). */
+function BrainSwitch({ info, reload }) {
+  const [saving, setSaving] = useState("");
+  const mode = info?.brain?.mode;
+  if (!mode) return null;
+  const pick = async (id, done) => {
+    if (id === mode || saving) return;
+    setSaving(id);
+    try { await saveJarvisBrain(id); await reload(); toast.success(done); }
+    catch (e) { toast.error(errorMessage(e, "Could not change the brain.")); }
+    finally { setSaving(""); }
+  };
+  return (
+    <div className="jv-brainswitch">
+      <span className="jv-brainswitch__label" id="jv-brainswitch-label">Brain</span>
+      <div className="jv-seg" role="group" aria-labelledby="jv-brainswitch-label">
+        {QUICK_BRAINS.map(([id, label, hint, done]) => (
+          <button key={id} type="button" className={mode === id ? "is-on" : ""} aria-pressed={mode === id} title={hint} disabled={Boolean(saving)} onClick={() => pick(id, done)}>
+            {saving === id ? "…" : label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function JarvisPage() {
   const [tab, setTab] = useState(() => read("jarvisTab", "talk"));
   const [info, setInfo] = useState(null);
@@ -520,6 +552,7 @@ export default function JarvisPage() {
         <div className="jv-title"><div className="jv-orb jv-orb--sm" aria-hidden="true" /><div><h1>Jarvis</h1><p className="sh-dim">Your Stashr assistant, on this laptop and on the home tablet (“Hey Jarvis”).</p></div></div>
         <div className="jv-headside">
           <span className={"jv-pill" + (info?.model?.ready ? " is-ok" : "")}>{info ? (info.model?.ready ? "● online" : "● model offline") : "…"}</span>
+          <BrainSwitch info={info} reload={reload} />
           <MasterSwitch info={info} reload={reload} />
         </div>
       </header>

@@ -329,7 +329,7 @@ function LiveCard({ s, now }) {
           </div>
           <p className="sm__small sm__muted">
             {sys.machine.arch} · {sys.machine.cpuModel || sys.machine.platform} · Node {String(sys.machine.node).replace(/^v/, "")} · v{s.serverVersion} · running {uptime(s.uptimeSeconds)}
-            {kb ? " · keep-busy " + (kb.on ? (kb.burning ? "burning now" : kb.lastBurstAt ? "last burst " + ago(kb.lastBurstAt, now) : "starts soon") + (kb.heldMb ? " · holding " + kb.heldMb + " MB" : "") : "off") : ""}
+            {kb ? " · keep-busy " + (kb.on ? (kb.burning ? "burning now" : kb.lastBurstAt ? "last burst " + ago(kb.lastBurstAt, now) : "starts soon") + (kb.heldMb ? " · holding " + kb.heldMb + " MB" : "") + (kb.yielded ? " · stepped aside (" + kb.yieldReason + ")" : "") : "off") : ""}
           </p>
         </>
       )}

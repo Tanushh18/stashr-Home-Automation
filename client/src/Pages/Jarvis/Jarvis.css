@@ -89,6 +89,16 @@
 .jv-master input { width: 2.4rem; height: 1.3rem; accent-color: var(--accent, #4f46e5); cursor: pointer; }
 .jv-off { margin: .5rem 0 0; }
 
+/* The quick brain switch (Auto / Groq / In-house) */
+.jv-brainswitch { display: inline-flex; align-items: center; gap: .45rem; }
+.jv-brainswitch__label { font-weight: 600; }
+.jv-seg { display: inline-flex; border: 1px solid var(--line-strong, #d0d5dd); border-radius: 999px; overflow: hidden; }
+.jv-seg button { font: inherit; font-size: .85rem; padding: .3rem .8rem; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.jv-seg button + button { border-left: 1px solid var(--line-strong, #d0d5dd); }
+.jv-seg button.is-on { background: var(--accent, #4f46e5); color: #fff; }
+.jv-seg button:disabled { cursor: progress; opacity: .7; }
+.jv-seg button:focus-visible { outline: 2px solid var(--accent, #4f46e5); outline-offset: -2px; }
+
 /* Monthly training */
 .jv-dl { display: inline-flex; gap: .4rem; flex-wrap: wrap; margin-left: .3rem; }
 .jv-log-pre { white-space: pre-wrap; font-size: .75rem; max-height: 12rem; overflow: auto; }
