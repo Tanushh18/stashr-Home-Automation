@@ -75,3 +75,16 @@
 .dm-ev--train .dm-ev-text { font-weight: 700; }
 .dm-ev--limit .dm-ev-text { color: var(--danger); }
 @media (prefers-reduced-motion: reduce) { .dm-stage.is-active { animation: none; } }
+.dm-switch-card { display: grid; gap: .2rem; padding: .8rem 1rem; border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: var(--r-md); background: var(--surface); }
+.dm-switch-card.is-off { border-left-color: var(--danger); }
+.dm-switch-card p { margin: 0; }
+.dm-switch { display: inline-flex; align-items: center; gap: .7rem; cursor: pointer; font-size: 1rem; }
+.dm-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.dm-switch-track { position: relative; width: 46px; height: 26px; border-radius: 999px; background: var(--line-strong, #3a4150); transition: background .2s; flex: none; }
+.dm-switch-track i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform .2s; }
+.dm-switch input:checked + .dm-switch-track { background: var(--ok); }
+.dm-switch input:checked + .dm-switch-track i { transform: translateX(20px); }
+.dm-switch input:focus-visible + .dm-switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dm-switch input:disabled + .dm-switch-track { opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .dm-switch-track, .dm-switch-track i { transition: none; } }
+.dm-page .dm-switch { display: inline-flex; flex-direction: row; align-items: center; gap: .7rem; font-size: 1rem; }

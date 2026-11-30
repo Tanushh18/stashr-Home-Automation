@@ -189,6 +189,8 @@ router.post("/deal-ml/control", authenticate, rateLimit({ windowMs: 60 * 1000, m
         if (b.action === "pause" || b.action === "resume") {
             if (!["crawl", "label", "train"].includes(b.what)) return res.status(400).json({ error: "Unknown part." });
             await store.patchState({ [`paused.${b.what}`]: b.action === "pause" });
+            const names = { crawl: "Crawling Telegram", label: "Groq labelling", train: "Training" };
+            void runner.logEvent("info", `${names[b.what]} turned ${b.action === "pause" ? "OFF" : "ON"}`, { what: b.what });
         } else if (b.action === "settings") {
             const next = { ...st.settings };
             if (b.labelPerDay !== undefined) next.labelPerDay = Math.max(0, Math.min(20000, Math.floor(Number(b.labelPerDay) || 0)));

@@ -104,6 +104,7 @@ export default function DealModel() {
     setBusy("");
   };
 
+  const labelOn = o ? !o.paused?.label : true;
   const last = o?.runs?.[o.runs.length - 1];
   const prev = o?.runs?.[o.runs.length - 2];
   // like for like: the same hold-out posts, scored before and after the last run (the hold-out grows as labels arrive)
@@ -129,6 +130,20 @@ export default function DealModel() {
       </header>
       {err && <p className="dm-err">{err}</p>}
 
+      <section className={`dm-switch-card ${labelOn ? "is-on" : "is-off"}`}>
+        <label className="dm-switch">
+          <input type="checkbox" role="switch" checked={labelOn} disabled={Boolean(busy)} aria-label="Groq labelling"
+            onChange={() => act({ action: labelOn ? "pause" : "resume", what: "label" }, labelOn ? "Groq labelling turned off" : "Groq labelling turned on")} />
+          <span className="dm-switch-track"><i /></span>
+          <b>Groq labelling is {labelOn ? "ON" : "OFF"}</b>
+        </label>
+        <p className="dm-dim">
+          {labelOn
+            ? "New deals are checked by Groq and the model learns from the answers. Turn it off to stop every Groq call: crawling goes on, and training only uses the labels already collected."
+            : "Nothing is sent to Groq. The model keeps answering Deal Radar with what it has learned; it learns again once you turn this on."}
+        </p>
+      </section>
+
       <section className="dm-pipe" aria-label="Pipeline">
         <div className={`dm-stage ${rt.step === "crawl" ? "is-active" : ""}`}>
           <span>1 · New deals</span>
@@ -139,7 +154,7 @@ export default function DealModel() {
         <div className={`dm-stage ${rt.step === "label" ? "is-active" : ""}`}>
           <span>2 · Groq checks them</span>
           <b>{(o.rate?.labelsLastHour ?? 0).toLocaleString()}<em>/h</em></b>
-          <small>{o.labels.pending.toLocaleString()} waiting · {rt.groq?.parallel || 1} request{(rt.groq?.parallel || 1) > 1 ? "s" : ""} at a time ({rt.groq?.keys || 0} key{rt.groq?.keys === 1 ? "" : "s"}) · <Link to="/deal-model/groq">limits &amp; usage</Link></small>
+          <small>{!labelOn ? "turned off: nothing is sent to Groq · " : ""}{o.labels.pending.toLocaleString()} waiting · {rt.groq?.parallel || 1} request{(rt.groq?.parallel || 1) > 1 ? "s" : ""} at a time ({rt.groq?.keys || 0} key{rt.groq?.keys === 1 ? "" : "s"}) · <Link to="/deal-model/groq">limits &amp; usage</Link></small>
         </div>
         <i className="dm-arrow">→</i>
         <div className={`dm-stage ${rt.training || rt.step === "train" ? "is-active" : ""}`}>

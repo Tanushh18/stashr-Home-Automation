@@ -99,4 +99,28 @@ describe("live pipeline", () =>
         await sleep(100);
         expect((await DealMlEvent.find({ type: "train" }).lean()).length).toBe(2);
     });
+
+    test("with the Groq labelling switch off, no post is sent to Groq (crawling goes on); turning it on labels again", async () =>
+    {
+        await store.patchState({ "paused.label": true });
+        let groqCalls = 0, tgCalls = 0;
+        const fetchImpl = async (url, init) =>
+        {
+            if (/groq\.com/.test(String(url))) { groqCalls++; return groq(url, init); }
+            tgCalls++;
+            return { status: 200, ok: true, headers: { get: () => undefined }, text: async () => "" };
+        };
+        const before = await DealMlPost.countDocuments({ state: "labeled" });
+        const direct = await runner.labelOnce({ fetchImpl });
+        expect(direct.errors).toContain("paused");
+        const t = await runner.tick({ fetchImpl });
+        expect(groqCalls).toBe(0);
+        expect(tgCalls > 0).toBe(true);                                       // crawling is not affected
+        expect(await DealMlPost.countDocuments({ state: "labeled" })).toBe(before);
+        await store.patchState({ "paused.label": false });
+        const on = await runner.labelOnce({ fetchImpl });
+        expect(on.errors.includes("paused")).toBe(false);
+        expect(groqCalls > 0).toBe(true);
+        void t;
+    });
 });

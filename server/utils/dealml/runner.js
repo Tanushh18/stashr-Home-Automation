@@ -141,6 +141,7 @@ async function labelOnce({ fetchImpl, parallel = concurrency() } = {}) {
     const out = { labeled: 0, untrusted: 0, errors: [], live: 0, requests: 0, model: "" };
     if (!labeler.configured()) { out.errors.push("no_groq_key"); return out; }
     const st = await store.getState();
+    if (st.paused && st.paused.label) { out.errors.push("paused"); return out; }     // the page's Groq labelling switch is off: no Groq call at all
     const perDay = Number(st.settings.labelPerDay) || 2000;
     const day = st.labelDay && st.labelDay.date === today() ? st.labelDay.count : 0;
     if (day >= perDay) { out.errors.push("daily_budget_used"); return out; }
@@ -288,7 +289,7 @@ async function tick({ fetchImpl } = {}) {
             for (let i = 0; i < LABEL_ROUNDS_PER_TICK; i++) {           // keep going while Groq answers: more keys, more rounds per minute
                 const r = await labelOnce({ fetchImpl });
                 rounds.push(r);
-                const stop = r.errors.some((e) => /daily_budget|no_groq|nothing_to_label/.test(e)) || (r.requests === 0);
+                const stop = r.errors.some((e) => /paused|daily_budget|no_groq|nothing_to_label/.test(e)) || (r.requests === 0);
                 if (stop) { live.nextLabelAt = Date.now() + (r.errors.some((e) => /nothing_to_label/.test(e)) ? 60000 : r.errors.some((e) => /rate_limited/.test(e)) ? 60000 : 300000); break; }
                 live.nextLabelAt = Date.now() + gap;
                 await sleep(gap);
