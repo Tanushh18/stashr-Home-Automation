@@ -351,6 +351,14 @@ class DashboardActivity : Activity() {
             prefs.voiceOn = on
             if (on) VoiceListener.start(this@DashboardActivity) else VoiceListener.stop()
         }
+        val wakeScreenSwitch = switch("“Hey Jarvis” only while the screen is on (the microphone is off when the screen is)", prefs.wakeScreenOnly) { on ->
+            prefs.wakeScreenOnly = on
+            VoiceListener.stop(); if (prefs.voiceOn) VoiceListener.start(this@DashboardActivity)
+        }
+        val wakeLoopSwitch = switch("Fallback listening when the wake-word detector cannot run here (keeps the microphone busy; some tablets beep)", prefs.wakeLoopFallback) { on ->
+            prefs.wakeLoopFallback = on
+            VoiceListener.stop(); if (prefs.voiceOn) VoiceListener.start(this@DashboardActivity)
+        }
         val homeSwitch = switch("Jarvis is the main screen (the Home button opens it)", prefs.jarvisHome) { on -> prefs.jarvisHome = on }
         val darkSwitch = switch("Keep the screen off (saves battery): it sleeps by itself and goes back to sleep after a WhatsApp message or announcement. Camera, voice and live view keep working.", prefs.screenOffAfter) { on ->
             prefs.screenOffAfter = on
@@ -360,7 +368,7 @@ class DashboardActivity : Activity() {
             prefs.batterySaver = on
             applyPower()
         }
-        sw.addView(cameraSwitch); sw.addView(voiceSwitch); sw.addView(homeSwitch); sw.addView(darkSwitch); sw.addView(saverSwitch)
+        sw.addView(cameraSwitch); sw.addView(voiceSwitch); sw.addView(wakeScreenSwitch); sw.addView(wakeLoopSwitch); sw.addView(homeSwitch); sw.addView(darkSwitch); sw.addView(saverSwitch)
         r.addView(sw)
 
         two.addView(l, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f))

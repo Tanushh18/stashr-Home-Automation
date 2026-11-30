@@ -90,8 +90,10 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
                     if (cooldown > 0) { cooldown--; continue }
                     // Jarvis's own voice must not wake it: scores are ignored while it is speaking.
                     if (JarvisVoice.speaking) { hits = 0; continue }
+                    // Two frames in a row above the threshold (160 ms): a real "Hey Jarvis" scores high for several frames, a
+                    // cough, a TV voice or "hey Travis" for one at most.
                     hits = if (s >= THRESHOLD) hits + 1 else 0
-                    if (hits >= 1) { hits = 0; cooldown = 25; onWake() }      // ~2 s before it can wake again
+                    if (hits >= HITS) { hits = 0; cooldown = 25; onWake() }      // ~2 s before it can wake again
                 }
             } catch (e: Exception) { /* microphone lost: the caller restarts */ }
             finally {
@@ -117,5 +119,6 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
         const val MEL_FRAMES = 76
         const val EMBEDS = 16
         var THRESHOLD = 0.5f
+        const val HITS = 2
     }
 }

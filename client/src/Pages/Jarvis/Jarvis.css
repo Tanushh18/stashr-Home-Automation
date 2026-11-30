@@ -100,3 +100,14 @@
 .jv-time input { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--sh-line, #ccc); background: transparent; color: inherit; }
 .jv-cmd { white-space: pre-wrap; word-break: break-all; padding: 10px 12px; border-radius: 8px; background: rgba(127,127,127,0.12); font-size: 0.85rem; }
 .jv-speed { margin: 8px 0 0; padding-left: 18px; font-size: 0.85rem; opacity: 0.85; }
+
+/* Devices, activity, the Mac's screen (Devices & permissions tab, talk) */
+.jv-devices, .jv-activity { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.jv-devices li, .jv-activity li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; padding: 10px 12px; border-radius: 10px; background: var(--sh-surface, rgba(127, 127, 127, 0.08)); }
+.jv-devices li.is-off { opacity: 0.7; }
+.jv-activity li.is-bad b { color: var(--sh-bad, #d9534f); }
+.jv-activity time { font-variant-numeric: tabular-nums; opacity: 0.75; }
+.jv-activity small { flex-basis: 100%; opacity: 0.8; }
+.jv-screen { margin: 12px 0; }
+.jv-screen img { display: block; width: 100%; height: auto; border-radius: 10px; }
+.jv-screen figcaption { display: flex; justify-content: flex-end; margin-top: 6px; }

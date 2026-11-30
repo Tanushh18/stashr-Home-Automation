@@ -1,10 +1,11 @@
 /**
  * "Make a 3-day itinerary for Rishikesh and mail me the PDF", "send that to me on WhatsApp", "telegram me today's news":
  * Jarvis makes the content (live web research for anything new, or its last answer for "that / it"), then delivers it to the
- * owner only: e-mail (Brevo, with a PDF attached), WhatsApp from the home tablet to the owner's own number, and Telegram.
+ * owner only: e-mail (Brevo, with a PDF attached), WhatsApp from the home tablet to the owner's own number, Telegram, and a notice
+ * on the owner's own phone (Stashr Location).
  * Only ever to the owner himself, so no "yes" is needed; anything to someone else stays with the confirmed WhatsApp tools.
  */
-const CHANNEL_WORDS = { email: /\b(e-?mail|mail|gmail|inbox)\b/, whatsapp: /\b(whatsapp|whats app|watsapp|wa)\b/, telegram: /\b(telegram|tg)\b/ };
+const CHANNEL_WORDS = { email: /\b(e-?mail|mail|gmail|inbox)\b/, whatsapp: /\b(whatsapp|whats app|watsapp|wa)\b/, telegram: /\b(telegram|tg)\b/, phone: /\b(phone|mobile|fone)\b/ };
 const SEND = /\b(send|mail|email|e-mail|whatsapp|telegram|share|forward|bhejo|bhej do|bhej)\b/;
 const TO_ME = /\b(me|mujhe|myself|my|mere|mera|meri)\b/;
 
@@ -12,7 +13,9 @@ const TO_ME = /\b(me|mujhe|myself|my|mere|mera|meri)\b/;
 function parse(text) {
     const n = String(text || "").toLowerCase();
     if (!SEND.test(n) || !TO_ME.test(n)) return null;
-    const channels = Object.keys(CHANNEL_WORDS).filter((c) => CHANNEL_WORDS[c].test(n));
+    let channels = Object.keys(CHANNEL_WORDS).filter((c) => CHANNEL_WORDS[c].test(n));
+    // "Send it to my phone on WhatsApp": the app named wins; "send this to my phone": a notice on the owner's own phone.
+    if (channels.length > 1) channels = channels.filter((c) => c !== "phone");
     if (!channels.length) return null;
     if (/\b(mummy|papa|mom|dad|family|group|parveen|mukta)\b/.test(n)) return null;          // to someone else: not this path
     const pdf = /\bpdf\b/.test(n) || /\b(document|doc|file)\b/.test(n);
@@ -88,6 +91,9 @@ async function run(owner, p, deps, ctx) {
             } else if (ch === "whatsapp") {
                 const r = await deps.whatsapp(`${title}\n\n${body}`.slice(0, 3000));
                 (r ? done : failed).push("WhatsApp");
+            } else if (ch === "phone") {
+                const r = deps.phone ? await deps.phone(p.useLast ? body : `${title}: ${body}`) : false;
+                (r ? done : failed).push(r && body.length > 195 ? "your phone (the start of it; say “send it to me on Telegram” for all of it)" : r ? "your phone" : "your phone (no phone of yours is linked to Stashr Location)");
             }
         } catch (e) { failed.push(ch); }
     }

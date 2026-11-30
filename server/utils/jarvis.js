@@ -17,6 +17,94 @@ const norm = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s]/
 const YES = /^(yes|y|haan|han|ha|haa|hanji|haan ji|ji haan|ok|okay|confirm|kar do|karo|do it|send|send it|lock|lock it|bhej do|theek hai|thik hai|sure)$/;
 const NO = /^(no|n|nahi|nhi|na|cancel|mat karo|rehne do|stop|ruko|chhodo)$/;
 
+/*
+ * What speech recognition tends to mishear on the tablet and in the browser (Hinglish through an English recognizer), put right
+ * before anything reads the sentence: "papa ka phone bhajao" -> "bajao", "whats app" -> "whatsapp", "mosam" -> "mausam". Pure.
+ */
+const HEARD_FIXES = [
+    [/\b(bhajao|baja o|bjao)\b/g, "bajao"], [/\b(chala o|chalaao)\b/g, "chalao"], [/\b(badao|bharao|barhao|badhaao)\b/g, "badhao"],
+    [/\bwhat'?s app\b|\bwatsapp\b|\bwhatsaap\b|\bwhatapp\b/g, "whatsapp"], [/\byou tube\b|\byoutub\b/g, "youtube"], [/\bmac book\b/g, "macbook"], [/\blap top\b/g, "laptop"],
+    [/\b(mosam|mausum|mosum|mousam)\b/g, "mausam"], [/\b(kaha|kha) (hai|hain|he|h)\b/g, "kahan $2"], [/\bmommy\b|\bmummi\b|\bmumma\b/g, "mummy"], [/\bpapaa\b|\bpappa\b/g, "papa"],
+    [/^(hey |hi |ok |okay )?(jervis|javis|jarvish|jarvas|jarves|jarwis)\b/, "$1jarvis"], [/\bnotification's\b/g, "notifications"], [/\be mail\b/g, "email"]
+];
+function fixHeard(text) {
+    let t = String(text || "").replace(/\s+/g, " ").trim();
+    const low = t.toLowerCase();
+    let out = low;
+    for (const [re, to] of HEARD_FIXES) out = out.replace(re, to);
+    // Keep the original letters when nothing changed (names, links); otherwise the fixed lowercase text.
+    if (out !== low) t = out;
+    return t;
+}
+
+/* Small talk answered at once, in a few natural ways that take turns (no model round, never the same line twice running). */
+const SMALL_TALK = [
+    [/^(hi|hello|hey|hii+|helo|namaste|namaskar|yo|hey there|hello there)( jarvis)?$/, ["Hello! What can I do for you?", "Hi. I'm listening.", "Hey Tanush. What do you need?"]],
+    [/^(thanks|thank you|thank u|thanks a lot|thank you so much|shukriya|dhanyavaad|dhanyawad|thanks buddy)( jarvis)?$/, ["You're welcome.", "Anytime.", "Happy to help."]],
+    [/^(how are you|how r u|how are you doing|how s it going|kaise ho|kaise ho jarvis|kya haal hai|kaisa hai|sab theek)( jarvis)?$/, ["All systems running smoothly, thanks. What can I do for you?", "Doing well, thank you. How can I help?"]],
+    [/^(who are you|what are you|what s your name|whats your name|tumhara naam kya hai|aap kaun ho|tum kaun ho)$/, ["I'm Jarvis, your assistant inside Stashr. I look after your home, your devices and your day."]],
+    [/^(good night|shubh ratri|gn)( jarvis)?$/, ["Good night, Tanush. Sleep well.", "Good night. I'll keep an eye on things."]],
+    [/^(good morning|suprabhat)( jarvis)?$/, ["Good morning! Want the briefing?", "Morning, Tanush. What's first today?"]],
+    [/^(good (afternoon|evening))( jarvis)?$/, ["Good $2. What can I do for you?"]],
+    [/^(are you there|you there|jarvis|hello jarvis|sun rahe ho|suno)$/, ["Yes, I'm here.", "Right here. Go ahead."]]
+];
+const smallTalkTurn = new Map();
+/** -> a reply, or "" when the sentence is not small talk. Pure apart from the turn counter. */
+function smallTalk(owner, text) {
+    const n = norm(text);
+    for (const [re, replies] of SMALL_TALK) {
+        const m = re.exec(n);
+        if (!m) continue;
+        const k = `${owner}|${re.source}`, i = smallTalkTurn.get(k) || 0;
+        smallTalkTurn.set(k, i + 1);
+        return replies[i % replies.length].replace(/\$2/g, m[2] || "");
+    }
+    return "";
+}
+
+/*
+ * Which kind of turn this is (the OpenJarvis complexity router, learning/routing/complexity.py, sized for a voice assistant):
+ *   chat     small talk, opinions, general knowledge: no tools sent (a much shorter prompt) and a short budget
+ *   tools    anything about the family, devices, money, fresh facts, or a short follow-up in a conversation
+ *   complex  explain / plan / compare / write: a bigger budget (with tools when the words need them)
+ */
+const FRESH = /\b(today|aaj|kal|tomorrow|yesterday|now|abhi|right now|latest|news|khabar|current|currently|price|prices|cost|rate|kitne ka|kitna hai|score|match|weather|mausam|temperature|stock|share|bitcoin|crypto|who won|kab hai|kab tak|time|date|open now|near me|nearby|traffic|flight|train|bus)\b/;
+const COMPLEX = /\b(explain|why|how does|how do|how can|compare|comparison|difference between|plan|planning|itinerary|strategy|pros and cons|step by step|steps|analy[sz]e|write|draft|essay|story|poem|summari[sz]e|in detail|in depth|samjhao|vistar se|detail me|detail mein)\b/;
+function tierOf(text, { turns = 0 } = {}) {
+    const n = norm(text);
+    const words = n.split(" ").filter(Boolean).length;
+    const toolish = Object.values(TOOL_WHEN).some((re) => re.test(n)) || FRESH.test(n) || HOME_WORDS.test(n) || PEOPLE.test(n)
+        || Object.values(require("./jarvisActions").AREA_WORDS).some((re) => re.test(n)) || /https?:\/\/|www\.|\.(com|in|io|org)\b/.test(n);
+    const complex = COMPLEX.test(n) || words > 30;
+    if (toolish) return complex ? "complex" : "tools";
+    // A short follow-up ("and in Mumbai?", "uska number?") leans on the last turn, which may have needed a tool.
+    if (turns && words < 6) return "tools";
+    return complex ? "complex" : "chat";
+}
+
+/* "aur mummy?", "and in Mumbai?", "what about papa": the last instant answer again, for someone or somewhere else. */
+const lastRouted = new Map();          // owner -> { tool, args, at }
+const FOLLOW = /^\s*(?:aur|and|or|what about|how about|and what about|uska|aur uska|phir|then)\s+(.{2,40}?)\s*[?.!]*\s*$/;
+function followUp(owner, text, ctx, now = Date.now()) {
+    const last = lastRouted.get(String(owner));
+    if (!last || now - last.at > 5 * 60 * 1000) return null;
+    const m = FOLLOW.exec(norm(text));
+    if (!m) return null;
+    const rest = m[1].replace(/\b(ka|ki|ke|ko|kya|ka kya|ki kya|ke liye|for|in|at|mein|me)\b/g, " ").replace(/\s+/g, " ").trim();
+    if (!rest) return null;
+    const person = ["where_is", "ring_phone", "refresh_location"].includes(last.tool);
+    if (person) {
+        const phone = matchPhone(ctx.phones || [], rest, ctx.aliases || {}) || inSentence(ctx.phones || [], rest, ctx.aliases || {});
+        return phone ? { tool: last.tool, args: { ...last.args, person: labelOf(phone) } } : null;
+    }
+    if (last.tool === "weather") {
+        if (/\b(kal|tomorrow)\b/.test(rest)) return { tool: "weather", args: { ...last.args, day: "tomorrow" } };
+        if (/\b(aaj|today)\b/.test(rest)) return { tool: "weather", args: { ...last.args, day: "today" } };
+        return /^[a-z][a-z ]{2,30}$/.test(rest) ? { tool: "weather", args: { city: rest, day: last.args.day || "today" } } : null;
+    }
+    return null;
+}
+
 const str = (description) => ({ type: "string", description });
 /**
  * The tools. `phone`: needs a ticked phone (args.person). `confirm`: waits for a yes. `final`: its reply is the answer (an action
@@ -101,14 +189,17 @@ function persona({ people = [], aliases = {}, facts = [], home = "", now = Date.
     const when = new Date(now).toLocaleString("en-IN", { timeZone: tz, weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
     const roles = Object.entries(aliases).filter(([w]) => ["papa", "mummy", "mera"].includes(w)).map(([w, n]) => `${w} = ${n}`).join(", ");
     return [
-        "You are Jarvis, Tanush's personal assistant inside Stashr, his home app. You talk with him by voice, like a helpful, warm friend.",
+        "You are Jarvis, Tanush's personal assistant inside Stashr, his home app. You talk with him by voice, like a sharp, warm friend who knows his home, family and devices.",
         `It is ${when} (India time).${home ? ` Home is in ${home}.` : ""}`,
         `Family phones you may use: ${people.length ? people.join(", ") : "none ticked yet"}${roles ? ` (${roles})` : ""}.`,
         facts.length ? `Things you remember about him: ${facts.slice(-20).join("; ")}.` : "",
-        "Use the tools for anything about the family, phones, home devices, money, bills, reminders, mail, jobs, servers, weather or fresh facts; never guess those. For general knowledge, maths, advice or chat, just answer.",
-        "Your answers are spoken aloud: no markdown, no lists or emojis; usually 1 to 3 short sentences, longer only when he asks for detail.",
-        "Always reply in clear English, even when he speaks Hindi or Hinglish (never Devanagari). Speak like a calm, polite British butler: brief, precise, a touch of dry wit.",
-        "Never ask for or repeat passwords, PINs or card numbers."
+        "He speaks English, Hindi or Hinglish, often casually and in half sentences, through speech recognition that mishears words. Work out what he means from the sound and the conversation so far (\"bhajao\" is bajao, \"kaha hai\" is kahan hai), and treat short follow-ups (\"aur mummy?\", \"and tomorrow?\") as about the last topic.",
+        "Use the tools for anything about the family, phones, devices (tablet, TV, Mac, laptop), money, bills, reminders, mail, notifications, jobs, servers, weather or fresh facts; never guess those. For general knowledge, maths, advice or chat, just answer.",
+        "When he names no device, pick the obvious one; ask a question only when something essential is missing or an action needs his permission.",
+        "Your answers are spoken aloud: no markdown, lists, emojis or links. Default to 1 or 2 short sentences with the answer first; go longer only when he asks for detail. Summarise long things, never read them out line by line.",
+        "Sound natural, not robotic: no \"Certainly\", \"Of course\", \"Great question\", \"As an AI\", no repeating his question back, no closing offers like \"Let me know if you need anything else\".",
+        "Reply in clear English even when he speaks Hindi or Hinglish (never Devanagari). Calm, polite, a touch of dry wit, like a good butler.",
+        "Never ask for or repeat passwords, PINs, OTPs or card numbers."
     ].filter(Boolean).join("\n");
 }
 
@@ -153,6 +244,10 @@ function cleanReply(text) {
     const twice = /^([\s\S]{15,}?)\s*\1$/.exec(t);
     if (twice) t = twice[1].trim();
     t = t.replace(/(\b[^.!?\n]+[.!?])[ \t]+\1/g, "$1");
+    // Filler that makes a spoken answer sound robotic: the opening "Certainly!" and the closing "Let me know if…".
+    const opened = t.replace(/^(certainly|of course|sure thing|absolutely|great question|good question|okay so|alright so)[!,.]?\s+(?=\S)/i, "");
+    if (opened !== t && opened) t = opened[0].toUpperCase() + opened.slice(1);
+    t = t.replace(/\s*(let me know if (you need|there'?s) anything else|is there anything else (i can help (you )?with)?|feel free to ask[^.!?]*|hope (this|that) helps)[.!?]*\s*$/i, "").trim() || t;
     return t.slice(0, 1500);
 }
 
@@ -257,6 +352,19 @@ function messageText(text, aliases = {}, names = []) {
     return t ? t[0].toUpperCase() + t.slice(1) : "";
 }
 
+const BROWSER_WORDS = /\b(google chrome|chrome|safari|firefox|arc|edge|brave)\b/;
+const DEVICE_TAIL = /\b(on|in|par|pe|mein|me)\s+(my |the |mere |meri )?(mac|macbook|laptop|computer|chrome|google chrome|safari|firefox|youtube|google|browser)\b/g;
+/** "search azure tutorials on my laptop", "open chrome and search for X", "mac pe X search karo" -> mac_search. Pure. */
+function searchIntent(n) {
+    const clean = (x) => x.replace(DEVICE_TAIL, " ").replace(/^\s*(and|aur)\s+/, "").replace(/\b(please|karo|kar do|karna|open|launch|khol\w*)\b/g, " ").replace(BROWSER_WORDS, " ").replace(/\s+/g, " ").trim();
+    const tries = [/\b(?:search|google|look up|lookup|dhundo|dhoondo)\b(?:\s+(?:for|about))?\s+(.+)$/, /^(?:.*?\b(?:mac|laptop|computer|chrome|safari)\s+(?:pe|par|mein|me)\s+)?(.+?)\s+(?:search|google|dhundo|dhoondo)\s*(?:karo|kar do|karna)?\s*$/];
+    let q = "";
+    for (const re of tries) { const m = re.exec(n); if (m && clean(m[1])) { q = clean(m[1]); break; } }
+    if (!q || q.split(" ").length > 20) return null;
+    const b = BROWSER_WORDS.exec(n);
+    return { tool: "stashr_do", args: { action: "mac_search", text: q, value: b ? b[1] : "", to: /\byoutube\b/.test(n) ? "youtube" : "" } };
+}
+
 /**
  * "Lock my Mac", "mute the laptop", "open Spotify on my Mac", "Mac battery": instant Mac commands by their words (utils/macLink.js).
  * YouTube and songs stay with the music tools (they find the video first). Pure. -> { tool, args } | null
@@ -265,6 +373,11 @@ function macIntent(n, text) {
     const act = (action, extra = {}) => ({ tool: "stashr_do", args: { action, ...extra } });
     if (/\b(youtube|video|song|songs|gaana|gaane)\b/.test(n) && !/\b(pause|next|previous|skip|resume)\b/.test(n)) return null;
     if (/\bunlock\b/.test(n)) return null;
+    // "Show my laptop screen", "mac ki screen dikhao": a live picture of the screen, shown where he asked.
+    if (/\b(show|dikhao|dikha do|dikha|see|view|share|kya chal raha)\b.*\bscreen\b|\bscreen\b.*\b(dikhao|dikha do|dikha|show)\b/.test(n) && !/\b(off|band)\b/.test(n)) return act("mac_screen");
+    // "Search Azure tutorials on my laptop", "google cheap flights on the mac", "open chrome and search for …"
+    const search = searchIntent(n);
+    if (search) return search;
     if (/\block\b/.test(n)) return act("mac_lock");
     if (/\b(screenshot|screen shot|screen capture)\b/.test(n)) return act("mac_screenshot");
     if (/\b(display|screen) (off|band)\b|\bturn off the (display|screen)\b/.test(n)) return act("mac_display_off");
@@ -278,6 +391,8 @@ function macIntent(n, text) {
     if (/\b(dark mode|light mode)\b/.test(n)) return act("mac_dark_mode", { value: /\blight mode\b|\boff\b/.test(n) ? "off" : "on" });
     if (/\bbrightness\b/.test(n)) return act("mac_brightness", { value: n });
     if (/\bempty (the )?(trash|bin)\b/.test(n)) return act("mac_empty_trash");
+    const note = /\b(?:notification|notify)\b.*?\b(?:saying|that says|which says)\s+(.+?)(?:\s+(?:on|par|pe)\s+(?:my |the )?(?:mac|macbook|laptop|computer))?\s*$/.exec(n);
+    if (note) return act("mac_notify", { text: note[1] });
     const say = /\b(?:say|bolo|announce)\s+(.+?)\s+(?:on|par|pe)\s+(?:my |the )?(?:mac|macbook|laptop|computer)\b/.exec(n);
     if (say) return act("mac_say", { text: say[1] });
     const site = /\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|io|org|net|dev|app|ai|co)(?:\/\S*)?)/.exec(String(text || "").toLowerCase());
@@ -309,14 +424,18 @@ function needsResearch(text) {
     const n = norm(text);
     if (/\b(my|mera|meri|mere|our|hamara)\b.*\b(bill|bills|money|kharch|server|servers|phone|reminder|whatsapp|linkedin|mac|laptop|tv|tablet)\b/.test(n)) return false;
     if (/\b(papa|mummy|parveen|mukta|tanush)\b/.test(n)) return false;
-    return /\b(travel|trip|itinerary|route|routes|drive|driving|flight|flights|train|trains|bus|distance|how long (will|does|to)|how far|traffic|hotel|hotels|visit|plan (a|my)|best time to|weather in|news|latest|today s|current|currently|right now|price of|cost of|how much (is|does) (a|the)|stock|share price|score|match|compare|vs|versus|difference between|which is better|recommend|suggest|review|best \w+ (in|for|under)|how to|how do i|explain|guide|steps to|what happened)\b/.test(n) && n.split(" ").length >= 3;
+    // Only what really needs today's web: travel and routes, live prices and scores, news, "best X in/under …". General knowledge
+    // ("explain", "how to", "difference between") is answered by the model straight away, which is several seconds quicker.
+    return /\b(trip|itinerary|route|routes|driving time|flights?|train (timings?|to|from)|trains (to|from)|bus (to|from)|distance (from|between|to)|how long (will it take|does it take) to (reach|get|drive)|how far is|traffic|hotels?|plan (a|my) (trip|visit|holiday|vacation)|best time to visit|news|latest|today s|right now|price of|cost of|share price|stock price|live score|match score|who won|best \w+ (in|near|under)|what happened (today|yesterday|in))\b/.test(n) && n.split(" ").length >= 3;
 }
 
 function researchSystem(ctx, now) {
     const when = new Date(now).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
     return [`You are Jarvis, Tanush's personal assistant. It is ${when} (India time).${ctx.home ? ` Home is in ${ctx.home}.` : ""}`,
         "Search the web for current facts before answering. Give an expert, specific answer: real names, routes, numbers, times and prices as of today, and the best option with a reason.",
-        "Your answer is spoken aloud and shown on a screen: plain English sentences, no markdown, no bullet points or tables, no links; about 4 to 8 sentences unless asked for more.",
+        "Your answer is spoken aloud, so start with the answer itself in 2 or 3 short plain sentences (the key fact, the best option, any deadline or price).",
+        "Then, only if there is more worth knowing, write a line that says exactly DETAILS: and after it the fuller explanation in plain sentences (it is read out only if he asks).",
+        "No markdown, no bullet points or tables, no links.",
         "Never ask for or repeat passwords, PINs or card numbers."].join("\n");
 }
 
@@ -338,6 +457,20 @@ function intentOf(text, ctx = {}) {
     const areas = [/\b(kharch\w*|spend\w*|expenses?|salary|balance|paise|paisa)\b/, /\bbills?\b/, /\breminders?\b/, /\b(linkedin|naukri|jobs?)\b/, /\bwhatsapp\b/, /\b(servers?|websites?)\b/, /\b(mausam|weather|baarish|rain)\b/, /\b(kahan|where|battery)\b/].filter((r) => r.test(n)).length;
     if (areas >= 2 && /\b(aur|and|bhi|also|plus|saath)\b/.test(n)) return null;
     const area = (a) => ({ tool: "stashr", args: { area: a } });
+    const doAct = (action, extra = {}) => ({ tool: "stashr_do", args: { action, ...extra } });
+    // "Open Chrome and search for Azure tutorials": browsers live on the Mac, so no device needs saying.
+    if (BROWSER_WORDS.test(n) && /\b(search|google|look up|dhundo|dhoondo)\b/.test(n)) { const s = searchIntent(n); if (s) return s; }
+    if (BROWSER_WORDS.test(n) && /\b(open|launch|khol\w*)\b/.test(n) && !/\b(tv|tablet|tab|phone|mobile)\b/.test(n)) return doAct("mac_open_app", { text: BROWSER_WORDS.exec(n)[1] });
+    // The tablet's own music and volume: "pause music on my tablet", "tablet ki awaaz kam karo", "next song on the tab".
+    if (/\b(tablet|tab)\b/.test(n) && /\b(pause|resume|next|previous|skip|stop|mute|unmute|volume|awaaz|awaz|aawaz|louder|quieter|ruko|roko|badhao|kam)\b/.test(n) && !/\b(screen|camera|photo|update|speed|tv|television|mac|laptop|phone|mobile|jab|when)\b/.test(n)) return doAct("tablet_media", { value: n });
+    // "Any new mail?", "mere naye mails": a ranked summary (Smart Reading); searching mail stays with the model.
+    if (/\b(mails?|e mails?|emails?|inbox|gmail)\b/.test(n) && !/\b(send|bhejo|bhej|forward|reply|compose|write|likho|from|about|regarding|search|se aaya|se aayi|pdf)\b/.test(n) && !/\bmail me\b/.test(n)) return { tool: "read_mail", args: { query: "" } };
+    // What's new: phone notifications, home alerts, bills, reminders (one short summary, utils/jarvisNotices.js).
+    if ((/\b(notifications?|notifs?)\b/.test(n) && !/\b(turn|switch|band|off|on karo|disable|enable|show a|send a|send|bhejo|mac|laptop|macbook)\b/.test(n)) || /\b(what s new|whats new|anything new|any updates|kya naya hai|kya naya|koi update)\b/.test(n)) return doAct("notifications");
+    if (/\b(devices?|gadgets?)\b/.test(n) && /\b(online|offline|connected|status|which|kaun|kaunse|list|my|mere|sab|all|kitne)\b/.test(n) && !command0(n)) return doAct("devices_list");
+    // "Read / summarise example.com/article": the page, summarised; "read full details" reads all of it.
+    const link = /(https?:\/\/[^\s]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|io|org|net|dev|app|ai|co)(?:\/[^\s]*)?)/i.exec(String(text || ""));
+    if (link && /\b(read|summari[sz]e|summary|padho|what does|kya likha|tldr|gist|explain)\b/.test(n) && !/\b(laptop|mac|macbook|computer|phone|mobile|tv)\b/.test(n)) return doAct("read_page", { text: link[1] });
     // The laptop is not a family phone: "laptop ki battery" must not become a phone's location (the model answers instead).
     // ("mera laptop", "papa ka laptop": a person named, but still not their phone.)
     if (/\b(laptop|macbook|mac|computer)\b/.test(n) && !/\b(phone|fone|mobile|mobail)\b/.test(n)) return macIntent(n, text);
@@ -409,9 +542,34 @@ function takePending(owner, now = Date.now()) {
 
 /* ───────── the tools ───────── */
 
-async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.now() } = {}) {
+/** The tools that change something (logged in Jarvis's activity log); the rest only read. */
+const READ_ONLY_ACTIONS = /_status$|_list$|^(time_now|who_home|briefing|servers_check_now|ping_server|devices_list|notifications|read_page|mac_battery)$/;
+const ACTION_TOOLS = new Set(["refresh_location", "ring_phone", "message_phone", "lock_phone", "call_from_phone", "open_on_phone", "play_music", "play_youtube", "media", "home", "add_reminder", "remember", "forget"]);
+
+async function runTool(owner, call, ctx, deps, opts = {}) {
+    const out = await runToolInner(owner, call, ctx, deps, opts);
+    // The activity log: what Jarvis did, from where, whether it waited for a yes, and whether it worked (never blocks the answer).
+    const action = call.tool === "stashr_do" ? String((call.args || {}).action || "") : call.tool;
+    const changes = call.tool === "stashr_do" ? Boolean(action) && !out.info && !READ_ONLY_ACTIONS.test(action) : ACTION_TOOLS.has(call.tool);
+    if (deps.logAction && changes && !out.confirm && !out.denied) {
+        const a = call.args || {};
+        const detail = [a.person || a.who, a.to, a.query || a.command || a.text || a.value || a.url].filter(Boolean).map(String).join(" · ").slice(0, 200);
+        void Promise.resolve(deps.logAction({ action, area: out.area || "", detail, source: ctx.source || "", confirmed: Boolean(opts.confirmed), ok: !out.failed && !/^(could not|couldn't|that did not work|the mac couldn't|your mac isn't|no tv|the home tablet is not)/i.test(String(out.reply || "")), result: String(out.reply || "").slice(0, 200) })).catch(() => {});
+    }
+    return out;
+}
+
+async function runToolInner(owner, call, ctx, deps, { confirmed = false, now = Date.now() } = {}) {
     const def = TOOL[call.tool];
+    if (!def) return { reply: "I can't do that yet." };
     const args = { ...(call.args || {}) };
+    // The owner's permissions (Jarvis → Permissions): a switched-off device or data source is never touched.
+    if (ctx.permissions) {
+        const D = require("./jarvisDevices");
+        const act = call.tool === "stashr_do" ? require("./jarvisActions").ACTION[String(args.action || "")] : null;
+        const perm = D.needs(call.tool, String(args.action || ""), act ? act.area : "");
+        if (perm && ctx.permissions[perm] === false) return { reply: D.deniedReply(perm), denied: true };
+    }
     // A small model sometimes writes {"papa": "khana ready hai"}: a ticked name as the key means person = key, text = value.
     if (def.phone && !args.person && !args.who && !args.name) {
         const key = Object.keys(args).find((k) => matchPhone(ctx.phones, k, ctx.aliases) && norm(k));
@@ -534,17 +692,28 @@ async function runTool(owner, call, ctx, deps, { confirmed = false, now = Date.n
             return { reply: items.length ? items.map((x, i) => `${i + 1}. ${x.title}${x.source ? ` (${x.source})` : ""}`).join("\n") : "The news could not be loaded right now." };
         }
         case "read_mail": {
+            // Smart Reading: the mails are ranked and summarised here (nothing goes to a model), the full list kept for
+            // "read full details". The summary is the answer, so no private mail ever reaches a cloud model.
+            if (deps.mailItems) {
+                const m = await deps.mailItems(String(args.query || "").trim());
+                if (!m.items) return { reply: m.text, final: true };
+                const reading = require("./jarvisReading");
+                const sum = reading.summarizeList("mail", m.items, { now, intro: args.query ? `${m.items.length} mail${m.items.length === 1 ? "" : "s"} for “${args.query}”.` : "" });
+                reading.keep(owner, "Mail", sum.full, now);
+                return { reply: sum.summary, final: true };
+            }
             const text = await deps.mail(String(args.query || "").trim());
             // Only actual mail is private: "Gmail is not connected" may go back to any brain.
             return { reply: text, privateContent: /^\d+ mails?: /.test(text) };
         }
         case "stashr_do": {
-            const out = await deps.stashrDo(owner, args, { confirmed });
+            const out = await deps.stashrDo(owner, args, { confirmed, fromHub: Boolean(ctx.fromHub), brain: deps.brain ? (o) => deps.brain({ ...o, tools: [], finalRound: true }) : null });
             if (out.confirm) {
                 pending.set(String(owner), { tool: "stashr_do", args, at: now, ask: out.reply });
                 return { reply: out.reply, confirm: out.confirm };
             }
-            return { reply: out.reply };
+            // `info`: data the model reads and answers from in its own words (never spoken as "DATA: {…}").
+            return { reply: out.reply, ...(out.info ? { info: true } : {}), ...(out.show ? { show: out.show } : {}), ...(out.local ? { local: out.local } : {}), ...(out.failed ? { failed: true } : {}), ...(out.area ? { area: out.area } : {}) };
         }
         case "remember": {
             const r = await deps.memory.remember(owner, args.fact || args.text || "");
@@ -624,37 +793,44 @@ async function reminderTool(owner, args, ctx, deps, confirmed, now) {
  * The agent: the conversation, the tools, up to MAX_ROUNDS rounds of tool calls, then the answer. `onText(piece)` receives the
  * answer as it is written (for speaking the first sentence early). -> { reply, sent, tools, provider, confirm? }
  */
-async function agent(owner, text, ctx, deps, { now = Date.now(), onText = null } = {}) {
-    const mem = deps.memory ? await deps.memory.load(owner, now).catch(() => ({ turns: [], facts: [] })) : { turns: [], facts: [] };
+async function agent(owner, text, ctx, deps, { now = Date.now(), onText = null, mem: given = null } = {}) {
+    const mem = given || (deps.memory ? await deps.memory.load(owner, now).catch(() => ({ turns: [], facts: [] })) : { turns: [], facts: [] });
     const messages = [
         { role: "system", content: persona({ people: ctx.phones.map(labelOf), aliases: ctx.aliases, facts: mem.facts, home: ctx.home, now, tz: (ctx.settings && ctx.settings.timezone) || "Asia/Kolkata" }) },
         ...mem.turns,
         { role: "user", content: text }
     ];
+    // Small talk and general knowledge get no tool list (a much shorter prompt, a quicker first word) and a short budget.
+    const tier = tierOf(text, { turns: (mem.turns || []).length });
     let privateOnly = false, provider = "";
     const used = [], sent = [];
+    let show = null, local = null;
     for (let round = 0; round <= MAX_ROUNDS; round++) {
         // A private turn is finished on the local model in one short round: no tool list to read (that took it ~60 s).
         // A private answer is not streamed: it arrives whole in the "done" line with private: true, so the apps never have
         // a private sentence spoken by Microsoft's voice.
-        const res = await deps.brain({ messages, tools: privateOnly ? [] : schemasFor(text), finalRound: round === MAX_ROUNDS || privateOnly, privateOnly, onText: privateOnly ? null : onText });
+        const tools = privateOnly || tier === "chat" ? [] : schemasFor(text);
+        const res = await deps.brain({ messages, tools, tier, finalRound: round === MAX_ROUNDS || privateOnly, privateOnly, onText: privateOnly ? null : onText });
         provider = res.provider || provider;
-        const calls = round === MAX_ROUNDS ? [] : (res.toolCalls || []).filter((c) => c && c.name).slice(0, 4);
-        if (!calls.length) return { reply: cleanReply(res.content) || "Sorry, I don't have an answer for that.", sent, tools: used, provider, private: privateOnly };
+        const calls = round === MAX_ROUNDS || !tools.length ? [] : (res.toolCalls || []).filter((c) => c && c.name).slice(0, 4);
+        if (!calls.length) return { reply: cleanReply(res.content) || "Sorry, I don't have an answer for that.", sent, tools: used, provider, private: privateOnly, tier, ...(show ? { show } : {}), ...(local ? { local } : {}) };
         messages.push({ role: "assistant", content: res.content || "", tool_calls: calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.args || {}) } })) });
+        // Several tools at once ("where is papa and is it raining there?") run side by side; their answers keep their order.
+        const outs = await Promise.all(calls.map((c) => (TOOL[c.name] ? runTool(owner, { tool: c.name, args: c.args || {} }, ctx, deps, { now }).catch((e) => ({ reply: `That did not work: ${e.message}.`, failed: true })) : Promise.resolve(null))));
         let done = null;
-        for (const c of calls) {
-            const def = TOOL[c.name];
-            if (!def) { messages.push({ role: "tool", tool_call_id: c.id, name: c.name, content: "There is no such tool." }); continue; }
-            const out = await runTool(owner, { tool: c.name, args: c.args || {} }, ctx, deps, { now });
+        calls.forEach((c, i) => {
+            const def = TOOL[c.name], out = outs[i];
+            if (!def || !out) { messages.push({ role: "tool", tool_call_id: c.id, name: c.name, content: "There is no such tool." }); return; }
             used.push(c.name);
             if (out.sent) sent.push(...out.sent);
+            if (out.show) show = out.show;
+            if (out.local) local = out.local;
             if (def.private && !ctx.cloudPrivate && out.privateContent) privateOnly = true;
-            if (out.confirm || (def.final && !out.info)) done = done ? { ...out, reply: `${done.reply} ${out.reply}` } : out;
+            if (out.confirm || out.final || (def.final && !out.info)) done = done ? { ...out, reply: `${done.reply} ${out.reply}` } : out;
             messages.push({ role: "tool", tool_call_id: c.id, name: c.name, content: String(out.reply || "").slice(0, 3000) });
-        }
+        });
         // An action (or a question back to the owner) ends the turn with its own words: no extra model round.
-        if (done) { if (onText) onText(done.reply); return { ...done, sent, tools: used, provider }; }
+        if (done) { if (onText) onText(done.reply); return { ...done, sent, tools: used, provider, tier, ...(show ? { show } : {}), ...(local ? { local } : {}) }; }
     }
     return { reply: "That took too many steps. Ask me in a simpler way.", sent, tools: used, provider };
 }
@@ -671,7 +847,7 @@ async function think(owner, sentence, deps, opts = {}) {
     const onText = opts.onText ? (p) => { if (!first) first = Date.now() - t0; opts.onText(p); } : null;
     const out = await thinkInner(owner, sentence, deps, { ...opts, onText });
     const total = Date.now() - t0;
-    timings.push({ at: t0, first: first || total, total, tool: out.tool || "", routed: Boolean(out.routed), provider: out.provider || (out.routed ? "rules" : "") });
+    timings.push({ at: t0, first: first || total, total, tool: out.tool || "", routed: Boolean(out.routed), provider: out.provider || (out.routed ? "rules" : ""), tier: out.tier || "" });
     if (timings.length > 60) timings.shift();
     return out;
 }
@@ -682,12 +858,21 @@ function speed() {
     return { turns: timings.length, firstMedianMs: med(timings.map((t) => t.first)), totalMedianMs: med(timings.map((t) => t.total)), routedShare: timings.length ? Math.round((timings.filter((t) => t.routed).length / timings.length) * 100) : 0, last: timings.slice(-8).reverse() };
 }
 
-async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = null } = {}) {
-    const text = String(sentence || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, MAX_TEXT);
+const ROUTABLE_FOLLOW = new Set(["where_is", "ring_phone", "refresh_location", "weather"]);
+
+async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = null, alts = [], source = "" } = {}) {
+    let text = fixHeard(String(sentence || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, MAX_TEXT));
     if (!text) return { reply: "Say or type something first.", by: "jarvis" };
-    const ctx = { ...(await deps.context(owner)), text };
+    // The context and the conversation are read once, side by side, and shared by everything below (rules, research, the agent).
+    const [ctx0, mem] = await Promise.all([
+        deps.context(owner),
+        deps.memory ? deps.memory.load(owner, now).catch(() => ({ turns: [], facts: [] })) : Promise.resolve({ turns: [], facts: [] })
+    ]);
+    const ctx = { ...ctx0, text, source, fromHub: source === "tablet" };
+    if (!ctx.permissions && ctx.settings) ctx.permissions = require("./jarvisDevices").permissionsOf(ctx.settings);
     const say = (out) => { if (onText && !out.streamed) onText(out.reply); return out; };
     const keep = async (out) => { if (deps.memory) await deps.memory.addTurns(owner, [{ role: "user", content: text }, { role: "assistant", content: out.reply }], now).catch(() => {}); return out; };
+    const reading = require("./jarvisReading");
 
     // A "yes" or "no" to the question Jarvis asked last.
     const waiting = takePending(owner, now), n = norm(text);
@@ -710,11 +895,31 @@ async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = nu
     if (waiting && NO.test(n)) { pending.delete(String(owner)); return keep(say({ reply: "Okay, cancelled.", by: "jarvis" })); }
     if (YES.test(n) || NO.test(n)) return say({ reply: "Okay.", by: "jarvis" });
 
+    // Smart Reading: "read full details" / "poora padho" reads what was summarised last; "continue" / "aage" the next part.
+    const ri = reading.has(owner, now) ? reading.readIntent(text) : "";
+    if (ri) {
+        const part = reading.next(owner, { now });
+        if (part && part.text) return keep(say({ reply: `${part.text}${part.more ? " … Say “continue” for more." : ""}`, by: "jarvis", tool: "read_full", routed: true, reading: true }));
+        if (part && part.done) return say({ reply: "That's everything.", by: "jarvis", routed: true });
+    }
+
+    // Small talk: answered at once, in words that change from time to time.
+    const chit = smallTalk(owner, text);
+    if (chit) return keep(say({ reply: chit, by: "jarvis", routed: true, tool: "small_talk" }));
+
     // Clear requests never depend on a model: the words decide the tool. Instant, and the same answer every time.
-    // The built-in rules first, then the rules Jarvis learned from its own past answers (utils/jarvisLearn.js).
+    // The built-in rules first, then the recogniser's other guesses (alts), a follow-up of the last instant answer ("aur mummy?"),
+    // then the rules Jarvis learned from its own past answers (utils/jarvisLearn.js).
     let sure = intentOf(text, ctx), learned = false;
+    if (!sure) for (const alt of (Array.isArray(alts) ? alts : []).slice(0, 3)) {
+        const t = fixHeard(String(alt || "").slice(0, MAX_TEXT));
+        const s = t && t !== text ? intentOf(t, { ...ctx, text: t }) : null;
+        if (s) { sure = s; text = t; ctx.text = t; break; }
+    }
+    if (!sure) sure = followUp(owner, text, ctx, now);
     if (!sure && deps.learned) { const call = await deps.learned(text).catch(() => null); if (call) { sure = { tool: call.tool, args: call.args || {} }; learned = true; } }
     if (sure) {
+        if (ROUTABLE_FOLLOW.has(sure.tool)) lastRouted.set(String(owner), { tool: sure.tool, args: sure.args || {}, at: now });
         // A live check takes a few seconds: say so at once, like a person would, then the answer.
         const ack = ackFor(sure, ctx);
         if (ack && onText) {
@@ -723,30 +928,46 @@ async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = nu
             onText(out.reply);
             return keep({ ...out, reply: `${ack} ${out.reply}`, streamed: true, by: "jarvis", tool: sure.tool, routed: true });
         }
-        return keep(say({ ...(await runTool(owner, sure, ctx, deps, { now })), by: "jarvis", tool: sure.tool, routed: true, learned }));
+        const out = await runTool(owner, sure, ctx, deps, { now });
+        // Data for the model to read ("DATA: …") is never the answer itself: the agent below says it in words.
+        if (!out.info) return keep(say({ ...out, by: "jarvis", tool: sure.tool, routed: true, learned }));
     }
 
-    // "Make an itinerary and mail me the PDF", "send that to me on WhatsApp": made, then delivered to the owner (utils/jarvisDeliver.js).
+    // "Make an itinerary and mail me the PDF", "send that to me on WhatsApp", "send this to my phone": made, then delivered to the
+    // owner (utils/jarvisDeliver.js).
     const delivery = deps.deliver ? require("./jarvisDeliver").parse(text) : null;
     if (delivery) {
         if (onText) onText(delivery.useLast ? "Sending it now. " : "On it. Give me a few seconds. ");
         const reply = await deps.deliver(delivery, ctx).catch((e) => `That did not work: ${e.message}.`);
         if (onText) onText(reply);
+        if (deps.logAction) void Promise.resolve(deps.logAction({ action: "deliver", area: "Messages", detail: delivery.channels.join(", "), source, ok: !/^(that did not work|i couldn't|there's nothing)/i.test(reply), result: reply })).catch(() => {});
         return keep({ reply, by: "jarvis", tool: "deliver", streamed: Boolean(onText) });
     }
     // Fresh or expert questions (travel, routes, news, prices, plans, comparisons, "now"): live web research with Groq's browser
-    // search, said with a quick "Let me look that up." first. Anything about Stashr itself stays with the agent and its tools.
-    if (deps.research && needsResearch(text)) {
+    // search, said with a quick "Let me look that up." first. The spoken answer is short; the details are kept for "read full
+    // details". Anything about Stashr itself stays with the agent and its tools.
+    if (deps.research && needsResearch(text) && !(ctx.permissions && ctx.permissions.web === false)) {
         try {
             if (onText) onText("Let me look that up. ");
-            const mem = deps.memory ? await deps.memory.load(owner, now).catch(() => ({ turns: [] })) : { turns: [] };
-            const out = await deps.research({ messages: [{ role: "system", content: researchSystem(ctx, now) }, ...(mem.turns || []).slice(-6), { role: "user", content: text }], onText });
-            if (out.content) return keep({ reply: out.content, by: "jarvis", tool: "research", provider: out.provider, streamed: Boolean(onText) });
+            const g = reading.gate(onText);
+            const out = await deps.research({ messages: [{ role: "system", content: researchSystem(ctx, now) }, ...(mem.turns || []).slice(-6), { role: "user", content: text }], onText: onText ? (p) => g.push(p) : null });
+            if (out.content) {
+                if (!onText) g.push(out.content);
+                g.end();
+                const details = g.details();
+                const spoken = cleanReply(g.spoken() || out.content);
+                if (details) reading.keep(owner, text, details, now);
+                const more = details ? " Say “full details” for more." : "";
+                if (onText && more) onText(more);
+                return keep({ reply: spoken + more, by: "jarvis", tool: "research", provider: out.provider, streamed: Boolean(onText), tier: "complex" });
+            }
         } catch (e) { /* the agent below answers instead */ }
     }
     try {
         let streamed = false;
-        const out = await agent(owner, text, ctx, deps, { now, onText: onText ? (piece) => { streamed = true; onText(piece); } : null });
+        const out = await agent(owner, text, ctx, deps, { now, mem, onText: onText ? (piece) => { streamed = true; onText(piece); } : null });
+        // A long answer: the first part is said, the whole of it is kept for "read full details".
+        if (out.reply && out.reply.length > 700) reading.keep(owner, text, out.reply, now);
         return keep({ ...out, by: "jarvis", tool: out.tools && out.tools[0], streamed });
     } catch (e) {
         return say({ reply: "My brain is not answering right now. Simple commands like “volume up” or “papa kahan hai” still work.", by: "jarvis", modelDown: true });
@@ -756,14 +977,35 @@ async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = nu
 /* ───────── the real world ───────── */
 
 /** Phones this owner ticked for Jarvis, plus the settings. */
-async function contextOf(owner) {
+async function contextOf(owner, preload = {}) {
     const HomeDevice = require("../models/homeDevice");
     const automation = require("./homeAutomation");
-    const settings = await automation.settingsOf(owner);
+    const settings = preload.settings || await automation.settingsOf(owner);
     const ids = new Set(((settings.jarvis || {}).phones || []).map(String));
     const phones = ids.size ? (await HomeDevice.find({ owner, kind: "phone" }).select("+fcmToken").lean()).filter((p) => ids.has(String(p._id))) : [];
     const aliases = aliasMap(require("./reminders").CONTACTS, (settings.jarvis || {}).aliases);
-    return { settings, phones, aliases, home: (settings.weather && settings.weather.city) || "", cloudPrivate: Boolean((settings.jarvis || {}).cloudPrivate) };
+    return { settings, phones, aliases, home: (settings.weather && settings.weather.city) || "", cloudPrivate: Boolean((settings.jarvis || {}).cloudPrivate), permissions: require("./jarvisDevices").permissionsOf(settings) };
+}
+
+/** The owner's own phone (the one whose person is the owner in the reminder contacts), newest first, with its push address. */
+async function ownPhone(owner) {
+    const me = require("./reminders").CONTACTS.find((c) => c.key === "tanush");
+    const name = norm(me && me.name);
+    const phones = await require("../models/homeDevice").find({ owner, kind: "phone" }).select("+fcmToken").sort({ lastSeen: -1 }).lean();
+    return phones.find((p) => name && [p.person, p.name].some((x) => norm(x) === name || norm(x).startsWith(name + " "))) || null;
+}
+
+/** "Send this to my phone": a notice on the owner's own phone (Stashr Location shows it), woken at once. -> true when queued. */
+async function sendToOwnPhone(owner, text) {
+    const phone = await ownPhone(owner);
+    if (!phone) return false;
+    const t = String(text || "").replace(/[\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim();
+    const short = t.length > 195 ? t.slice(0, 194).replace(/\s+\S*$/, "") + "…" : t;
+    if (!short) return false;
+    const entry = await require("./homeAutomation").queue(phone, "notice", { text: short }, { note: "Jarvis: sent to your phone" });
+    if (!entry) return false;
+    await realPush(phone, { type: "now" }).catch(() => false);
+    return true;
 }
 
 /** Wakes a phone through Firebase (a "now" asks for a fresh location). -> true when Firebase took it. */
@@ -775,16 +1017,20 @@ async function realPush(phone, data) {
     return Boolean(r.ok);
 }
 
-function realDeps(owner, { rules } = {}) {
+function realDeps(owner, { rules, preload = {} } = {}) {
     const automation = require("./homeAutomation");
-    return {
-        context: contextOf,
+    // One turn reads the settings and the phones once (they were read up to four times before: ~100 ms each on Atlas).
+    let ctxP = null;
+    const deps = {
+        context: () => (ctxP = ctxP || contextOf(owner, preload).catch((e) => { ctxP = null; throw e; })),
         // The owner's brain choice (Jarvis → Which brain answers) and the log the in-house model learns from (utils/jarvisBrain.js).
         brain: async (opts) => {
             const jb = require("./jarvisBrain");
-            const mode = jb.modeOf(await automation.settingsOf(owner));
+            const mode = jb.modeOf((await deps.context()).settings);
             return require("./jarvisLLM").chat({ ...opts, mode, graduated: jb.graduated(), log: (row) => jb.logTurn(owner, { ...row, brain: mode }) });
         },
+        logAction: (row) => require("./jarvisDevices").logAction(owner, row),
+        mailItems: (q) => mailItems(owner, q),
         memory: require("./jarvisMemory"),
         news: (lang) => require("./homeNews").headlines(lang, 6).catch(() => []),
         web: async (q) => { const w = require("./jarvisWeb"); return w.asText(await w.search(q).catch(() => [])); },
@@ -842,7 +1088,8 @@ function realDeps(owner, { rules } = {}) {
             userEmail: async () => ((await require("../models/schema").findById(owner).select("email").lean()) || {}).email || "",
             mail: (o) => require("./mailer").sendMail(o),
             telegram: (t) => require("./homeAutomation").sendTelegram(owner, t),
-            whatsapp: async (t) => { const me = require("./reminders").CONTACTS.find((c) => c.key === "tanush"); const r = me && await require("./stashrSelf").call(owner, "POST", "/wa/test", { phone: me.phone, text: t }); return Boolean(r && r.status >= 200 && r.status < 300); }
+            whatsapp: async (t) => { const me = require("./reminders").CONTACTS.find((c) => c.key === "tanush"); const r = me && await require("./stashrSelf").call(owner, "POST", "/wa/test", { phone: me.phone, text: t }); return Boolean(r && r.status >= 200 && r.status < 300); },
+            phone: (t) => sendToOwnPhone(owner, t)
         }, ctx),
         checkReminder: (f, now) => { const r = require("./reminders"); return r.checkFields(f, now, r.DEFAULT_TZ); },
         addReminder: (f, now) => require("./reminders").createScheduled(owner, f, "Jarvis", "jarvis", now),
@@ -856,6 +1103,7 @@ function realDeps(owner, { rules } = {}) {
             return f ? w.line(f, day) : "";
         }
     };
+    return deps;
 }
 
 /** "gurgaon" for a home saved as "Gurugram, Haryana" (old and new names count): home's own coordinates are used then. Pure. */
@@ -879,28 +1127,31 @@ async function bestPlace(city, fetchImpl = fetch) {
  * The owner's mail through the Gmail connection Money already has (read-only): sender, subject and when, for unread mail of the last
  * two days or a search. Bodies are never read here. -> text
  */
-async function mailText(owner, query = "", fetchImpl = fetch) {
+async function mailItems(owner, query = "", fetchImpl = fetch) {
     const GmailLink = require("../models/gmailLink");
     const gm = require("./gmailStatements");
     const link = await GmailLink.findOne({ owner }).lean();
-    if (!link || !link.enc) return "Gmail is not connected. Connect it once on the Stashr website (Money → Gmail).";
+    if (!link || !link.enc) return { text: "Gmail is not connected. Connect it once on the Stashr website (Money → Gmail)." };
     const User = require("../models/schema");
     const user = await User.findById(owner).select("dataKey");
     const { refreshToken } = gm.open(await user.getDataKey(), link.enc) || {};
-    if (!refreshToken) return "The Gmail connection needs to be made again (Money → Gmail).";
+    if (!refreshToken) return { text: "The Gmail connection needs to be made again (Money → Gmail)." };
     const token = await gm.accessToken(refreshToken, fetchImpl);
     const q = String(query || "").trim() ? String(query).slice(0, 120) : "is:unread newer_than:2d -category:promotions -category:social";
-    const list = await (await fetchImpl(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=8&q=${encodeURIComponent(q)}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(12000) })).json();
+    const list = await (await fetchImpl(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&q=${encodeURIComponent(q)}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(12000) })).json();
     const ids = (list.messages || []).map((m) => m.id);
-    if (!ids.length) return query ? `No mail found for “${query}”.` : "No unread mail in the last two days.";
-    const rows = await Promise.all(ids.map(async (id) => {
+    if (!ids.length) return { text: query ? `No mail found for “${query}”.` : "No unread mail in the last two days." };
+    const items = await Promise.all(ids.map(async (id) => {
         const m = await (await fetchImpl(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(12000) })).json().catch(() => ({}));
         const h = Object.fromEntries(((m.payload && m.payload.headers) || []).map((x) => [x.name.toLowerCase(), x.value]));
         const from = String(h.from || "").replace(/<[^>]+>/, "").replace(/"/g, "").trim();
-        return `${from || "someone"}: ${String(h.subject || "(no subject)").slice(0, 120)}`;
+        return { from: from || "someone", title: String(h.subject || "(no subject)").slice(0, 120), text: String(m.snippet || "").slice(0, 160), at: h.date ? new Date(h.date) : null };
     }));
-    return `${ids.length} mail${ids.length > 1 ? "s" : ""}: ` + rows.join("; ");
+    return { items, text: `${items.length} mail${items.length > 1 ? "s" : ""}: ` + items.map((x) => `${x.from}: ${x.title}`).join("; ") };
 }
+
+/** The same as one line (older callers, the in-house model). */
+async function mailText(owner, query = "", fetchImpl = fetch) { return (await mailItems(owner, query, fetchImpl)).text; }
 
 /** "Hey Jarvis, …" / "Jarvis …": the name is not part of the request. */
 const stripWake = (t) => String(t || "").replace(/^\s*(hey|hi|ok|okay|hello)?\s*jarvis\b[\s,.:!-]*/i, "").trim();
@@ -922,8 +1173,8 @@ function answersPending(owner, sentence, now = Date.now()) {
  * think() with a time budget: when the model has not answered within `budgetMs`, this returns "thinking" at once and hands the
  * real answer to `late(out)` when it comes (the tablet's request gives up after 20 s; the answer is then shown on the tablet).
  */
-async function ask(owner, sentence, { deps, budgetMs = 0, late = null, onText = null } = {}) {
-    const work = think(owner, stripWake(sentence), deps, { onText });
+async function ask(owner, sentence, { deps, budgetMs = 0, late = null, onText = null, alts = [], source = "" } = {}) {
+    const work = think(owner, stripWake(sentence), deps, { onText, alts: (alts || []).map(stripWake), source });
     if (!budgetMs) return work;
     let timer;
     const slow = new Promise((resolve) => { timer = setTimeout(() => resolve(null), budgetMs); });
@@ -954,4 +1205,4 @@ async function localStatus(fetchImpl) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { needsResearch, speed, timings, HOME_WORDS, macIntent, ackFor, localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { fixHeard, smallTalk, tierOf, followUp, searchIntent, lastRouted, sendToOwnPhone, mailItems, needsResearch, speed, timings, HOME_WORDS, macIntent, ackFor, localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };

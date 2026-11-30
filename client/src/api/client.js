@@ -470,6 +470,12 @@ export const saveJarvisEnabled = (enabled) => instance.put("/home/jarvis/enabled
 export const saveJarvisProactive = (patch) => instance.put("/home/jarvis/proactive", patch).then((r) => r.data);
 export const getJarvisMac = () => instance.get("/home/mac").then((r) => r.data);
 export const pairJarvisMac = (name) => instance.post("/home/mac/pair", { name }).then((r) => r.data);
+export const unpairJarvisMac = () => instance.delete("/home/mac/pair").then((r) => r.data);
+export const getJarvisDevices = () => instance.get("/home/jarvis/devices").then((r) => r.data);
+export const getJarvisPermissions = () => instance.get("/home/jarvis/permissions").then((r) => r.data);
+export const saveJarvisPermissions = (patch) => instance.put("/home/jarvis/permissions", patch).then((r) => r.data);
+export const getJarvisActivity = () => instance.get("/home/jarvis/activity").then((r) => r.data);
+export const getJarvisMacScreen = () => instance.get("/home/jarvis/screen.jpg", { responseType: "blob" }).then((r) => r.data);
 export const saveJarvisBrain = (mode) => instance.put("/home/jarvis/brain", { mode }).then((r) => r.data);
 export const saveJarvisPhones = (ids) => instance.put("/home/jarvis/phones", { ids }).then((r) => r.data);
 export const askJarvis = (text) => instance.post("/home/jarvis/ask", { text }, { timeout: 90000 }).then((r) => r.data);
@@ -477,12 +483,12 @@ export const askJarvis = (text) => instance.post("/home/jarvis/ask", { text }, {
  * One Jarvis talk turn as a stream (POST /home/jarvis/talk, JSON lines): onLine({ t: "text", text }) while the answer is written,
  * then { t: "done", reply, … }. fetch, not axios, because the browser's axios cannot read a response while it is still arriving.
  */
-export async function streamJarvisTalk(text, onLine, signal) {
+export async function streamJarvisTalk(text, onLine, signal, alts = []) {
     const headers = { "Content-Type": "application/json", "Accept": "application/x-ndjson", "X-Client-Id": CLIENT_ID };
     const bearer = getBearer();
     if (bearer) headers.Authorization = "Bearer " + bearer;
     const base = SERVERS[active] || SERVERS[0];
-    const r = await fetch(base + "/home/jarvis/talk", { method: "POST", headers, body: JSON.stringify({ text }), credentials: "include", signal });
+    const r = await fetch(base + "/home/jarvis/talk", { method: "POST", headers, body: JSON.stringify({ text, ...(alts && alts.length ? { alts: alts.slice(0, 3) } : {}) }), credentials: "include", signal });
     if (!r.ok || !r.body) {
         let msg = "";
         try { msg = (await r.json()).error || ""; } catch (e) { /* not JSON */ }

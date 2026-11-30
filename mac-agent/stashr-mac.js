@@ -107,7 +107,13 @@ const COMMANDS = {
         return { text: v.muted ? "Your Mac is muted." : `Mac volume is at ${v.level} percent.` };
     },
     async media({ action }) {
-        const app = await runningApp(["Spotify", "Music"]);
+        let app = await runningApp(["Spotify", "Music"]);
+        // "Play some music on my laptop" with no player open: open Spotify (or Apple Music) and start it.
+        if (!app && (action === "play" || !action)) {
+            app = installedApps().includes("Spotify") ? "Spotify" : "Music";
+            await run("/usr/bin/open", ["-a", app]);
+            await new Promise((r) => setTimeout(r, 2500));
+        }
         if (!app) return { ok: false, text: "neither Spotify nor Music is open on the Mac" };
         const verb = { next: "next track", previous: "previous track", pause: "pause", play: "play" }[action] || "playpause";
         await osa(`tell application "${app}" to ${verb}`);
@@ -139,6 +145,26 @@ const COMMANDS = {
         return r.ok ? { text: `Dark mode is ${on ? "on" : "off"}.` } : { ok: false, text: "macOS needs permission: allow node to control System Events" };
     },
     async empty_trash() { const r = await osa(`tell application "Finder" to empty trash`); return { ok: r.ok }; },
+    /** "Open Chrome and search for Azure tutorials": a Google (or YouTube) search address, in the browser asked for. */
+    async search({ url, browser }) {
+        if (!/^https:\/\/(www\.google\.com\/search\?q=|www\.youtube\.com\/results\?search_query=)[^\s"]+$/.test(String(url || ""))) return { ok: false, text: "that is not a search address" };
+        const app = browser ? appName(browser) : "";
+        const r = await run("/usr/bin/open", app ? ["-a", app, url] : [url]);
+        return r.ok ? { text: "" } : { ok: false, text: app ? `${app} didn't open` : "the browser didn't open" };
+    },
+    /** "Show my laptop screen": a picture of the screen, made smaller, sent to Stashr (POST /home/mac/screen). */
+    async screen() {
+        const file = path.join(os.tmpdir(), `stashr-screen-${process.pid}.jpg`);
+        const shot = await run("/usr/sbin/screencapture", ["-x", "-t", "jpg", file], 15000);
+        if (!shot.ok) return { ok: false, text: "macOS needs permission: allow Screen Recording for node in System Settings, Privacy and Security" };
+        await run("/usr/bin/sips", ["-Z", "1600", "-s", "formatOptions", "60", file], 15000);
+        try {
+            const buf = fs.readFileSync(file);
+            const r = await fetch(SERVER + "/home/mac/screen", { method: "POST", headers: { ...AUTH, "Content-Type": "image/jpeg" }, body: buf, signal: AbortSignal.timeout(20000) });
+            return r.ok ? { text: "" } : { ok: false, text: `the upload failed (HTTP ${r.status})` };
+        } catch (e) { return { ok: false, text: `the upload failed: ${e.message}` }; }
+        finally { try { fs.unlinkSync(file); } catch (e) { /* gone */ } }
+    },
     async brightness({ action }) {
         const r = await osa(`tell application "System Events" to key code ${action === "down" ? 145 : 144}`);
         return r.ok ? {} : { ok: false, text: "macOS needs permission: allow node under Accessibility" };

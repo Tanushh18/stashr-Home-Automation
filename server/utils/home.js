@@ -46,6 +46,8 @@ const COMMANDS = {
         wake: (a) => (okMac(a.mac) ? { mac: normMac(a.mac) } : null),
         // Plays songs on the tablet through YouTube Music (where the Premium account is signed in).
         play_music: (a) => (okText(a.query, 120) ? { query: a.query.trim() } : null),
+        // The tablet's own music and volume (core/TabletActions.kt): media keys to YouTube Music, the music stream's volume.
+        media: (a) => (["pause", "play", "play_pause", "next", "previous", "volume_up", "volume_down", "mute", "unmute"].includes(a.action) ? { action: a.action } : null),
         camera: (a) => (["arm", "disarm", "snapshot", "clip", "live"].includes(a.action) ? { action: a.action } : null),
         show_today: () => ({}),
         show_map: () => ({}),

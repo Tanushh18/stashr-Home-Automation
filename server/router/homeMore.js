@@ -560,7 +560,18 @@ router.post("/home/agent/scene/:id", agentLimiter, agentAuth, async (req, res) =
 router.post("/home/agent/jarvis/talk", agentLimiter, agentAuth, (req, res) => {
     if (req.device.kind !== "hub") return res.status(403).json({ error: "Only the tablet can do that." });
     require("../utils/jarvisTts").warm();
-    return homeRouter.talkStream(res, req.device.owner, req.body && req.body.text, { fromHub: true });
+    return homeRouter.talkStream(res, req.device.owner, req.body && req.body.text, { fromHub: true, alts: homeRouter.altsOf(req.body) });
+});
+
+// A phone shares its notifications with Jarvis (Stashr Location → Share notifications with Jarvis, plus Android's Notification
+// access): new or changed ones and the keys it dismissed. Only app, title and a short text, codes removed, kept a day.
+const noticeLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, message: "Too many requests." });
+router.post("/home/agent/notifications", noticeLimiter, agentAuth, async (req, res) => {
+    try {
+        if (req.device.kind !== "phone") return res.status(403).json({ error: "Only a phone can do that." });
+        const b = req.body || {};
+        return res.json({ ok: true, ...(await require("../utils/jarvisNotices").save(req.device, { items: b.items, removed: b.removed })) });
+    } catch (e) { return fail(res, e, "Could not save the notifications."); }
 });
 
 router.post("/home/agent/assistant", agentLimiter, agentAuth, async (req, res) => {

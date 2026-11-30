@@ -78,6 +78,10 @@ class Api(ctx: Context) {
 
     fun location(body: JSONObject): JSONObject = post("/home/agent/location", body, auth = true, timeoutMs = 30000)
 
+    /** POST /home/agent/notifications: notifications shared with Jarvis (new or changed) and the keys that were dismissed. */
+    fun notices(items: org.json.JSONArray, removed: org.json.JSONArray): JSONObject =
+        post("/home/agent/notifications", JSONObject().put("items", items).put("removed", removed), auth = true)
+
     /** Room Lab: the rooms, whether room location is on for this phone, how many scans each room has, and the room now. */
     fun roomConfig(): JSONObject = get("/home/agent/room/config", auth = true)
     fun roomAdd(name: String): JSONObject = post("/home/agent/room/add", JSONObject().put("name", name), auth = true)
