@@ -68,7 +68,7 @@ function Chart({ runs }) {
 function Mark({ ok }) { return <span className={ok ? "dm-ok" : "dm-bad"}>{ok ? "✓" : "✕"}</span>; }
 
 function Compare({ c }) {
-  if (!c || !c.n) return <p className="dm-dim">Waiting for Groq to check posts that Deal Radar sent. Set <code>DEAL_ML_URL</code> and <code>DEAL_ML_KEY</code> on Deal Radar.</p>;
+  if (!c || !c.n) return <p className="dm-dim">Waiting for Groq to check posts that Deal Radar sent. Set <code>DEAL_ML_URL</code> on Deal Radar.</p>;
   const row = (name, rules, model) => (
     <tr key={name}>
       <td>{name}</td><td>{pct(rules / c.n)}</td><td>{pct(model / c.n)}</td><td><Delta v={pts(model / c.n, rules / c.n)} /></td>
@@ -305,7 +305,7 @@ export default function DealModel() {
           <label>Channels (comma separated) <input value={chans} placeholder={(o.settings.channels || []).join(", ")} onChange={(e) => setChans(e.target.value)} /></label>
           <button className="dm-btn" disabled={Boolean(busy) || (!budget && !chans)} onClick={() => act({ action: "settings", ...(budget ? { labelPerDay: Number(budget) } : {}), ...(chans ? { channels: chans.split(",").map((x) => x.trim()).filter(Boolean) } : {}) }, "Saved").then(() => { setBudget(""); setChans(""); })}>Save</button>
         </div>
-        <p className="dm-dim">Deal Radar calls <code>POST /deal-ml/parse</code> with the key in <code>X-Deal-Ml-Key</code>. Set <code>DEAL_ML_URL</code>, <code>DEAL_ML_KEY</code> and <code>DEAL_ML_MODE</code> (shadow → title → full) there; this page shows when the model has earned the next step.</p>
+        <p className="dm-dim">Deal Radar calls <code>POST /deal-ml/parse</code>. Set <code>DEAL_ML_URL</code> (this server's address) and <code>DEAL_ML_MODE</code> (shadow → title → full) there; this page shows when the model has earned the next step.</p>
       </section>
     </main>
   );

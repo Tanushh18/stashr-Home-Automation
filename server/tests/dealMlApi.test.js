@@ -3,7 +3,6 @@ process.env.REGISTRY_ADMINS = "ana@example.com";
 process.env.SECRET_KEY = "test-secret";
 process.env.CRYPTO_SECRET_KEY = "test-crypto-secret";
 process.env.RATE_LIMIT_MAX = "5000";
-process.env.DEAL_ML_API_KEY = "test-deal-key-123";
 process.env.GROQ_API_KEY = "gsk_test";
 process.env.DEAL_ML_PER_TEMPLATE = "3";
 process.env.DEAL_ML_SINCE = new Date(Date.now() - 10 * 86400e3).toISOString().slice(0, 10);
@@ -30,7 +29,6 @@ beforeAll(async () =>
 });
 afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
 
-const KEY = { "X-Deal-Ml-Key": "test-deal-key-123" };
 const POST = "🔥 boAt Airdopes 141 TWS Earbuds at ₹899\n🎁 Deal Price : ₹899\n❌ MRP : ₹4,490\n🛒 https://amzn.to/3x";
 
 // a fake t.me web preview: pages of 20 consecutive ids, `ts` seconds ago
@@ -45,11 +43,9 @@ const fakeTelegram = async (url) =>
 
 describe("deal model API", () =>
 {
-    test("parse needs the key and returns title, price, MRP and confidence", async () =>
+    test("parse is an open connection (no key) and returns title, price, MRP and confidence", async () =>
     {
-        expect((await request(app).post("/deal-ml/parse").send({ text: POST })).status).toBe(401);
-        expect((await request(app).post("/deal-ml/parse").set({ "X-Deal-Ml-Key": "nope" }).send({ text: POST })).status).toBe(401);
-        const res = await request(app).post("/deal-ml/parse").set(KEY).send({ text: POST, rules: { title: "boAt Airdopes 141 TWS Earbuds at ₹899", price: 899, mrp: 4490 }, channel: "deals", postId: 7, mode: "shadow" });
+        const res = await request(app).post("/deal-ml/parse").send({ text: POST, rules: { title: "boAt Airdopes 141 TWS Earbuds at ₹899", price: 899, mrp: 4490 }, channel: "deals", postId: 7, mode: "shadow" });
         expect(res.status).toBe(200);
         const r = res.body.results[0];
         expect(r.isDeal).toBe(true);
@@ -62,10 +58,10 @@ describe("deal model API", () =>
 
     test("a batch answers in order; too many or none is refused; short text is not a deal", async () =>
     {
-        const res = await request(app).post("/deal-ml/parse").set(KEY).send({ items: [{ text: POST }, { text: "hi" }] });
+        const res = await request(app).post("/deal-ml/parse").send({ items: [{ text: POST }, { text: "hi" }] });
         expect(res.body.results.length).toBe(2);
         expect(res.body.results[1].isDeal).toBe(false);
-        expect((await request(app).post("/deal-ml/parse").set(KEY).send({ items: Array.from({ length: 26 }, () => ({ text: POST })) })).status).toBe(400);
+        expect((await request(app).post("/deal-ml/parse").send({ items: Array.from({ length: 26 }, () => ({ text: POST })) })).status).toBe(400);
     });
 
     test("posts sent with Deal Radar's own answer are kept for the live comparison", async () =>

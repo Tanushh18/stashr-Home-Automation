@@ -41,16 +41,15 @@ imitates Deal Radar's rules. Its score against Groq's answers is what the page r
   than 2 points worse is not deployed.** Every run is logged and shown on the page.
 
 ## API
-* `POST /deal-ml/parse` – header `X-Deal-Ml-Key: $DEAL_ML_API_KEY`; body `{ text, rules?, channel?, postId?, mode? }` or
+* `POST /deal-ml/parse` – an open connection: no key, no sign-in. Body `{ text, rules?, channel?, postId?, mode? }` or
   `{ items: [...25] }` → `{ modelVersion, results: [{ isDeal, title, price, mrp, confidence }] }`. `rules` is Deal Radar's own answer, kept for the live comparison.
-* `GET /deal-ml/ping` – key check.
+* `GET /deal-ml/ping` – model version.
 * `GET /deal-ml/groq`, `POST /deal-ml/groq/refresh` – the **Groq limits** page: per key and model, the limits Groq itself reported (requests/day and tokens/minute from response headers, exact numbers from rate-limit answers, incl. tokens/day), reset times, and this server's own usage per day. Nothing is assumed: a number appears once Groq has sent it. Keys of one Groq organisation share its limits.
 * `GET /deal-ml/overview`, `POST /deal-ml/control` – the page (signed-in owner): pause/resume crawl, label, train; train now; labels per day; channels.
 
 ## Settings
 | env | default | |
 |---|---|---|
-| `DEAL_ML_API_KEY` | – | required for Deal Radar's calls (503 until set) |
 | `DEAL_ML` | on | `off` disables the whole routine |
 | `GROQ_API_KEY`… | – | labelling needs at least one key |
 | `DEAL_ML_SINCE` | 1 Jan this year | how far back to crawl |
@@ -59,7 +58,7 @@ imitates Deal Radar's rules. Its score against Groq's answers is what the page r
 | `DEAL_ML_MIN_NEW_LABELS` / `DEAL_ML_TRAIN_GAP_MS` / `DEAL_ML_MAX_TRAIN` | 40 / 300000 / 30000 | labels that trigger a retrain, minimum gap between trainings, cap on training examples |
 
 ## Deal Radar side
-Set `DEAL_ML_URL` (this API's address), `DEAL_ML_KEY` (= `DEAL_ML_API_KEY`) and `DEAL_ML_MODE` there:
+Set `DEAL_ML_URL` (this API's address) and `DEAL_ML_MODE` there. Nothing else: the connection is open, there is no key:
 `shadow` (default: ask and record, change nothing) → `title` (the model may only trim noise out of the rules' title) → `full`
 (title replaced when the model is very sure, plus a price/MRP the rules missed). Move up only when the page's **Live from Deal Radar** table shows the model ahead of the rules on Groq-checked posts.
 

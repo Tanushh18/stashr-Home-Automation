@@ -1,19 +1,18 @@
 /**
  * Deal-post model API (utils/dealml/*): reads Telegram deal posts and returns the product title, price and MRP.
  *
- * For Deal Radar (header X-Deal-Ml-Key = DEAL_ML_API_KEY; no Stashr sign-in, no access to anything else):
+ * For Deal Radar (no key and no Stashr sign-in; it can only parse text, nothing else is reachable from here):
  *   POST /deal-ml/parse   { text, rules?, channel?, postId?, mode? } or { items: [ ... up to 25 ] }
  *                         -> { modelVersion, results: [{ isDeal, title, price, mrp, confidence: { title, price, mrp, deal } }] }
  *                         `rules` is what Deal Radar's own parser found: it is stored with the model's answer so the page can
  *                         show, once Groq has checked the post, who was right.
- *   GET  /deal-ml/ping    key check + model version
+ *   GET  /deal-ml/ping    model version
  *
  * For the Stashr page (signed-in owner):
  *   GET  /deal-ml/overview   everything the live page shows (crawl, labels, training runs, live comparison, examples)
  *   POST /deal-ml/control    { action: "pause"|"resume", what: "crawl"|"label"|"train" } | { action: "train" } | { action: "tick" }
  *                            | { action: "settings", labelPerDay?, channels?, since? }
  */
-const crypto = require("crypto");
 const express = require("express");
 const authenticate = require("../middlewares/authenticate");
 const { isAdminEmail } = require("../utils/registryDefaults");
@@ -31,32 +30,19 @@ const router = express.Router();
 const parseLimiter = rateLimit({ windowMs: 60 * 1000, max: 1200, message: "Too many parse requests." });
 const MAX_ITEMS = 25;
 
-function keyOk(req) {
-    const want = String(process.env.DEAL_ML_API_KEY || "");
-    if (!want) return false;
-    const got = Buffer.from(String(req.headers["x-deal-ml-key"] || ""));
-    const exp = Buffer.from(want);
-    return got.length === exp.length && crypto.timingSafeEqual(got, exp);
-}
-function requireKey(req, res, next) {
-    if (!process.env.DEAL_ML_API_KEY) return res.status(503).json({ error: "The deal model API is not configured (DEAL_ML_API_KEY)." });
-    if (!keyOk(req)) return res.status(401).json({ error: "Invalid key." });
-    return next();
-}
-
 // The page, its controls (they spend Groq quota) and the Groq numbers are for the owner/admin only, like Server URLs and ShineOne.
 const adminOnly = [authenticate, (req, res, next) => (isAdminEmail(req.rootUser && req.rootUser.email) ? next() : res.status(403).json({ error: "Not allowed." }))];
 
 const round = (n, d = 3) => (n == null ? null : Math.round(n * 10 ** d) / 10 ** d);
 const numOrNull = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
 
-router.get("/deal-ml/ping", requireKey, async (req, res) => {
+router.get("/deal-ml/ping", async (req, res) => {
     const model = await store.getModel();
     res.set("Cache-Control", "no-store");
     return res.json({ ok: true, modelVersion: model.meta.version || 0, source: model.meta.source || "" });
 });
 
-router.post("/deal-ml/parse", parseLimiter, requireKey, async (req, res) => {
+router.post("/deal-ml/parse", parseLimiter, async (req, res) => {
     try {
         const body = req.body || {};
         const items = Array.isArray(body.items) ? body.items : [body];
