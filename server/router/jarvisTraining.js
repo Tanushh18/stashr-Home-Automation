@@ -8,6 +8,8 @@
  *   GET  /home/jarvis/training/dataset?part=   train (default; gzip of every lesson) or test (held-back questions)
  *   PUT  /home/jarvis/training/adapter         the jarvis-*.zip from Colab (raw body, up to 200 MB) -> installed in the background
  *   GET  /home/jarvis/training/install         Model status: is the new model installed, every install step live, the disk, Ollama
+ *   GET  /home/jarvis/training/disk            what can be freed from the website, and where the space is (utils/jarvisDisk.js)
+ *   POST /home/jarvis/training/disk/clean      { id } removes ONE item from that fixed list (never while an install runs)
  */
 const express = require("express");
 const fs = require("fs");
@@ -19,6 +21,7 @@ const authenticate = require("../middlewares/authenticate");
 const rateLimit = require("../middlewares/rateLimit");
 const training = require("../utils/jarvisTraining");
 const install = require("../utils/jarvisInstall");
+const diskTool = require("../utils/jarvisDisk");
 
 const router = express.Router();
 const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 10, message: "Too many uploads. Wait a minute." });
@@ -40,6 +43,25 @@ router.get("/home/jarvis/training/install", authenticate, async (req, res) => {
         const [settings, st] = await Promise.all([require("../utils/homeAutomation").settingsOf(owner), training.status(owner)]);
         return res.json(await install.overview({ dir: training.DIR(), installing, brain: require("../utils/jarvisBrain").status(settings), rounds: st.rounds }));
     } catch (e) { return res.status(500).json({ error: "Could not read the model status." }); }
+});
+
+router.get("/home/jarvis/training/disk", authenticate, async (req, res) => {
+    try {
+        res.set("Cache-Control", "no-store");
+        const api = diskTool.ollamaApi();
+        const running = Boolean(installing) || (() => { const d = install.read(training.DIR()); return Boolean(d && !d.finishedAt && install.alive(d.pid)); })();
+        const out = await diskTool.scan({ trainDir: training.DIR(), ollama: await api.info(), running });
+        return res.json({ ...out, running, disk: install.disk(training.DIR()) });
+    } catch (e) { return res.status(500).json({ error: "Could not scan the disk." }); }
+});
+
+router.post("/home/jarvis/training/disk/clean", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const running = Boolean(installing) || (() => { const d = install.read(training.DIR()); return Boolean(d && !d.finishedAt && install.alive(d.pid)); })();
+        const out = await diskTool.clean(String((req.body && req.body.id) || ""), { trainDir: training.DIR(), running, ollama: diskTool.ollamaApi() });
+        if (out.ok) require("../utils/jarvisDevices").logAction(req.rootUser._id, { action: "free_disk", area: "Jarvis", detail: String(req.body.id).slice(0, 80), source: "website", confirmed: true, ok: true, result: `${out.text} (${diskTool.gb(out.freedBytes || 0)} GB)` }).catch(() => {});
+        return res.status(out.ok ? 200 : 409).json({ ...out, disk: install.disk(training.DIR()) });
+    } catch (e) { return res.status(500).json({ error: "Could not free that." }); }
 });
 
 router.get("/home/jarvis/training/notebook", authenticate, (req, res) => {

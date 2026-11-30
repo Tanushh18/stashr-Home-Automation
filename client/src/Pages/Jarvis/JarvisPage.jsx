@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getJarvis, getJarvisInstall, saveJarvisPhones, saveJarvisBrain, saveJarvisProactive, getJarvisMac, pairJarvisMac, saveJarvisEnabled, getJarvisTraining, downloadJarvisTrainingFile, uploadJarvisTraining, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
+  getJarvis, getJarvisInstall, getJarvisDisk, cleanJarvisDisk, saveJarvisPhones, saveJarvisBrain, saveJarvisProactive, getJarvisMac, pairJarvisMac, saveJarvisEnabled, getJarvisTraining, downloadJarvisTrainingFile, uploadJarvisTraining, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
   uploadJarvisVoice, uploadJarvisVoiceConfig, deleteJarvisVoiceModel, deleteJarvisVoiceAll, getJarvisVoices, saveJarvisVoiceChoice, speakJarvis,
   unpairJarvisMac, getJarvisDevices, getJarvisPermissions, saveJarvisPermissions, getJarvisActivity, getJarvisMacScreen
 } from "../../api/client";
@@ -384,6 +384,51 @@ const STEP_ICON = { done: "✓", running: "●", failed: "✕", skipped: "–", 
 const INSTALL_STATE = { installing: "Installing", installed: "Installed", failed: "Failed", live: "Live", missing: "Not installed", unknown: "Unknown" };
 const dur = (s) => (s == null ? "" : s < 90 ? `${s}s` : `${Math.round(s / 60)} min`);
 
+const gbText = (b) => (b >= 1e8 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
+
+/** Free up disk from the website: only a fixed, safe list; each item has its own button. */
+function FreeDisk({ onFreed }) {
+  const [d, setD] = useState(null);
+  const [busy, setBusy] = useState("");
+  const confirm = useConfirm();
+  const load = useCallback(() => getJarvisDisk().then(setD).catch(() => setD({ error: true })), []);
+  useEffect(() => { load(); }, [load]);
+  const remove = async (it) => {
+    if (!(await confirm.ask({ message: `Remove “${it.label}” (${gbText(it.bytes)})? ${it.note}`, confirmLabel: "Remove", danger: true }))) return;
+    setBusy(it.id);
+    try {
+      const r = await cleanJarvisDisk(it.id);
+      if (r && r.ok) toast.success(`${r.text} ${r.freedBytes ? `About ${gbText(r.freedBytes)} freed.` : ""}`);
+      else toast.error((r && (r.text || r.error)) || "Could not remove it.");
+    } catch (e) { toast.error(errorMessage(e, "Could not remove it.")); }
+    finally { setBusy(""); await load(); onFreed?.(); }
+  };
+  if (!d) return <Section title="Free up disk"><Skeleton lines={3} /></Section>;
+  if (d.error) return <Section title="Free up disk"><p className="sh-dim">The disk could not be scanned.</p></Section>;
+  const total = d.items.reduce((n, i) => n + i.bytes, 0);
+  return (
+    <Section title="Free up disk" subtitle={`${d.disk ? `${d.disk.freeGB} GB free of ${d.disk.totalGB} GB. ` : ""}Only things on this fixed list can be removed, one button each; the live model, the LinkedIn model, the base model, your Colab add-ons and the Hugging Face weights are never removed from here.`}>
+      {d.running ? <p className="sh-bad" role="status">An install is running, so nothing can be removed right now.</p> : null}
+      {!d.items.length ? <p className="sh-dim">Nothing safe to remove here. The space is in the items below.</p> : (
+        <ul className="jv-activity">
+          {d.items.map((it) => (
+            <li key={it.id}>
+              <b>{it.label}</b><span>{gbText(it.bytes)}</span>
+              <small>{it.note}</small>
+              <button type="button" className="rd-btn rd-btn--quiet" disabled={Boolean(busy) || it.locked || d.running} onClick={() => remove(it)}>{busy === it.id ? "Removing…" : "Remove"}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {d.items.length ? <p className="sh-dim">Together about {gbText(total)} (a model that shares data with another may free less).</p> : null}
+      <h4>Where the rest of the space is</h4>
+      <ul className="jv-activity">{d.where.map((w) => <li key={w.path}><b>{w.label}</b><span>{gbText(w.bytes)}</span>{w.note ? <small>{w.note}</small> : null}</li>)}</ul>
+      <p className="sh-dim">For a lasting fix, add the free Oracle block volume (Always Free allows 200 GB in total) and move these folders onto it.</p>
+      {confirm.dialog}
+    </Section>
+  );
+}
+
 function ModelStatus() {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(false);
@@ -424,6 +469,7 @@ function ModelStatus() {
           ))}
         </ol>
       </Section>
+      <FreeDisk onFreed={load} />
       {d.rounds && d.rounds.length ? (
         <Section title="Recent rounds" subtitle="Colab rounds that were installed (every add-on is kept under rounds/ on the server; none is ever deleted).">
           <ul className="jv-activity">{d.rounds.map((r, i) => <li key={i}><time>{when(r.at)}</time><b>{r.name}</b>{r.agree != null ? <span>agrees with Groq on {Math.round(r.agree * 100)}% of {r.of} test questions</span> : <span className="sh-dim">no score</span>}</li>)}</ul>

@@ -465,6 +465,8 @@ export const askHomeAssistant = (text) => instance.post("/home/assistant", { tex
 export const getJarvis = () => instance.get("/home/jarvis").then((r) => r.data);
 export const getJarvisTraining = () => instance.get("/home/jarvis/training").then((r) => r.data);
 export const getJarvisInstall = () => instance.get("/home/jarvis/training/install").then((r) => r.data);
+export const getJarvisDisk = () => instance.get("/home/jarvis/training/disk").then((r) => r.data);
+export const cleanJarvisDisk = (id) => instance.post("/home/jarvis/training/disk/clean", { id }, { validateStatus: (c) => c < 500 }).then((r) => r.data);
 export const downloadJarvisTrainingFile = (what) => instance.get(what === "notebook" ? "/home/jarvis/training/notebook" : what === "current" ? "/home/jarvis/training/current" : `/home/jarvis/training/dataset?part=${what}`, { responseType: "blob", timeout: 600000 }).then((r) => r.data);
 export const uploadJarvisTraining = (file, onUploadProgress) => instance.put("/home/jarvis/training/adapter", file, { headers: { "Content-Type": "application/zip" }, timeout: 900000, onUploadProgress }).then((r) => r.data);
 export const saveJarvisEnabled = (enabled) => instance.put("/home/jarvis/enabled", { enabled }).then((r) => r.data);
