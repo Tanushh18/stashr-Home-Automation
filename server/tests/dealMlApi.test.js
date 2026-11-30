@@ -56,6 +56,41 @@ describe("deal model API", () =>
         expect(res.body.modelVersion >= 1).toBe(true);
     });
 
+    test("the admin can save Deal Radar's admin token as a gate: then parse and ping need it, and it is never stored or shown", async () =>
+    {
+        const h = { Authorization: `Bearer ${token}` };
+        const open = await request(app).get("/deal-ml/overview").set(h);
+        expect(open.body.gate.on).toBe(false);
+        expect((await request(app).post("/deal-ml/control").set(h).send({ action: "gate", token: "x" })).status).toBe(400);   // too short
+        expect((await request(app).post("/deal-ml/control").set(h).send({ action: "gate", token: "deal-radar-admin-9f3" })).status).toBe(200);
+
+        expect((await request(app).post("/deal-ml/parse").send({ text: POST })).status).toBe(401);
+        expect((await request(app).post("/deal-ml/parse").set({ "X-Admin-Token": "wrong-token" }).send({ text: POST })).status).toBe(401);
+        expect((await request(app).get("/deal-ml/ping")).status).toBe(401);
+        const ok = await request(app).post("/deal-ml/parse").set({ "X-Admin-Token": "deal-radar-admin-9f3" }).send({ text: POST });
+        expect(ok.status).toBe(200);
+        expect(ok.body.results[0].price).toBe(899);
+        expect((await request(app).get("/deal-ml/ping").set({ "X-Admin-Token": "deal-radar-admin-9f3" })).status).toBe(200);
+
+        const after = await request(app).get("/deal-ml/overview").set(h);
+        expect(after.body.gate.on).toBe(true);
+        expect(JSON.stringify(after.body).includes("deal-radar-admin-9f3")).toBe(false);          // never shown
+        const raw = JSON.stringify(await require("../models/dealMl").DealMlState.findById("main").lean());
+        expect(raw.includes("deal-radar-admin-9f3")).toBe(false);                                  // never stored: only a hash
+        expect(raw.includes("hash")).toBe(true);
+
+        expect((await request(app).post("/deal-ml/control").set(h).send({ action: "gate-clear" })).status).toBe(200);
+        expect((await request(app).post("/deal-ml/parse").send({ text: POST })).status).toBe(200);   // open again
+    });
+
+    test("only the admin can set or remove the gate", async () =>
+    {
+        await request(app).post("/register").send({ name: "Bob", email: "bob@example.com", password: "master-pass", cpassword: "master-pass" });
+        const bob = (await request(app).post("/login").send({ email: "bob@example.com", password: "master-pass", client: "mobile" })).body.token;
+        expect((await request(app).post("/deal-ml/control").set({ Authorization: `Bearer ${bob}` }).send({ action: "gate", token: "bobs-own-token" })).status).toBe(403);
+        expect((await request(app).post("/deal-ml/parse").send({ text: POST })).status).toBe(200);   // still open
+    });
+
     test("a batch answers in order; too many or none is refused; short text is not a deal", async () =>
     {
         const res = await request(app).post("/deal-ml/parse").send({ items: [{ text: POST }, { text: "hi" }] });

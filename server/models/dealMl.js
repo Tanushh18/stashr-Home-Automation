@@ -63,6 +63,7 @@ const stateSchema = new mongoose.Schema({
   settings: { type: mongoose.Schema.Types.Mixed, default: {} },   // { since, labelPerDay, channels }
   labelDay: { type: mongoose.Schema.Types.Mixed, default: {} },   // { date, count }
   lastTrainAt: Date,
+  gate: { type: mongoose.Schema.Types.Mixed },                    // { hash, setAt }: Deal Radar's admin token, hashed; empty = the connection is open
   labelsAtTrain: { type: Number, default: 0 },
   updatedAt: { type: Date, default: Date.now }
 }, { versionKey: false, collection: "dealml_state" });

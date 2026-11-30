@@ -88,3 +88,5 @@
 .dm-switch input:disabled + .dm-switch-track { opacity: .6; }
 @media (prefers-reduced-motion: reduce) { .dm-switch-track, .dm-switch-track i { transition: none; } }
 .dm-page .dm-switch { display: inline-flex; flex-direction: row; align-items: center; gap: .7rem; font-size: 1rem; }
+.dm-gate { display: grid; gap: .2rem; margin: .8rem 0; padding: .7rem .9rem; border: 1px solid var(--line); border-radius: var(--r-md); }
+.dm-gate p { margin: 0; }

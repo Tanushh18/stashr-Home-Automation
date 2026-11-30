@@ -90,6 +90,7 @@ export default function DealModel() {
   const [, setSecond] = useState(0);
   const [budget, setBudget] = useState("");
   const [chans, setChans] = useState("");
+  const [gateToken, setGateToken] = useState("");
 
   const load = useCallback(async () => {
     try { setO(await getDealModel()); setFetchedAt(Date.now()); setErr(""); } catch (e) { setErr(e?.response?.data?.error || "Could not load the deal model status."); }
@@ -299,6 +300,20 @@ export default function DealModel() {
           ))}
           <button className="dm-btn dm-btn--main" disabled={Boolean(busy)} onClick={() => act({ action: "train" }, "Training started")}>Train now</button>
           <button className="dm-btn" disabled={Boolean(busy)} onClick={() => act({ action: "tick" }, "Running a round")}>Run a round now</button>
+        </div>
+        <div className="dm-gate">
+          <div className="dm-row dm-wrap">
+            <b>Deal Radar connection</b>
+            <span className={`dm-chip ${o.gate?.on ? "is-ok" : ""}`}>{o.gate?.on ? `protected · token saved ${when(o.gate.setAt)}` : "open · no token needed"}</span>
+          </div>
+          <div className="dm-row dm-wrap">
+            <label>Deal Radar admin token
+              <input type="password" autoComplete="off" value={gateToken} onChange={(e) => setGateToken(e.target.value)} placeholder={o.gate?.on ? "saved: type a new one to replace it" : "paste Deal Radar's ADMIN_TOKEN"} />
+            </label>
+            <button className="dm-btn dm-btn--main" disabled={Boolean(busy) || gateToken.trim().length < 4} onClick={() => act({ action: "gate", token: gateToken }, "Token saved: the connection now needs it").then(() => setGateToken(""))}>Use as gate</button>
+            {o.gate?.on && <button className="dm-btn" disabled={Boolean(busy)} onClick={() => act({ action: "gate-clear" }, "Token removed: the connection is open")}>Remove (open again)</button>}
+          </div>
+          <p className="dm-dim">Without a token anyone who knows this server's address can call the parse API. With one saved, every call must carry it: Deal Radar sends its own <code>ADMIN_TOKEN</code> in <code>X-Admin-Token</code> by itself, nothing to set there. Stashr keeps only a hash of it, never the token.</p>
         </div>
         <div className="dm-row dm-wrap">
           <label>Groq labels per day <input type="number" min="0" max="20000" value={budget} placeholder={String(o.settings.labelPerDay)} onChange={(e) => setBudget(e.target.value)} /></label>

@@ -1,7 +1,8 @@
 /**
  * Deal-post model API (utils/dealml/*): reads Telegram deal posts and returns the product title, price and MRP.
  *
- * For Deal Radar (no key and no Stashr sign-in; it can only parse text, nothing else is reachable from here):
+ * For Deal Radar (no Stashr sign-in; it can only parse text, nothing else is reachable from here). The connection is open until an
+ * admin saves Deal Radar's ADMIN_TOKEN on the page; from then on every call must send it as X-Admin-Token (Deal Radar does by itself):
  *   POST /deal-ml/parse   { text, rules?, channel?, postId?, mode? } or { items: [ ... up to 25 ] }
  *                         -> { modelVersion, results: [{ isDeal, title, price, mrp, confidence: { title, price, mrp, deal } }] }
  *                         `rules` is what Deal Radar's own parser found: it is stored with the model's answer so the page can
@@ -13,6 +14,7 @@
  *   POST /deal-ml/control    { action: "pause"|"resume", what: "crawl"|"label"|"train" } | { action: "train" } | { action: "tick" }
  *                            | { action: "settings", labelPerDay?, channels?, since? }
  */
+const crypto = require("crypto");
 const express = require("express");
 const authenticate = require("../middlewares/authenticate");
 const { isAdminEmail } = require("../utils/registryDefaults");
@@ -30,19 +32,43 @@ const router = express.Router();
 const parseLimiter = rateLimit({ windowMs: 60 * 1000, max: 1200, message: "Too many parse requests." });
 const MAX_ITEMS = 25;
 
+/*
+ * The optional gate. Saving Deal Radar's admin token on the page turns it on; only a keyed hash of it is kept (never the token),
+ * and it is compared in constant time. No token saved = the connection is open.
+ */
+const gateHash = (token) => crypto.createHmac("sha256", String(process.env.SECRET_KEY || "stashr-deal-ml")).update(String(token)).digest("hex");
+let gateCache = { at: 0, hash: "" };
+async function currentGate() {
+    if (Date.now() - gateCache.at < 5000) return gateCache.hash;
+    const st = await store.getState();
+    gateCache = { at: Date.now(), hash: (st.gate && st.gate.hash) || "" };
+    return gateCache.hash;
+}
+async function dealRadarGate(req, res, next) {
+    try {
+        const want = await currentGate();
+        if (!want) return next();
+        const a = Buffer.from(gateHash(req.headers["x-admin-token"] || "")), b = Buffer.from(want);
+        if (a.length === b.length && crypto.timingSafeEqual(a, b)) return next();
+        return res.status(401).json({ error: "Deal Radar's admin token is required." });
+    } catch (e) {
+        return res.status(500).json({ error: "Could not check the token." });
+    }
+}
+
 // The page, its controls (they spend Groq quota) and the Groq numbers are for the owner/admin only, like Server URLs and ShineOne.
 const adminOnly = [authenticate, (req, res, next) => (isAdminEmail(req.rootUser && req.rootUser.email) ? next() : res.status(403).json({ error: "Not allowed." }))];
 
 const round = (n, d = 3) => (n == null ? null : Math.round(n * 10 ** d) / 10 ** d);
 const numOrNull = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
 
-router.get("/deal-ml/ping", async (req, res) => {
+router.get("/deal-ml/ping", dealRadarGate, async (req, res) => {
     const model = await store.getModel();
     res.set("Cache-Control", "no-store");
     return res.json({ ok: true, modelVersion: model.meta.version || 0, source: model.meta.source || "" });
 });
 
-router.post("/deal-ml/parse", parseLimiter, async (req, res) => {
+router.post("/deal-ml/parse", parseLimiter, dealRadarGate, async (req, res) => {
     try {
         const body = req.body || {};
         const items = Array.isArray(body.items) ? body.items : [body];
@@ -135,6 +161,7 @@ async function overview() {
         runs: runs.reverse().map((r) => ({ at: r.at, trigger: r.trigger, version: r.modelVersion, accepted: r.accepted !== false, durationMs: r.durationMs, labels: r.labels, metrics: r.metrics, note: r.note })),
         live: { total: liveTotal, verified: liveVerified, compare: cmp, rows: liveRows.map((r) => ({ at: r.at, channel: r.channel, text: r.text.slice(0, 220), rules: r.rules, model: r.model, applied: r.applied, mode: r.mode, groq: r.groq || null })) },
         examples: { items: examples, modelBeatsBaseline: gain },
+        gate: { on: Boolean(st.gate && st.gate.hash), setAt: (st.gate && st.gate.setAt) || null },
         events: events.map((e) => ({ at: e.at, type: e.type, text: e.text })),
         train: { labelsSince: Math.max(0, labeled + liveVerified - (st.labelsAtTrain || 0)), threshold: runner.MIN_NEW_LABELS, minGapMs: runner.TRAIN_GAP_MS },
         rate: { labelsLastHour: labelsHour, newPosts24h }
@@ -187,6 +214,16 @@ router.post("/deal-ml/control", adminOnly, rateLimit({ windowMs: 60 * 1000, max:
             if (Array.isArray(b.channels)) next.channels = b.channels.map((c) => String(c).trim().replace(/^@|^https?:\/\/t\.me\/(s\/)?/i, "")).filter((c) => /^[A-Za-z0-9_]{4,64}$/.test(c)).slice(0, 10);
             if (b.since !== undefined) { if (Number.isNaN(Date.parse(b.since))) return res.status(400).json({ error: "Bad date." }); next.since = String(b.since).slice(0, 10); }
             await store.patchState({ settings: next });
+        } else if (b.action === "gate") {
+            const token = typeof b.token === "string" ? b.token.trim() : "";
+            if (token.length < 4 || token.length > 200) return res.status(400).json({ error: "Enter Deal Radar's admin token." });
+            await store.patchState({ gate: { hash: gateHash(token), setAt: new Date() } });
+            gateCache = { at: 0, hash: "" };
+            void runner.logEvent("info", "Deal Radar connection: admin token saved, the connection now needs it", {});
+        } else if (b.action === "gate-clear") {
+            await store.patchState({ gate: null });
+            gateCache = { at: 0, hash: "" };
+            void runner.logEvent("info", "Deal Radar connection: admin token removed, the connection is open", {});
         } else if (b.action === "train") {
             void runner.trainOnce({ trigger: "manual" }).catch(() => {});
         } else if (b.action === "tick") {
