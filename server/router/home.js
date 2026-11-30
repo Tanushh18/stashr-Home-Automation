@@ -31,6 +31,8 @@ const HomeSpeed = require("../models/homeSpeed");
 const waSender = require("../utils/waSender");
 
 const MAX_DEVICES = 20;
+/** A command marked sent this long ago that the tablet says it never received is sent again (its check-in answer was lost). */
+const REDELIVER_MS = 50 * 1000;
 // A family phone reports every 15 minutes (Android does not allow more often in the background).
 const PHONE_ONLINE_MS = 75 * 60 * 1000; // the location app checks in as rarely as every 30 min, and phones doze
 const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, message: "Too many changes. Slow down." });
@@ -676,6 +678,20 @@ async function ingest(d, body, seenAt = new Date()) {
         // A WhatsApp send: the tablet's answer decides whether the message counts as sent.
         if (d.kind === "hub") await waSender.onAck(d, a).catch((e) => console.log("[wa] ack failed:", e.message));
         if (d.kind === "hub") await require("../utils/linkedin").onAck(d, a).catch((e) => console.log("[linkedin] ack failed:", e.message));
+    }
+
+    // A command that went out but never reached the tablet goes out again. The answer carrying it can be lost (the tablet gives up
+    // on a slow answer after 45 s, e.g. while Jarvis keeps the server busy) after the command was already marked sent; it then sat
+    // as "sent" until it timed out, and LinkedIn and WhatsApp waited behind it. The tablet lists the commands it received ("got");
+    // one sent a while ago that it does not list never arrived.
+    if (Array.isArray(body.got)) {
+        const got = new Set(body.got.slice(0, 300).map(String));
+        const before = await HomeDevice.findById(d._id).select("commands").lean();
+        const lost = (before.commands || []).filter((c) => c.status === "sent" && !got.has(c.id) && c.sentAt && Date.now() - new Date(c.sentAt).getTime() > REDELIVER_MS).map((c) => c.id);
+        if (lost.length) {
+            await HomeDevice.updateOne({ _id: d._id }, { $set: { "commands.$[c].status": "pending" } }, { arrayFilters: [{ "c.status": "sent", "c.id": { $in: lost } }] });
+            console.log(`[home] ${d.name}: ${lost.length} command(s) never reached it, sending again`);
+        }
     }
 
     // New commands go out once: pending becomes sent.

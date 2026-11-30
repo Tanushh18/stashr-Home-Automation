@@ -41,7 +41,7 @@ object LinkedInRunner {
         try { withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/log", JSONObject().put("jobId", jobId).put("lines", arr)) } } catch (e: Exception) { Log.w(TAG, "log not sent: ${e.message}") }
         runLines.clear()
     }
-    private const val RUN_MS = 9 * 60_000L
+    private const val RUN_MS = 8 * 60_000L
 
     /** Where the runner reports. The app's own server normally; the adb test receiver can point it at a test server. */
     interface Backend { fun post(path: String, body: JSONObject): JSONObject }

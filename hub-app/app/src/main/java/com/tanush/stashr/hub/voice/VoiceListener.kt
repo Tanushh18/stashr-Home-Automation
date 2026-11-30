@@ -165,12 +165,15 @@ object VoiceListener {
         }
     }
 
-    /** Brings up the Jarvis screen (it stops this loop while it listens). False when Android would not let it open. */
+    /**
+     * Brings up the Jarvis screen (it stops this loop while it listens). False when Android would not let it open. While LinkedIn or
+     * WhatsApp has the screen the wake word is ignored (true: handled, nothing else runs), so it never interrupts a job or a message.
+     */
     private fun openJarvis(command: String): Boolean {
         val c = app ?: return false
+        if (com.tanush.stashr.hub.ui.JarvisActivity.screenTaken()) return true
         return try {
             com.tanush.stashr.hub.ui.JarvisActivity.open(c, listen = true, ask = command.ifEmpty { null })
-            true
         } catch (e: Exception) { false }
     }
 

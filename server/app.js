@@ -82,11 +82,15 @@ app.use(express.json({ limit: "1mb" }));
 app.use((req, res, next) =>
 {
   const started = Date.now();
+  let finished = false;
   res.on("finish", () =>
   {
+    finished = true;
     const ms = Date.now() - started;
     if (res.statusCode >= 400 || ms > 3000) console.log(`[req] ${req.method} ${req.path} -> ${res.statusCode} in ${ms}ms`);
   });
+  // The caller gave up before the answer was ready (e.g. the tablet's 45 s limit): its answer was lost.
+  res.on("close", () => { if (!finished) console.log(`[req] ${req.method} ${req.path} -> caller gave up after ${Date.now() - started}ms`); });
   next();
 });
 

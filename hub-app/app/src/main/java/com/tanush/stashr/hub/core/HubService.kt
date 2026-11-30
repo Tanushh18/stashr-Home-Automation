@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.util.Log
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -53,6 +54,17 @@ class HubService : LifecycleService() {
     private val acks = JSONArray()
     /** How many answers went out in the report that is in flight; only those are dropped when the server confirms, so an answer that arrives meanwhile is kept for the next report. */
     @Volatile private var acksInFlight = 0
+    /**
+     * Commands received in the last 20 minutes (id -> when). Every report lists them ("got"): a command the server marked sent but
+     * whose answer never arrived here (the report timed out) is not listed, so the server sends it again; one sent twice runs once.
+     */
+    private val received = LinkedHashMap<String, Long>()
+    private fun firstTime(id: String): Boolean = synchronized(received) {
+        val now = System.currentTimeMillis()
+        received.entries.removeAll { now - it.value > 20 * 60_000L }
+        if (id.isEmpty() || received.containsKey(id)) false else { received[id] = now; true }
+    }
+    private fun receivedIds(): JSONArray = synchronized(received) { JSONArray(received.keys.toList()) }
     private var wakeLock: PowerManager.WakeLock? = null
     private var firstFailAt = 0L
     private var lastDashboardAt = 0L
@@ -180,7 +192,11 @@ class HubService : LifecycleService() {
                     if (prefs.jarvisOn != on) { prefs.jarvisOn = on; if (on) VoiceListener.start(this) else VoiceListener.stop() }
                 }
                 val cmds = res.optJSONArray("commands") ?: JSONArray()
-                for (i in 0 until cmds.length()) handle(cmds.getJSONObject(i))
+                for (i in 0 until cmds.length()) {
+                    val c = cmds.getJSONObject(i)
+                    if (firstTime(c.optString("id"))) { Log.i(TAG, "command ${c.optString("type")} ${c.optString("id")}"); handle(c) }
+                    else Log.i(TAG, "command ${c.optString("type")} ${c.optString("id")} already received, not run again")
+                }
             } catch (e: ApiError) {
                 lastError = e.message ?: "Server error"
                 Health.noteStreak("report", "Report to Stashr failed 3 times in a row: $lastError")
@@ -224,7 +240,7 @@ class HubService : LifecycleService() {
             status.put("lan", scan.toJson())
         }
         lastSpeed?.let { status.put("speed", it.toJson()) }
-        val body = JSONObject().put("status", status)
+        val body = JSONObject().put("status", status).put("got", receivedIds())
         val ev = LocalMode.pendingEvents(this)
         if (ev.length() > 0) body.put("localEvents", ev)
         synchronized(acks) { acksInFlight = acks.length(); if (acks.length() > 0) body.put("acks", JSONArray(acks.toString())) }
@@ -236,7 +252,7 @@ class HubService : LifecycleService() {
     /** One command from the server. Each answers with an ack on the next report. */
     /**
      * A LinkedIn run on its own thread with a hard limit: whatever it gets stuck on (a blocking call no timeout reaches), after
-     * 11 minutes it is answered as failed and the tablet is freed for the next job, WhatsApp and reminders. One stuck form once
+     * 9.5 minutes it is answered as failed (before the server gives up on the command at 10, so the answer still counts) and the tablet is freed for the next job, WhatsApp and reminders. One stuck form once
      * held every later job (they were taken but never run).
      */
     /** LinkedIn runs on a thread of its own: nothing it waits on can stall the hub's main thread (commands, WhatsApp, reminders). */
@@ -244,12 +260,12 @@ class HubService : LifecycleService() {
 
     private suspend fun linkedInGuarded(run: suspend () -> String): String {
         val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + linkedInThread).async { run() }
-        val r = kotlinx.coroutines.withTimeoutOrNull(11 * 60_000L) { job.await() }
+        val r = kotlinx.coroutines.withTimeoutOrNull(570_000L) { job.await() }
         if (r != null) return r
         job.cancel()
         com.tanush.stashr.hub.core.TabletLock.releaseLinkedIn()
         try { startActivity(Intent(this, com.tanush.stashr.hub.ui.DashboardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
-        return "failed: The run did not finish in 11 minutes and was stopped"
+        return "failed: The run did not finish in 9 minutes and was stopped"
     }
 
     private fun handle(c: JSONObject) {
@@ -311,6 +327,7 @@ class HubService : LifecycleService() {
 
     companion object {
         const val CHANNEL = "hub"
+        private const val TAG = "StashrHub"
         const val NOTE_ID = 1
         const val ACTION_REPORT_NOW = "com.tanush.stashr.hub.REPORT_NOW"
         @Volatile var running: HubService? = null

@@ -197,6 +197,25 @@ describe("home: commands", () => {
         expect(c.result).toBe("volume 12");
     });
 
+    test("a command whose check-in answer never reached the tablet is sent again, once it says it did not get it", async () => {
+        const auth = await signUp();
+        const { token, device } = (await addDevice(auth, { name: "Tablet", kind: "hub" })).body;
+        const sent = await request(app).post(`/home/devices/${device.id}/commands`).set(auth).send({ type: "scan_now" });
+        expect(sent.status).toBe(202);
+        expect((await report(token, { status: { agent: "stashr-hub" }, got: [] })).body.commands.map((c) => c.id)).toEqual([sent.body.id]);   // this answer is "lost"
+        // Right after, it is not sent again (the tablet may simply not have reported it yet).
+        expect((await report(token, { status: { agent: "stashr-hub" }, got: [] })).body.commands).toEqual([]);
+        // A while later the tablet still does not list it: it never arrived, so it goes out again.
+        await HomeDevice.updateOne({ _id: device.id }, { $set: { "commands.0.sentAt": new Date(Date.now() - 60_000) } });
+        expect((await report(token, { status: { agent: "stashr-hub" }, got: [] })).body.commands.map((c) => c.id)).toEqual([sent.body.id]);
+        // Once the tablet lists it, it is never sent a third time.
+        await HomeDevice.updateOne({ _id: device.id }, { $set: { "commands.0.sentAt": new Date(Date.now() - 60_000) } });
+        expect((await report(token, { status: { agent: "stashr-hub" }, got: [sent.body.id] })).body.commands).toEqual([]);
+        // An older app that does not send "got" keeps the old behaviour (sent once).
+        await HomeDevice.updateOne({ _id: device.id }, { $set: { "commands.0.sentAt": new Date(Date.now() - 60_000) } });
+        expect((await report(token, { status: { agent: "stashr-hub" } })).body.commands).toEqual([]);
+    });
+
     test("a failed command is shown as failed", async () => {
         const auth = await signUp();
         const { token, device } = (await addDevice(auth)).body;

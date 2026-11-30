@@ -710,9 +710,20 @@ class JarvisActivity : Activity() {
         const val FOLLOW_UP_TRIES = 1                 // one quiet (or background-noise) listen after an answer: the microphone closes
         const val IDLE_TEXT = "Say \u201CHey Jarvis\u201D or tap the core"
         const val OFF_TEXT = "Jarvis is off (turn it on from the Stashr website)"
-        fun open(ctx: Context, listen: Boolean = false, ask: String? = null) {
+        /** True while LinkedIn, Naukri or WhatsApp is driving the screen: the Jarvis screen must not cover it. */
+        fun screenTaken(): Boolean = com.tanush.stashr.hub.core.TabletLock.linkedInActive || com.tanush.stashr.hub.core.TabletLock.whatsappWants() ||
+            com.tanush.stashr.hub.whatsapp.WaLeadSender.isBusy() || com.tanush.stashr.hub.whatsapp.WhatsAppSender.job?.done == false
+
+        /**
+         * Opens the Jarvis screen. Not while a job applies or a WhatsApp message goes out: "Hey Jarvis" (said, or heard from the TV)
+         * used to open it on top of the LinkedIn form or WhatsApp mid-way, so the run lost its screen and failed or timed out.
+         * Returns false when it was not opened.
+         */
+        fun open(ctx: Context, listen: Boolean = false, ask: String? = null): Boolean {
+            if (screenTaken()) { android.util.Log.i("StashrJarvis", "not opening Jarvis: the tablet is applying or sending WhatsApp"); return false }
             ctx.startActivity(Intent(ctx, JarvisActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(EXTRA_LISTEN, listen).apply { if (ask != null) putExtra(EXTRA_ASK, ask) })
+            return true
         }
     }
 }
