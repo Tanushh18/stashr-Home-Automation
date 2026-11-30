@@ -1,0 +1,13 @@
+[
+  { "id": "received", "label": "Upload received", "where": "server" },
+  { "id": "space", "label": "Enough free disk space (the install needs about 12 GB at its peak)", "where": "server" },
+  { "id": "unpacked", "label": "Add-on unpacked and checked", "where": "server" },
+  { "id": "merge", "label": "Merge the add-on into the base model (Qwen2.5-3B)", "where": "installer" },
+  { "id": "convert", "label": "Convert it to GGUF (16-bit)", "where": "installer" },
+  { "id": "quantize", "label": "Shrink it to 4-bit (Q4_0), the fastest format on this CPU", "where": "installer" },
+  { "id": "template", "label": "Read the prompt template from the base model in Ollama", "where": "installer" },
+  { "id": "backup", "label": "Keep the old model as stashr-jarvis-prev (undo)", "where": "installer" },
+  { "id": "create", "label": "Create the new model in Ollama", "where": "installer" },
+  { "id": "keep", "label": "Make it the add-on the nightly learning continues from", "where": "installer" },
+  { "id": "warm", "label": "Warm up: read the fixed prompt once so the first answer is fast", "where": "installer" }
+]

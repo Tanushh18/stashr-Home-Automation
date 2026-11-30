@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getJarvis, saveJarvisPhones, saveJarvisBrain, saveJarvisProactive, getJarvisMac, pairJarvisMac, saveJarvisEnabled, getJarvisTraining, downloadJarvisTrainingFile, uploadJarvisTraining, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
+  getJarvis, getJarvisInstall, saveJarvisPhones, saveJarvisBrain, saveJarvisProactive, getJarvisMac, pairJarvisMac, saveJarvisEnabled, getJarvisTraining, downloadJarvisTrainingFile, uploadJarvisTraining, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
   uploadJarvisVoice, uploadJarvisVoiceConfig, deleteJarvisVoiceModel, deleteJarvisVoiceAll, getJarvisVoices, saveJarvisVoiceChoice, speakJarvis,
   unpairJarvisMac, getJarvisDevices, getJarvisPermissions, saveJarvisPermissions, getJarvisActivity, getJarvisMacScreen
 } from "../../api/client";
@@ -16,7 +16,7 @@ import "../Render/RenderDashboard.css";
 import "../SmartHome/SmartHome.css";
 import "./Jarvis.css";
 
-const TABS = [["talk", "Talk"], ["devices", "Devices & permissions"], ["voice", "Your voice"], ["phones", "Phones"], ["abilities", "What Jarvis can do"]];
+const TABS = [["talk", "Talk"], ["model", "Model status"], ["devices", "Devices & permissions"], ["voice", "Your voice"], ["phones", "Phones"], ["abilities", "What Jarvis can do"]];
 const read = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch { /* only for now */ } };
 
@@ -378,6 +378,62 @@ function Speed({ info }) {
   );
 }
 
+/* ───────── Model status: is the new model installed, and every install step ───────── */
+
+const STEP_ICON = { done: "✓", running: "●", failed: "✕", skipped: "–", pending: "○" };
+const INSTALL_STATE = { installing: "Installing", installed: "Installed", failed: "Failed", live: "Live", missing: "Not installed", unknown: "Unknown" };
+const dur = (s) => (s == null ? "" : s < 90 ? `${s}s` : `${Math.round(s / 60)} min`);
+
+function ModelStatus() {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState(false);
+  const load = useCallback(() => getJarvisInstall().then((r) => { setD(r); setErr(false); }).catch(() => setErr(true)), []);
+  const fast = Boolean(d && d.running);
+  // Every 3 seconds while an install runs, every 20 otherwise.
+  useEffect(() => { load(); const t = setInterval(load, fast ? 3000 : 20000); return () => clearInterval(t); }, [load, fast]);
+  if (err && !d) return <Section title="Model status"><p className="sh-bad">The status could not be loaded from the server.</p></Section>;
+  if (!d) return <Section title="Model status"><Skeleton lines={6} /></Section>;
+  const v = d.verdict, m = d.model || {}, disk = d.disk;
+  const pct = v.total ? Math.round((v.done / v.total) * 100) : 0;
+  const when = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
+  return (
+    <>
+      <Section title="Model status" subtitle="The in-house Jarvis model on your Oracle server: what is live, and where an install is. This page refreshes by itself.">
+        <p className={"jv-verdict is-" + v.state} role="status"><b>{INSTALL_STATE[v.state] || v.state}</b> {v.text}</p>
+        {d.running || (d.install && !d.install.finishedAt) ? <div className="jv-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><i style={{ width: pct + "%" }} /></div> : null}
+        {d.warning ? <p className="sh-bad" role="alert">{d.warning}</p> : null}
+        <dl className="jv-facts">
+          <dt>Live model</dt><dd>{m.reachable ? (m.live ? `${m.name} · ${m.live.size} GB${m.live.quant ? " · " + m.live.quant : ""}${m.live.params ? " · " + m.live.params : ""} · changed ${when(m.live.modifiedAt)}` : `${m.name} is not in Ollama`) : `Ollama is not answering${m.why ? ` (${m.why})` : ""}`}</dd>
+          <dt>In memory now</dt><dd>{m.reachable ? (m.loaded ? "yes, ready to answer" : "no (it loads on the first question, or after a restart of Ollama)") : "—"}</dd>
+          <dt>Previous model (undo)</dt><dd>{m.prev ? `${m.name}-prev · ${m.prev.size} GB · ${when(m.prev.modifiedAt)}` : "none kept"}</dd>
+          <dt>Who answers</dt><dd>{d.brain ? `${d.brain.mode === "local" ? "this model only" : d.brain.mode === "cloud" ? "the cloud (Groq) first, this model as the fallback" : d.brain.graduated ? "this model first (it has learned enough), Groq as the fallback" : "Groq first, this model as the fallback"}${d.brain.inHouse ? ` · agrees with Groq on ${Math.round(d.brain.inHouse.agree * 100)}% of ${d.brain.inHouse.of} test questions` : ""}` : "—"}</dd>
+          <dt>Disk</dt><dd>{disk ? `${disk.freeGB} GB free of ${disk.totalGB} GB (${disk.usedPct}% used) · an install needs about ${disk.needGB} GB at its peak` : "—"}</dd>
+          {m.others && m.others.length ? <><dt>Other models</dt><dd>{m.others.join(", ")}</dd></> : null}
+        </dl>
+      </Section>
+      <Section title="Install steps" subtitle={d.install ? `Upload “${d.install.name || "—"}”, started ${when(d.install.startedAt)}${d.install.finishedAt ? `, ${d.install.ok ? "finished" : "stopped"} ${when(d.install.finishedAt)}` : ""}.` : "No upload has been installed through this page yet. These are the steps every upload goes through."}>
+        <ol className="jv-steps">
+          {d.steps.map((s) => (
+            <li key={s.id} className={"is-" + s.status}>
+              <span className="jv-step-icon" aria-hidden="true">{STEP_ICON[s.status] || "○"}</span>
+              <span className="jv-step-body">
+                <b>{s.n}. {s.label}</b>
+                <small>{[{ done: "done", running: "running now", failed: "failed", skipped: "skipped", pending: "waiting" }[s.status], dur(s.seconds), s.detail].filter(Boolean).join(" · ")}</small>
+              </span>
+            </li>
+          ))}
+        </ol>
+      </Section>
+      {d.rounds && d.rounds.length ? (
+        <Section title="Recent rounds" subtitle="Colab rounds that were installed (every add-on is kept under rounds/ on the server; none is ever deleted).">
+          <ul className="jv-activity">{d.rounds.map((r, i) => <li key={i}><time>{when(r.at)}</time><b>{r.name}</b>{r.agree != null ? <span>agrees with Groq on {Math.round(r.agree * 100)}% of {r.of} test questions</span> : <span className="sh-dim">no score</span>}</li>)}</ul>
+        </Section>
+      ) : null}
+      {d.log && d.log.length ? <Section title="Server log"><pre className="jv-log-pre">{d.log.join("\n")}</pre></Section> : null}
+    </>
+  );
+}
+
 /* ───────── Devices, permissions and the activity log ───────── */
 
 const KIND = { hub: "Tablet", tv: "TV", phone: "Phone", mac: "Mac", laptop: "Laptop tab" };
@@ -652,6 +708,7 @@ export default function JarvisPage() {
         {TABS.map(([k, label]) => <button key={k} type="button" className={"sh-tab" + (tab === k ? " is-on" : "")} aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}>{label}</button>)}
       </nav>
       {tab === "talk" ? <Talk info={info} /> : null}
+      {tab === "model" ? <ModelStatus /> : null}
       {tab === "devices" ? <><Devices /><Permissions /><MacLink /><Activity /></> : null}
       {tab === "voice" ? <><VoicePicker /><VoiceStudio /></> : null}
       {tab === "phones" ? <Phones info={info} reload={reload} /> : null}
