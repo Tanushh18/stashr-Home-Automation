@@ -50,6 +50,8 @@ const liveSchema = new mongoose.Schema({
   rules: { title: String, price: Number, mrp: Number },         // what Deal Radar's own parser said
   model: { isDeal: Boolean, title: String, price: Number, mrp: Number, conf: { type: mongoose.Schema.Types.Mixed } },
   applied: { type: [String], default: [] },                     // fields Deal Radar took from the model
+  source: String,                                               // who answered Deal Radar: groq | cache | model
+  ms: Number,                                                   // how long the answer took
   mode: String,
   verified: { type: Boolean, default: false },
   groq: { type: labelSchema, default: undefined }

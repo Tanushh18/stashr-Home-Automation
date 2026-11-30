@@ -8,9 +8,14 @@
  *   sanitize(item, text)              one answer -> a label, or null when it cannot be trusted (not in the post)
  */
 const T = require("./text");
+const pool = require("../groqPool");
 
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
-const DEFAULT_MODELS = "openai/gpt-oss-120b,llama-3.3-70b-versatile,openai/gpt-oss-20b,llama-3.1-8b-instant";
+// The chat models this Groq account lists as usable for answering (limits seen: 30 requests/min, 1K requests/day, 8K tokens/min,
+// 200K tokens/day each). The prompt-guard / safeguard models are classifiers, never used for labelling; allam-2-7b (Arabic-focused)
+// can be added through DEAL_ML_GROQ_MODELS but is not a default.
+const DEFAULT_MODELS = "openai/gpt-oss-120b,openai/gpt-oss-20b,qwen/qwen3.8-27b";
+const NOT_FOR_LABELLING = /prompt-guard|safeguard|\bguard\b/i;
 /**
  * What Groq itself reports, parsed. Every response carries the limits of the key's organisation for that model:
  *   x-ratelimit-limit-requests / remaining-requests  requests per DAY   (reset-requests: time to the daily reset)
@@ -53,9 +58,45 @@ function parseLimitError(message) {
 // somebody (utils/dealml/groqStore.js) wants every response: the page's Groq limits and usage
 let sink = null;
 const setSink = (fn) => { sink = fn; };
-const emit = (evt) => { try { if (sink) Promise.resolve(sink({ at: Date.now(), ...evt })).catch(() => {}); } catch { /* the page's numbers never break labelling */ } };
+const emit = (evt) => {
+    try { if (sink) Promise.resolve(sink({ at: Date.now(), ...evt })).catch(() => {}); } catch { /* the page's numbers never break labelling */ }
+    // every real call counts against Deal Radar's share of Groq (the probe that reads limits does not)
+    if (!evt.probe && !evt.network) { const u = evt.usage || {}; pool.record("dealradar", { requests: 1, tokens: (u.prompt || 0) + (u.completion || 0) }); }
+};
 
 const cooling = new Map();            // "key|model" -> time it may be tried again (after a 429)
+const memLimits = new Map();         // "key|model" -> what Groq last said is left: { remTok, remReq, tokAt, reqAt }
+
+/** How long to leave a key/model alone after a 429: the per-minute limits refill within seconds, the DAILY ones only at the reset. */
+function coolSeconds(hit, retryAfter) {
+    const base = Number(retryAfter) || (hit && hit.retrySec) || 60;
+    return hit && (hit.kind === "TPD" || hit.kind === "RPD") ? Math.min(86400, Math.max(60, base)) : Math.min(300, base);
+}
+/** The answer's JSON, also when a model wraps it in <think>…</think> or text. */
+function parseContent(content) {
+    const text = String(content || "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+    try { return JSON.parse(text); } catch { /* look for the object inside */ }
+    const m = /\{[\s\S]*\}/.exec(text);
+    if (!m) throw new Error("no json");
+    return JSON.parse(m[0]);
+}
+const estimateTokens = (posts) => 600 + Math.ceil(posts.reduce((n, p) => n + String(p.text || "").slice(0, 900).length, 0) / 3) + 700;
+/** Groq said this key/model has too little left right now (and when it refills): skip it instead of earning a 429. */
+function exhausted(slot, need) {
+    const m = memLimits.get(slot);
+    if (!m) return false;
+    const now = Date.now();
+    if (m.remReq === 0 && now < m.reqAt) return true;
+    return m.remTok != null && m.remTok < need && now < m.tokAt;
+}
+function remember(slot, limits) {
+    if (!limits) return;
+    const now = Date.now();
+    memLimits.set(slot, {
+        remTok: limits.remainingTokens, remReq: limits.remainingRequests,
+        tokAt: now + (limits.resetTokensSec || 0) * 1000, reqAt: now + (limits.resetRequestsSec || 0) * 1000
+    });
+}
 let turn = 0;
 const perKey = new Map();           // "…ab12" -> { calls, ok, limited, failed, lastError, until: { model: ms } }
 const keyId = (key) => `…${String(key).slice(-4)}`;
@@ -63,7 +104,7 @@ const keyStat = (key) => { const id = keyId(key); if (!perKey.has(id)) perKey.se
 /** One row per configured key for the page: how it is doing, and until when each model is cooling down on it. */
 function keyStatus(env = process.env) {
     const now = Date.now();
-    return keys(env).map((k) => {
+    return allKeys(env).map((k) => {
         const s = keyStat(k);
         const cooling = Object.entries(s.until).filter(([, t]) => t > now).map(([m, t]) => ({ model: m, seconds: Math.ceil((t - now) / 1000) }));
         return { id: s.id, calls: s.calls, ok: s.ok, limited: s.limited, failed: s.failed, lastError: s.lastError, cooling };
@@ -71,11 +112,11 @@ function keyStatus(env = process.env) {
 }
 const stats = { calls: 0, ok: 0, rateLimited: 0, failed: 0, promptTokens: 0, completionTokens: 0, lastError: "", lastModel: "", byModel: {} };
 
-function keys(env = process.env) {
-    const raw = [env.GROQ_API_KEY, ...[2, 3, 4, 5].map((n) => env[`GROQ_API_KEY_${n}`]), ...String(env.GROQ_API_KEYS || "").split(",")];
-    return [...new Set(raw.map((k) => String(k || "").trim()).filter(Boolean))];
-}
-const models = (env = process.env) => String(env.DEAL_ML_GROQ_MODELS || DEFAULT_MODELS).split(",").map((m) => m.trim()).filter(Boolean);
+/** The keys Deal Radar may use right now (the Groq page decides which keys, and its limits); [] when it is off or over its limit. */
+function keys(env = process.env) { return pool.keysFor("dealradar", env); }
+/** Every Groq key in the environment, whoever may use it (the Groq page lists them all). */
+const allKeys = (env = process.env) => pool.envKeys(env);
+const models = (env = process.env) => String(env.DEAL_ML_GROQ_MODELS || DEFAULT_MODELS).split(",").map((m) => m.trim()).filter((m) => m && !NOT_FOR_LABELLING.test(m));
 const configured = (env = process.env) => keys(env).length > 0;
 
 const SYSTEM = `You label posts from Indian shopping-deal Telegram channels so a parser can be trained. For EACH post return:
@@ -115,7 +156,7 @@ function sanitize(item, text) {
 
 async function callGroq({ key, model, posts, fetchImpl, timeoutMs }) {
     const body = {
-        model, temperature: 0, max_tokens: 1800,
+        model, temperature: 0, max_tokens: 1400,
         response_format: { type: "json_object" },
         messages: [{ role: "system", content: SYSTEM }, { role: "user", content: userPrompt(posts) }]
     };
@@ -131,13 +172,17 @@ async function callGroq({ key, model, posts, fetchImpl, timeoutMs }) {
 async function labelBatch(posts, { fetchImpl = fetch, timeoutMs = 45000, env = process.env } = {}) {
     const ks = keys(env), ms = models(env);
     const out = { labels: new Map(), model: "", usage: { prompt: 0, completion: 0 }, errors: [] };
-    if (!ks.length || !posts.length) { if (!ks.length) out.errors.push("no_groq_key"); return out; }
+    if (!ks.length || !posts.length) {
+        if (!ks.length) { out.errors.push(allKeys(env).length ? "groq_blocked" : "no_groq_key"); if (allKeys(env).length) pool.noteBlocked("dealradar"); }
+        return out;
+    }
     const start = turn++ % ks.length;
     const order = [...ks.slice(start), ...ks.slice(0, start)];
     for (const model of ms) {
         for (const key of order) {
             const slot = `${key.slice(-6)}|${model}`;
             if ((cooling.get(slot) || 0) > Date.now()) continue;
+            if (exhausted(slot, estimateTokens(posts))) continue;
             stats.calls++;
             const ks = keyStat(key); ks.calls++;
             let res;
@@ -147,19 +192,22 @@ async function labelBatch(posts, { fetchImpl = fetch, timeoutMs = 45000, env = p
                 let hit = null;
                 try { const body = typeof res.json === "function" ? await res.json() : null; hit = parseLimitError(body && body.error && body.error.message); } catch { /* the headers still say enough */ }
                 emit({ key, model, status: 429, limits: parseHeaders(res.headers), hit });
-                const wait = Math.min(300, Number(res.headers && res.headers.get && res.headers.get("retry-after")) || (hit && hit.retrySec) || 60);
+                remember(slot, parseHeaders(res.headers));
+                const wait = coolSeconds(hit, res.headers && res.headers.get && res.headers.get("retry-after"));
                 cooling.set(slot, Date.now() + wait * 1000);
                 ks.until[model] = Date.now() + wait * 1000; ks.limited++;
                 stats.rateLimited++; stats.lastError = `${model}: rate limited`; out.errors.push("rate_limited");
                 continue;
             }
-            if (!res.ok) { emit({ key, model, status: res.status, limits: parseHeaders(res.headers) }); stats.failed++; ks.failed++; stats.lastError = ks.lastError = `${model}: HTTP ${res.status}`; out.errors.push(`http_${res.status}`); if (res.status === 401 || res.status === 403) cooling.set(slot, Date.now() + 3600e3); continue; }
+            if (!res.ok) { emit({ key, model, status: res.status, limits: parseHeaders(res.headers) }); stats.failed++; ks.failed++; stats.lastError = ks.lastError = `${model}: HTTP ${res.status}`; out.errors.push(`http_${res.status}`); if ([400, 401, 403, 404, 422].includes(res.status)) cooling.set(slot, Date.now() + 3600e3); continue; }      // not there / not allowed / not accepted: an hour, not every batch
+
             let json;
             try { json = await res.json(); } catch { stats.failed++; continue; }
             let items;
-            try { items = JSON.parse(json.choices[0].message.content).items; } catch { stats.failed++; stats.lastError = `${model}: bad JSON`; out.errors.push("bad_json"); continue; }
+            try { items = parseContent(json.choices[0].message.content).items; } catch { stats.failed++; stats.lastError = `${model}: bad JSON`; out.errors.push("bad_json"); continue; }
             if (!Array.isArray(items)) { stats.failed++; continue; }
             const u = json.usage || {};
+            remember(slot, parseHeaders(res.headers));
             emit({ key, model, status: 200, limits: parseHeaders(res.headers), usage: { prompt: u.prompt_tokens || 0, completion: u.completion_tokens || 0 } });
             stats.ok++; ks.ok++; stats.lastModel = model; stats.promptTokens += u.prompt_tokens || 0; stats.completionTokens += u.completion_tokens || 0;
             stats.byModel[model] = (stats.byModel[model] || 0) + 1;
@@ -182,7 +230,7 @@ async function labelBatch(posts, { fetchImpl = fetch, timeoutMs = 45000, env = p
  */
 async function probe({ fetchImpl = fetch, env = process.env, timeoutMs = 20000, pauseMs = 250 } = {}) {
     const rows = [];
-    for (const key of keys(env)) {
+    for (const key of allKeys(env)) {
         for (const model of models(env)) {
             const body = { model, max_tokens: 16, temperature: 0, messages: [{ role: "user", content: "Reply with: ok" }] };
             if (/gpt-oss/.test(model)) body.reasoning_effort = "low";
@@ -195,7 +243,7 @@ async function probe({ fetchImpl = fetch, env = process.env, timeoutMs = 20000, 
                 else if (res.status === 429) { try { const j = await res.json(); hit = parseLimitError(j && j.error && j.error.message); } catch { /* ignore */ } }
                 emit({ key, model, status, limits: parseHeaders(res.headers), usage, hit, probe: true });
                 if (status === 429) {                       // a limited key/model is limited for labelling too
-                    const wait = Math.min(300, Number(hdr(res.headers, "retry-after")) || (hit && hit.retrySec) || 60);
+                    const wait = coolSeconds(hit, hdr(res.headers, "retry-after"));
                     cooling.set(`${key.slice(-6)}|${model}`, Date.now() + wait * 1000);
                     const ks = keyStat(key); ks.limited++; ks.calls++; ks.until[model] = Date.now() + wait * 1000;
                 }
@@ -207,4 +255,7 @@ async function probe({ fetchImpl = fetch, env = process.env, timeoutMs = 20000, 
     return rows;
 }
 
-module.exports = { probe, parseDuration, parseHeaders, parseLimitError, setSink, keyId, labelBatch, sanitize, keys, models, configured, stats, keyStatus, SYSTEM, userPrompt };
+/** Forget every cooling-down and remembered limit (tests). */
+const reset = () => { cooling.clear(); memLimits.clear(); };
+
+module.exports = { allKeys, reset, coolSeconds, parseContent, estimateTokens, probe, parseDuration, parseHeaders, parseLimitError, setSink, keyId, labelBatch, sanitize, keys, models, configured, stats, keyStatus, SYSTEM, userPrompt };

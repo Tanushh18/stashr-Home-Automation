@@ -39,7 +39,7 @@ export function navGroups(profile) {
       label: "Products",
       items: [
         ...(admin ? [{ to: "/media", label: "ShineOne Estate", icon: "image" }] : []),
-        ...(admin ? [{ to: "/deal-model", label: "Deal Radar", icon: "chart", end: true }, { to: "/deal-model/groq", label: "Deal Radar · Groq limits", icon: "chart" }] : []),
+        ...(admin ? [{ to: "/deal-model", label: "Deal Radar", icon: "chart" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/ggnhome-admin", label: "ggnHome", icon: "folder" }] : []),
       ],
     },
@@ -54,6 +54,8 @@ export function navGroups(profile) {
               ...(on(f, "cron") ? [{ to: "/cron", label: "Cron & alerts", icon: "clock" }] : []),
             ]
           : []),
+        // Groq keys counted from the environment: who may use which, limits per service, usage
+        ...(admin ? [{ to: "/groq", label: "Groq pool", icon: "chart" }] : []),
         // every server set up from a project's Servers tab, in one place
         ...(on(f, "projects") ? [{ to: "/project-servers", label: "Project servers", icon: "server" }] : []),
       ],

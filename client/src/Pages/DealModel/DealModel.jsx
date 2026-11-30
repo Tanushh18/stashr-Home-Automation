@@ -67,6 +67,23 @@ function Chart({ runs }) {
 
 function Mark({ ok }) { return <span className={ok ? "dm-ok" : "dm-bad"}>{ok ? "✓" : "✕"}</span>; }
 
+/** What Groq did on the live deals of the last 24 h: who answered, how many it corrected, how long it took. */
+function LiveGroq({ live, labelOn }) {
+  const src = live.bySource || {}, g = live.groqPath || {}, c = live.corrected || { n: 0 };
+  const groq = (src.groq?.n || 0) + (src.cache?.n || 0), model = src.model?.n || 0, total = groq + model;
+  if (!total) return <p className="dm-dim">Live answers appear here once Deal Radar runs with <code>DEAL_ML_MODE=groq</code>: every post goes to Groq and the corrected title, price and MRP go back.</p>;
+  return (
+    <div className="dm-livegroq">
+      <div className="dm-kpis dm-kpis--small">
+        <div><span>Answered by Groq</span><b>{groq.toLocaleString()}</b><small>{src.cache?.n || 0} from the cache · avg {src.groq?.avgMs ? `${(src.groq.avgMs / 1000).toFixed(1)} s` : "–"}</small></div>
+        <div><span>Fell back to the model</span><b className={model && labelOn ? "dm-bad" : ""}>{model.toLocaleString()}</b><small>{labelOn ? "Groq slow, limited or busy" : "Groq labelling is off"} · last 24 h</small></div>
+        <div><span>Groq corrected</span><b>{c.n ? `${c.any}/${c.n}` : "–"}</b><small>{c.n ? `title ${c.title} · price ${c.price} · MRP ${c.mrp}` : "waiting for checked posts"}</small></div>
+        <div><span>Since restart</span><b>{(g.groq || 0) + (g.cache || 0)}</b><small>{g.timeouts || 0} timed out ({((g.timeoutMs || 0) / 1000).toFixed(0)} s limit) · {g.busy || 0} busy</small></div>
+      </div>
+    </div>
+  );
+}
+
 function Compare({ c }) {
   if (!c || !c.n) return <p className="dm-dim">Waiting for Groq to check posts that Deal Radar sent. Set <code>DEAL_ML_URL</code> on Deal Radar.</p>;
   const row = (name, rules, model) => (
@@ -155,7 +172,7 @@ export default function DealModel() {
         <div className={`dm-stage ${rt.step === "label" ? "is-active" : ""}`}>
           <span>2 · Groq checks them</span>
           <b>{(o.rate?.labelsLastHour ?? 0).toLocaleString()}<em>/h</em></b>
-          <small>{!labelOn ? "turned off: nothing is sent to Groq · " : ""}{o.labels.pending.toLocaleString()} waiting · {rt.groq?.parallel || 1} request{(rt.groq?.parallel || 1) > 1 ? "s" : ""} at a time ({rt.groq?.keys || 0} key{rt.groq?.keys === 1 ? "" : "s"}) · <Link to="/deal-model/groq">limits &amp; usage</Link></small>
+          <small>{!labelOn ? "turned off: nothing is sent to Groq · " : ""}{o.labels.pending.toLocaleString()} waiting · {rt.groq?.parallel || 1} request{(rt.groq?.parallel || 1) > 1 ? "s" : ""} at a time ({rt.groq?.keys || 0} key{rt.groq?.keys === 1 ? "" : "s"}) · <Link to="/groq">Groq pool</Link></small>
         </div>
         <i className="dm-arrow">→</i>
         <div className={`dm-stage ${rt.training || rt.step === "train" ? "is-active" : ""}`}>
@@ -235,12 +252,13 @@ export default function DealModel() {
             {!(rt.groq?.keyList || []).length && <tr><td colSpan="5" className="dm-dim">No Groq key on this server.</td></tr>}
           </tbody>
         </table>
-        <p className="dm-dim">Add more keys as <code>GROQ_API_KEY_2</code> … <code>_5</code> or <code>GROQ_API_KEYS=a,b,c</code>: each key labels its own batch at the same time, so labelling gets faster. <Link to="/deal-model/groq">Limits and usage per key and model →</Link></p>
+        <p className="dm-dim">Add more keys as <code>GROQ_API_KEY_2</code> … <code>_5</code> or <code>GROQ_API_KEYS=a,b,c</code>: each key labels its own batch at the same time, so labelling gets faster. <Link to="/groq">Groq pool: who uses which key, limits and usage →</Link></p>
       </section>
 
       <section className="dm-card">
         <h2>Live from Deal Radar</h2>
         <p className="dm-dim">{o.live.total.toLocaleString()} posts received · {o.live.verified.toLocaleString()} checked by Groq. Deal Radar sends its own answer with each post; once Groq checks it, this shows which was right.</p>
+        <LiveGroq live={o.live} labelOn={labelOn} />
         <Compare c={o.live.compare} />
         <div className="dm-scroll">
           {o.live.rows.map((r, i) => (
@@ -249,7 +267,7 @@ export default function DealModel() {
               <div className="dm-live-cols">
                 <div><i>Deal Radar rules</i>{r.rules.title}<br />{money(r.rules.price)} / {money(r.rules.mrp)}</div>
                 <div><i>Model {r.applied?.length ? `(used: ${r.applied.join(", ")})` : r.mode ? `(${r.mode})` : ""}</i>{r.model.title}<br />{money(r.model.price)} / {money(r.model.mrp)}</div>
-                <div><i>Groq</i>{r.groq ? <>{r.groq.title || "(not a single deal)"}<br />{money(r.groq.price)} / {money(r.groq.mrp)}</> : <span className="dm-dim">waiting</span>}</div>
+                <div><i>Groq{r.source ? ` · answered by ${r.source}${r.ms ? ` in ${(r.ms / 1000).toFixed(1)} s` : ""}` : ""}</i>{r.groq ? <>{r.groq.title || "(not a single deal)"}<br />{money(r.groq.price)} / {money(r.groq.mrp)}</> : <span className="dm-dim">waiting</span>}</div>
               </div>
             </div>
           ))}
@@ -320,7 +338,7 @@ export default function DealModel() {
           <label>Channels (comma separated) <input value={chans} placeholder={(o.settings.channels || []).join(", ")} onChange={(e) => setChans(e.target.value)} /></label>
           <button className="dm-btn" disabled={Boolean(busy) || (!budget && !chans)} onClick={() => act({ action: "settings", ...(budget ? { labelPerDay: Number(budget) } : {}), ...(chans ? { channels: chans.split(",").map((x) => x.trim()).filter(Boolean) } : {}) }, "Saved").then(() => { setBudget(""); setChans(""); })}>Save</button>
         </div>
-        <p className="dm-dim">Deal Radar calls <code>POST /deal-ml/parse</code>. Set <code>DEAL_ML_URL</code> (this server's address) and <code>DEAL_ML_MODE</code> (shadow → title → full) there; this page shows when the model has earned the next step.</p>
+        <p className="dm-dim">Deal Radar calls <code>POST /deal-ml/parse</code>. Set <code>DEAL_ML_URL</code> (this server's address) and <code>DEAL_ML_MODE</code> there: <b>groq</b> sends every post through Groq and publishes its corrected title, price and MRP (the in-house model answers when Groq is slow, limited or off); <b>shadow → title → full</b> use only the in-house model. This page shows when the model has earned the next step.</p>
       </section>
     </main>
   );

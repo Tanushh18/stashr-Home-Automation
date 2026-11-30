@@ -32,19 +32,22 @@ async function ollamaChat(fetchImpl, system, prompt, { model, maxTokens = 300, j
  * A provider's keys: NAME, NAME_2 ... NAME_5 and a comma list NAMES (e.g. GROQ_API_KEY, GROQ_API_KEY_2, GROQ_API_KEY_3 or
  * GROQ_API_KEYS=a,b,c). Calls take them in turn (spreading the free limits) and move to the next key when one fails or is limited.
  */
-function keysOf(def) {
+function keysOf(def, consumer = "assistant") {
+    // Groq keys come from the pool: the Groq page decides which service may use which key (and how much); any number of keys
+    if (def.id === "groq") return require("./groqPool").keysFor(consumer);
     const raw = [process.env[def.key], ...[2, 3, 4, 5].map((n) => process.env[`${def.key}_${n}`]), ...String(process.env[`${def.key}S`] || "").split(",")];
     return [...new Set(raw.map((k) => String(k || "").trim()).filter(Boolean))];
 }
 const turn = new Map();
-function keyOrder(def) {
-    const ks = keysOf(def);
+function keyOrder(def, consumer = "assistant") {
+    const ks = keysOf(def, consumer);
     if (ks.length < 2) return ks;
-    const i = (turn.get(def.id) || 0) % ks.length;
-    turn.set(def.id, i + 1);
+    const slot = `${def.id}|${consumer}`;
+    const i = (turn.get(slot) || 0) % ks.length;
+    turn.set(slot, i + 1);
     return [...ks.slice(i), ...ks.slice(0, i)];
 }
-const available = () => PROVIDERS.filter((p) => keysOf(p).length).map((p) => ({ id: p.id, label: p.label, model: p.model(), keys: keysOf(p).length }));
+const available = (consumer = "assistant") => PROVIDERS.filter((p) => keysOf(p, consumer).length).map((p) => ({ id: p.id, label: p.label, model: p.model(), keys: keysOf(p, consumer).length }));
 const webReady = () => Boolean(process.env.GOOGLE_CSE_KEY && process.env.GOOGLE_CSE_CX);
 const clean = (q, n = 400) => String(q || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n);
 
@@ -62,23 +65,29 @@ const CALLS = {
         return (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
     },
     chatgpt: async (f, key, model, q) => (await postJson(f, "https://api.openai.com/v1/chat/completions", { Authorization: `Bearer ${key}` }, { model, max_tokens: 400, messages: [{ role: "system", content: SYSTEM }, { role: "user", content: q }] }))?.choices?.[0]?.message?.content,
-    groq: async (f, key, model, q) => (await postJson(f, "https://api.groq.com/openai/v1/chat/completions", { Authorization: `Bearer ${key}` }, { model, max_tokens: 400, messages: [{ role: "system", content: SYSTEM }, { role: "user", content: q }] }))?.choices?.[0]?.message?.content,
+    groq: async (f, key, model, q, consumer = "assistant") => {
+        const pool = require("./groqPool");
+        pool.record(consumer, { requests: 1 });
+        const j = await postJson(f, "https://api.groq.com/openai/v1/chat/completions", { Authorization: `Bearer ${key}` }, { model, max_tokens: 400, messages: [{ role: "system", content: SYSTEM }, { role: "user", content: q }] });
+        pool.record(consumer, { requests: 0, tokens: (j && j.usage && j.usage.total_tokens) || 0 });
+        return j?.choices?.[0]?.message?.content;
+    },
     gemini: async (f, key, model, q) => (await postJson(f, `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { "x-goog-api-key": key }, { systemInstruction: { parts: [{ text: SYSTEM }] }, contents: [{ role: "user", parts: [{ text: q }] }] }))?.candidates?.[0]?.content?.parts?.map((p) => p.text).join("\n")
 };
 
 /** -> { provider, label, answer }. `want` picks a provider; when it is missing or fails, the next available one answers. */
-async function ask(question, { want = "", fetchImpl = fetch } = {}) {
+async function ask(question, { want = "", fetchImpl = fetch, consumer = "assistant" } = {}) {
     const q = clean(question);
     if (!q) throw Object.assign(new Error("Type a question first."), { status: 400 });
-    const list = available();
+    const list = available(consumer);
     if (!list.length) throw Object.assign(new Error("No AI is connected yet. Add ANTHROPIC_API_KEY, OPENAI_API_KEY, GROQ_API_KEY or GEMINI_API_KEY on the server."), { status: 503 });
     const order = [...list.filter((p) => p.id === want), ...list.filter((p) => p.id !== want)];
     let last = null;
     for (const p of order) {
         const def = PROVIDERS.find((x) => x.id === p.id);
-        for (const key of keyOrder(def)) {
+        for (const key of keyOrder(def, consumer)) {
             try {
-                const text = await CALLS[p.id](fetchImpl, key, p.model, q);
+                const text = await CALLS[p.id](fetchImpl, key, p.model, q, consumer);
                 if (typeof text === "string" && text.trim()) return { provider: p.id, label: p.label, answer: text.trim().slice(0, 2000) };
             } catch (e) { last = e; }       // a limited or failing key: the next one
         }
@@ -101,12 +110,12 @@ async function web(query, { fetchImpl = fetch, count = 6 } = {}) {
  * One completion with a caller's own system prompt (used by the LinkedIn answer model). -> { provider, text }. The same providers and
  * keys as ask(); the first that answers wins. Never throws for a missing key: returns null so the caller can fall back.
  */
-async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch, prefer = null, only = null, exclude = null } = {}) {
-    const all = available().filter((p) => (!only || p.id === only) && p.id !== exclude);
+async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch, prefer = null, only = null, exclude = null, consumer = "linkedin" } = {}) {
+    const all = available(consumer).filter((p) => (!only || p.id === only) && p.id !== exclude);
     const list = prefer ? [...all.filter((p) => p.id === prefer), ...all.filter((p) => p.id !== prefer)] : all;
     for (const p of list) {
         const def = PROVIDERS.find((x) => x.id === p.id);
-        for (const key of keyOrder(def)) {
+        for (const key of keyOrder(def, consumer)) {
         try {
             let text = "";
             if (p.id === "local") {
@@ -119,7 +128,9 @@ async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch, pr
                 text = j?.candidates?.[0]?.content?.parts?.map((x) => x.text).join("\n") || "";
             } else {
                 const url = p.id === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
+                if (p.id === "groq") require("./groqPool").record(consumer, { requests: 1 });
                 const j = await postJson(fetchImpl, url, { Authorization: `Bearer ${key}` }, { model: p.model, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] });
+                if (p.id === "groq") require("./groqPool").record(consumer, { requests: 0, tokens: (j && j.usage && j.usage.total_tokens) || 0 });
                 text = j?.choices?.[0]?.message?.content || "";
             }
             if (text.trim()) return { provider: p.id, text: text.trim() };
