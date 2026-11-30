@@ -11,14 +11,15 @@
  */
 const crypto = require("crypto");
 const mongoose = require("mongoose");
-const { DealMlPost, DealMlRun, DealMlLive } = require("../../models/dealMl");
+const { DealMlPost, DealMlRun, DealMlLive, DealMlEvent } = require("../../models/dealMl");
 const SchedulerLease = require("../../models/SchedulerLease");
 const T = require("./text");
 const crawl = require("./telegramCrawl");
 const labeler = require("./labeler");
 const store = require("./store");
-const { trainAsync, isTest } = require("./trainer");
+const { trainAsync, isTest, shuffle } = require("./trainer");
 const { DealModel } = require("./model");
+require("./groqStore").install();          // every Groq answer feeds the page's limits and usage
 
 const LEASE_ID = "deal-ml";
 const LEASE_MS = 5 * 60 * 1000;
@@ -26,13 +27,25 @@ const INSTANCE = crypto.randomUUID();
 const PAGES_PER_TICK = Number(process.env.DEAL_ML_PAGES_PER_TICK) || 20;
 const BATCH = Number(process.env.DEAL_ML_BATCH) || 8;
 const LABEL_GAP_MS = Number(process.env.DEAL_ML_LABEL_GAP_MS) || 6000;
-const MIN_NEW_LABELS = Number(process.env.DEAL_ML_MIN_NEW_LABELS) || 150;
+const MIN_NEW_LABELS = Number(process.env.DEAL_ML_MIN_NEW_LABELS) || 40;        // retrain after this many new labels ...
+const TRAIN_GAP_MS = Number(process.env.DEAL_ML_TRAIN_GAP_MS) || 5 * 60 * 1000;  // ... but not more often than this
+const MAX_TRAIN_ITEMS = Number(process.env.DEAL_ML_MAX_TRAIN) || 30000;
+const MAX_PARALLEL = 4;                // one Groq request per key at a time, up to this many
+const LABEL_ROUNDS_PER_TICK = 6;
+const FRESH_SECONDS = 3 * 86400;       // posts this young are labelled first: they are what Deal Radar is parsing now
 const DAY = 86400e3;
 
 const live = { running: false, step: "", startedAt: 0, lastTickAt: 0, lastError: "", nextLabelAt: 0, crawlPage: null, training: null };
 let timer = null;
 
 const today = () => new Date().toISOString().slice(0, 10);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** One line in the page's activity feed. Never throws. */
+function logEvent(type, text, data) {
+    return DealMlEvent.create({ type, text, data }).catch(() => {});
+}
+let lastLimitEvent = 0;
 
 // ------------------------------------------------------------------ crawl
 
@@ -44,11 +57,13 @@ async function crawlChannel(channel, { pages = PAGES_PER_TICK, fetchImpl, pauseM
     const st = await store.getState();
     const since = store.sinceSeconds(st.settings);
     const ch = { oldestId: 0, newestId: 0, backfillDone: false, preview: "", crawled: 0, kept: 0, oldestTs: 0, newestTs: 0, ...(st.channels || {})[channel] };
-    const result = { crawled: 0, kept: 0, status: "ok" };
+    const result = { crawled: 0, kept: 0, fresh: 0, status: "ok" };
+    const prevNewest = ch.newestId;
     const take = async (posts) => {
         for (const p of posts) {
             if (!p.ts || p.ts < since) continue;
             result.crawled++; ch.crawled++;
+            if (prevNewest && p.id > prevNewest) result.fresh++;
             if (await store.keepPost(channel, p, now())) { result.kept++; ch.kept++; }
             if (!ch.newestId || p.id > ch.newestId) { ch.newestId = p.id; ch.newestTs = p.ts; }
             if (!ch.oldestId || p.id < ch.oldestId) { ch.oldestId = p.id; ch.oldestTs = p.ts; }
@@ -58,7 +73,6 @@ async function crawlChannel(channel, { pages = PAGES_PER_TICK, fetchImpl, pauseM
     let budget = pages;
 
     // 1) newest page(s): everything above the newest post we already have (the first look just reads one page)
-    const prevNewest = ch.newestId;
     let before = 0;
     for (let i = 0; i < 6 && budget > 0; i++) {
         const page = await crawl.fetchPage(channel, before, { fetchImpl });
@@ -87,6 +101,8 @@ async function crawlChannel(channel, { pages = PAGES_PER_TICK, fetchImpl, pauseM
     }
     ch.lastAt = new Date();
     await store.patchState({ [`channels.${channel}`]: ch });
+    if (result.fresh) await logEvent("crawl", `${result.fresh} new post${result.fresh > 1 ? "s" : ""} from @${channel}`, { channel, fresh: result.fresh, kept: result.kept });
+    if (result.status === "no_preview") await logEvent("info", `@${channel} has no web preview: it cannot be read this way`, { channel });
     return result;
 }
 
@@ -94,7 +110,11 @@ async function crawlChannel(channel, { pages = PAGES_PER_TICK, fetchImpl, pauseM
 
 /** Candidates for the next Groq batch: unlabeled crawled posts, the more informative first. */
 async function pickCandidates(limit, model) {
-    const pool = await DealMlPost.find({ state: "new", tries: { $lt: 3 } }).sort({ rnd: 1 }).limit(Math.max(60, limit * 12)).lean();
+    const nowSec = Date.now() / 1000;
+    const fresh = await DealMlPost.find({ state: "new", tries: { $lt: 3 }, ts: { $gt: nowSec - FRESH_SECONDS } }).sort({ ts: -1 }).limit(Math.max(40, limit * 6)).lean();
+    const random = await DealMlPost.find({ state: "new", tries: { $lt: 3 } }).sort({ rnd: 1 }).limit(Math.max(60, limit * 8)).lean();
+    const seen = new Set();
+    const pool = [...fresh, ...random].filter((p) => { const k = String(p._id); if (seen.has(k)) return false; seen.add(k); return true; });
     if (!pool.length) return [];
     const labeledByTpl = new Map();
     const tpls = [...new Set(pool.map((p) => p.tpl))];
@@ -103,51 +123,64 @@ async function pickCandidates(limit, model) {
         const pred = model.predict(p.text);
         const sure = Math.min(pred.confidence.title || 0, pred.isDeal ? pred.confidence.price || 0 : 1);
         const rarity = 1 / (1 + (labeledByTpl.get(p.tpl) || 0));
-        return { p, score: 0.55 * (1 - sure) + 0.45 * rarity + Math.random() * 0.05 };
+        const young = nowSec - (p.ts || 0) < FRESH_SECONDS ? 0.35 : 0;      // new deals first
+        return { p, score: 0.55 * (1 - sure) + 0.45 * rarity + young + Math.random() * 0.05 };
     });
     scored.sort((a, b) => b.score - a.score);
     return scored.slice(0, limit).map((x) => x.p);
 }
 
+const concurrency = () => Math.min(MAX_PARALLEL, Math.max(1, labeler.keys().length));
+
 /**
- * One Groq request: label up to BATCH posts. Live posts sent by Deal Radar come first (they measure how the model does in
- * real use), then crawled posts. Returns { labeled, untrusted, errors }.
+ * One round of labelling: one Groq request per key at the same time (up to MAX_PARALLEL), BATCH posts each, so more keys
+ * means proportionally faster. Live posts sent by Deal Radar come first (they measure how the model does in real use), then
+ * crawled posts, the newest first. Returns { labeled, untrusted, errors, live, requests }.
  */
-async function labelOnce({ fetchImpl } = {}) {
-    const out = { labeled: 0, untrusted: 0, errors: [], live: 0 };
+async function labelOnce({ fetchImpl, parallel = concurrency() } = {}) {
+    const out = { labeled: 0, untrusted: 0, errors: [], live: 0, requests: 0, model: "" };
     if (!labeler.configured()) { out.errors.push("no_groq_key"); return out; }
     const st = await store.getState();
     const perDay = Number(st.settings.labelPerDay) || 2000;
     const day = st.labelDay && st.labelDay.date === today() ? st.labelDay.count : 0;
     if (day >= perDay) { out.errors.push("daily_budget_used"); return out; }
-    const room = Math.min(BATCH, perDay - day);
+    const room = Math.min(BATCH * parallel, perDay - day);
 
     const liveRows = await DealMlLive.find({ verified: false }).sort({ at: -1 }).limit(room).lean();
-    const batch = liveRows.map((r) => ({ id: `live:${r._id}`, text: r.text, kind: "live", ref: r }));
-    if (batch.length < room) {
+    const items = liveRows.map((r) => ({ id: `live:${r._id}`, text: r.text, kind: "live", ref: r }));
+    if (items.length < room) {
         const model = await store.getModel();
-        for (const p of await pickCandidates(room - batch.length, model)) batch.push({ id: `post:${p._id}`, text: p.text, kind: "post", ref: p });
+        for (const p of await pickCandidates(room - items.length, model)) items.push({ id: `post:${p._id}`, text: p.text, kind: "post", ref: p });
     }
-    if (!batch.length) { out.errors.push("nothing_to_label"); return out; }
+    if (!items.length) { out.errors.push("nothing_to_label"); return out; }
+    const batches = [];
+    for (let i = 0; i < items.length; i += BATCH) batches.push(items.slice(i, i + BATCH));
 
-    const res = await labeler.labelBatch(batch.map((b) => ({ id: b.id, text: b.text })), { fetchImpl });
-    out.errors.push(...res.errors);
-    if (!res.labels.size) { for (const b of batch) if (b.kind === "post") await DealMlPost.updateOne({ _id: b.ref._id }, { $inc: { tries: 1 } }); return out; }
+    const results = await Promise.all(batches.map((batch) => labeler.labelBatch(batch.map((b) => ({ id: b.id, text: b.text })), { fetchImpl })));
     const now = new Date();
-    for (const b of batch) {
-        if (!res.labels.has(b.id)) { if (b.kind === "post") await DealMlPost.updateOne({ _id: b.ref._id }, { $inc: { tries: 1 } }); continue; }
-        const label = res.labels.get(b.id);
-        if (b.kind === "live") {
-            await DealMlLive.updateOne({ _id: b.ref._id }, { $set: { verified: true, ...(label ? { groq: { ...label, model: res.model, at: now } } : {}) } });
-            out.live++;
-        } else if (label) {
-            await DealMlPost.updateOne({ _id: b.ref._id }, { $set: { state: "labeled", label: { ...label, model: res.model, at: now } } });
-        } else {
-            await DealMlPost.updateOne({ _id: b.ref._id }, { $set: { state: "untrusted" } });
+    let asked = 0;
+    for (let k = 0; k < batches.length; k++) {
+        const batch = batches[k], res = results[k];
+        out.errors.push(...res.errors);
+        if (!res.labels.size) { for (const b of batch) if (b.kind === "post") await DealMlPost.updateOne({ _id: b.ref._id }, { $inc: { tries: 1 } }); continue; }
+        out.requests++; out.model = res.model || out.model; asked += batch.length;
+        for (const b of batch) {
+            if (!res.labels.has(b.id)) { if (b.kind === "post") await DealMlPost.updateOne({ _id: b.ref._id }, { $inc: { tries: 1 } }); continue; }
+            const label = res.labels.get(b.id);
+            if (b.kind === "live") {
+                await DealMlLive.updateOne({ _id: b.ref._id }, { $set: { verified: true, ...(label ? { groq: { ...label, model: res.model, at: now } } : {}) } });
+                out.live++;
+            } else if (label) {
+                await DealMlPost.updateOne({ _id: b.ref._id }, { $set: { state: "labeled", label: { ...label, model: res.model, at: now } } });
+            } else {
+                await DealMlPost.updateOne({ _id: b.ref._id }, { $set: { state: "untrusted" } });
+            }
+            if (label) out.labeled++; else out.untrusted++;
         }
-        if (label) out.labeled++; else out.untrusted++;
     }
-    await store.patchState({ labelDay: { date: today(), count: day + batch.length } });
+    if (asked) await store.patchState({ labelDay: { date: today(), count: day + asked } });
+    if (out.labeled || out.untrusted) await logEvent("label", `Groq checked ${out.labeled + out.untrusted} post${out.labeled + out.untrusted > 1 ? "s" : ""}${out.live ? ` (${out.live} from Deal Radar)` : ""}${out.untrusted ? `, ${out.untrusted} answer${out.untrusted > 1 ? "s" : ""} rejected` : ""}`, { model: out.model, requests: out.requests });
+    if (out.errors.includes("rate_limited") && Date.now() - lastLimitEvent > 5 * 60 * 1000) { lastLimitEvent = Date.now(); await logEvent("limit", "Groq is rate-limiting: waiting, other keys/models carry on. More keys make this faster.", { keys: labeler.keys().length }); }
     return out;
 }
 
@@ -161,7 +194,10 @@ async function labeledItems() {
     for await (const r of DealMlLive.find({ verified: true, groq: { $exists: true } }).select("text groq").lean().cursor()) {
         items.push({ key: `live:${r._id}`, text: r.text, label: { isDeal: r.groq.isDeal, title: r.groq.title || "", price: r.groq.price ?? null, mrp: r.groq.mrp ?? null }, weight: 1, src: "live" });
     }
-    return items;
+    if (items.length <= MAX_TRAIN_ITEMS) return items;
+    // a very large label set: keep the whole hold-out (so scores stay comparable) and a fixed-size random part of the rest
+    const test = items.filter((i) => isTest(i.key));
+    return [...test, ...shuffle(items.filter((i) => !isTest(i.key)), 5).slice(0, MAX_TRAIN_ITEMS)];
 }
 
 const MAX_DROP = 0.02;                // a new model that scores this much worse on the hold-out is not deployed
@@ -194,6 +230,9 @@ async function trainOnce({ trigger = "manual", epochs = 4 } = {}) {
     });
     await store.patchState({ lastTrainAt: new Date(), labelsAtTrain: items.length });
     live.training = null;
+    const was = r.previous ? r.previous.all : null, now = r.metrics.all;
+    const delta = was == null ? "" : ` (${now >= was ? "+" : ""}${((now - was) * 100).toFixed(1)} pts)`;
+    await logEvent("train", keep ? `Trained v${r.model.meta.version} on ${items.length.toLocaleString()} labels: ${(now * 100).toFixed(1)}% of fields right${delta}` : `Training scored ${(now * 100).toFixed(1)}%, worse than the current model (${(was * 100).toFixed(1)}%): not deployed`, { trigger, accepted: keep, labels: items.length });
     return run;
 }
 
@@ -205,7 +244,7 @@ async function maybeTrain() {
     const fresh = labeled - (st.labelsAtTrain || 0);
     const age = st.lastTrainAt ? Date.now() - new Date(st.lastTrainAt).getTime() : Infinity;
     if (labeled < 20) return null;
-    if (fresh >= MIN_NEW_LABELS || (fresh >= 10 && age > DAY) || (!st.lastTrainAt && labeled >= 20)) return trainOnce({ trigger: !st.lastTrainAt ? "first" : fresh >= MIN_NEW_LABELS ? "new labels" : "daily" });
+    if ((fresh >= MIN_NEW_LABELS && age >= TRAIN_GAP_MS) || (fresh >= 10 && age > DAY) || (!st.lastTrainAt && labeled >= 20)) return trainOnce({ trigger: !st.lastTrainAt ? "first" : fresh >= MIN_NEW_LABELS ? "new labels" : "daily" });
     return null;
 }
 
@@ -244,9 +283,17 @@ async function tick({ fetchImpl } = {}) {
         }
         if (!paused.label && Date.now() >= live.nextLabelAt) {
             live.step = "label";
-            const r = await labelOnce({ fetchImpl });
-            summary.label = r;
-            live.nextLabelAt = Date.now() + (r.errors.some((e) => /rate_limited|daily_budget|no_groq/.test(e)) ? 60000 : LABEL_GAP_MS);
+            const gap = Math.max(1500, Math.round(LABEL_GAP_MS / concurrency()));
+            const rounds = [];
+            for (let i = 0; i < LABEL_ROUNDS_PER_TICK; i++) {           // keep going while Groq answers: more keys, more rounds per minute
+                const r = await labelOnce({ fetchImpl });
+                rounds.push(r);
+                const stop = r.errors.some((e) => /daily_budget|no_groq|nothing_to_label/.test(e)) || (r.requests === 0);
+                if (stop) { live.nextLabelAt = Date.now() + (r.errors.some((e) => /nothing_to_label/.test(e)) ? 60000 : r.errors.some((e) => /rate_limited/.test(e)) ? 60000 : 300000); break; }
+                live.nextLabelAt = Date.now() + gap;
+                await sleep(gap);
+            }
+            summary.label = { rounds: rounds.length, labeled: rounds.reduce((n, r) => n + r.labeled, 0) };
         }
         live.step = "train";
         summary.train = await maybeTrain().then((r) => (r ? { version: r.modelVersion } : null));
@@ -268,6 +315,6 @@ function start() {
     return timer;
 }
 
-const runtime = () => ({ ...live, groq: { configured: labeler.configured(), models: labeler.models(), keys: labeler.keys().length, ...labeler.stats } });
+const runtime = () => ({ ...live, groq: { configured: labeler.configured(), models: labeler.models(), keys: labeler.keys().length, keyList: labeler.keyStatus(), parallel: concurrency(), ...labeler.stats } });
 
-module.exports = { start, tick, crawlChannel, labelOnce, trainOnce, maybeTrain, pickCandidates, runtime, isTest, shouldKeep };
+module.exports = { MIN_NEW_LABELS, TRAIN_GAP_MS, start, tick, logEvent, crawlChannel, labelOnce, trainOnce, maybeTrain, pickCandidates, runtime, isTest, shouldKeep };

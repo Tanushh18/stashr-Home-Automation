@@ -67,11 +67,38 @@ const stateSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now }
 }, { versionKey: false, collection: "dealml_state" });
 
+const eventSchema = new mongoose.Schema({
+  at: { type: Date, default: Date.now, expires: 7 * 86400 },     // the activity feed keeps a week
+  type: { type: String, index: true },                            // crawl | label | train | limit | info
+  text: String,
+  data: { type: mongoose.Schema.Types.Mixed }
+}, { versionKey: false, collection: "dealml_events" });
+
+// Groq limits as Groq reported them, one document per key and model, and usage per day (this server's own count of its calls)
+const groqLimitSchema = new mongoose.Schema({
+  _id: String,                                            // "…ab12|model"
+  key: String, model: String,
+  limits: { type: mongoose.Schema.Types.Mixed },          // parsed x-ratelimit-* headers of the latest response
+  at: Date,                                               // when Groq said it
+  hit: { type: mongoose.Schema.Types.Mixed },             // the latest 429: { kind, limit, used, requested, retrySec, org, at }
+  org: String
+}, { versionKey: false, collection: "dealml_groq_limits" });
+const groqUsageSchema = new mongoose.Schema({
+  _id: String,                                            // "2026-11-30|…ab12|model"
+  date: { type: String, index: true }, key: String, model: String,
+  requests: { type: Number, default: 0 }, ok: { type: Number, default: 0 }, limited: { type: Number, default: 0 }, failed: { type: Number, default: 0 },
+  promptTokens: { type: Number, default: 0 }, completionTokens: { type: Number, default: 0 },
+  expiresAt: { type: Date, expires: 0 }                   // kept 40 days
+}, { versionKey: false, collection: "dealml_groq_usage" });
+
 const m = (name, schema) => mongoose.models[name] || mongoose.model(name, schema);
 module.exports = {
   DealMlPost: m("DealMlPost", postSchema),
   DealMlRun: m("DealMlRun", runSchema),
   DealMlModel: m("DealMlModel", modelSchema),
   DealMlLive: m("DealMlLive", liveSchema),
-  DealMlState: m("DealMlState", stateSchema)
+  DealMlState: m("DealMlState", stateSchema),
+  DealMlEvent: m("DealMlEvent", eventSchema),
+  DealMlGroqLimit: m("DealMlGroqLimit", groqLimitSchema),
+  DealMlGroqUsage: m("DealMlGroqUsage", groqUsageSchema)
 };

@@ -53,7 +53,8 @@ export function navGroups(profile) {
             ...(f.adminPanel ? [{ to: "/admin", label: "Admin panel", icon: "users" }] : []),
             { to: "/servers", label: "Server URLs", icon: "server" },
             { to: "/server-manager", label: "Server Manager", icon: "server" },
-            { to: "/deal-model", label: "Deal model", icon: "chart" },
+            { to: "/deal-model", label: "Deal model", icon: "chart", end: true },
+            { to: "/deal-model/groq", label: "Groq limits", icon: "chart" },
             { to: "/media", label: "ShineOne Estate Manager", icon: "image" },
             { to: "/security", label: "Security scans", icon: "scan" },
           ]

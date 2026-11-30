@@ -464,6 +464,8 @@ export const askHomeAssistant = (text) => instance.post("/home/assistant", { tex
 /* Deal-post model (server/router/dealMl.js): crawl, Groq labels, training and what Deal Radar gets from it. */
 export const getDealModel = () => instance.get("/deal-ml/overview").then((r) => r.data);
 export const dealModelControl = (body) => instance.post("/deal-ml/control", body).then((r) => r.data);
+export const getGroqLimits = () => instance.get("/deal-ml/groq").then((r) => r.data);
+export const refreshGroqLimits = () => instance.post("/deal-ml/groq/refresh").then((r) => r.data);
 
 /* Jarvis (server/utils/jarvis.js): the model on the Stashr server can take a while, hence the long wait. */
 export const getJarvis = () => instance.get("/home/jarvis").then((r) => r.data);

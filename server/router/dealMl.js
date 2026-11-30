@@ -23,7 +23,8 @@ const store = require("../utils/dealml/store");
 const runner = require("../utils/dealml/runner");
 const labeler = require("../utils/dealml/labeler");
 const { evaluate } = require("../utils/dealml/evaluate");
-const { DealMlPost, DealMlRun, DealMlLive } = require("../models/dealMl");
+const groqStore = require("../utils/dealml/groqStore");
+const { DealMlPost, DealMlRun, DealMlLive, DealMlEvent } = require("../models/dealMl");
 
 const router = express.Router();
 const parseLimiter = rateLimit({ windowMs: 60 * 1000, max: 1200, message: "Too many parse requests." });
@@ -91,7 +92,8 @@ async function overview() {
     const since = store.sinceSeconds(st.settings);
     const day = st.labelDay && st.labelDay.date === new Date().toISOString().slice(0, 10) ? st.labelDay.count : 0;
 
-    const [labeled, deals, untrusted, pending, kept, runs, liveTotal, liveVerified, liveRows] = await Promise.all([
+    const hourAgo = new Date(Date.now() - 3600e3), dayAgoSec = Date.now() / 1000 - 86400;
+    const [labeled, deals, untrusted, pending, kept, runs, liveTotal, liveVerified, liveRows, events, labelsHour, newPosts24h] = await Promise.all([
         DealMlPost.countDocuments({ state: "labeled" }),
         DealMlPost.countDocuments({ state: "labeled", "label.isDeal": true }),
         DealMlPost.countDocuments({ state: "untrusted" }),
@@ -100,7 +102,10 @@ async function overview() {
         DealMlRun.find().sort({ at: -1 }).limit(60).lean(),
         DealMlLive.estimatedDocumentCount(),
         DealMlLive.countDocuments({ verified: true, groq: { $exists: true } }),
-        DealMlLive.find().sort({ at: -1 }).limit(40).lean()
+        DealMlLive.find().sort({ at: -1 }).limit(40).lean(),
+        DealMlEvent.find().sort({ at: -1 }).limit(40).lean(),
+        DealMlPost.countDocuments({ state: "labeled", "label.at": { $gte: hourAgo } }),
+        DealMlPost.countDocuments({ ts: { $gt: dayAgoSec } })
     ]);
 
     // live comparison: on the posts Groq has checked, who got title / price right
@@ -139,7 +144,10 @@ async function overview() {
         labels: { labeled, deals, notDeals: labeled - deals, untrusted, pending, today: day, budget: Number(st.settings.labelPerDay) || 2000, groq: labeler.stats },
         runs: runs.reverse().map((r) => ({ at: r.at, trigger: r.trigger, version: r.modelVersion, accepted: r.accepted !== false, durationMs: r.durationMs, labels: r.labels, metrics: r.metrics, note: r.note })),
         live: { total: liveTotal, verified: liveVerified, compare: cmp, rows: liveRows.map((r) => ({ at: r.at, channel: r.channel, text: r.text.slice(0, 220), rules: r.rules, model: r.model, applied: r.applied, mode: r.mode, groq: r.groq || null })) },
-        examples: { items: examples, modelBeatsBaseline: gain }
+        examples: { items: examples, modelBeatsBaseline: gain },
+        events: events.map((e) => ({ at: e.at, type: e.type, text: e.text })),
+        train: { labelsSince: Math.max(0, labeled + liveVerified - (st.labelsAtTrain || 0)), threshold: runner.MIN_NEW_LABELS, minGapMs: runner.TRAIN_GAP_MS },
+        rate: { labelsLastHour: labelsHour, newPosts24h }
     };
 }
 
@@ -152,6 +160,26 @@ router.get("/deal-ml/overview", authenticate, async (req, res) => {
     } catch (e) {
         return res.status(500).json({ error: "Could not read the deal model status." });
     }
+});
+
+// Groq limits and usage: the numbers Groq itself reported, plus this server's own per-day count (utils/dealml/groqStore.js)
+router.get("/deal-ml/groq", authenticate, async (req, res) => {
+    try {
+        res.set("Cache-Control", "no-store");
+        return res.json({ ...(await groqStore.overview()), configured: labeler.configured(), refreshing });
+    } catch (e) {
+        return res.status(500).json({ error: "Could not read the Groq limits." });
+    }
+});
+
+let refreshing = false;
+// Groq has no limits endpoint: the numbers arrive with answers. This asks every key/model one 1-token question to read them now.
+router.post("/deal-ml/groq/refresh", authenticate, rateLimit({ windowMs: 60 * 1000, max: 3, message: "Refresh at most 3 times a minute." }), async (req, res) => {
+    if (!labeler.configured()) return res.status(400).json({ error: "No Groq key is configured." });
+    if (refreshing) return res.json({ ok: true, running: true });
+    refreshing = true;
+    labeler.probe().catch(() => {}).finally(() => { refreshing = false; });
+    return res.json({ ok: true, running: true });
 });
 
 router.post("/deal-ml/control", authenticate, rateLimit({ windowMs: 60 * 1000, max: 30, message: "Too many requests." }), async (req, res) => {

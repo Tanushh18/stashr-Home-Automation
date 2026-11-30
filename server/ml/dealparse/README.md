@@ -33,10 +33,10 @@ imitates Deal Radar's rules. Its score against Groq's answers is what the page r
 * **crawl** – each channel's web preview, newest first, then back to 1 January (resumable). Keeps up to `DEAL_ML_PER_TEMPLATE`
   (25) posts per layout plus the last 3 days, so the data is varied and the database stays small. Channels with the
   preview switched off (e.g. `tech24deals`, or channels without a public username) cannot be read this way; the page says so.
-* **label** – Groq (`GROQ_API_KEY`, `_2`…, `GROQ_API_KEYS`; models `DEAL_ML_GROQ_MODELS`) answers 8 posts per call, live
-  posts from Deal Radar first, then the posts whose layout the model has seen least / it is least sure of, within
-  `labelPerDay` (default 2000). An answer is trusted only if its title words and numbers are in the post.
-* **train** – after `DEAL_ML_MIN_NEW_LABELS` (150) new labels, or once a day. Trains a **copy** and scores it on the hold-out
+* **label** – Groq (`GROQ_API_KEY`, `_2`…, `GROQ_API_KEYS`; models `DEAL_ML_GROQ_MODELS`) answers 8 posts per call, **one call per key at the
+  same time (up to 4), so more keys label faster**. Order: live posts from Deal Radar, then the newest crawled posts, then those whose
+  layout the model has seen least / it is least sure of, within `labelPerDay` (default 2000). An answer is trusted only if its title words and numbers are in the post.
+* **train** – continuously: after `DEAL_ML_MIN_NEW_LABELS` (40) new labels, at most every `DEAL_ML_TRAIN_GAP_MS` (5 min), or once a day. Trains a **copy** and scores it on the hold-out
   (posts held out by id hash, never trained on) against the current model and a naive reader. **A model that scores more
   than 2 points worse is not deployed.** Every run is logged and shown on the page.
 
@@ -44,6 +44,7 @@ imitates Deal Radar's rules. Its score against Groq's answers is what the page r
 * `POST /deal-ml/parse` – header `X-Deal-Ml-Key: $DEAL_ML_API_KEY`; body `{ text, rules?, channel?, postId?, mode? }` or
   `{ items: [...25] }` → `{ modelVersion, results: [{ isDeal, title, price, mrp, confidence }] }`. `rules` is Deal Radar's own answer, kept for the live comparison.
 * `GET /deal-ml/ping` – key check.
+* `GET /deal-ml/groq`, `POST /deal-ml/groq/refresh` – the **Groq limits** page: per key and model, the limits Groq itself reported (requests/day and tokens/minute from response headers, exact numbers from rate-limit answers, incl. tokens/day), reset times, and this server's own usage per day. Nothing is assumed: a number appears once Groq has sent it. Keys of one Groq organisation share its limits.
 * `GET /deal-ml/overview`, `POST /deal-ml/control` – the page (signed-in owner): pause/resume crawl, label, train; train now; labels per day; channels.
 
 ## Settings
@@ -55,7 +56,7 @@ imitates Deal Radar's rules. Its score against Groq's answers is what the page r
 | `DEAL_ML_SINCE` | 1 Jan this year | how far back to crawl |
 | `DEAL_ML_PER_TEMPLATE` / `DEAL_ML_MAX_POSTS` | 25 / 60000 | database size limits |
 | `DEAL_ML_TICK_SECONDS` / `DEAL_ML_LABEL_GAP_MS` / `DEAL_ML_BATCH` / `DEAL_ML_PAGES_PER_TICK` | 20 / 6000 / 8 / 20 | pacing |
-| `DEAL_ML_MIN_NEW_LABELS` | 150 | labels that trigger a retrain |
+| `DEAL_ML_MIN_NEW_LABELS` / `DEAL_ML_TRAIN_GAP_MS` / `DEAL_ML_MAX_TRAIN` | 40 / 300000 / 30000 | labels that trigger a retrain, minimum gap between trainings, cap on training examples |
 
 ## Deal Radar side
 Set `DEAL_ML_URL` (this API's address), `DEAL_ML_KEY` (= `DEAL_ML_API_KEY`) and `DEAL_ML_MODE` there:

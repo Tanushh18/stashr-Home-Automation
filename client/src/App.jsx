@@ -28,6 +28,7 @@ const Cron = lazy(() => import("./Pages/Cron/Cron"));
 const SmartHome = lazy(() => import("./Pages/SmartHome/SmartHome"));
 const JarvisPage = lazy(() => import("./Pages/Jarvis/JarvisPage"));
 const DealModel = lazy(() => import("./Pages/DealModel/DealModel"));
+const GroqLimits = lazy(() => import("./Pages/DealModel/GroqLimits"));
 const PlacesPage = lazy(() => import("./Pages/SmartHome/PlacesPage"));
 const WhatsAppSender = lazy(() => import("./Pages/WhatsApp/WhatsAppSender"));
 const SmsSender = lazy(() => import("./Pages/Sms/SmsSender"));
@@ -162,6 +163,7 @@ export default function App() {
           <Route path="/whatsapp" element={<RequireVault><Suspense fallback={<Splash />}><WhatsAppSender /></Suspense></RequireVault>} />
           <Route path="/ggnhome-admin" element={<RequireVault><Suspense fallback={<Splash />}><GgnAdmin /></Suspense></RequireVault>} />
           <Route path="/sms" element={<RequireVault><Suspense fallback={<Splash />}><SmsSender /></Suspense></RequireVault>} />
+          <Route path="/deal-model/groq" element={<RequireVault><Suspense fallback={<Splash />}><GroqLimits /></Suspense></RequireVault>} />
           <Route path="/deal-model" element={<RequireVault><Suspense fallback={<Splash />}><DealModel /></Suspense></RequireVault>} />
           <Route path="/jarvis" element={<RequireVault><Suspense fallback={<Splash />}><JarvisPage /></Suspense></RequireVault>} />
           <Route path="/linkedin" element={<RequireVault><Suspense fallback={<Splash />}><LinkedInApply /></Suspense></RequireVault>} />

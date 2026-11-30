@@ -1,4 +1,5 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import { getDealModel, dealModelControl } from "../../api/client";
 import { usePolling } from "../Render/renderHooks";
@@ -85,14 +86,17 @@ export default function DealModel() {
   const [o, setO] = useState(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
+  const [fetchedAt, setFetchedAt] = useState(0);
+  const [, setSecond] = useState(0);
   const [budget, setBudget] = useState("");
   const [chans, setChans] = useState("");
 
   const load = useCallback(async () => {
-    try { setO(await getDealModel()); setErr(""); } catch (e) { setErr(e?.response?.data?.error || "Could not load the deal model status."); }
+    try { setO(await getDealModel()); setFetchedAt(Date.now()); setErr(""); } catch (e) { setErr(e?.response?.data?.error || "Could not load the deal model status."); }
   }, []);
-  usePolling(load, 5000);
-  React.useEffect(() => { void load(); }, [load]);
+  usePolling(load, 3000);                                   // the page follows the server: new posts, labels and training appear by themselves
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { const t = setInterval(() => setSecond((x) => x + 1), 1000); return () => clearInterval(t); }, []);
 
   const act = async (body, ok) => {
     setBusy(body.action + (body.what || ""));
@@ -120,10 +124,41 @@ export default function DealModel() {
           <span className={`dm-chip ${rt.running ? "is-live" : ""}`}>{rt.running ? `● working: ${rt.step || "…"}` : "idle"}</span>
           <span className={`dm-chip ${rt.groq?.configured ? "is-ok" : "is-bad"}`}>Groq {rt.groq?.configured ? `${rt.groq.keys} key${rt.groq.keys > 1 ? "s" : ""}` : "not configured"}</span>
           <span className="dm-chip">model v{o.model.version}</span>
-          <span className="dm-chip dm-dim">updated {timeAgo(o.now)}</span>
+          <span className={`dm-chip ${Date.now() - fetchedAt < 15000 ? "is-live" : "is-bad"}`}>{Date.now() - fetchedAt < 15000 ? `● live · updated ${Math.max(0, Math.round((Date.now() - fetchedAt) / 1000))} s ago` : "connection lost, retrying…"}</span>
         </div>
       </header>
       {err && <p className="dm-err">{err}</p>}
+
+      <section className="dm-pipe" aria-label="Pipeline">
+        <div className={`dm-stage ${rt.step === "crawl" ? "is-active" : ""}`}>
+          <span>1 · New deals</span>
+          <b>{(o.rate?.newPosts24h ?? 0).toLocaleString()}</b>
+          <small>posts in the last 24 h · {o.paused.crawl ? "paused" : rt.step === "crawl" ? "reading Telegram now…" : "checked every 20 s"}</small>
+        </div>
+        <i className="dm-arrow">→</i>
+        <div className={`dm-stage ${rt.step === "label" ? "is-active" : ""}`}>
+          <span>2 · Groq checks them</span>
+          <b>{(o.rate?.labelsLastHour ?? 0).toLocaleString()}<em>/h</em></b>
+          <small>{o.labels.pending.toLocaleString()} waiting · {rt.groq?.parallel || 1} request{(rt.groq?.parallel || 1) > 1 ? "s" : ""} at a time ({rt.groq?.keys || 0} key{rt.groq?.keys === 1 ? "" : "s"}) · <Link to="/deal-model/groq">limits &amp; usage</Link></small>
+        </div>
+        <i className="dm-arrow">→</i>
+        <div className={`dm-stage ${rt.training || rt.step === "train" ? "is-active" : ""}`}>
+          <span>3 · Model trains</span>
+          <b>v{o.model.version}</b>
+          <small>{rt.training ? `training… pass ${rt.training.epoch}/${rt.training.epochs} on ${rt.training.labels.toLocaleString()} labels` : o.paused.train ? "paused" : `${Math.min(o.train?.labelsSince ?? 0, o.train?.threshold ?? 0)}/${o.train?.threshold} new labels until the next training`}</small>
+          {!rt.training && <Bar value={(o.train?.labelsSince ?? 0) / Math.max(1, o.train?.threshold ?? 1)} />}
+        </div>
+      </section>
+
+      <section className="dm-card">
+        <h2>Activity</h2>
+        <div className="dm-feed">
+          {(o.events || []).length === 0 && <p className="dm-dim">Nothing yet. New posts, Groq labels and training rounds show up here as they happen.</p>}
+          {(o.events || []).map((e, i) => (
+            <div key={`${e.at}${i}`} className={`dm-ev dm-ev--${e.type}`}><span className="dm-ev-ico">{({ crawl: "📥", label: "🏷️", train: "🧠", limit: "⏳", info: "ℹ️" })[e.type] || "•"}</span><span className="dm-ev-text">{e.text}</span><span className="dm-dim">{timeAgo(e.at)}</span></div>
+          ))}
+        </div>
+      </section>
 
       <section className="dm-kpis">
         <div><span>Posts crawled</span><b>{o.crawl.channels.reduce((s, c) => s + c.crawled, 0).toLocaleString()}</b><small>{o.crawl.kept.toLocaleString()} kept · {o.crawl.templates} layouts</small></div>
@@ -175,6 +210,16 @@ export default function DealModel() {
             <p>Posts Groq answered but the answer was not in the post (rejected): <b>{o.labels.untrusted}</b></p>
           </div>
         </div>
+        <table className="dm-table dm-compact">
+          <thead><tr><th>Key</th><th>Answered</th><th>Rate-limited</th><th>Failed</th><th>State</th></tr></thead>
+          <tbody>
+            {(rt.groq?.keyList || []).map((k) => (
+              <tr key={k.id}><td><code>{k.id}</code></td><td>{k.ok}</td><td>{k.limited}</td><td>{k.failed}</td><td>{k.cooling.length ? <span className="dm-bad">{k.cooling.map((c) => `${c.model} back in ${c.seconds}s`).join(", ")}</span> : <span className="dm-ok">ready</span>}</td></tr>
+            ))}
+            {!(rt.groq?.keyList || []).length && <tr><td colSpan="5" className="dm-dim">No Groq key on this server.</td></tr>}
+          </tbody>
+        </table>
+        <p className="dm-dim">Add more keys as <code>GROQ_API_KEY_2</code> … <code>_5</code> or <code>GROQ_API_KEYS=a,b,c</code>: each key labels its own batch at the same time, so labelling gets faster. <Link to="/deal-model/groq">Limits and usage per key and model →</Link></p>
       </section>
 
       <section className="dm-card">
