@@ -461,6 +461,12 @@ export const getHomeMovies = () => instance.get("/home/movies/settings").then((r
 export const startHomeMoviesGoogle = (full, label) => instance.get("/home/movies/google/start", { params: { ...(full ? { full: 1 } : {}), ...(label ? { label } : {}) } }).then((r) => r.data);
 export const saveHomeMovies = (body) => instance.put("/home/movies/settings", body).then((r) => r.data);
 export const askHomeAssistant = (text) => instance.post("/home/assistant", { text }).then((r) => r.data);
+/* Deal-post model (server/router/dealMl.js): crawl, Groq labels, training and what Deal Radar gets from it. */
+export const getDealModel = () => instance.get("/deal-ml/overview").then((r) => r.data);
+export const dealModelControl = (body) => instance.post("/deal-ml/control", body).then((r) => r.data);
+export const getGroqLimits = () => instance.get("/deal-ml/groq").then((r) => r.data);
+export const refreshGroqLimits = () => instance.post("/deal-ml/groq/refresh").then((r) => r.data);
+
 /* Jarvis (server/utils/jarvis.js): the model on the Stashr server can take a while, hence the long wait. */
 export const getJarvis = () => instance.get("/home/jarvis").then((r) => r.data);
 export const getJarvisTraining = () => instance.get("/home/jarvis/training").then((r) => r.data);
