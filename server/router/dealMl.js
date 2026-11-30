@@ -26,6 +26,7 @@ const runner = require("../utils/dealml/runner");
 const labeler = require("../utils/dealml/labeler");
 const { evaluate } = require("../utils/dealml/evaluate");
 const groqStore = require("../utils/dealml/groqStore");
+const liveGroq = require("../utils/dealml/liveGroq");
 const { DealMlPost, DealMlRun, DealMlLive, DealMlEvent } = require("../models/dealMl");
 
 const router = express.Router();
@@ -74,22 +75,46 @@ router.post("/deal-ml/parse", parseLimiter, dealRadarGate, async (req, res) => {
         const items = Array.isArray(body.items) ? body.items : [body];
         if (!items.length || items.length > MAX_ITEMS) return res.status(400).json({ error: `Send 1 to ${MAX_ITEMS} posts.` });
         const model = await store.getModel();
-        const results = [], logs = [];
-        for (const it of items) {
-            const text = String((it && it.text) || "").slice(0, 4000);
-            if (text.trim().length < 10) { results.push({ isDeal: false, title: "", price: null, mrp: null, confidence: { title: 0, price: 0, mrp: 0, deal: 0 } }); continue; }
+        const texts = items.map((it) => String((it && it.text) || "").slice(0, 4000));
+        const modes = items.map((it) => String((it && it.mode) || body.mode || "").slice(0, 20));
+
+        // 1) the in-house model answers every post at once
+        const answers = texts.map((text) => {
+            if (text.trim().length < 10) return null;
             const p = model.predict(text);
-            const out = { isDeal: p.isDeal, title: p.title, price: p.price, mrp: p.mrp, confidence: { title: round(p.confidence.title), price: round(p.confidence.price), mrp: round(p.confidence.mrp), deal: round(p.confidence.deal) } };
+            return { isDeal: p.isDeal, title: p.title, price: p.price, mrp: p.mrp, confidence: { title: round(p.confidence.title), price: round(p.confidence.price), mrp: round(p.confidence.mrp), deal: round(p.confidence.deal) } };
+        });
+
+        // 2) mode "groq": Groq answers the same posts (its answer is the one Deal Radar publishes); the model's answer stays the fallback
+        const askGroq = texts.map((t, i) => (answers[i] && modes[i] === "groq" ? i : -1)).filter((i) => i >= 0);
+        const groq = new Map();
+        if (askGroq.length) {
+            const got = await liveGroq.answers(askGroq.map((i) => ({ text: texts[i] })));
+            askGroq.forEach((i, k) => groq.set(i, got[k]));
+        }
+
+        const results = [], logs = [];
+        items.forEach((it, i) => {
+            const m = answers[i];
+            if (!m) { results.push({ isDeal: false, title: "", price: null, mrp: null, confidence: { title: 0, price: 0, mrp: 0, deal: 0 }, source: "model" }); return; }
+            const g = groq.get(i);
+            const label = g && g.label;
+            const out = label
+                ? { isDeal: label.isDeal, title: label.title, price: label.price, mrp: label.mrp, confidence: { title: 1, price: 1, mrp: 1, deal: 1 }, source: g.source }
+                : { ...m, source: "model" };
             results.push(out);
             if (it.rules && typeof it.rules === "object" && it.log !== false) {
                 const applied = Array.isArray(it.applied) ? it.applied.filter((x) => ["title", "price", "mrp"].includes(x)) : [];
                 logs.push({
-                    channel: String(it.channel || "").slice(0, 80), postId: numOrNull(it.postId) || undefined, text: text.slice(0, 1500), mode: String(it.mode || "").slice(0, 20), applied,
+                    channel: String(it.channel || "").slice(0, 80), postId: numOrNull(it.postId) || undefined, text: texts[i].slice(0, 1500), mode: modes[i], applied,
                     rules: { title: String(it.rules.title || "").slice(0, 300), price: numOrNull(it.rules.price), mrp: numOrNull(it.rules.mrp) },
-                    model: { isDeal: out.isDeal, title: out.title, price: out.price, mrp: out.mrp, conf: out.confidence }
+                    model: { isDeal: m.isDeal, title: m.title, price: m.price, mrp: m.mrp, conf: m.confidence },
+                    source: out.source, ms: g ? g.ms : 0,
+                    // Groq's answer doubles as the training label: nothing more to ask for this post
+                    ...(label ? { verified: true, groq: { ...label, model: "live", at: new Date() } } : {})
                 });
             }
-        }
+        });
         if (logs.length) void DealMlLive.insertMany(logs, { ordered: false }).catch(() => {});
         res.set("Cache-Control", "no-store");
         return res.json({ modelVersion: model.meta.version || 0, results });
@@ -125,7 +150,7 @@ async function overview() {
     ]);
 
     // live comparison: on the posts Groq has checked, who got title / price right
-    const checked = await DealMlLive.find({ verified: true, "groq.isDeal": true }).sort({ at: -1 }).limit(1500).select("rules model groq").lean();
+    const checked = await DealMlLive.find({ verified: true, "groq.isDeal": true }).sort({ at: -1 }).limit(1500).select("rules model groq source").lean();
     const cmp = { n: checked.length, titleRules: 0, titleModel: 0, priceRules: 0, priceModel: 0, mrpRules: 0, mrpModel: 0 };
     for (const r of checked) {
         const g = r.groq;
@@ -136,6 +161,17 @@ async function overview() {
         if ((r.rules.mrp ?? null) === (g.mrp ?? null)) cmp.mrpRules++;
         if ((r.model.mrp ?? null) === (g.mrp ?? null)) cmp.mrpModel++;
     }
+
+    // what Groq changed on the deals it answered live (source groq/cache): Deal Radar's rules vs Groq's corrected answer
+    const corrected = { n: 0, any: 0, title: 0, price: 0, mrp: 0 };
+    for (const r of checked) {
+        if (r.source !== "groq" && r.source !== "cache") continue;
+        corrected.n++;
+        const t = T.titleKey(r.rules.title) !== T.titleKey(r.groq.title), pr = (r.rules.price ?? null) !== (r.groq.price ?? null), mr = (r.rules.mrp ?? null) !== (r.groq.mrp ?? null);
+        if (t) corrected.title++; if (pr) corrected.price++; if (mr) corrected.mrp++; if (t || pr || mr) corrected.any++;
+    }
+    const sinceDay = new Date(Date.now() - 86400e3);
+    const bySource = Object.fromEntries((await DealMlLive.aggregate([{ $match: { at: { $gte: sinceDay }, source: { $in: ["groq", "cache", "model"] } } }, { $group: { _id: "$source", n: { $sum: 1 }, ms: { $avg: "$ms" } } }])).map((x) => [x._id, { n: x.n, avgMs: Math.round(x.ms || 0) }]));
 
     // before / after examples from the hold-out: the naive reader, the model and Groq's answer for the same post
     const sample = await DealMlPost.find({ state: "labeled", test: true, "label.isDeal": true }).sort({ "label.at": -1 }).limit(60).select("text label channel postId ts").lean();
@@ -159,7 +195,7 @@ async function overview() {
         crawl: { channels, kept, templates: store.counts().templates, cap: { perTemplate: store.MAX_PER_TEMPLATE, total: store.MAX_POSTS } },
         labels: { labeled, deals, notDeals: labeled - deals, untrusted, pending, today: day, budget: Number(st.settings.labelPerDay) || 2000, groq: labeler.stats },
         runs: runs.reverse().map((r) => ({ at: r.at, trigger: r.trigger, version: r.modelVersion, accepted: r.accepted !== false, durationMs: r.durationMs, labels: r.labels, metrics: r.metrics, note: r.note })),
-        live: { total: liveTotal, verified: liveVerified, compare: cmp, rows: liveRows.map((r) => ({ at: r.at, channel: r.channel, text: r.text.slice(0, 220), rules: r.rules, model: r.model, applied: r.applied, mode: r.mode, groq: r.groq || null })) },
+        live: { total: liveTotal, verified: liveVerified, compare: cmp, corrected, bySource, groqPath: { ...liveGroq.stats, timeoutMs: liveGroq.LIVE_TIMEOUT_MS }, rows: liveRows.map((r) => ({ at: r.at, channel: r.channel, text: r.text.slice(0, 220), rules: r.rules, model: r.model, applied: r.applied, mode: r.mode, source: r.source || "", ms: r.ms || 0, groq: r.groq || null })) },
         examples: { items: examples, modelBeatsBaseline: gain },
         gate: { on: Boolean(st.gate && st.gate.hash), setAt: (st.gate && st.gate.setAt) || null },
         events: events.map((e) => ({ at: e.at, type: e.type, text: e.text })),

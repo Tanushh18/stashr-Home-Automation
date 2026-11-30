@@ -48,4 +48,48 @@ describe("Groq labels", () =>
         expect(r.model).toBe("m2");
         expect(r.errors).toContain("bad_json");
     });
+
+    test("the default models are the chat models this account lists; classifiers are never used for labelling", () =>
+    {
+        expect(labeler.models({})).toEqual(["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]);
+        const mixed = labeler.models({ DEAL_ML_GROQ_MODELS: "openai/gpt-oss-120b,meta-llama/llama-prompt-guard-2-86m,openai/gpt-oss-safeguard-20b,allam-2-7b" });
+        expect(mixed).toEqual(["openai/gpt-oss-120b", "allam-2-7b"]);
+    });
+
+    test("a DAILY limit keeps the key/model out for the time Groq names; a per-minute one only briefly", () =>
+    {
+        expect(labeler.coolSeconds({ kind: "TPD", retrySec: 7200 }, null)).toBe(7200);
+        expect(labeler.coolSeconds({ kind: "RPD", retrySec: 50000 }, "1")).toBe(60);      // a daily limit is never retried sooner than a minute
+        expect(labeler.coolSeconds({ kind: "TPM", retrySec: 9 }, null)).toBe(9);
+        expect(labeler.coolSeconds({ kind: "TPM" }, "9999")).toBe(300);
+        expect(labeler.coolSeconds(null, null)).toBe(60);
+    });
+
+    test("a model that is not there (404) or refuses the request (400) is left alone for an hour, not asked every batch", async () =>
+    {
+        const calls = [];
+        const fetchImpl = async (url, init) => { const m = JSON.parse(init.body).model; calls.push(m); return m === "gone" ? { status: 404, ok: false, headers: { get: () => undefined } } : reply([{ i: 0, is_deal: false }]); };
+        const e = { GROQ_API_KEY: "kk-404404", DEAL_ML_GROQ_MODELS: "gone,there" };
+        await labeler.labelBatch([{ id: "a", text: POST }], { fetchImpl, env: e });
+        await labeler.labelBatch([{ id: "b", text: POST }], { fetchImpl, env: e });
+        expect(calls).toEqual(["gone", "there", "there"]);                    // "gone" was tried once, then skipped
+    });
+
+    test("the JSON may come wrapped in <think>…</think> or a code fence", () =>
+    {
+        expect(labeler.parseContent("<think>hm</think>```json\n{\"items\":[{\"i\":0}]}\n```")).toEqual({ items: [{ i: 0 }] });
+        expect(labeler.parseContent('{"items":[]}')).toEqual({ items: [] });
+        expect(() => labeler.parseContent("no json here")).toThrow();
+    });
+
+    test("when Groq said a key/model has too little left, the next batch goes to another model instead of earning a 429", async () =>
+    {
+        const calls = [];
+        const low = { "x-ratelimit-remaining-tokens": "300", "x-ratelimit-limit-tokens": "8000", "x-ratelimit-reset-tokens": "30s", "x-ratelimit-remaining-requests": "500", "x-ratelimit-limit-requests": "1000" };
+        const fetchImpl = async (url, init) => { const m = JSON.parse(init.body).model; calls.push(m); return { status: 200, ok: true, headers: { get: (k) => (m === "first" ? low[k.toLowerCase()] : undefined) }, json: async () => ({ choices: [{ message: { content: JSON.stringify({ items: [{ i: 0, is_deal: false }] }) } }], usage: {} }) }; };
+        const e = { GROQ_API_KEY: "kk-low1234", DEAL_ML_GROQ_MODELS: "first,second" };
+        await labeler.labelBatch([{ id: "a", text: POST }], { fetchImpl, env: e });
+        await labeler.labelBatch([{ id: "b", text: POST }], { fetchImpl, env: e });
+        expect(calls).toEqual(["first", "second"]);                           // the 2nd batch skipped "first": only 300 tokens left for 30 s
+    });
 });

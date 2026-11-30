@@ -40,6 +40,22 @@ imitates Deal Radar's rules. Its score against Groq's answers is what the page r
   (posts held out by id hash, never trained on) against the current model and a naive reader. **A model that scores more
   than 2 points worse is not deployed.** Every run is logged and shown on the page.
 
+## The live path (Deal Radar `DEAL_ML_MODE=groq`)
+Deal Radar → `POST /deal-ml/parse` (mode `groq`) → Stashr sends the **original text** to Groq (`utils/dealml/liveGroq.js`) → the corrected
+title / price / MRP go back and are what Deal Radar publishes (only words and numbers that are in the post are accepted). The same answer
+is stored as a training label, so the in-house model learns from every live post without a second Groq call.
+* one Groq request per key at the same time, 8 posts each; the same post text again (reposts) is answered from a cache
+* never holds a deal up: after `DEAL_ML_LIVE_TIMEOUT_MS` (6 s), or when Groq is limited / busy / switched off on the page, the **in-house model**
+  answers (Deal Radar takes it the cautious way) and, last, Deal Radar's own rules
+* the page's **Groq labelling** switch turns this path off too
+
+## Groq models and limits
+Default models `openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b` (`DEAL_ML_GROQ_MODELS` to change): the chat models this account lists, each
+30 requests/min, 1K requests/day, 8K tokens/min, 200K tokens/day. The prompt-guard / safeguard models are classifiers and are never used;
+`allam-2-7b` (Arabic-focused) can be added but is not a default. A post costs roughly 300 tokens, so one organisation's three models carry on
+the order of 1,500 to 1,900 posts a day: keys of the same Groq organisation **share** these limits, keys of other accounts add up. A daily
+limit keeps a model out until Groq's reset, a per-minute one only briefly, and a key/model with too little left is skipped before it earns a 429.
+
 ## API
 * `POST /deal-ml/parse` – open by default (no key, no sign-in); once an admin saves Deal Radar's `ADMIN_TOKEN` on the page it is the gate (`X-Admin-Token`, only a keyed hash is stored). Body `{ text, rules?, channel?, postId?, mode? }` or
   `{ items: [...25] }` → `{ modelVersion, results: [{ isDeal, title, price, mrp, confidence }] }`. `rules` is Deal Radar's own answer, kept for the live comparison.
