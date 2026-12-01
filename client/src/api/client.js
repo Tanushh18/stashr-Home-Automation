@@ -116,6 +116,8 @@ export const setBearer = (token) => { try { if (token) localStorage.setItem(BEAR
 
 instance.interceptors.request.use((config) =>
 {
+    // A body of null is sent as the text "null" under the JSON content type, which the server's JSON parser refuses ("Invalid request body."). No body means no body.
+    if (config.data === null) config.data = undefined;
     const bearer = getBearer();
     if (bearer && !/\/(login|register|mpin-login)$/.test(String(config.url || "").split("?")[0])) config.headers.Authorization = "Bearer " + bearer;
     config.headers["X-Client-Id"] = CLIENT_ID;
@@ -784,7 +786,7 @@ export const readBillPdf = (file, password) => instance.post("/bills/read", file
 export const getGmailStatements = () => instance.get("/expenses/gmail").then((r) => r.data);
 export const startGmailStatements = () => instance.post("/expenses/gmail/start").then((r) => r.data);
 export const saveGmailStatements = (body) => instance.put("/expenses/gmail", body).then((r) => r.data);
-export const importGmailStatements = () => instance.post("/expenses/gmail/import", null, { timeout: 180000 }).then((r) => r.data);
+export const importGmailStatements = () => instance.post("/expenses/gmail/import", undefined, { timeout: 180000 }).then((r) => r.data);
 export const disconnectGmailStatements = () => instance.delete("/expenses/gmail").then((r) => r.data);
 
 // Let the models decide (off by default), the scene before arrival, and reminders that wait for a place.
