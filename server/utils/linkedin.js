@@ -160,9 +160,18 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
         try { await learn(owner, { now }); } catch (e) { console.log("[linkedin] learning failed:", e.message); }
     }
 
-    // A run the tablet never answered is closed so the line does not stall.
-    for (const j of await LiJob.find({ owner, status: "applying" }).lean()) {
-        if (now - new Date(j.updatedAt).getTime() > APPLY_TIMEOUT_MS) await addEvent(j._id, "timeout", "The tablet did not finish this one", { status: j.attempts >= MAX_ATTEMPTS ? "failed" : "queued", result: "No answer from the tablet" });
+    // A LinkedIn run the tablet never answered is a failed job, not an automatic retry.
+    // Release the application gap so the next eligible LinkedIn job can run on the next sweep.
+    let failedTimedOut = false;
+    for (const j of await LiJob.find({ owner, platform: { $ne: "naukri" }, status: "applying" }).lean()) {
+        if (now - new Date(j.updatedAt).getTime() > APPLY_TIMEOUT_MS) {
+            await addEvent(j._id, "timeout", "The tablet did not finish this one", { status: "failed", result: "No answer from the tablet" });
+            failedTimedOut = true;
+        }
+    }
+    if (failedTimedOut) {
+        await LiSettings.updateOne({ owner }, { $set: { nextAt: null } });
+        s.nextAt = null;
     }
     await releaseAnswered(owner);
     if (!s.enabled) return { idle: "off" };
@@ -437,8 +446,20 @@ async function onAck(device, ack, now = now0()) {
         await addEvent(job._id, "skipped", note || "Not a fit", { status: "skipped", result: note });
     } else if (kind === "external" || kind === "not_found" || kind === "applied_before") {
         await addEvent(job._id, kind, note, { status: kind === "applied_before" ? "applied" : kind === "external" ? "external" : "failed", result: note });
+        if (kind === "not_found" && job.platform !== "naukri") {
+            await LiSettings.updateOne({ owner: device.owner }, { $set: { nextAt: null } });
+        }
     } else {
-        await addEvent(job._id, "failed", note || "The tablet could not finish", { status: job.attempts >= MAX_ATTEMPTS ? "failed" : "queued", result: note });
+        // LinkedIn failures are terminal for this automatic run. The website's Try again action
+        // can still requeue one manually. Naukri keeps its existing three-attempt retry policy.
+        const linkedInFailure = job.platform !== "naukri";
+        await addEvent(job._id, "failed", note || "The tablet could not finish", {
+            status: linkedInFailure || job.attempts >= MAX_ATTEMPTS ? "failed" : "queued",
+            result: note
+        });
+        if (linkedInFailure) {
+            await LiSettings.updateOne({ owner: device.owner }, { $set: { nextAt: null } });
+        }
     }
     return { job: String(job._id), kind };
 }

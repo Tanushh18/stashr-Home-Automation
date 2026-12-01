@@ -175,6 +175,21 @@ describe("the dispatcher shares the tablet", () => {
         assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "waiting for the gap" });
     });
 
+    test("a failed LinkedIn application is terminal and the next job skips the configured gap", async () => {
+        await setup(); await tablet();
+        await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(NOW + 10 * 60000) } });
+        const failed = await LiJob.create({ owner, key: "failed|company", title: "AI Engineer", company: "Failed Co", status: "applying", commandId: "failed-command", attempts: 1 });
+        const next = await LiJob.create({ owner, key: "next|company", title: "Machine Learning Engineer", company: "Next Co", status: "found", score: 1 });
+        const device = { owner, commands: [{ id: "failed-command", type: "li_apply", args: { submit: true } }] };
+
+        await li.onAck(device, { id: "failed-command", ok: false, message: "failed: LinkedIn rejected the form" }, NOW);
+
+        assert.equal((await LiJob.findById(failed._id)).status, "failed");
+        assert.equal((await LiSettings.findOne({ owner }).lean()).nextAt, null);
+        const dispatched = await li.tickOwner(owner, NOW + 1000);
+        assert.equal(dispatched.applying, String(next._id));
+    });
+
     test("an unknown question: job waits (not sent); your answer releases it and it is opened again", async () => {
         await setup();
         await LiSettings.updateOne({ owner }, { $set: { profile: { expectedCtcAnnual: null } } });
