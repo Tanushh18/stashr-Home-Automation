@@ -6,6 +6,7 @@ import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.SamplerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.collect
@@ -75,10 +76,19 @@ internal class OnDeviceQwen(context: Context) {
     /** Fresh context per screen prevents old screen history accumulating in the model context window. */
     suspend fun generate(prompt: String): String = withContext(dispatcher) {
         val active = engine ?: error("The on-device Qwen model is not loaded.")
-        val conversation = active.createConversation(ConversationConfig(systemInstruction = Contents.of(SYSTEM_PROMPT)))
+        val conversation = active.createConversation(ConversationConfig(
+            systemInstruction = Contents.of(SYSTEM_PROMPT),
+            samplerConfig = SamplerConfig(topK = 1, temperature = 0.0)
+        ))
         try {
             val out = StringBuilder()
-            conversation.sendMessageAsync(prompt).collect { chunk -> out.append(chunk.toString()) }
+            // Qwen3 supports `enable_thinking=false` in its prompt template. This is a short UI-planning turn,
+            // so disable long reasoning and cap output to keep every tablet interaction responsive.
+            conversation.sendMessageAsync(
+                prompt,
+                extraContext = mapOf("enable_thinking" to false),
+                maxOutputToken = 192
+            ).collect { chunk -> out.append(chunk.toString()) }
             out.toString().trim()
         } finally {
             conversation.close()
