@@ -78,7 +78,7 @@ internal class OnDeviceQwen(context: Context) {
         val active = engine ?: error("The on-device Qwen model is not loaded.")
         val conversation = active.createConversation(ConversationConfig(
             systemInstruction = Contents.of(SYSTEM_PROMPT),
-            samplerConfig = SamplerConfig(topK = 1, temperature = 0.0)
+            samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0)
         ))
         try {
             val out = StringBuilder()
