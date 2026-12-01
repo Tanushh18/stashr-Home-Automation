@@ -197,6 +197,7 @@ const RULES = [
     { key: "why_us", re: /why do you want to (join|work)|why (are you interested|this (role|company|position))|what interests you|why (our|this) company/, answer: (p) => TEXTS.whyUs(p) },
     { key: "check_box", re: /^please (check|tick|select|mark) (this|the) box|^(i )?(agree|accept|confirm|acknowledge|consent)\b|^i have read/, answer: () => "Yes" },
     { key: "terms", re: /(agree|consent|acknowledge|confirm).*(terms|privacy|information|accurate|true)/, answer: () => "Yes" },
+    { key: "privacy_notice", re: /(read|understand|declare|acknowledge|accept).*(privacy|data protection)|(privacy|data protection) (notice|policy|statement)/, answer: () => "Yes" },
     { key: "disability", re: /disabilit|veteran|ethnicity|race|caste|religion/, fact: null, answer: () => null }
 ];
 

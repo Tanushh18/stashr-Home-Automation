@@ -39,6 +39,8 @@ function pickOption(answer, options) {
     const opts = options.map((o) => String(o));
     const exact = opts.find((o) => o.trim().toLowerCase() === a);
     if (exact) return exact;
+    // A consent box that LinkedIn draws as a one-option choice ("I consent", "I agree"): a yes means that option.
+    if (opts.length === 1 && /consent|agree|accept|acknowledge|confirm|understand/i.test(opts[0]) && /^(yes|y|true|1|ok|okay|sure|agree|agreed|accept|accepted|consent|i agree|i consent|confirm)$/.test(a)) return opts[0];
     const starts = opts.find((o) => o.trim().toLowerCase().startsWith(a) || a.startsWith(o.trim().toLowerCase()));
     if (starts) return starts;
     // A number answer and options like "0-1 years", "1-3", "3+": the option whose range holds it.
