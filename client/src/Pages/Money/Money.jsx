@@ -327,7 +327,6 @@ function FlaggedCard({ rows, total = rows.length, unmatchedTotal = 0, page = 1, 
     catch (err) { toast.error(errorMessage(err, "Could not do that.")); }
     finally { setBusy(null); }
   };
-  const unmatched = rows.filter((r) => r.status === "Not in statement");
   const removeUnmatched = async () => {
     if (!(await ask({ title: `Delete ${unmatchedTotal} entries?`, message: "Your bank statement does not have them, so they are most likely duplicates or fake messages. They will be removed.", confirmLabel: "Delete them all", danger: true }))) return;
     try { const r = await removeUnmatchedExpenses(); toast.success(`Removed ${r.removed}.`); onChanged(); } catch (err) { toast.error(errorMessage(err, "Could not remove them.")); }
