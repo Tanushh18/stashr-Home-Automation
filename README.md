@@ -315,3 +315,7 @@ Deleting it from the current file is not sufficient. Assume it may remain access
 ## License
 
 Check the applicable license and project ownership before redistributing or deploying this application. The API package currently declares ISC, but that package-level declaration may not by itself define the license of the entire repository.
+
+## Visual form lab
+
+The visual form agent test branch, Hub APK workflow, vision-model configuration and end-to-end demo instructions are documented in [docs/VISUAL_FORM_AGENT.md](docs/VISUAL_FORM_AGENT.md). The test runs only against a Stashr-owned demo form; it does not submit real job applications.

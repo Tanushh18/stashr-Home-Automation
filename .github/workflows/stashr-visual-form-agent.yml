@@ -1,0 +1,79 @@
+name: Stashr Hub Visual Form Agent
+
+on:
+  create:
+  push:
+    branches: [feat/visual-form-agent]
+    paths:
+      - "hub-app/**"
+      - "server/**"
+      - "client/**"
+      - ".github/workflows/stashr-visual-form-agent.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-form-agent-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Server tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  web:
+    name: Web lint, tests and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  hub-apk:
+    name: Build Stashr Hub visual-test APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hub-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Run Android unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+      - name: Build Stashr Hub debug APK
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Upload test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: stashr-hub-visual-form-test-debug
+          path: hub-app/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

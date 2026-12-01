@@ -44,6 +44,7 @@
         android:theme="@style/Theme.StashrHub"
         android:usesCleartextTraffic="false">
 
+        <activity android:name=".formagent.FormTestActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.MainActivity" android:exported="true" android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
             <intent-filter>

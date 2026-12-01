@@ -727,6 +727,11 @@ export const linkedInJobAction = (id, action) => instance.post(`/linkedin/jobs/$
 export const runLinkedInLearning = () => instance.post("/linkedin/learn").then((r) => r.data);
 export const runLinkedInSearchNow = () => instance.post("/linkedin/search-now").then((r) => r.data);
 export const getLinkedInLogs = (params = { page: 1, pageSize: 100 }) => instance.get("/linkedin/logs", { params, timeout: 30000 }).then((r) => r.data);
+/* Visual form lab: one owned demo form rendered and driven on the paired Hub tablet. */
+export const getVisualFormTestStatus = () => instance.get("/home/visual-form-tests/status", { timeout: 30000 }).then((r) => r.data);
+export const startVisualFormTest = () => instance.post("/home/visual-form-tests", {}).then((r) => r.data);
+export const getVisualFormTest = (id) => instance.get("/home/visual-form-tests/" + encodeURIComponent(id)).then((r) => r.data);
+export const cancelVisualFormTest = (id) => instance.post("/home/visual-form-tests/" + encodeURIComponent(id) + "/cancel", {}).then((r) => r.data);
 export const getSmsOverview = () => instance.get("/sms/overview", { timeout: 60000 }).then((r) => r.data);
 export const saveSmsSettings = (body) => instance.put("/sms/settings", body).then((r) => r.data);
 export const saveSmsSheet = (body) => instance.put("/sms/sheets", body).then((r) => r.data);

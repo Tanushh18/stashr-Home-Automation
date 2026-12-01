@@ -146,4 +146,56 @@ async function localChat(system, prompt, { model, maxTokens = 300, json = false,
     return ollamaChat(fetchImpl, system, prompt, { model: model || process.env.OLLAMA_MODEL || "stashr-qwen", maxTokens, json, timeoutMs });
 }
 
-module.exports = { ask, web, available, webReady, clean, complete, localChat, keysOf };
+/** Vision-capable providers for the Stashr visual form lab. Text-only defaults are intentionally excluded. */
+function visionProviders(consumer = "linkedin") {
+    const configured = [
+        { id: "claude", label: "Claude", env: "FORM_AGENT_ANTHROPIC_MODEL" },
+        { id: "chatgpt", label: "OpenAI", env: "FORM_AGENT_OPENAI_MODEL" },
+        { id: "gemini", label: "Gemini", env: "FORM_AGENT_GEMINI_MODEL" },
+        ...(process.env.FORM_AGENT_GROQ_MODEL ? [{ id: "groq", label: "Groq", env: "FORM_AGENT_GROQ_MODEL" }] : []),
+        ...(process.env.FORM_AGENT_OLLAMA_MODEL ? [{ id: "local", label: "Ollama", env: "FORM_AGENT_OLLAMA_MODEL" }] : [])
+    ];
+    return configured.flatMap((item) => {
+        const def = PROVIDERS.find((p) => p.id === item.id);
+        if (!def || !keysOf(def, consumer).length) return [];
+        // A generic text model setting does not prove image understanding. Require an explicit visual model override.
+        const model = String(process.env[item.env] || "").trim();
+        return model ? [{ id: item.id, label: item.label, model }] : [];
+    });
+}
+async function visionPost(fetchImpl, url, headers, body, timeoutMs) {
+    const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error("Vision provider returned HTTP " + r.status + ".");
+    return j;
+}
+async function completeVision(system, prompt, { imageBase64, mimeType = "image/jpeg", fetchImpl = fetch, consumer = "linkedin", timeoutMs = 60000 } = {}) {
+    if (typeof imageBase64 !== "string" || !imageBase64 || imageBase64.length > 700000) return null;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) return null;
+    for (const p of visionProviders(consumer)) {
+        const def = PROVIDERS.find((x) => x.id === p.id);
+        for (const key of keyOrder(def, consumer)) {
+            try {
+                let text = "";
+                if (p.id === "claude") {
+                    const j = await visionPost(fetchImpl, "https://api.anthropic.com/v1/messages", { "x-api-key": key, "anthropic-version": "2023-06-01" }, { model: p.model, max_tokens: 500, system, messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image", source: { type: "base64", media_type: mimeType, data: imageBase64 } }] }] }, timeoutMs);
+                    text = (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
+                } else if (p.id === "gemini") {
+                    const j = await visionPost(fetchImpl, "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(p.model) + ":generateContent", { "x-goog-api-key": key }, { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType, data: imageBase64 } }] }], generationConfig: { temperature: 0, maxOutputTokens: 500, responseMimeType: "application/json" } }, timeoutMs);
+                    text = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || []).map((x) => x.text || "").join("\n");
+                } else if (p.id === "local") {
+                    const url = String(process.env.OLLAMA_URL || "").replace(/\/+$/, "") + "/api/chat";
+                    const j = await visionPost(fetchImpl, url, {}, { model: p.model, stream: false, format: "json", options: { temperature: 0, num_predict: 500 }, messages: [{ role: "system", content: system }, { role: "user", content: prompt, images: [imageBase64] }] }, timeoutMs);
+                    text = j.message && j.message.content || "";
+                } else {
+                    const url = p.id === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
+                    const j = await visionPost(fetchImpl, url, { Authorization: "Bearer " + key }, { model: p.model, max_tokens: 500, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: system }, { role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: "data:" + mimeType + ";base64," + imageBase64, detail: "high" } }] }] }, timeoutMs);
+                    text = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content || "";
+                }
+                if (typeof text === "string" && text.trim()) return { provider: p.id, model: p.model, text: text.trim().slice(0, 12000) };
+            } catch (e) { /* try next configured key/provider without exposing credentials */ }
+        }
+    }
+    return null;
+}
+module.exports = { ask, web, available, webReady, clean, complete, completeVision, visionProviders, localChat, keysOf };

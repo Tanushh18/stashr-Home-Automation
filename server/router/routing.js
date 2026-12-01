@@ -365,6 +365,7 @@ router.use(require("./account"));
 router.use(require("./extension"));
 router.use(require("./telegram"));
 router.use(require("./home"));
+router.use(require("./visualFormAgent"));
 router.use(require("./homeMore"));
 router.use(require("./homeWhere"));
 router.use(require("./homePlaces"));

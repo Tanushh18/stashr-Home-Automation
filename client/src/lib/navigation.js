@@ -29,6 +29,7 @@ export function navGroups(profile) {
         ...(on(f, "smartHome") ? [{ to: "/whatsapp", label: "WhatsApp sender", icon: "send" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/sms", label: "SMS sender", icon: "sms" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/linkedin", label: "Job auto-apply", icon: "work" }] : []),
+        ...(on(f, "smartHome") ? [{ to: "/job-agent-test", label: "Visual form lab", icon: "work" }] : []),
         ...(on(f, "money") ? [{ to: "/money", label: "Money", icon: "rupee" }] : []),
         ...(on(f, "money") ? [{ to: "/bills", label: "My bills", icon: "clock" }] : []),
       ],

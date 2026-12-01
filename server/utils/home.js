@@ -75,6 +75,7 @@ const COMMANDS = {
         },
         // Naukri (utils/naukri.js): the same two steps in the Naukri app; its recruiter questions use the same answer model.
         nk_search: (a) => (okText(a.keywords, 120) ? { keywords: a.keywords.trim(), location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "" } : null),
+        visual_form_test: (a) => (/^[a-f0-9]{24}$/.test(String(a.runId || "")) && a.mode === "demo" ? { runId: a.runId, mode: "demo" } : null),
         nk_apply: (a) => {
             if (!/^[a-f0-9]{24}$/.test(String(a.jobId || ""))) return null;
             if (!okText(a.title, 200) || !okText(a.company, 200)) return null;

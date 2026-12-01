@@ -1,3 +1,3 @@
 <resources><string name="app_name">Stashr Hub</string>    <string name="wa_service_label">Stashr Hub – WhatsApp messages</string>
-    <string name="wa_service_desc">Lets Stashr Hub press Send in WhatsApp for the messages you set up on the Smart home page (for example arrived / left), and fill LinkedIn Easy Apply forms for the jobs Stashr picks. It only looks at WhatsApp and LinkedIn, and only while a message or an application is running.</string>
+    <string name="wa_service_desc">Lets Stashr Hub press Send in WhatsApp for messages you set up, and inspect supported screens while a visual form test is running. It can also help fill LinkedIn forms through its existing workflow. Screen content is used only while a feature is running.</string>
 </resources>
