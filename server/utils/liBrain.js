@@ -70,7 +70,13 @@ function fit(answer, field) {
     if (!s) return null;
     if (field.kind === "number") { const m = /-?\d+(?:\.\d+)?/.exec(s.replace(/,/g, "")); return m ? m[0] : null; }
     if (field.kind === "choice" || field.kind === "select") return pickOption(s, field.options);
-    if (field.kind === "check") return /^(yes|true|1|checked|agree)$/i.test(s) ? "Yes" : null;
+    // A single tick box (a one-option question such as "I consent"): the tablet ticks it for "Yes", so every way of saying yes, or
+    // the box's own text, becomes "Yes". Without this the one-tap "I consent" answer in Telegram was refused ("Pick one of: I consent").
+    if (field.kind === "check") {
+        const t = s.toLowerCase();
+        const own = (field.options || []).some((o) => String(o).trim().toLowerCase() === t && !/^(no|false|none|decline|i do not|i don't)/.test(t));
+        return own || /^(yes|y|true|1|checked|agree|agreed|i agree|consent|i consent|accept|i accept|i understand|understood|confirm|i confirm|ok|okay)$/.test(t) ? "Yes" : null;
+    }
     return s.slice(0, field.maxLength || 1000);
 }
 
