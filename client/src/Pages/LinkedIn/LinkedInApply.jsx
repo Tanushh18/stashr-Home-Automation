@@ -224,6 +224,8 @@ export default function LinkedInApply() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("all");
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     try { setData(await getLinkedIn()); setError(""); } catch (e) { setError(errorMessage(e, "Could not load LinkedIn.")); }
@@ -238,6 +240,9 @@ export default function LinkedInApply() {
   const pending = data.questions.filter((q) => q.status === "pending");
   const known = data.questions.filter((q) => q.status !== "pending");
   const jobs = filter === "all" ? data.jobs : data.jobs.filter((j) => j.status === filter || (filter === "found" && j.status === "queued"));
+  const pages = Math.max(1, Math.ceil(jobs.length / pageSize));
+  const cur = Math.min(page, pages - 1);                       // the list can shrink under the page (a filter, a job leaving it)
+  const shownJobs = jobs.slice(cur * pageSize, cur * pageSize + pageSize);
   const toggle = async (k) => {
     if (k === "submit" && !s.submit && !window.confirm("Really submit applications? Until now every form was filled and then closed without sending (dry run).")) return;
     setBusy(true);
@@ -287,13 +292,26 @@ export default function LinkedInApply() {
       ) : null}
 
       <Section title="Jobs" subtitle="Tap a job to see every step the tablet took." actions={
-        <select className="wa-input is-short" value={filter} onChange={(e) => setFilter(e.target.value)}>{FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}>
+        <select className="wa-input is-short" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(0); }}>{FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}>
         {jobs.length === 0 ? <p className="wa-muted">Nothing here yet. When it is on, the tablet searches within a few minutes.</p> : (
           <div className="wa-table-wrap"><table className="wa-table">
             <thead><tr><th>Job</th><th>Status</th><th>Match</th><th>Updated</th></tr></thead>
-            <tbody>{jobs.map((j) => <JobRow key={j.id} j={j} onChanged={load} />)}</tbody>
+            <tbody>{shownJobs.map((j) => <JobRow key={j.id} j={j} onChanged={load} />)}</tbody>
           </table></div>
         )}
+        {jobs.length > 0 ? (
+          <div className="wa-row" style={{ justifyContent: "space-between", flexWrap: "wrap", marginTop: 10 }}>
+            <span className="wa-muted">{cur * pageSize + 1}–{Math.min(jobs.length, cur * pageSize + pageSize)} of {jobs.length}</span>
+            <span className="wa-row" style={{ margin: 0 }}>
+              <label className="wa-muted">Per page <select className="wa-input is-short" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(0); }}>{[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
+              <button className="rd-btn" disabled={cur === 0} onClick={() => setPage(0)} aria-label="First page">«</button>
+              <button className="rd-btn" disabled={cur === 0} onClick={() => setPage(cur - 1)}>Previous</button>
+              <span className="wa-muted">Page {cur + 1} of {pages}</span>
+              <button className="rd-btn" disabled={cur >= pages - 1} onClick={() => setPage(cur + 1)}>Next</button>
+              <button className="rd-btn" disabled={cur >= pages - 1} onClick={() => setPage(pages - 1)} aria-label="Last page">»</button>
+            </span>
+          </div>
+        ) : null}
       </Section>
 
       <Section title="What the model knows" subtitle={`${known.length} answered questions. ${s.lastLearn ? `Last learning ${when(s.lastLearn.at)}: merged ${s.lastLearn.merged}, trusted ${s.lastLearn.promoted}, ${s.lastLearn.titleWords || 0} title words weighted, ${s.lastLearn.rescored || 0} jobs re-scored${(s.lastLearn.learnedAvoid || []).length ? `, avoiding ${s.lastLearn.learnedAvoid.join(", ")}` : ""}.` : "It has not learned yet."}`}
