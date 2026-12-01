@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { getLinkedIn, saveLinkedInSettings, saveNaukriSettings, answerLinkedInQuestion, deleteLinkedInQuestion, linkedInJobAction, runLinkedInLearning, getLinkedInLogs } from "../../api/client";
+import { getLinkedIn, saveLinkedInSettings, saveNaukriSettings, answerLinkedInQuestion, deleteLinkedInQuestion, linkedInJobAction, runLinkedInLearning, runLinkedInSearchNow, getLinkedInLogs } from "../../api/client";
 import { Section, Skeleton } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
@@ -243,6 +243,11 @@ export default function LinkedInApply() {
     setBusy(true);
     try { await saveLinkedInSettings({ [k]: !s[k] }); await load(); } catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); }
   };
+  const searchNow = async () => {
+    setBusy(true);
+    try { const r = await runLinkedInSearchNow(); toast.success(`Search sent to the tablet: “${r.searching}”${r.location ? ` in ${r.location}` : ""}. The result appears in the Run log in a minute or two.`); await load(); }
+    catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); }
+  };
   const learn = async () => {
     setBusy(true);
     try { const r = await runLinkedInLearning(); toast.success(`Learned: ${r.learned.answered} answers known, ${r.learned.merged} merged, ${r.learned.promoted} trusted.`); await load(); }
@@ -259,6 +264,7 @@ export default function LinkedInApply() {
         actions={<span className="wa-row" style={{ margin: 0 }}>
           <label className="wa-check"><input type="checkbox" checked={!!s.enabled} disabled={busy} onChange={() => toggle("enabled")} /> On</label>
           <label className="wa-check"><input type="checkbox" checked={!!s.submit} disabled={busy} onChange={() => toggle("submit")} /> Really submit</label>
+          <button className="rd-btn" disabled={busy} onClick={searchNow}>Search now</button>
         </span>}>
         <div className="wa-stats">
           <span><b>{data.today}</b> today of {s.dailyLimit}</span>

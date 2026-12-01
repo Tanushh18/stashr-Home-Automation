@@ -8,6 +8,7 @@
  *   DELETE /linkedin/questions/:id      forget a question
  *   POST   /linkedin/jobs/:id/retry     put a job back in line          POST /linkedin/jobs/:id/skip   never apply to it
  *   POST   /linkedin/learn              run the nightly learning now
+ *   POST   /linkedin/search-now         send the next saved search to the tablet at once
  *
  * The tablet (device token), while it works:
  *   POST   /home/agent/linkedin/jobs    { keywords, location, jobs: [{ title, company, location, posted, easyApply }] }
@@ -153,6 +154,9 @@ for (const [path, status, step, note] of [["retry", "queued", "retry", "Put back
     });
 }
 
+router.post("/linkedin/search-now", authenticate, writeLimiter, async (req, res) => {
+    try { res.json({ ok: true, ...(await li.searchNow(req.rootUser._id)) }); } catch (e) { fail(res, e, "Could not start the search."); }
+});
 router.post("/linkedin/learn", authenticate, writeLimiter, async (req, res) => {
     try { res.json({ ok: true, learned: await li.learn(req.rootUser._id) }); } catch (e) { fail(res, e, "Could not run the learning."); }
 });

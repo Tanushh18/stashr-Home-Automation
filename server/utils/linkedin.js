@@ -212,6 +212,23 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     return { searching: pick.keywords };
 }
 
+/** "Search now" from the website: sends the next saved search to the tablet at once (no 25-minute wait), to see whether searching works. */
+async function searchNow(owner, now = now0()) {
+    const refuse = (status, message) => Object.assign(new Error(message), { status });
+    const s = await settingsOf(owner);
+    const searches = (s.searches || []).filter((x) => x.on !== false && x.keywords);
+    if (!searches.length) throw refuse(400, "No searches are set. Add some under Settings.");
+    const tablet = await tabletOf(owner, now);
+    if (!tablet) throw refuse(409, "The tablet is offline.");
+    if (tabletBusy(tablet, now)) throw refuse(409, "The tablet is busy with another job or a WhatsApp message. Try again in a few minutes.");
+    const pick = searches[(Number(s.searchIndex) || 0) % searches.length];
+    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "" });
+    if (!entry) throw refuse(409, "The tablet has too much queued already.");
+    await LiSettings.updateOne({ owner }, { $set: { searchIndex: ((Number(s.searchIndex) || 0) + 1) % searches.length, lastSearchAt: new Date(now) } });
+    await runLog(owner, null, "dispatch", `Search now (asked on the website): “${pick.keywords}” in ${pick.location || "any place"}`);
+    return { searching: pick.keywords, location: pick.location || "" };
+}
+
 const lastStatus = new Map();      // owner -> the last status written (so a tick writes only when it changes)
 async function tickAll(now = now0()) {
     for (const owner of await LiSettings.distinct("owner")) {
@@ -548,4 +565,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
