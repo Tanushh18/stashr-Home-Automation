@@ -150,7 +150,10 @@ instance.interceptors.response.use(
                 return instance(config);
             }
         }
-        if (!config || !isServerDown(error)) return Promise.reject(error);
+        // A server that predates a route answers with the API's own 404 "Route not found." (server/app.js). That server is
+        // not down, but it cannot serve this request, so try the next one: the Oracle server first, then the Render ones.
+        const missingRoute = error.response?.status === 404 && error.response?.data?.error === "Route not found.";
+        if (!config || !(isServerDown(error) || missingRoute)) return Promise.reject(error);
 
         // Render's free plan sleeps; waking takes up to a minute. Give the same server one long retry first.
         const timedOut = error.code === "ECONNABORTED" || /timeout/i.test(String(error.message || ""));
@@ -165,7 +168,9 @@ instance.interceptors.response.use(
         config._tried = (config._tried || 0) + 1;
         if (config._tried >= SERVERS.length) return Promise.reject(error);
 
-        config._server = (config._server + 1) % SERVERS.length;
+        // A server missing the route goes to the first server in the list (the Oracle server) when it is not already the one tried.
+        config._server = missingRoute && config._server !== 0 && !config._triedFirst ? 0 : (config._server + 1) % SERVERS.length;
+        if (config._server === 0) config._triedFirst = true;
         return instance(config);
     }
 );
