@@ -221,6 +221,8 @@ async function tickAll(now = now0()) {
             if (text && text !== "another server took it" && text !== "another server searches" && lastStatus.get(String(owner)) !== text) {
                 lastStatus.set(String(owner), text);
                 await LiSettings.updateOne({ owner }, { $set: { lastStatus: text, lastStatusAt: new Date(now) } });
+                // The page only keeps the latest status; the log keeps every change, so a quiet morning can be explained afterwards.
+                await runLog(owner, null, "dispatch", text);
             }
         } catch (e) { console.log("[linkedin] tick failed:", e.message); }
     }
@@ -276,7 +278,7 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
     const naukri = platform === "naukri";
     const minScore = naukri ? Number((await require("./naukri").settingsOf(owner)).minScore ?? 0.25) : (Number(s.minScore) || 0.25);
     const years = Number(profileOf(s).totalExperienceYears) || 0;
-    let added = 0;
+    let added = 0, easy = 0, fresh = 0;
     for (const raw of (Array.isArray(jobs) ? jobs : []).slice(0, 60)) {
         const title = String(raw.title || "").trim().slice(0, 200), company = String(raw.company || "").trim().slice(0, 200);
         if (!title || !company) continue;
@@ -294,8 +296,11 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         const r = await LiJob.updateOne({ owner, key }, {
             $setOnInsert: { owner, key, platform, expMin, title, company, location: placeOf(raw.location), posted: String(raw.posted || "").slice(0, 60), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), easyApply: raw.easyApply !== false, score: sc.score, scoreWhy: sc.why, status: sc.score >= minScore ? "found" : "skipped", events: [event("found", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] }
         }, { upsert: true });
-        if (r.upsertedCount) added++;
+        if (r.upsertedCount) { added++; if (sc.score >= minScore) fresh++; }
+        if (raw.easyApply !== false) easy++;
     }
+    const total = Array.isArray(jobs) ? jobs.length : 0;
+    await runLog(owner, null, "search", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${total} cards read, ${easy} Easy Apply, ${added} new, ${fresh} of them in line`, { platform, total, easy, added, fresh });
     return { added, seen: jobs.length };
 }
 

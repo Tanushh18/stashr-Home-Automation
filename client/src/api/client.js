@@ -720,6 +720,7 @@ export const answerLinkedInQuestion = (id, answer) => instance.post(`/linkedin/q
 export const deleteLinkedInQuestion = (id) => instance.delete(`/linkedin/questions/${id}`).then((r) => r.data);
 export const linkedInJobAction = (id, action) => instance.post(`/linkedin/jobs/${id}/${action}`).then((r) => r.data);
 export const runLinkedInLearning = () => instance.post("/linkedin/learn").then((r) => r.data);
+export const getLinkedInLogs = (limit = 300) => instance.get("/linkedin/logs", { params: { limit }, timeout: 30000 }).then((r) => r.data);
 export const getSmsOverview = () => instance.get("/sms/overview", { timeout: 60000 }).then((r) => r.data);
 export const saveSmsSettings = (body) => instance.put("/sms/settings", body).then((r) => r.data);
 export const saveSmsSheet = (body) => instance.put("/sms/sheets", body).then((r) => r.data);

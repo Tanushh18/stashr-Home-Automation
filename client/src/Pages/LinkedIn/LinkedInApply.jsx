@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { getLinkedIn, saveLinkedInSettings, saveNaukriSettings, answerLinkedInQuestion, deleteLinkedInQuestion, linkedInJobAction, runLinkedInLearning } from "../../api/client";
+import { getLinkedIn, saveLinkedInSettings, saveNaukriSettings, answerLinkedInQuestion, deleteLinkedInQuestion, linkedInJobAction, runLinkedInLearning, getLinkedInLogs } from "../../api/client";
 import { Section, Skeleton } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
@@ -182,6 +182,44 @@ function NaukriCard({ n, counts, onSaved }) {
   );
 }
 
+const stamp = (v) => (v ? new Date(v).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "");
+
+/** Every line of the run log, newest first: what the server decided each minute, each search's result, and the tablet's own steps. */
+function RunLog() {
+  const [lines, setLines] = useState(null);
+  const [err, setErr] = useState("");
+  const [src, setSrc] = useState("all");
+  const [problems, setProblems] = useState(false);
+  const load = useCallback(async () => {
+    try { setLines((await getLinkedInLogs(500)).lines || []); setErr(""); } catch (e) { setErr(errorMessage(e, "Could not load the log.")); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  usePolling(load, 15000);
+  const shown = (lines || []).filter((l) => (src === "all" || l.src === src) && (!problems || l.level !== "info"));
+  return (
+    <Section title="Run log" subtitle="Every step, newest first: what the server decided each minute (dispatch), what each search found (search), and what the tablet did. Refreshes by itself."
+      actions={<span className="wa-row" style={{ margin: 0 }}>
+        <select className="wa-input is-short" value={src} onChange={(e) => setSrc(e.target.value)}><option value="all">All</option><option value="server">Server</option><option value="tablet">Tablet</option></select>
+        <label className="wa-check"><input type="checkbox" checked={problems} onChange={() => setProblems((v) => !v)} /> Problems only</label>
+        <button className="rd-btn" onClick={load}>Refresh</button>
+      </span>}>
+      {err ? <p className="wa-error">{err}</p> : null}
+      {lines === null ? <p className="wa-muted">Loading…</p> : shown.length === 0 ? <p className="wa-muted">No lines yet.</p> : (
+        <div className="wa-table-wrap" style={{ maxHeight: 480, overflow: "auto" }}><table className="wa-table">
+          <thead><tr><th>Time</th><th>From</th><th>Step</th><th>What happened</th></tr></thead>
+          <tbody>{shown.map((l, i) => (
+            <tr key={`${l.at}-${i}`}>
+              <td style={{ whiteSpace: "nowrap" }}>{stamp(l.at)}</td>
+              <td>{l.src}{l.level !== "info" ? <> <span className="wa-pill is-warn">{l.level}</span></> : null}</td>
+              <td>{l.step}</td>
+              <td style={{ wordBreak: "break-word" }}>{l.msg}</td>
+            </tr>))}</tbody>
+        </table></div>
+      )}
+    </Section>
+  );
+}
+
 export default function LinkedInApply() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -261,6 +299,8 @@ export default function LinkedInApply() {
           </table></div>
         )}
       </Section>
+
+      <RunLog />
 
       <SettingsCard s={s} onSaved={load} />
     </div>
