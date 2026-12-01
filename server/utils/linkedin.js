@@ -386,7 +386,15 @@ async function onAck(device, ack, now = now0()) {
     const cmd = (device.commands || []).find((c) => c.id === ack.id && ["li_apply", "li_search", "nk_apply", "nk_search"].includes(c.type));
     if (!cmd) return null;
     const msg = String(ack.message || "");
-    if (cmd.type === "li_search" || cmd.type === "nk_search") return { search: msg };
+    if (cmd.type === "li_search" || cmd.type === "nk_search") {
+        // The tablet repeats its recent answers with every report: log each search's outcome once. Without this a search that
+        // failed on the tablet ("search did not open", not signed in) left no trace anywhere, and nothing new ever reached the line.
+        if (await automation.claim(`li-search-ack:${ack.id}`)) {
+            const kw = cmd.args && cmd.args.keywords ? ` “${String(cmd.args.keywords).slice(0, 60)}”` : "";
+            await runLog(device.owner, null, "search_result", `${cmd.type === "nk_search" ? "Naukri" : "LinkedIn"} search${kw} on the tablet: ${ack.ok ? "" : "FAILED: "}${msg.slice(0, 400)}`, { ok: Boolean(ack.ok) }, ack.ok ? "info" : "warn");
+        }
+        return { search: msg };
+    }
     // Once per command: the tablet repeats its recent answers with every report, and each repeat had sent "Applied" to
     // Telegram again (every minute). Only the job still applying under this command takes the answer, and it takes it atomically.
     const job = await LiJob.findOneAndUpdate({ commandId: ack.id, owner: device.owner, status: "applying" }, { $set: { status: "acked" } }, { returnDocument: "before" }).lean();
