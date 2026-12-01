@@ -73,6 +73,44 @@ describe("bills API", () => {
         expect((await request(app).get("/bills").set(auth)).body.bills).toHaveLength(1);
     });
 
+    test("pages unpaid and paid bills independently, and clamps a page past the end", async () => {
+        const auth = await signUp();
+        const user = await User.findOne({ email: "ana@example.com" }).lean();
+        const unpaid = Array.from({ length: 23 }, (_, i) => ({
+            owner: user._id, name: "Unpaid " + i,
+            dueDate: new Date(Date.UTC(2026, 5, 11 + i)).toISOString().slice(0, 10),
+            status: "unpaid", enc: ""
+        }));
+        const paid = Array.from({ length: 3 }, (_, i) => ({
+            owner: user._id, name: "Paid " + i,
+            dueDate: "2026-06-01", paidAt: new Date(Date.UTC(2026, 5, 1 + i)).toISOString().slice(0, 10),
+            status: "paid", enc: ""
+        }));
+        await Bill.insertMany([...unpaid, ...paid]);
+
+        const page2 = await request(app).get("/bills?status=unpaid&page=2&pageSize=10").set(auth);
+        expect(page2.status).toBe(200);
+        expect(page2.body).toMatchObject({ total: 23, page: 2, pages: 3, pageSize: 10 });
+        expect(page2.body.bills).toHaveLength(10);
+        expect(page2.body.bills.every((b) => b.status === "unpaid")).toBe(true);
+
+        const paidPage = await request(app).get("/bills?status=paid&page=2&pageSize=2").set(auth);
+        expect(paidPage.status).toBe(200);
+        expect(paidPage.body).toMatchObject({ total: 3, page: 2, pages: 2, pageSize: 2 });
+        expect(paidPage.body.bills).toHaveLength(1);
+        expect(paidPage.body.bills[0].status).toBe("paid");
+
+        const pastEnd = await request(app).get("/bills?status=unpaid&page=99&pageSize=10").set(auth);
+        expect(pastEnd.body.page).toBe(3);
+        expect(pastEnd.body.bills).toHaveLength(3);
+        expect((await request(app).get("/bills?status=archived&page=1").set(auth)).status).toBe(400);
+
+        // Calls without ?page keep the original combined response for older apps and dashboard cards.
+        const legacy = await request(app).get("/bills").set(auth);
+        expect(legacy.body.bills).toHaveLength(26);
+        expect(legacy.body.total).toBeUndefined();
+    });
+
     test("checks the fields", async () => {
         const auth = await signUp();
         expect((await add(auth, { name: "" })).status).toBe(400);

@@ -18,6 +18,7 @@ const User = require("../models/schema");
 const ExpenseSettings = require("../models/expenseSettings");
 const ExpenseTx = require("../models/expenseTx");
 const expenseRouter = require("../router/expenses");
+const expenseStores = require("../utils/expenseStore");
 const ex = require("../utils/expenses");
 const sheets = require("../utils/sheets");
 
@@ -403,6 +404,39 @@ describe("the money API (Stashr storage, the default)", () => {
         let blocked = false;
         try { await ExpenseTx.create({ owner: docs[0].owner, month: "2026-10", date: "2026-10-21", refHash: docs[0].refHash, enc: "gcm:a:b:c", expireAt: new Date() }); } catch (e) { blocked = e.code === 11000; }
         expect(blocked).toBe(true);
+    });
+
+    test("paginates transactions, category-filtered results and flagged entries on the server", async () => {
+        const auth = await signUp();
+        await dbReady(auth);
+        const user = await User.findOne({ email: "ana@example.com" });
+        const store = expenseStores.dbStore(user._id, await user.getDataKey());
+        const rows = Array.from({ length: 30 }, (_, i) => ({
+            date: "2026-10-" + String(20 + (i % 10)).padStart(2, "0"),
+            time: "10:" + String(i).padStart(2, "0"),
+            amount: 10 + i, type: "Debit", merchant: "Shop " + i,
+            category: i % 2 ? "Food" : "Personal", account: "X9229", method: "UPI",
+            ref: String(100000000000 + i), balance: 5000 - i, source: "SMS",
+            status: i < 3 ? "Not in statement" : i < 5 ? "Flagged" : "Verified",
+            note: "", description: "", received: "", flags: []
+        }));
+        await store.append(rows);
+
+        const page2 = await request(app).get("/expenses?month=2026-10&page=2&pageSize=10&flaggedPage=2&flaggedPageSize=2").set(auth);
+        expect(page2.status).toBe(200);
+        expect(page2.body).toMatchObject({ totalRows: 30, page: 2, pages: 3, pageSize: 10, flaggedTotal: 5, flaggedPage: 2, flaggedPages: 3, flaggedUnmatchedTotal: 3 });
+        expect(page2.body.rows).toHaveLength(10);
+        expect(page2.body.flagged).toHaveLength(2);
+
+        const category = await request(app).get("/expenses?month=2026-10&page=2&pageSize=10&category=Food").set(auth);
+        expect(category.body.totalRows).toBe(15);
+        expect(category.body.page).toBe(2);
+        expect(category.body.rows).toHaveLength(5);
+        expect(category.body.rows.every((r) => r.category === "Food")).toBe(true);
+
+        const legacy = await request(app).get("/expenses?month=2026-10").set(auth);
+        expect(legacy.body.rows).toHaveLength(30);
+        expect(legacy.body.totalRows).toBeUndefined();
     });
 
     test("messages older than four months are not kept; category with remember; review; the statement", async () => {
