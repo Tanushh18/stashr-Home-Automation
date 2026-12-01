@@ -26,6 +26,7 @@ const sheets = require("../utils/sheets");
 const stores = require("../utils/expenseStore");
 const hub = require("../utils/syncHub");
 const jobs = require("../utils/statementJobs");
+const { pageParams, windowOf } = require("../utils/paging");
 
 const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 40, message: "Too many changes. Slow down." });
 const smsLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, message: "Too many syncs. Wait a minute." });
@@ -294,8 +295,24 @@ router.get("/expenses", authenticate, async (req, res) => {
         const month = /^\d{4}-\d{2}$/.test(String(req.query.month || "")) ? String(req.query.month) : ex.ist(Date.now()).slice(0, 7);
         const { hidden } = ex.reversedPairs(all);           // a debit and a credit at the same minute cancel: both are left out
         const rows = all.filter((t) => t.month === month && !hidden.has(t.index)).sort((a, b) => key(b).localeCompare(key(a)));
+        const paged = req.query.page !== undefined;
+        const category = String(req.query.category || "").trim().slice(0, 40);
+        const matching = category ? rows.filter((t) => t.category === category) : rows;
+        const rowWindow = windowOf(matching.length, pageParams(req.query, { size: 25, max: 100 }));
+        const flaggedAll = all.filter((t) => ex.DOUBTFUL.includes(t.status)).sort((a, b) => key(b).localeCompare(key(a)));
+        const flaggedWindow = windowOf(flaggedAll.length, pageParams({
+            page: req.query.flaggedPage, pageSize: req.query.flaggedPageSize
+        }, { size: 10, max: 50 }));
+        const flagged = paged ? flaggedAll.slice(flaggedWindow.skip, flaggedWindow.skip + flaggedWindow.pageSize) : flaggedAll;
+        const resultRows = paged ? matching.slice(rowWindow.skip, rowWindow.skip + rowWindow.pageSize) : rows;
         return res.json({
-            month, months: months.includes(month) ? months : [month, ...months], rows, reversedPairs: all.filter((t) => t.month === month && hidden.has(t.index)).length / 2, flagged: all.filter((t) => ex.DOUBTFUL.includes(t.status)).sort((a, b) => key(b).localeCompare(key(a))),
+            month, months: months.includes(month) ? months : [month, ...months],
+            rows: resultRows, totalRows: paged ? rowWindow.total : rows.length,
+            ...(paged ? { page: rowWindow.page, pages: rowWindow.pages, pageSize: rowWindow.pageSize } : {}),
+            reversedPairs: all.filter((t) => t.month === month && hidden.has(t.index)).length / 2,
+            flagged, flaggedTotal: flaggedAll.length,
+            flaggedUnmatchedTotal: flaggedAll.filter((t) => t.status === "Not in statement").length,
+            ...(paged ? { flaggedPage: flaggedWindow.page, flaggedPages: flaggedWindow.pages, flaggedPageSize: flaggedWindow.pageSize } : {}),
             totals: ex.summarize(rows), uncategorized: rows.filter((t) => !ex.DOUBTFUL.includes(t.status) && t.category === "Uncategorized").length
         });
     } catch (e) { return fail(res, e, "Could not read your transactions."); }
@@ -347,6 +364,10 @@ router.get("/expenses/uncategorized", authenticate, async (req, res) => {
         }
         const list = [...groups.values()].sort((a, b) => (b.debit + b.credit) - (a.debit + a.credit) || b.count - a.count);
         res.set("Cache-Control", "no-store");
+        if (req.query.page !== undefined) {
+            const w = windowOf(list.length, pageParams(req.query, { size: 12, max: 50 }));
+            return res.json({ total: rows.length, totalGroups: w.total, groups: list.slice(w.skip, w.skip + w.pageSize), page: w.page, pages: w.pages, pageSize: w.pageSize });
+        }
         return res.json({ total: rows.length, groups: list.slice(0, 40), more: Math.max(0, list.length - 40) });
     } catch (e) { return fail(res, e, "Could not load the unsorted payments."); }
 });

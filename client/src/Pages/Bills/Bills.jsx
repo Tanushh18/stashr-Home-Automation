@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import { getBills, addBill, saveBill, deleteBill, payBill, unpayBill, getBillSettings, saveBillSettings, readBillText, readBillPdf } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
+import Pager from "../../Components/UI/Pager";
 import { errorMessage } from "../Render/renderUtils";
 import { inr } from "../../lib/money";
 import { whenWord, TONE, todayLocal, bannerDays, setBannerDays } from "../../lib/bills";
@@ -134,15 +135,31 @@ export function BillRow({ bill, onChanged, onEdit, compact = false }) {
 }
 
 export default function Bills() {
-  const [data, setData] = useState(null);
+  const [unpaidData, setUnpaidData] = useState(null);
+  const [paidData, setPaidData] = useState(null);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(null);       // null | {} (new) | a bill
   const [days, setDays] = useState(bannerDays());
-  const load = useCallback(() => getBills(days).then((d) => { setData(d); setError(""); }).catch((e) => setError(errorMessage(e, "Could not load your bills."))), [days]);
+  const [unpaidPage, setUnpaidPage] = useState(1);
+  const [paidPage, setPaidPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const load = useCallback(async () => {
+    try {
+      const [unpaid, paid] = await Promise.all([
+        getBills(days, { status: "unpaid", page: unpaidPage, pageSize }),
+        getBills(days, { status: "paid", page: paidPage, pageSize })
+      ]);
+      setUnpaidData(unpaid);
+      setPaidData(paid);
+      if (unpaid.page !== unpaidPage) setUnpaidPage(unpaid.page);
+      if (paid.page !== paidPage) setPaidPage(paid.page);
+      setError("");
+    } catch (e) { setError(errorMessage(e, "Could not load your bills.")); }
+  }, [days, unpaidPage, paidPage, pageSize]);
   useEffect(() => { load(); }, [load]);
 
-  const unpaid = (data?.bills || []).filter((b) => b.status === "unpaid");
-  const paid = (data?.bills || []).filter((b) => b.status === "paid").sort((a, b) => (b.paidAt || "").localeCompare(a.paidAt || "")).slice(0, 12);
+  const unpaid = unpaidData?.bills || [];
+  const paid = paidData?.bills || [];
   return (
     <main className="bl-page">
       <header className="bl-head">
@@ -152,13 +169,16 @@ export default function Bills() {
       {error && <p className="bl-bad" role="alert">{error}</p>}
       <WhatsAppReminders />
       {editing && <BillForm initial={editing} onCancel={() => setEditing(null)} onDone={() => { setEditing(null); load(); }} />}
-      {!data ? <Skeleton lines={4} /> : (
+      {!unpaidData || !paidData ? <Skeleton lines={4} /> : (
         <>
-          <Section title={`To pay (${unpaid.length})`} subtitle="Soonest due date first."
+          <Section title={"To pay (" + (unpaidData.total || 0) + ")"} subtitle="Soonest due date first."
             actions={<label className="bl-days">Warn me <select value={days} onChange={(e) => { const n = Number(e.target.value); setBannerDays(n); setDays(n); changed(); }}>{[1, 2, 3, 5, 7, 10].map((n) => <option key={n} value={n}>{n} day{n > 1 ? "s" : ""}</option>)}</select> before</label>}>
             {unpaid.length ? <ul className="bl-list">{unpaid.map((b) => <BillRow key={b.id} bill={b} onChanged={load} onEdit={setEditing} />)}</ul> : <p className="bl-dim">No unpaid bills. Add one with the button above.</p>}
+            {unpaidData.total > 0 ? <Pager page={unpaidData.page} pages={unpaidData.pages} total={unpaidData.total} pageSize={unpaidData.pageSize} shown={unpaid.length} onPage={setUnpaidPage} onSize={(n) => { setPageSize(n); setUnpaidPage(1); setPaidPage(1); }} /> : null}
           </Section>
-          {paid.length > 0 && <Section title="Paid lately"><ul className="bl-list">{paid.map((b) => <BillRow key={b.id} bill={b} onChanged={load} onEdit={setEditing} />)}</ul></Section>}
+          {paidData.total > 0 && <Section title={"Paid bills (" + paidData.total + ")"}><ul className="bl-list">{paid.map((b) => <BillRow key={b.id} bill={b} onChanged={load} onEdit={setEditing} />)}</ul>
+            <Pager page={paidData.page} pages={paidData.pages} total={paidData.total} pageSize={paidData.pageSize} shown={paid.length} onPage={setPaidPage} onSize={(n) => { setPageSize(n); setUnpaidPage(1); setPaidPage(1); }} />
+          </Section>}
         </>
       )}
     </main>

@@ -677,11 +677,11 @@ export const setExpenseStart = (date) => instance.post("/expenses/start", { date
 export const removeUnmatchedExpenses = () => instance.post("/expenses/remove-unmatched").then((r) => r.data);
 export const requestExpenseSync = () => instance.post("/expenses/sync-request").then((r) => r.data);
 export const postExpenseSms = (messages) => instance.post("/expenses/sms", { messages }).then((r) => r.data);
-export const getExpenses = (month) => instance.get("/expenses", { params: month ? { month } : {} }).then((r) => r.data);
+export const getExpenses = (month, paging = {}) => instance.get("/expenses", { params: { ...(month ? { month } : {}), ...paging } }).then((r) => r.data);
 export const deleteManualExpense = (index) => instance.delete("/expenses/manual", { data: { index } }).then((r) => r.data);
 export const setExpenseAmount = (index, amount) => instance.put("/expenses/amount", { index, amount }).then((r) => r.data);
 export const setExpenseDescription = (index, description) => instance.put("/expenses/description", { index, description }).then((r) => r.data);
-export const getUncategorized = (month) => instance.get("/expenses/uncategorized", { params: month ? { month } : {} }).then((r) => r.data);
+export const getUncategorized = (month, paging = {}) => instance.get("/expenses/uncategorized", { params: { ...(month ? { month } : {}), ...paging } }).then((r) => r.data);
 export const setExpenseCategory = (index, category, remember) => instance.put("/expenses/category", { index, category, remember }).then((r) => r.data);
 export const reviewExpense = (index, action) => instance.put("/expenses/review", { index, action }).then((r) => r.data);
 export const getExpenseRules = () => instance.get("/expenses/rules").then((r) => r.data);
@@ -771,7 +771,7 @@ export const resetWaSheet = (id) => instance.post(`/wa/sheets/${id}/reset`).then
 export const sendWaReportNow = () => instance.post("/wa/report/now").then((r) => r.data);
 
 /* My bills: due dates, the banner, paying (which adds the expense to Money) and reading a pasted bill or PDF. */
-export const getBills = (days) => instance.get("/bills", { params: days != null ? { days } : {} }).then((r) => r.data);
+export const getBills = (days, paging = {}) => instance.get("/bills", { params: { ...(days != null ? { days } : {}), ...paging } }).then((r) => r.data);
 export const getBillsDue = (days) => instance.get("/bills/due", { params: days != null ? { days } : {} }).then((r) => r.data);
 export const addBill = (body) => instance.post("/bills", body).then((r) => r.data);
 export const saveBill = (id, body) => instance.patch(`/bills/${id}`, body).then((r) => r.data);

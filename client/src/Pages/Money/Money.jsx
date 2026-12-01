@@ -5,8 +5,9 @@ import {
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
-import { inr, monthLabel, shiftMonth, dayLabel, groupByDay, weekStart, weeksOf, withShares, startDateChip, STATUS_LABEL, statusTone, storageNote } from "../../lib/money";
+import { inr, monthLabel, shiftMonth, dayLabel, groupByDay, withShares, startDateChip, STATUS_LABEL, statusTone, storageNote } from "../../lib/money";
 import { BillRow } from "../Bills/Bills";
+import Pager from "../../Components/UI/Pager";
 import "../Render/RenderDashboard.css";
 import "../Bills/Bills.css";
 import "./Money.css";
@@ -29,14 +30,14 @@ const monthNow = () => today().slice(0, 7);
 /** Bills to pay, inside Money: "Mark paid" here adds the expense to this list and marks the bill on the Bills page (the same action). */
 function BillsCard({ onPaid }) {
   const [bills, setBills] = useState(null);
-  const load = useCallback(() => getBills().then((d) => setBills(d.bills || [])).catch(() => setBills([])), []);
+  const load = useCallback(() => getBills(undefined, { status: "unpaid", page: 1, pageSize: 8 }).then((d) => setBills({ rows: d.bills || [], total: d.total || 0 })).catch(() => setBills({ rows: [], total: 0 })), []);
   useEffect(() => { load(); window.addEventListener("stashr-bills-changed", load); return () => window.removeEventListener("stashr-bills-changed", load); }, [load]);
   if (!bills) return null;
-  const unpaid = bills.filter((b) => b.status === "unpaid");
+  const unpaid = bills.rows || [];
   return (
-    <Section title={`Bills to pay (${unpaid.length})`} subtitle="Bills you add on the Bills page (electricity, water, gas...) are listed here. Marking one paid adds it here as an expense and marks it paid on the Bills page." actions={<a className="rd-btn" href="/bills">{unpaid.length ? "Open My bills" : "Add a bill"}</a>}>
+    <Section title={`Bills to pay (${bills.total})`} subtitle="Bills you add on the Bills page (electricity, water, gas...) are listed here. Marking one paid adds it here as an expense and marks it paid on the Bills page." actions={<a className="rd-btn" href="/bills">{unpaid.length ? "Open My bills" : "Add a bill"}</a>}>
       {unpaid.length ? <ul className="bl-list">{unpaid.slice(0, 8).map((b) => <BillRow key={b.id} bill={b} compact onEdit={() => {}} onChanged={() => { load(); onPaid(); }} />)}</ul> : <p className="mn-dim">No unpaid bills. Add one on the My bills page.</p>}
-      {unpaid.length > 8 ? <p className="mn-dim">+{unpaid.length - 8} more on the My bills page.</p> : null}
+      {bills.total > unpaid.length ? <p className="mn-dim">+{bills.total - unpaid.length} more on the My bills page.</p> : null}
     </Section>
   );
 }
@@ -315,10 +316,10 @@ const reasonsOf = (r) => (r.status === "Not in statement" ? ["The bank statement
   : r.status === "Mismatch" ? [r.note || "The amount or type differs from your bank statement."]
   : r.flags && r.flags.length ? r.flags : ["Something about this message looked wrong"]);
 
-function FlaggedCard({ rows, onChanged }) {
+function FlaggedCard({ rows, total = rows.length, unmatchedTotal = 0, page = 1, pages = 1, onPage, onChanged }) {
   const { ask, dialog } = useConfirm();
   const [busy, setBusy] = useState(null);
-  if (!rows.length) return null;
+  if (!total) return null;
   const act = async (r, action) => {
     if (action === "delete" && !(await ask({ title: "Delete this entry?", message: `${inr(r.amount)} to ${r.merchant || "unknown"} on ${r.date} will be removed.`, confirmLabel: "Delete (fake)", danger: true }))) return;
     setBusy(r.index);
@@ -328,13 +329,13 @@ function FlaggedCard({ rows, onChanged }) {
   };
   const unmatched = rows.filter((r) => r.status === "Not in statement");
   const removeUnmatched = async () => {
-    if (!(await ask({ title: `Delete ${unmatched.length} entries?`, message: "Your bank statement does not have them, so they are most likely duplicates or fake messages. They will be removed.", confirmLabel: "Delete them all", danger: true }))) return;
+    if (!(await ask({ title: `Delete ${unmatchedTotal} entries?`, message: "Your bank statement does not have them, so they are most likely duplicates or fake messages. They will be removed.", confirmLabel: "Delete them all", danger: true }))) return;
     try { const r = await removeUnmatchedExpenses(); toast.success(`Removed ${r.removed}.`); onChanged(); } catch (err) { toast.error(errorMessage(err, "Could not remove them.")); }
   };
   return (
-    <Section title={`Needs checking (${rows.length})`} subtitle="These look doubtful, or your bank statement did not confirm them, so they are not counted in your totals. Upload your bank statement to check them automatically, or decide yourself.">
+    <Section title={`Needs checking (${total})`} subtitle="These look doubtful, or your bank statement did not confirm them, so they are not counted in your totals. Upload your bank statement to check them automatically, or decide yourself.">
       {dialog}
-      {unmatched.length > 1 ? <div className="mn-row"><button className="rd-btn rd-btn--danger-quiet" onClick={removeUnmatched}>Delete all {unmatched.length} that the statement does not have</button></div> : null}
+      {unmatchedTotal > 0 ? <div className="mn-row"><button className="rd-btn rd-btn--danger-quiet" onClick={removeUnmatched}>Delete all {unmatchedTotal} that the statement does not have</button></div> : null}
       <ul className="mn-flag">{rows.map((r) => (
         <li key={r.index}>
           <div className="mn-flag__top"><b>{inr(r.amount)}</b> <span>{r.type === "Credit" ? "from" : "to"} {r.merchant || "unknown"}</span> <em>{dayLabel(r.date)}{r.time ? " · " + r.time : ""}</em></div>
@@ -345,6 +346,7 @@ function FlaggedCard({ rows, onChanged }) {
           </div>
         </li>
       ))}</ul>
+      <Pager page={page} pages={pages} total={total} pageSize={10} shown={rows.length} onPage={onPage} />
     </Section>
   );
 }
@@ -453,7 +455,17 @@ function TxRow({ tx, categories, onChanged }) {
 function QuickSortCard({ categories, onChanged, refreshKey, month }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState("");
-  useEffect(() => { let live = true; getUncategorized(month).then((d) => { if (live) setData(d); }).catch(() => {}); return () => { live = false; }; }, [refreshKey, month]);
+  const [page, setPage] = useState(1);
+  const pageSize = 12;
+  useEffect(() => {
+    let live = true;
+    getUncategorized(month, { page, pageSize }).then((d) => {
+      if (!live) return;
+      setData(d);
+      if (d.page !== undefined && d.page !== page) setPage(d.page);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [refreshKey, month, page]);
   if (!data || !data.groups.length) return null;
   const sort = async (g, category) => {
     setBusy(g.key);
@@ -465,7 +477,7 @@ function QuickSortCard({ categories, onChanged, refreshKey, month }) {
   return (
     <Section title={`Sort quickly: ${month ? monthLabel(month) : "all months"} (${data.total} unsorted)`} subtitle="Pick a category once. Every payment to or from the same UPI id or name, old and new, follows it automatically.">
       <ul className="mn-quick">
-        {data.groups.slice(0, 12).map((g) => (
+        {data.groups.map((g) => (
           <li key={g.key}>
             <span><b>{g.label}</b> <em>{g.count} {g.count === 1 ? "payment" : "payments"}{g.debit ? " · spent " + inr(g.debit) : ""}{g.credit ? " · received " + inr(g.credit) : ""}</em></span>
             <select defaultValue="" disabled={busy === g.key} aria-label={`Category for ${g.label}`} onChange={(e) => e.target.value && sort(g, e.target.value)}>
@@ -475,43 +487,30 @@ function QuickSortCard({ categories, onChanged, refreshKey, month }) {
           </li>
         ))}
       </ul>
+      {Number.isFinite(data.totalGroups) ? <Pager page={data.page} pages={data.pages} total={data.totalGroups} pageSize={data.pageSize} shown={data.groups.length} onPage={setPage} /> : null}
     </Section>
   );
 }
 
-function TxList({ rows, categories, filter, onClear, onChanged, uncategorized, reversedPairs = 0 }) {
-  const shown = filter ? rows.filter((r) => r.category === filter) : rows;
-  const weeks = useMemo(() => weeksOf(shown), [shown]);
-  const [wk, setWk] = useState(0);                                  // 0 = the newest week
-  useEffect(() => { setWk(0); }, [filter, weeks.length ? weeks[0].start : ""]);
-  const at = Math.min(wk, Math.max(0, weeks.length - 1)), week = weeks[at];
-  const pageRows = useMemo(() => (week ? shown.filter((r) => weekStart(r.date) === week.start) : []), [shown, week]);
-  const days = useMemo(() => groupByDay(pageRows), [pageRows]);
-  const range = week ? `${dayLabel(week.start)} to ${dayLabel(week.end)}` : "";
+function TxList({ rows, categories, filter, onClear, onChanged, uncategorized, reversedPairs = 0, total, page, pages, pageSize, loading, onPage, onSize }) {
+  const days = useMemo(() => groupByDay(rows), [rows]);
   return (
-    <Section title={filter ? `${filter} payments` : "Payments"} subtitle={`${shown.length} ${shown.length === 1 ? "entry" : "entries"} this month, a week at a time, newest first`}
+    <Section title={filter ? filter + " payments" : "Payments"} subtitle={total + " " + (total === 1 ? "entry" : "entries") + " this month, newest first"}
       actions={filter ? <button type="button" className="rd-btn rd-btn--quiet" onClick={onClear}>Show all</button> : null}>
       {uncategorized > 0 ? <p className="mn-banner">{uncategorized} {uncategorized === 1 ? "payment is" : "payments are"} not sorted yet. Tap its category to choose one; Stashr remembers it for that merchant.</p> : null}
       {reversedPairs > 0 ? <p className="mn-dim">{reversedPairs} debit and credit {reversedPairs === 1 ? "pair" : "pairs"} of the same amount at the same minute cancel each other (category: Reversed) and are not shown or counted.</p> : null}
-      {weeks.length > 1 && (
-        <div className="mn-row" role="navigation" aria-label="Weeks">
-          <button type="button" className="rd-btn" disabled={at <= 0} onClick={() => setWk(at - 1)}>← Newer week</button>
-          <select value={at} onChange={(e) => setWk(Number(e.target.value))} aria-label="Pick a week">{weeks.map((w, i) => <option key={w.start} value={i}>{dayLabel(w.start)} to {dayLabel(w.end)} ({w.count})</option>)}</select>
-          <button type="button" className="rd-btn" disabled={at >= weeks.length - 1} onClick={() => setWk(at + 1)}>Older week →</button>
-        </div>
-      )}
-      {week && weeks.length === 1 ? <p className="mn-dim">Week of {range}</p> : null}
       {!days.length ? <p className="mn-dim">No payments here.</p> : days.map((d) => (
         <div key={d.date} className="mn-day">
           <h4><span>{dayLabel(d.date)}</span><em>{d.debit ? "Spent " + inr(d.debit) : ""}{d.debit && d.credit ? " · " : ""}{d.credit ? "Received " + inr(d.credit) : ""}</em></h4>
           <ul>{d.rows.map((r) => <TxRow key={r.index} tx={r} categories={categories} onChanged={onChanged} />)}</ul>
         </div>
       ))}
+      <Pager page={page} pages={pages} total={total} pageSize={pageSize} shown={rows.length} loading={loading} sizes={[25, 50, 100]} onPage={onPage} onSize={onSize} />
     </Section>
   );
 }
 
-/* ───────── 6b. search the saved statements ───────── */
+/* ───────── 6b. search the saved statements ───────── *//* ───────── 6b. search the saved statements ───────── */
 
 function StatementSearch({ refreshKey }) {
   const { ask, dialog } = useConfirm();
@@ -806,17 +805,25 @@ export default function Money() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [flaggedPage, setFlaggedPage] = useState(1);
 
   const loadSettings = useCallback(async () => {
     try { setSettings(await getExpenseSettings()); setError(""); }
     catch (e) { setError(errorMessage(e, "Could not load Money.")); }
   }, []);
-  const loadData = useCallback(async (m) => {
+  const loadData = useCallback(async (m, requestedPage = page, requestedFilter = filter, requestedFlaggedPage = flaggedPage) => {
     setBusy(true);
-    try { setData(await getExpenses(m)); setError(""); }
-    catch (e) { setError(errorMessage(e, "Could not read your entries.")); }
+    try {
+      const next = await getExpenses(m, { page: requestedPage, pageSize, category: requestedFilter, flaggedPage: requestedFlaggedPage, flaggedPageSize: 10 });
+      setData(next);
+      if (next.page !== requestedPage) setPage(next.page);
+      if (next.flaggedPage !== requestedFlaggedPage) setFlaggedPage(next.flaggedPage);
+      setError("");
+    } catch (e) { setError(errorMessage(e, "Could not read your entries.")); }
     finally { setBusy(false); }
-  }, []);
+  }, [page, pageSize, filter, flaggedPage]);
 
   useEffect(() => { loadSettings(); }, [loadSettings]);
   const ready = Boolean(settings && settings.configured && !settings.needsStartDate);
@@ -880,15 +887,15 @@ export default function Money() {
           {settings.configured && !settings.needsStartDate ? (
             <>
               <StartDateLine settings={settings} onChanged={async () => { await loadSettings(); refreshWithPhone(); }} />
-              <MonthBar month={month} months={data && data.months} onChange={(m) => { setMonth(m); setFilter(""); }} onRefresh={refreshWithPhone} busy={busy || asking} />
+              <MonthBar month={month} months={data && data.months} onChange={(m) => { setMonth(m); setFilter(""); setPage(1); setFlaggedPage(1); }} onRefresh={refreshWithPhone} busy={busy || asking} />
               <PhoneStatus phone={phone} settings={settings} />
               {!data ? <Skeleton lines={5} /> : (
                 <>
-                  <CardBoundary><Tiles totals={data.totals} flagged={(data.flagged || []).length} /></CardBoundary>
-                  <CardBoundary><FlaggedCard rows={data.flagged || []} onChanged={reload} /></CardBoundary>
+                  <CardBoundary><Tiles totals={data.totals} flagged={data.flaggedTotal ?? (data.flagged || []).length} /></CardBoundary>
+                  <CardBoundary><FlaggedCard rows={data.flagged || []} total={data.flaggedTotal ?? (data.flagged || []).length} unmatchedTotal={data.flaggedUnmatchedTotal || 0} page={data.flaggedPage || 1} pages={data.flaggedPages || 1} onPage={setFlaggedPage} onChanged={reload} /></CardBoundary>
                   <CardBoundary><QuickSortCard month={month} categories={categories} onChanged={reload} refreshKey={data.rows} /></CardBoundary>
-                  <CardBoundary><CategoryBars totals={data.totals} selected={filter} onSelect={setFilter} /></CardBoundary>
-                  <CardBoundary><TxList rows={data.rows || []} categories={categories} filter={filter} onClear={() => setFilter("")} onChanged={reload} uncategorized={data.uncategorized || 0} reversedPairs={data.reversedPairs || 0} /></CardBoundary>
+                  <CardBoundary><CategoryBars totals={data.totals} selected={filter} onSelect={(value) => { setFilter(value); setPage(1); }} /></CardBoundary>
+                  <CardBoundary><TxList rows={data.rows || []} categories={categories} filter={filter} onClear={() => { setFilter(""); setPage(1); }} onChanged={reload} uncategorized={data.uncategorized || 0} reversedPairs={data.reversedPairs || 0} total={data.totalRows ?? (data.rows || []).length} page={data.page || 1} pages={data.pages || 1} pageSize={data.pageSize || pageSize} loading={busy} onPage={setPage} onSize={(n) => { setPageSize(n); setPage(1); }} /></CardBoundary>
                 </>
               )}
               <CardBoundary><GmailCard onDone={() => { setStatementsAt(Date.now()); reload(); }} /></CardBoundary>

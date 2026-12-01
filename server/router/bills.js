@@ -17,6 +17,7 @@ const authenticate = require("../middlewares/authenticate");
 const rateLimit = require("../middlewares/rateLimit");
 const Bill = require("../models/bill");
 const bills = require("../utils/bills");
+const { pageParams, windowOf } = require("../utils/paging");
 const ex = require("../utils/expenses");
 
 const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, message: "Too many changes. Slow down." });
@@ -44,6 +45,27 @@ router.get("/bills", authenticate, async (req, res) => {
         res.set("Cache-Control", "no-store");
         const days = daysOf(req.query.days), today = bills.ist(nowOf(req));
         await autoSettle(req);
+
+        // Paged website requests fetch unpaid and paid bills separately. Keep the original combined
+        // response for older clients, the Money summary card and the due-date banner.
+        if (req.query.page !== undefined) {
+            const status = String(req.query.status || "unpaid");
+            if (!["unpaid", "paid"].includes(status)) return res.status(400).json({ error: "Choose unpaid or paid bills." });
+            const filter = { owner: req.rootUser._id, status };
+            const total = await Bill.countDocuments(filter);
+            const w = windowOf(total, pageParams(req.query, { size: 25, max: 100 }));
+            const sort = status === "unpaid" ? { dueDate: 1, _id: 1 } : { paidAt: -1, dueDate: -1, _id: -1 };
+            const docs = await Bill.find(filter).sort(sort).skip(w.skip).limit(w.pageSize).lean();
+            const list = await view(req, docs, days);
+            if (status === "unpaid") list.sort(bills.dueSort);
+            else list.sort((a, b) => String(b.paidAt || "").localeCompare(String(a.paidAt || "")) || String(b.dueDate || "").localeCompare(String(a.dueDate || "")));
+            return res.json({
+                today, days, bills: list,
+                due: status === "unpaid" ? list.filter((b) => b.state === "overdue" || b.state === "today" || b.state === "soon") : [],
+                total: w.total, page: w.page, pages: w.pages, pageSize: w.pageSize
+            });
+        }
+
         const docs = await Bill.find({ owner: req.rootUser._id }).sort({ dueDate: 1 }).limit(500).lean();
         const list = (await view(req, docs, days)).sort(bills.dueSort);
         res.json({ today, days, bills: list, due: list.filter((b) => b.state === "overdue" || b.state === "today" || b.state === "soon") });
