@@ -1,60 +1,74 @@
-# Stashr Visual Form Agent (test branch)
+# Stashr local form-agent test (feature branch)
 
-This branch adds a visual screen-understanding loop to Stashr Hub and an owned demo application used to verify it end to end.
+This branch provides two separate paths:
 
-## What is included
+1. **Owned demo lab:** Stashr Hub reads its own demo activity through Android Accessibility and asks Qwen3-0.6B INT4, running on the tablet, for one safe UI action at a time. No screenshot or form tree is sent to a cloud model.
+2. **LinkedIn Easy Apply:** the existing Hub runner reads LinkedIn's Accessibility tree locally, sends one page of field metadata to the server, and fills/verifies returned answers. Exact profile rules and the saved answer bank are first; Groq is preferred for suitable unknown text questions. Sensitive or uncertain questions are sent back for confirmation. The server's fine-tuned stashr-qwen remains the suggestion/learning model.
 
-- Hub captures a screenshot and a compact Accessibility element tree from its own demo activity.
-- The server sends both to a configured vision-capable model and requests exactly one next action.
-- The server validates the action against a strict allow-list and fixed synthetic demo answers before returning it to Hub.
-- Hub fills a field, presses a known demo button, selects a known demo option, or scrolls, then captures the next screen.
-- Completion is accepted only after the visible success text "Demo application submitted successfully" appears.
-- The website page at /job-agent-test shows Hub status, vision-provider availability, run status, model, screen summary and the event timeline.
+The demo is intentionally not a real job application. Its final button records a local success screen only.
 
-The demo activity and final Submit test application button are owned by Stashr. No external website is opened and no real job application is sent.
+## On-device model
 
-## Requirements
+- Model: `litert-community/Qwen3-0.6B`, dynamic INT4 model file `Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm` (about 328 MiB).
+- LiteRT-LM downloads the model into Stashr Hub's app-private storage on the first test run. The weights are not packaged in the APK.
+- The Hub tries GPU first and uses CPU if GPU initialization is unavailable.
+- Keep Wi-Fi enabled for the first download and allow at least 400 MiB free app storage. Actual speed and memory use depend on the Samsung tablet chipset, RAM and Android build; this branch cannot benchmark the physical device remotely.
+- The model receives only the local demo Accessibility text tree. It does not receive real candidate profile data.
 
-- A paired Stashr Hub device connected to the same Stashr account.
-- Android 11 (API 30) or newer for the Accessibility screenshot API.
-- Stashr Hub's Accessibility service enabled.
-- At least one supported vision provider configured on the Stashr server.
+## Laptop checks
 
-## Vision provider configuration
+Use JDK 21 for the Hub build and Node.js 22 for the server/web test commands.
 
-Choose a vision-capable model from a provider already supported by Stashr. Configure its key and an explicit model override:
+```bash
+git fetch origin
+git checkout feat/visual-form-agent
 
-| Provider | API key | Model override |
-| --- | --- | --- |
-| OpenAI | OPENAI_API_KEY | FORM_AGENT_OPENAI_MODEL |
-| Anthropic | ANTHROPIC_API_KEY | FORM_AGENT_ANTHROPIC_MODEL |
-| Gemini | GEMINI_API_KEY | FORM_AGENT_GEMINI_MODEL |
-| Groq (opt-in) | Stashr Groq key pool | FORM_AGENT_GROQ_MODEL |
-| Ollama (opt-in) | OLLAMA_URL | FORM_AGENT_OLLAMA_MODEL |
+cd server
+npm ci
+npm test
+```
 
-An explicit FORM_AGENT_*_MODEL override is required for every provider. Stashr will not reuse a generic text-model default: select a model documented by its provider as supporting image input. Groq must also be enabled for the linkedin service in Stashr's Groq key pool. Ollama must point to a locally hosted vision model.
+For the web app, in a second terminal:
 
-Screenshots are resized/compressed to fit the server request limit, sent to the configured vision provider to make a decision, and are not stored in the visual test database. The server stores run status, provider/model names, a short Accessibility text summary and event notes.
+```bash
+cd client
+npm ci
+npm run lint
+npm test
+npm run build
+npm run dev
+```
 
-## Run the test
+Start the server using the repository's local environment and database configuration (`npm run dev:start` from `server`). Sign in to the local website, pair the Hub with that test server, and open `/job-agent-test`.
 
-1. Deploy the server and website code from this branch to a test environment that uses the Stashr database and the configured vision key.
-2. Build/install the debug APK from the workflow artifact named stashr-hub-visual-form-test-debug.
-3. Open Stashr Hub and confirm its Accessibility service is connected.
-4. Open the Stashr website and visit Visual form lab at /job-agent-test.
-5. Confirm that the Hub is Online and a vision provider is Ready.
-6. Press Run demo application. Watch the status and event timeline until it completes or reports a safe failure.
+## Build and install the tablet APK
 
-The screen flow includes personal demo fields, checkboxes, radio buttons, a review page and a local success page. The answer values are synthetic: Demo Candidate, demo.candidate@example.test, 9999900000, 2 years and Gurugram.
+From the repository root:
 
-## Build locally
+```bash
+cd hub-app
+./gradlew testDebugUnitTest assembleDebug --no-daemon
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
 
-From the hub-app directory run:
+On Windows use `gradlew.bat` instead of `./gradlew`. Enable Stashr Hub's Accessibility service, keep the tablet online, then start **Run demo application** from `/job-agent-test`. The first run downloads the local model. Later runs reuse the downloaded file.
 
-    ./gradlew testDebugUnitTest assembleDebug --no-daemon
+The feature workflow also builds a debug APK and uploads the artifact `stashr-hub-visual-form-test-debug` for 14 days. Download that artifact from the GitHub Actions run for this branch and install the APK on the tablet.
 
-The branch workflow runs server tests, web lint/tests/build, Hub unit tests and builds the debug APK. It uploads the APK as a 14-day workflow artifact.
+## What the status means
 
-## Safety and limitations
+- **Queued / Opening:** request reached the paired Hub and the local model is being prepared.
+- **Observing:** an Accessibility text tree was read locally.
+- **Acting:** one validated action was executed.
+- **Completed:** the demo's exact success message was detected from Accessibility.
+- **Failed / Cancelled:** the run stopped; inspect the event timeline for the reason.
 
-This validates the screenshot → Accessibility → vision plan → action → next-screen verification loop on the Stashr-owned demo activity. It does not claim that every arbitrary third-party form can be filled successfully. Real job sites vary, may have CAPTCHA/login steps, and can prohibit automation. The visual runner is intentionally restricted to its own demo package and server-validated action allow-list. Use permitted, user-approved integrations for real external applications.
+For live LinkedIn jobs, the existing LinkedIn dashboard records `needs_answer`, `ready` (dry run), `applied` (only after the success confirmation), `failed` and related events. The existing submit setting remains an explicit gate; do not turn it on for bulk testing without reviewing the candidate, answers and destination.
+
+## Server Qwen training
+
+The tablet's Qwen3 model is only for local UI reasoning. The separate server model `stashr-qwen` remains the fine-tuned Qwen2.5-0.5B LinkedIn answer model. When this branch is merged into `main` and the updated server code is deployed to the Oracle VM, the existing `stashr-qwen-train.timer` / `nightly.sh` pipeline continues to export the answer bank, train, evaluate on held-out examples and promote only when its score is not worse. GitHub Actions does not train on personal application data.
+
+## Safety boundary
+
+The local form lab can only fill its own synthetic demo fields and use its own allow-listed buttons/options. It cannot drive LinkedIn or another third-party package. The live LinkedIn runner is a separate Accessibility integration; it keeps user-sensitive/unknown questions in the confirmation path and does not treat a page being filled as proof that an application was submitted.

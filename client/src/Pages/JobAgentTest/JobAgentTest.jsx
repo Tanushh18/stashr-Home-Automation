@@ -71,20 +71,20 @@ export default function JobAgentTest() {
   };
 
   if (!health) return <div className="rd-page"><Section title="Visual form lab"><Skeleton lines={5} /></Section></div>;
-  const providers = health.vision?.providers || [];
+  const localModel = health.onDeviceModel || { ready: false, model: "Qwen3-0.6B INT4" };
   const hub = health.hub || {};
   const terminal = run && !ACTIVE.has(run.status);
 
   return (
     <div className="rd-page visual-lab">
       <header className="rd-pagehead">
-        <h1>Visual form lab</h1>
-        <p>Run an end-to-end screen-understanding test on Stashr Hub. The Hub captures its own demo form, asks a vision model for one safe action at a time, performs it and verifies the next screen.</p>
+        <h1>Local AI form lab</h1>
+        <p>Run an end-to-end test using Android Accessibility and Qwen3-0.6B directly on the tablet. The demo screen text stays on-device; screenshots are not uploaded to a vision API.</p>
       </header>
 
       {error ? <div className="visual-lab__error" role="alert">{error}</div> : null}
 
-      <Section title="Connection" subtitle="The test needs a paired Stashr Hub tablet and one configured vision-capable model.">
+      <Section title="Connection" subtitle="The test needs a paired Stashr Hub tablet. The local Qwen model downloads to the tablet the first time you run it.">
         <div className="visual-lab__grid">
           <div className="visual-lab__fact">
             <span>Stashr Hub</span>
@@ -92,9 +92,9 @@ export default function JobAgentTest() {
             <small>{hub.name || "No paired Hub found"}{hub.lastSeen ? " · last seen " + stamp(hub.lastSeen) : ""}</small>
           </div>
           <div className="visual-lab__fact">
-            <span>Vision model</span>
-            <strong className={health.vision?.ready ? "is-good" : "is-bad"}>{health.vision?.ready ? "Ready" : "Not configured"}</strong>
-            <small>{providers.length ? providers.map((p) => p.label + " · " + p.model).join(" / ") : "Add a supported vision provider and model to the server environment."}</small>
+            <span>On-device language model</span>
+            <strong className={localModel.ready ? "is-good" : "is-bad"}>{localModel.ready ? "Ready to download" : "Not available"}</strong>
+            <small>{localModel.model || "Qwen3-0.6B INT4"} · first download about 328 MiB · GPU when supported, CPU fallback</small>
           </div>
         </div>
       </Section>
@@ -105,19 +105,19 @@ export default function JobAgentTest() {
           <div>
             <strong>What the test checks</strong>
             <ul>
-              <li>Capture a screenshot and the Accessibility element tree.</li>
-              <li>Understand different fields, buttons, checkboxes and radio choices.</li>
+              <li>Read labels, hints, input types and controls from the Android Accessibility tree.</li>
+              <li>Use Qwen3-0.6B locally to choose one safe action at a time; no screenshot upload.</li>
               <li>Fill only fixed synthetic demo answers.</li>
               <li>Verify every screen change and record the full timeline.</li>
             </ul>
           </div>
           <div className="visual-lab__actions">
-            <button className="rd-btn is-primary" onClick={start} disabled={busy || !hub.online || !health.vision?.ready || Boolean(run && ACTIVE.has(run.status))}>
+            <button className="rd-btn is-primary" onClick={start} disabled={busy || !hub.online || Boolean(run && ACTIVE.has(run.status))}>
               {busy ? "Working…" : "Run demo application"}
             </button>
             {run && ACTIVE.has(run.status) ? <button className="rd-btn rd-btn" onClick={cancel} disabled={busy}>Cancel test</button> : null}
             {!hub.online ? <small>Bring the paired Hub online to enable the test.</small> : null}
-            {!health.vision?.ready ? <small>Configure a vision model on the server to enable the test.</small> : null}
+            {hub.online ? <small>The tablet downloads the local model on its first run. Keep Wi-Fi on and allow about 400 MiB free storage.</small> : null}
           </div>
         </div>
       </Section>
@@ -127,7 +127,7 @@ export default function JobAgentTest() {
           <div className="visual-lab__stats">
             <div><span>Status</span><strong>{STATUS[run.status] || run.status}</strong></div>
             <div><span>Steps</span><strong>{run.step || 0}</strong></div>
-            <div><span>Vision model</span><strong>{run.provider ? run.provider + " / " + run.model : "—"}</strong></div>
+            <div><span>Local model</span><strong>{run.provider ? run.provider + " / " + run.model : "—"}</strong></div>
           </div>
           <p className="visual-lab__message">{run.message || "Waiting for the Hub…"}</p>
           {run.lastScreenSummary ? <details className="visual-lab__screen"><summary>Latest Accessibility screen summary</summary><p>{run.lastScreenSummary}</p></details> : null}
@@ -145,7 +145,7 @@ export default function JobAgentTest() {
         </Section>
       ) : null}
 
-      <p className="visual-lab__disclaimer">Real LinkedIn and third-party job applications are intentionally not automated by this lab. Use this demo to validate the visual agent mechanics before integrating any permitted, user-approved workflow.</p>
+      <p className="visual-lab__disclaimer">This lab submits only its local synthetic demo form. Real LinkedIn Easy Apply uses the separate Accessibility-first LinkedIn runner: saved profile/rules and answer bank first, Groq for suitable unknown text questions, and your own Qwen model for suggestions and nightly learning. Sensitive or uncertain questions wait for your answer; real submission stays behind the existing explicit submit setting.</p>
     </div>
   );
 }

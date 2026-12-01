@@ -124,7 +124,7 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
     if (PERSONAL.test(field.label)) return null;
     const prompt = modelPrompt(field, profile, bank);
     // The form waits for the cloud models only; the local model (slow on a 1-core server) runs later, for suggestions (see suggest).
-    const r = await complete(SYSTEM, prompt, local ? { maxTokens: 150, only: "local" } : { maxTokens: 150, exclude: "local" }).catch(() => null);
+    const r = await complete(SYSTEM, prompt, local ? { maxTokens: 150, only: "local" } : { maxTokens: 150, prefer: "groq", exclude: "local" }).catch(() => null);
     if (!r || !r.text) return null;
     let j = null;
     try { j = JSON.parse((/\{[\s\S]*\}/.exec(r.text) || [""])[0]); } catch { return null; }

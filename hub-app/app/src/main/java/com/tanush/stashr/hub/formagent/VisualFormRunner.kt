@@ -2,11 +2,9 @@ package com.tanush.stashr.hub.formagent
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Bundle
 import android.os.PowerManager
-import android.util.Base64
 import android.view.accessibility.AccessibilityNodeInfo
 import com.tanush.stashr.hub.core.Api
 import com.tanush.stashr.hub.core.ScreenGuard
@@ -21,28 +19,36 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 
-/** The screenshot/Accessibility/vision/action loop for the owned Stashr demo form. */
+/**
+ * Accessibility-first demo runner. Only the local Accessibility text tree is passed to Qwen3 on
+ * this tablet. It captures no screenshots and sends no screen content to any cloud model.
+ */
 object VisualFormRunner {
-    private const val MAX_STEPS = 32
-    private const val RUN_MS = 8 * 60_000L
-    private const val TAG = "StashrVisualForm"
-
-    private data class ScreenSnapshot(
-        val nodes: List<AccessibilityNodeInfo>,
-        val elements: JSONArray,
-        val screenshot: String
+    private const val MAX_STEPS = 28
+    private const val RUN_MS = 12 * 60_000L
+    private const val PROVIDER = "on-device"
+    private const val MODEL = "Qwen3-0.6B INT4"
+    private val demoAnswers = mapOf(
+        "fullName" to "Demo Candidate",
+        "email" to "demo.candidate@example.test",
+        "phone" to "9999900000",
+        "experience" to "2",
+        "location" to "Gurugram"
     )
+
+    private data class Snapshot(val nodes: List<AccessibilityNodeInfo>, val elements: JSONArray)
 
     suspend fun run(ctx: Context, args: JSONObject, api: Api): String {
         val runId = args.optString("runId")
-        if (!runId.matches(Regex("^[a-f0-9]{24}$"))) throw IllegalArgumentException("Invalid visual test id")
+        require(runId.matches(Regex("^[a-f0-9]{24}$"))) { "Invalid visual test id." }
+        suspend fun report(status: String, step: Int, message: String): JSONObject =
+            sendEvent(api, runId, status, step, message, PROVIDER, MODEL)
         suspend fun failBeforeLock(message: String): Nothing {
-            try { sendEvent(api, runId, "failed", 0, message) } catch (_: Exception) { }
+            try { sendEvent(api, runId, "failed", 0, message, PROVIDER, MODEL) } catch (_: Exception) { }
             throw IllegalStateException(message)
         }
-        if (android.os.Build.VERSION.SDK_INT < 30) failBeforeLock("Screenshot-based visual testing needs Android 11 or newer.")
+
         if (!AccessibilityHeal.ensure(ctx)) failBeforeLock("Turn on Stashr Hub in Accessibility settings first.")
         if (WaLeadSender.isBusy() || WhatsAppSender.job?.done == false) failBeforeLock("WhatsApp is using the tablet screen.")
         if (!TabletLock.tryLinkedIn(false)) failBeforeLock("The tablet screen is already in use.")
@@ -50,113 +56,109 @@ object VisualFormRunner {
         val wasOff = ScreenGuard.wasOff(ctx)
         val wake = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(
             PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
-            "stashr:visual-form"
+            "stashr:local-form-test"
         )
+        val qwen = OnDeviceQwen(ctx)
         var step = 0
         var waits = 0
         try {
-            wake.acquire(RUN_MS + 20_000)
-            val opening = sendEvent(api, runId, "opening", 0, "Opening the owned Stashr demo application.")
-            if (opening.optBoolean("cancelled")) return "cancelled: You cancelled the test before it opened."
-            ctx.startActivity(Intent(ctx, FormTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
-            delay(1800)
+            wake.acquire(RUN_MS + 30_000)
+            val opening = report("opening", 0, "Preparing the local model. No screenshots or form data are sent to a cloud model.")
+            if (opening.optBoolean("cancelled")) return "cancelled: Test cancelled."
+            val backend = qwen.prepare { progress ->
+                val event = report("opening", 0, progress)
+                if (event.optBoolean("cancelled")) throw IllegalStateException("Local model setup was cancelled.")
+            }
+            report("opening", 0, "$MODEL ready on $backend. Opening the owned demo form.")
+            ctx.startActivity(Intent(ctx, FormTestActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            delay(1300)
 
             return withTimeout(RUN_MS) {
                 while (step < MAX_STEPS) {
                     if (TabletLock.whatsappWants() || WaLeadSender.isBusy() || WhatsAppSender.job?.done == false) {
-                        sendEvent(api, runId, "failed", step, "Stopped because WhatsApp needs the tablet screen.")
-                        return@withTimeout "Visual form test paused for WhatsApp."
+                        report("failed", step, "Stopped because WhatsApp needs the tablet screen.")
+                        return@withTimeout "Stopped: WhatsApp needs the tablet screen."
                     }
-                    val snap = snapshot(ctx) ?: throw IllegalStateException("Could not capture the demo screen. Check Stashr Hub Accessibility permission.")
-                    sendEvent(api, runId, "observing", step, "Captured screen " + (step + 1) + " and " + snap.nodes.size + " Accessibility elements.")
-                    val body = JSONObject()
-                        .put("runId", runId)
-                        .put("step", step)
-                        .put("mimeType", "image/jpeg")
-                        .put("imageBase64", snap.screenshot)
-                        .put("elements", snap.elements)
-                    val response = withContext(Dispatchers.IO) {
-                        api.post("/home/agent/visual-form-tests/observe", body, timeoutMs = 75_000)
-                    }
-                    if (response.optBoolean("cancelled")) {
-                        return@withTimeout "Visual form test cancelled."
-                    }
+                    val screen = snapshot(ctx) ?: error("Could not read the demo form through Android Accessibility.")
+                    val observing = report("observing", step, "Read ${screen.nodes.size} Accessibility elements locally.")
+                    if (observing.optBoolean("cancelled")) return@withTimeout "cancelled: Test cancelled."
+                    val raw = qwen.generate(promptFor(screen.elements, step))
+                    val action = validateAction(raw, screen.nodes)
                     if (TabletLock.whatsappWants() || WaLeadSender.isBusy() || WhatsAppSender.job?.done == false) {
-                        sendEvent(api, runId, "failed", step, "Stopped before acting because WhatsApp needs the tablet screen.")
-                        return@withTimeout "Visual form test paused for WhatsApp."
+                        report("failed", step, "Stopped before acting because WhatsApp needs the tablet screen.")
+                        return@withTimeout "Stopped: WhatsApp needs the tablet screen."
                     }
-                    val action = response.optJSONObject("action") ?: throw IllegalStateException("The vision service returned no action.")
-                    val type = action.optString("type")
-                    val note = action.optString("reason", "Model selected " + type)
-                    when (type) {
+                    val note = action.optString("reason", "Qwen chose ${action.optString("type")}.")
+                    when (action.optString("type")) {
                         "fill" -> {
-                            val index = action.optInt("targetIndex", -1)
-                            val node = snap.nodes.getOrNull(index) ?: throw IllegalStateException("Vision selected a field that is no longer on screen.")
-                            if (!node.isEditable) throw IllegalStateException("Selected screen element is not an editable field.")
-                            val value = action.optString("value")
-                            if (value.isBlank()) throw IllegalStateException("The approved demo value was empty.")
+                            val node = screen.nodes[action.getInt("targetIndex")]
+                            val value = action.getString("value")
                             val set = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
                             node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                            val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, set)
-                            if (!ok) throw IllegalStateException("Android could not fill the selected demo field.")
-                            sendEvent(api, runId, "acting", step + 1, "Filled " + action.optString("valueKey") + ". " + note)
+                            check(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, set)) { "Android could not fill the demo field." }
+                            delay(180)
+                            node.refresh()
+                            check(node.text?.toString() == value) { "The value did not stick in ${action.optString("valueKey")}; stopping safely." }
+                            report("acting", step + 1, "Filled and verified ${action.getString("valueKey")}. $note")
                             waits = 0
                         }
                         "click" -> {
-                            val index = action.optInt("targetIndex", -1)
-                            val node = snap.nodes.getOrNull(index) ?: throw IllegalStateException("Selected button is no longer on screen.")
-                            val service = WhatsAppAccessibility.instance ?: throw IllegalStateException("Stashr Hub Accessibility service disconnected.")
-                            if (!service.press(node)) throw IllegalStateException("Android could not press the selected demo button.")
-                            sendEvent(api, runId, "acting", step + 1, "Pressed " + actionLabel(node) + ". " + note)
+                            val node = screen.nodes[action.getInt("targetIndex")]
+                            val service = WhatsAppAccessibility.instance ?: error("Stashr Hub Accessibility service disconnected.")
+                            val pressed = service.press(node) || (node.parent?.let { service.press(it) } == true)
+                            check(pressed) { "Android could not press the approved demo button." }
+                            report("acting", step + 1, "Pressed ${action.optString("targetLabel")}. $note")
                             waits = 0
                         }
                         "toggle" -> {
-                            val index = action.optInt("targetIndex", -1)
-                            val node = snap.nodes.getOrNull(index) ?: throw IllegalStateException("Selected option is no longer on screen.")
-                            if (!node.isCheckable) throw IllegalStateException("Selected option is not checkable.")
-                            val service = WhatsAppAccessibility.instance ?: throw IllegalStateException("Stashr Hub Accessibility service disconnected.")
-                            if (!node.isChecked && !service.press(node)) throw IllegalStateException("Android could not select the demo option.")
-                            sendEvent(api, runId, "acting", step + 1, "Selected " + actionLabel(node) + ". " + note)
+                            val node = screen.nodes[action.getInt("targetIndex")]
+                            val service = WhatsAppAccessibility.instance ?: error("Stashr Hub Accessibility service disconnected.")
+                            if (!node.isChecked) {
+                                val pressed = service.press(node) || (node.parent?.let { service.press(it) } == true)
+                                check(pressed) { "Android could not select the approved demo option." }
+                            }
+                            report("acting", step + 1, "Selected ${action.optString("targetLabel")}. $note")
                             waits = 0
                         }
                         "scroll" -> {
-                            val index = action.optInt("targetIndex", -1)
-                            val node = snap.nodes.getOrNull(index) ?: throw IllegalStateException("Selected scroll area is no longer on screen.")
+                            val node = screen.nodes[action.getInt("targetIndex")]
                             val moved = node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) || swipe(node)
-                            if (!moved) throw IllegalStateException("The selected demo area could not be scrolled.")
-                            sendEvent(api, runId, "acting", step + 1, "Scrolled the form. " + note)
+                            check(moved) { "The approved demo area could not be scrolled." }
+                            report("acting", step + 1, "Scrolled the demo form. $note")
                             waits = 0
                         }
-                        "wait", "unknown" -> {
-                            waits += 1
-                            sendEvent(api, runId, "observing", step + 1, "Waiting for a clearer screen. " + note)
-                            if (waits >= 3) throw IllegalStateException("Vision was unsure on three consecutive observations: " + note)
-                            delay(1200)
+                        "wait" -> {
+                            waits++
+                            report("observing", step + 1, "Qwen was unsure; re-reading the text tree ($waits/3). $note")
+                            if (waits >= 3) error("Qwen could not confidently interpret the screen after three reads.")
+                            delay(700)
                         }
                         "complete" -> {
-                            sendEvent(api, runId, "completed", step + 1, "Demo success screen verified.")
-                            return@withTimeout "completed: Demo form filled and verified successfully."
+                            report("completed", step + 1, "Success message detected through Accessibility.")
+                            return@withTimeout "completed: Demo form filled and verified with $MODEL on the tablet."
                         }
-                        else -> throw IllegalStateException("Unsupported visual action: " + type)
                     }
-                    step += 1
-                    delay(650)
+                    step++
+                    delay(250)
                 }
-                throw IllegalStateException("The demo form exceeded the maximum number of visual steps.")
+                error("The demo form exceeded the maximum number of safe steps.")
             }
         } catch (e: Exception) {
-            try { sendEvent(api, runId, "failed", step, e.message ?: "Visual form test failed.") } catch (_: Exception) { }
+            try { report("failed", step, e.message ?: "Local form test failed.") } catch (_: Exception) { }
             throw e
         } finally {
+            try { qwen.close() } catch (_: Exception) { }
             WhatsAppAccessibility.instance?.hideKeyboard(false)
             try { if (wake.isHeld) wake.release() } catch (_: Exception) { }
-            try { ctx.startActivity(Intent(ctx, com.tanush.stashr.hub.ui.DashboardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) } catch (_: Exception) { }
+            try { ctx.startActivity(Intent(ctx, com.tanush.stashr.hub.ui.DashboardActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) } catch (_: Exception) { }
             TabletLock.releaseLinkedIn()
             ScreenGuard.restore(ctx, wasOff)
         }
     }
 
-    private suspend fun snapshot(ctx: Context): ScreenSnapshot? = withContext(Dispatchers.IO) {
+    private suspend fun snapshot(ctx: Context): Snapshot? = withContext(Dispatchers.Default) {
         val service = WhatsAppAccessibility.instance ?: return@withContext null
         val roots = service.allRoots().filter { it.packageName?.toString() == ctx.packageName }
         if (roots.isEmpty()) return@withContext null
@@ -166,57 +168,127 @@ object VisualFormRunner {
         if (visible.isEmpty()) return@withContext null
         val elements = JSONArray()
         visible.forEachIndexed { index, node ->
-            val box = Rect()
-            node.getBoundsInScreen(box)
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
             elements.put(JSONObject()
                 .put("index", index)
-                .put("text", node.text?.toString().orEmpty().take(180))
-                .put("label", node.contentDescription?.toString().orEmpty().take(180))
-                .put("hint", node.hintText?.toString().orEmpty().take(180))
-                .put("contentDescription", node.contentDescription?.toString().orEmpty().take(180))
+                .put("text", node.text?.toString().orEmpty().take(120))
+                .put("label", node.contentDescription?.toString().orEmpty().take(120))
+                .put("hint", node.hintText?.toString().orEmpty().take(120))
                 .put("viewId", node.viewIdResourceName.orEmpty().take(100))
-                .put("className", node.className?.toString().orEmpty().take(100))
+                .put("className", node.className?.toString().orEmpty().take(80))
                 .put("editable", node.isEditable)
                 .put("clickable", node.isClickable)
                 .put("checkable", node.isCheckable)
                 .put("checked", node.isChecked)
                 .put("scrollable", node.isScrollable)
-                .put("bounds", JSONObject().put("left", box.left).put("top", box.top).put("right", box.right).put("bottom", box.bottom)))
+                .put("bounds", JSONObject().put("left", bounds.left).put("top", bounds.top)
+                    .put("right", bounds.right).put("bottom", bounds.bottom)))
         }
-        val bitmap = service.screenshot() ?: return@withContext null
-        val output = ByteArrayOutputStream()
-        try {
-            val scaled = if (bitmap.width > 900) Bitmap.createScaledBitmap(bitmap, 900, (bitmap.height * 900f / bitmap.width).toInt(), true) else bitmap
-            scaled.compress(Bitmap.CompressFormat.JPEG, 58, output)
-            if (scaled !== bitmap) scaled.recycle()
-        } finally { bitmap.recycle() }
-        val encoded = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
-        if (encoded.length > 700000) return@withContext null
-        ScreenSnapshot(visible, elements, encoded)
+        Snapshot(visible, elements)
     }
 
     private fun collect(node: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>, depth: Int) {
-        if (node == null || depth > 28 || out.size >= 160) return
+        if (node == null || depth > 28 || out.size >= 180) return
         if (node.isVisibleToUser) out.add(node)
         for (i in 0 until node.childCount) collect(node.getChild(i), out, depth + 1)
     }
 
-    private fun actionLabel(node: AccessibilityNodeInfo): String =
-        (node.text?.toString() ?: node.contentDescription?.toString() ?: "option").take(80)
+    private fun describe(node: AccessibilityNodeInfo): String {
+        val parts = ArrayList<String>()
+        var current: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (current != null && depth++ < 3) {
+            listOf(current.text?.toString(), current.contentDescription?.toString(), current.hintText?.toString(), current.viewIdResourceName)
+                .filterNotNull().map { it.trim() }.filter { it.isNotEmpty() }.forEach { parts.add(it) }
+            current = current.parent
+        }
+        return parts.distinct().joinToString(" ").take(260)
+    }
+
+    private fun promptFor(elements: JSONArray, step: Int): String = buildString {
+        append("Choose one safe next action for the owned Stashr Hub demo form. It is not LinkedIn or another website.\n")
+        append("Step: ").append(step).append("\n")
+        append("Return strict JSON: {\"type\":\"fill|click|toggle|scroll|wait|complete\",\"targetIndex\":0,\"valueKey\":\"email\",\"confidence\":0.0,\"reason\":\"brief\"}.\n")
+        append("Fill keys: fullName,email,phone,experience,location. Buttons: Continue, Review application, Submit test application, Start over. ")
+        append("Options: Kotlin, Node.js, Remote, Hybrid, On-site. Use only supplied element indexes. ")
+        append("Complete only if the success message is visible. If unsure return wait.\nAccessibility elements: ")
+        append(elements.toString())
+    }
+
+    private fun validateAction(raw: String, nodes: List<AccessibilityNodeInfo>): JSONObject {
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        require(start >= 0 && end > start) { "Qwen did not return JSON." }
+        val plan = JSONObject(raw.substring(start, end + 1))
+        val type = plan.optString("type").lowercase()
+        val confidence = plan.optDouble("confidence", 0.0)
+        val reason = plan.optString("reason").take(160)
+        if (type == "wait") return JSONObject().put("type", "wait").put("reason", reason)
+        require(confidence >= 0.78) { "Qwen confidence was too low to act safely." }
+        if (type == "complete") {
+            require(nodes.any { describe(it).contains("Demo application submitted successfully", true) }) {
+                "Completion refused: the demo success text is not visible."
+            }
+            return JSONObject().put("type", type).put("reason", reason)
+        }
+        require(type in setOf("fill", "click", "toggle", "scroll")) { "Unsupported Qwen action." }
+        val index = plan.optInt("targetIndex", -1)
+        require(index in nodes.indices) { "Qwen selected an invalid Accessibility element." }
+        val node = nodes[index]
+        val label = describe(node)
+        when (type) {
+            "fill" -> {
+                val key = plan.optString("valueKey")
+                val value = demoAnswers[key] ?: error("Unknown demo answer key.")
+                require(node.isEditable) { "Qwen did not select an editable field." }
+                val matches = when (key) {
+                    "fullName" -> Regex("\\b(full name|your name|candidate name)\\b", RegexOption.IGNORE_CASE).containsMatchIn(label)
+                    "email" -> Regex("\\b(e-?mail)\\b", RegexOption.IGNORE_CASE).containsMatchIn(label)
+                    "phone" -> Regex("\\b(phone|mobile|telephone)\\b", RegexOption.IGNORE_CASE).containsMatchIn(label)
+                    "experience" -> Regex("\\b(years? of experience|experience years|total experience)\\b", RegexOption.IGNORE_CASE).containsMatchIn(label)
+                    "location" -> Regex("\\b(city|location|current city)\\b", RegexOption.IGNORE_CASE).containsMatchIn(label)
+                    else -> false
+                }
+                require(matches) { "The answer key does not match the selected field label." }
+                return JSONObject().put("type", type).put("targetIndex", index).put("valueKey", key)
+                    .put("value", value).put("reason", reason)
+            }
+            "click" -> {
+                val allowed = listOf("Continue", "Review application", "Submit test application", "Start over")
+                val button = allowed.firstOrNull { label.contains(it, true) } ?: error("Button is outside the demo allow-list.")
+                require(node.isClickable || node.parent?.isClickable == true) { "Selected demo button is not clickable." }
+                return JSONObject().put("type", type).put("targetIndex", index).put("targetLabel", button).put("reason", reason)
+            }
+            "toggle" -> {
+                val allowed = listOf("Kotlin", "Node.js", "Remote", "Hybrid", "On-site")
+                val option = allowed.firstOrNull { label.contains(it, true) } ?: error("Option is outside the demo allow-list.")
+                require(node.isCheckable || node.isClickable || node.parent?.isClickable == true) { "Selected demo option cannot be changed." }
+                return JSONObject().put("type", type).put("targetIndex", index).put("targetLabel", option).put("reason", reason)
+            }
+            "scroll" -> {
+                require(node.isScrollable) { "Selected element is not scrollable." }
+                return JSONObject().put("type", type).put("targetIndex", index).put("reason", reason)
+            }
+        }
+        error("Unsupported action.")
+    }
 
     private fun swipe(node: AccessibilityNodeInfo): Boolean {
         val service = WhatsAppAccessibility.instance ?: return false
-        val r = Rect()
-        node.getBoundsInScreen(r)
-        if (r.isEmpty) return false
-        return service.swipe(r.exactCenterX(), r.bottom - 20f, r.exactCenterX(), r.top + 20f, 350)
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        if (bounds.isEmpty) return false
+        return service.swipe(bounds.exactCenterX(), bounds.bottom - 20f, bounds.exactCenterX(), bounds.top + 20f, 350)
     }
 
-    private suspend fun sendEvent(api: Api, runId: String, status: String, step: Int, note: String): JSONObject {
-        return withContext(Dispatchers.IO) {
-            api.post("/home/agent/visual-form-tests/event",
-                JSONObject().put("runId", runId).put("status", status).put("step", step).put("message", note.take(230)),
-                timeoutMs = 15000)
-        }
+    private suspend fun sendEvent(
+        api: Api, runId: String, status: String, step: Int, message: String,
+        provider: String = PROVIDER, model: String = MODEL
+    ): JSONObject = withContext(Dispatchers.IO) {
+        api.post("/home/agent/visual-form-tests/event",
+            JSONObject().put("runId", runId).put("status", status).put("step", step)
+                .put("message", message.take(230)).put("provider", provider).put("model", model),
+            timeoutMs = 15_000)
     }
 }

@@ -37,3 +37,13 @@ Installs Ollama (starts with the plain 0.5B model so suggestions work from day o
 | rules + answer bank (`utils/liSeed.js`) | 100% of 308 | 0 |
 
 The rules and your answers do the real work; the model helps with questions nobody has seen yet.
+
+
+## How this feature uses the models
+
+There are two different Qwen runtimes; the tablet model is not the LinkedIn answer model.
+
+- **Tablet UI model:** Qwen3-0.6B INT4 is downloaded by Stashr Hub on the first local form-lab run (about 328 MiB). It reasons over the tablet's Accessibility text tree only. The model file lives in app-private storage, not in the APK. It is used for local UI decisions and does not receive candidate profile data or train itself.
+- **LinkedIn answer model:** stashr-qwen remains the server's Qwen2.5-0.5B fine-tuned model and keeps learning from the question/answer export. For live form filling, Stashr first uses exact profile rules and the saved answer bank; Groq is tried first for suitable unknown text questions, while sensitive or uncertain questions are sent back for your answer. The local server Qwen remains a suggestion/fallback and its answers are only promoted by the existing training gate.
+
+When this branch is merged into main and the updated server code is deployed to the Oracle VM, the VM's existing stashr-qwen-train.timer continues to export the LinkedIn bank and run nightly.sh. The trainer scores the candidate model on its held-out set and replaces the live stashr-qwen only when the score is not worse. GitHub Actions only runs tests/builds; it does not train on or upload your personal application data.

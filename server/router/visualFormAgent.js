@@ -37,6 +37,7 @@ router.get("/home/visual-form-tests/status", authenticate, async (req, res) => {
         ]);
         const providers = visual.visionStatus();
         return res.json({
+            onDeviceModel: { ready: true, provider: "on-device", model: "Qwen3-0.6B INT4", download: "first run on the tablet" },
             vision: { ready: providers.length > 0, providers },
             hub: hub ? { id: String(hub._id), name: hub.name, online: true, lastSeen: hub.lastSeen } : { id: "", name: "", online: false, lastSeen: null },
             latestRun: latest ? safeRun(latest) : null
@@ -48,11 +49,10 @@ router.post("/home/visual-form-tests", authenticate, writeLimiter, async (req, r
     try {
         const hub = await ownedHub(req.rootUser._id);
         if (!hub) return res.status(409).json({ error: "Pair and bring Stashr Hub online first." });
-        const providers = visual.visionStatus();
-        if (!providers.length) return res.status(503).json({ error: "No vision model is configured. Configure FORM_AGENT_OPENAI_MODEL, FORM_AGENT_ANTHROPIC_MODEL or FORM_AGENT_GEMINI_MODEL and its API key." });
         const run = await VisualFormTest.create({
             owner: req.rootUser._id, device: hub._id, mode: "demo", status: "queued",
-            message: "Waiting for Stashr Hub to open the demo form.",
+            provider: "on-device", model: "Qwen3-0.6B INT4",
+            message: "Waiting for Stashr Hub to download and load its local model.",
             events: [{ at: new Date(), step: 0, status: "queued", note: "Queued on " + hub.name }]
         });
         const entry = await automation.queue(hub, "visual_form_test", { runId: String(run._id), mode: "demo" }, { note: "Visual form demo queued" });
@@ -102,7 +102,10 @@ router.post("/home/agent/visual-form-tests/event", agentLimiter, (req, res, next
         const step = Math.min(100, Math.max(0, Number(b.step) || 0));
         const message = String(b.message || b.note || status).slice(0, 240);
         const update = {
-            $set: { status, message, ...(status === "completed" || status === "failed" ? { completedAt: at } : {}) },
+            $set: { status, message,
+                ...(typeof b.provider === "string" ? { provider: b.provider.slice(0, 40) } : {}),
+                ...(typeof b.model === "string" ? { model: b.model.slice(0, 80) } : {}),
+                ...(status === "completed" || status === "failed" || status === "cancelled" ? { completedAt: at } : {}) },
             $max: { step },
             $push: { events: { $each: [{ at, step, status, note: message }], $slice: -80 } }
         };
