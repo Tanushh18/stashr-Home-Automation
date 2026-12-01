@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
   getWaLink, connectWaLink, disconnectWaLink, getWaOrigins, importWaOrigin,
-  getWaOverview, saveWaSettings, resetWaSheet, sendWaReportNow, createWaSheet, saveWaSheet, deleteWaSheet, addWaPeople, addWaPeopleInBatches, getWaPeople, editWaPerson, sendWaSheetToWeThree, retryWaSheet, sendWaTest, getWaSend, getWaPictures, getWaPicture
+  getWaOverview, saveWaSettings, resetWaSheet, sendWaReportNow, createWaSheet, saveWaSheet, deleteWaSheet, addWaPeople, addWaPeopleInBatches, getWaPeople, editWaPerson, sendWaSheetToWeThree, retryWaSheet, sendWaTest, getWaSend, getWaSends, getWaPictures, getWaPicture
 } from "../../api/client";
 import { Section, Skeleton } from "../Render/RenderUi";
+import Pager from "../../Components/UI/Pager";
 import { errorMessage } from "../Render/renderUtils";
 import { ago } from "../../lib/smartHome";
 import { contactsFromFile, filterContacts, peopleFromLines, peopleFromRows, planSheets } from "../../lib/waContacts";
@@ -573,6 +574,43 @@ function NewSheet({ existing, onChanged }) {
   );
 }
 
+/** "Latest messages", one page at a time: the server pages it (GET /wa/sends), so a long history never has to be loaded at once. */
+function LatestMessages() {
+  const [res, setRes] = useState(null);                  // { sends, total, page, pages, pageSize }
+  const [status, setStatus] = useState("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [openRow, setOpenRow] = useState("");
+  const load = useCallback(async () => {
+    try {
+      const r = await getWaSends({ page, pageSize, status });
+      setRes(r);
+      if (r.page !== page) setPage(r.page);                // the list shrank under the page: the server gave the last one
+    } catch (e) { /* the overview above shows a lost connection; the last page stays */ }
+  }, [page, pageSize, status]);
+  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
+  const rows = (res && res.sends) || [];
+  return (
+    <Section title="Latest messages" subtitle="Every message the server handed to the tablet, and what the tablet answered."
+      actions={<select className="wa-input is-short" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}><option value="all">All</option><option value="sent">Sent</option><option value="failed">Failed</option><option value="queued">On the tablet</option></select>}>
+      {res === null ? <p className="wa-muted">Loading…</p> : res.total === 0 ? <p className="wa-muted">Nothing yet.</p> : (
+        <table className="wa-table"><thead><tr><th>When</th><th>To</th><th>From</th><th>Result</th><th /></tr></thead><tbody>
+          {rows.map((r) => (
+            <React.Fragment key={r.id}>
+              <tr><td>{ago(r.at)}</td><td>{r.name || "+" + r.phone}{r.kind === "test" ? " (test)" : r.kind === "custom" ? " (custom)" : r.kind === "report" ? " (report)" : ""}</td>
+                <td>{r.account === "normal" ? "WhatsApp" : "WhatsApp Business"}</td>
+                <td className={"wa-status is-" + r.status}>{r.status === "sent" ? "Sent" : r.status === "failed" ? "Failed" + (r.failedWhere ? " at " + (WHO[r.failedWhere] || r.failedWhere).toLowerCase() : "") + ": " + (r.result || "") : "On the tablet..."}</td>
+                <td><button className="rd-btn is-quiet" onClick={() => setOpenRow(openRow === r.id ? "" : r.id)}>{openRow === r.id ? "Hide steps" : "Steps"}</button></td></tr>
+              {openRow === r.id && <tr className="wa-steps-row"><td colSpan={5}><StepList steps={r.steps} failedWhere={r.failedWhere} status={r.status} /></td></tr>}
+            </React.Fragment>
+          ))}
+        </tbody></table>
+      )}
+      {res && res.total > 0 ? <Pager page={res.page} pages={res.pages} total={res.total} pageSize={res.pageSize} shown={rows.length} onPage={setPage} onSize={(n) => { setPageSize(n); setPage(1); }} /> : null}
+    </Section>
+  );
+}
+
 export default function WhatsAppSender() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -585,7 +623,6 @@ export default function WhatsAppSender() {
   const [cText, setCText] = useState("");
   const [cAcct, setCAcct] = useState("business");
   const [split, setSplit] = useState(null);
-  const [openRow, setOpenRow] = useState("");
   const editing = useRef(false);
 
   const load = useCallback(async () => {
@@ -720,21 +757,7 @@ export default function WhatsAppSender() {
       <ThreeLink onChanged={load} />
       <ContactsGroup onChanged={load} />
 
-      <Section title="Latest messages" subtitle="Every message the server handed to the tablet, and what the tablet answered.">
-        {data.recent.length === 0 ? <p className="wa-muted">Nothing yet.</p> : (
-          <table className="wa-table"><thead><tr><th>When</th><th>To</th><th>From</th><th>Result</th><th /></tr></thead><tbody>
-            {data.recent.map((r) => (
-              <React.Fragment key={r.id}>
-                <tr><td>{ago(r.at)}</td><td>{r.name || "+" + r.phone}{r.kind === "test" ? " (test)" : r.kind === "custom" ? " (custom)" : r.kind === "report" ? " (report)" : ""}</td>
-                  <td>{r.account === "normal" ? "WhatsApp" : "WhatsApp Business"}</td>
-                  <td className={"wa-status is-" + r.status}>{r.status === "sent" ? "Sent" : r.status === "failed" ? "Failed" + (r.failedWhere ? " at " + (WHO[r.failedWhere] || r.failedWhere).toLowerCase() : "") + ": " + (r.result || "") : "On the tablet..."}</td>
-                  <td><button className="rd-btn is-quiet" onClick={() => setOpenRow(openRow === r.id ? "" : r.id)}>{openRow === r.id ? "Hide steps" : "Steps"}</button></td></tr>
-                {openRow === r.id && <tr className="wa-steps-row"><td colSpan={5}><StepList steps={r.steps} failedWhere={r.failedWhere} status={r.status} /></td></tr>}
-              </React.Fragment>
-            ))}
-          </tbody></table>
-        )}
-      </Section>
+      <LatestMessages />
     </div>
   );
 }

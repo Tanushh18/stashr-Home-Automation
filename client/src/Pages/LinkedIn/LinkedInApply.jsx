@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { getLinkedIn, saveLinkedInSettings, saveNaukriSettings, answerLinkedInQuestion, deleteLinkedInQuestion, linkedInJobAction, runLinkedInLearning, runLinkedInSearchNow, getLinkedInLogs } from "../../api/client";
+import { getLinkedIn, saveLinkedInSettings, saveNaukriSettings, answerLinkedInQuestion, deleteLinkedInQuestion, linkedInJobAction, runLinkedInLearning, runLinkedInSearchNow, getLinkedInLogs, getLinkedInJobs } from "../../api/client";
 import { Section, Skeleton } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
+import Pager from "../../Components/UI/Pager";
 import { errorMessage } from "../Render/renderUtils";
 import { ago } from "../../lib/smartHome";
 import "../Render/RenderDashboard.css";
@@ -186,28 +187,34 @@ const stamp = (v) => (v ? new Date(v).toLocaleString(undefined, { day: "numeric"
 
 /** Every line of the run log, newest first: what the server decided each minute, each search's result, and the tablet's own steps. */
 function RunLog() {
-  const [lines, setLines] = useState(null);
+  const [res, setRes] = useState(null);                 // { lines, total, page, pages, pageSize }
   const [err, setErr] = useState("");
   const [src, setSrc] = useState("all");
   const [problems, setProblems] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const load = useCallback(async () => {
-    try { setLines((await getLinkedInLogs(500)).lines || []); setErr(""); } catch (e) { setErr(errorMessage(e, "Could not load the log.")); }
-  }, []);
+    try {
+      const r = await getLinkedInLogs({ page, pageSize, src: src === "all" ? undefined : src, problems: problems ? 1 : undefined });
+      setRes(r); setErr("");
+      if (r.page !== page) setPage(r.page);               // the log shrank under the page (it keeps 60 days): go to the last page
+    } catch (e) { setErr(errorMessage(e, "Could not load the log.")); }
+  }, [page, pageSize, src, problems]);
   useEffect(() => { load(); }, [load]);
   usePolling(load, 15000);
-  const shown = (lines || []).filter((l) => (src === "all" || l.src === src) && (!problems || l.level !== "info"));
+  const lines = (res && res.lines) || [];
   return (
     <Section title="Run log" subtitle="Every step, newest first: what the server decided each minute (dispatch), what each search found (search), and what the tablet did. Refreshes by itself."
       actions={<span className="wa-row" style={{ margin: 0 }}>
-        <select className="wa-input is-short" value={src} onChange={(e) => setSrc(e.target.value)}><option value="all">All</option><option value="server">Server</option><option value="tablet">Tablet</option></select>
-        <label className="wa-check"><input type="checkbox" checked={problems} onChange={() => setProblems((v) => !v)} /> Problems only</label>
+        <select className="wa-input is-short" value={src} onChange={(e) => { setSrc(e.target.value); setPage(1); }}><option value="all">All</option><option value="server">Server</option><option value="tablet">Tablet</option></select>
+        <label className="wa-check"><input type="checkbox" checked={problems} onChange={() => { setProblems((v) => !v); setPage(1); }} /> Problems only</label>
         <button className="rd-btn" onClick={load}>Refresh</button>
       </span>}>
       {err ? <p className="wa-error">{err}</p> : null}
-      {lines === null ? <p className="wa-muted">Loading…</p> : shown.length === 0 ? <p className="wa-muted">No lines yet.</p> : (
+      {res === null ? <p className="wa-muted">Loading…</p> : lines.length === 0 ? <p className="wa-muted">No lines yet.</p> : (
         <div className="wa-table-wrap" style={{ maxHeight: 480, overflow: "auto" }}><table className="wa-table">
           <thead><tr><th>Time</th><th>From</th><th>Step</th><th>What happened</th></tr></thead>
-          <tbody>{shown.map((l, i) => (
+          <tbody>{lines.map((l, i) => (
             <tr key={`${l.at}-${i}`}>
               <td style={{ whiteSpace: "nowrap" }}>{stamp(l.at)}</td>
               <td>{l.src}{l.level !== "info" ? <> <span className="wa-pill is-warn">{l.level}</span></> : null}</td>
@@ -216,6 +223,7 @@ function RunLog() {
             </tr>))}</tbody>
         </table></div>
       )}
+      {res ? <Pager page={res.page} pages={res.pages} total={res.total} pageSize={res.pageSize} shown={lines.length} sizes={[25, 50, 100, 200]} onPage={setPage} onSize={(n) => { setPageSize(n); setPage(1); }} /> : null}
     </Section>
   );
 }
@@ -224,14 +232,25 @@ export default function LinkedInApply() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("all");
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(25);
+  const [jobsPage, setJobsPage] = useState(1);
+  const [jobsSize, setJobsSize] = useState(25);
+  const [jobsData, setJobsData] = useState(null);           // { jobs, total, page, pages, pageSize }: one page of the jobs table, paged by the server
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     try { setData(await getLinkedIn()); setError(""); } catch (e) { setError(errorMessage(e, "Could not load LinkedIn.")); }
   }, []);
+  const loadJobs = useCallback(async () => {
+    try {
+      const r = await getLinkedInJobs({ page: jobsPage, pageSize: jobsSize, status: filter });
+      setJobsData(r);
+      if (r.page !== jobsPage) setJobsPage(r.page);        // the list shrank under the page: the server gave the last one
+    } catch (e) { setError(errorMessage(e, "Could not load the jobs.")); }
+  }, [jobsPage, jobsSize, filter]);
+  const reload = useCallback(() => Promise.all([load(), loadJobs()]), [load, loadJobs]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadJobs(); }, [loadJobs]);
   usePolling(load, 20000);
+  usePolling(loadJobs, 20000);
 
   if (error && !data) return <div className="rd-page"><Section title="LinkedIn auto-apply"><p className="wa-error">{error}</p></Section></div>;
   if (!data) return <div className="rd-page"><Skeleton /></div>;
@@ -239,23 +258,21 @@ export default function LinkedInApply() {
   const c = data.counts || {};
   const pending = data.questions.filter((q) => q.status === "pending");
   const known = data.questions.filter((q) => q.status !== "pending");
-  const jobs = filter === "all" ? data.jobs : data.jobs.filter((j) => j.status === filter || (filter === "found" && j.status === "queued"));
-  const pages = Math.max(1, Math.ceil(jobs.length / pageSize));
-  const cur = Math.min(page, pages - 1);                       // the list can shrink under the page (a filter, a job leaving it)
-  const shownJobs = jobs.slice(cur * pageSize, cur * pageSize + pageSize);
+  const jobRows = (jobsData && jobsData.jobs) || [];
+  const nk = data.naukriCounts || {};
   const toggle = async (k) => {
     if (k === "submit" && !s.submit && !window.confirm("Really submit applications? Until now every form was filled and then closed without sending (dry run).")) return;
     setBusy(true);
-    try { await saveLinkedInSettings({ [k]: !s[k] }); await load(); } catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); }
+    try { await saveLinkedInSettings({ [k]: !s[k] }); await reload(); } catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); }
   };
   const searchNow = async () => {
     setBusy(true);
-    try { const r = await runLinkedInSearchNow(); toast.success(`Search sent to the tablet: “${r.searching}”${r.location ? ` in ${r.location}` : ""}. The result appears in the Run log in a minute or two.`); await load(); }
+    try { const r = await runLinkedInSearchNow(); toast.success(`Search sent to the tablet: “${r.searching}”${r.location ? ` in ${r.location}` : ""}. The result appears in the Run log in a minute or two.`); await reload(); }
     catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); }
   };
   const learn = async () => {
     setBusy(true);
-    try { const r = await runLinkedInLearning(); toast.success(`Learned: ${r.learned.answered} answers known, ${r.learned.merged} merged, ${r.learned.promoted} trusted.`); await load(); }
+    try { const r = await runLinkedInLearning(); toast.success(`Learned: ${r.learned.answered} answers known, ${r.learned.merged} merged, ${r.learned.promoted} trusted.`); await reload(); }
     catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); }
   };
 
@@ -280,38 +297,26 @@ export default function LinkedInApply() {
         </div>
       </Section>
 
-      {data.naukri ? <NaukriCard n={data.naukri} onSaved={load} counts={{
-        applied: data.jobs.filter((j) => j.platform === "naukri" && j.status === "applied").length,
-        inLine: data.jobs.filter((j) => j.platform === "naukri" && ["found", "queued"].includes(j.status)).length,
-        ready: data.jobs.filter((j) => j.platform === "naukri" && j.status === "ready").length }} /> : null}
+      {data.naukri ? <NaukriCard n={data.naukri} onSaved={reload} counts={{
+        applied: nk.applied || 0,
+        inLine: (nk.found || 0) + (nk.queued || 0),
+        ready: nk.ready || 0 }} /> : null}
 
       {pending.length ? (
         <Section title="Questions waiting for you" subtitle="Answer here or in Telegram. Each answer is kept and used for every job that asks it.">
-          <div className="wa-table-wrap"><table className="wa-table"><tbody>{pending.map((q) => <QuestionRow key={q.id} q={q} onSaved={load} />)}</tbody></table></div>
+          <div className="wa-table-wrap"><table className="wa-table"><tbody>{pending.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} />)}</tbody></table></div>
         </Section>
       ) : null}
 
       <Section title="Jobs" subtitle="Tap a job to see every step the tablet took." actions={
-        <select className="wa-input is-short" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(0); }}>{FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}>
-        {jobs.length === 0 ? <p className="wa-muted">Nothing here yet. When it is on, the tablet searches within a few minutes.</p> : (
+        <select className="wa-input is-short" value={filter} onChange={(e) => { setFilter(e.target.value); setJobsPage(1); }}>{FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}>
+        {jobsData === null ? <p className="wa-muted">Loading…</p> : jobsData.total === 0 ? <p className="wa-muted">Nothing here yet. When it is on, the tablet searches within a few minutes.</p> : (
           <div className="wa-table-wrap"><table className="wa-table">
             <thead><tr><th>Job</th><th>Status</th><th>Match</th><th>Updated</th></tr></thead>
-            <tbody>{shownJobs.map((j) => <JobRow key={j.id} j={j} onChanged={load} />)}</tbody>
+            <tbody>{jobRows.map((j) => <JobRow key={j.id} j={j} onChanged={reload} />)}</tbody>
           </table></div>
         )}
-        {jobs.length > 0 ? (
-          <div className="wa-row" style={{ justifyContent: "space-between", flexWrap: "wrap", marginTop: 10 }}>
-            <span className="wa-muted">{cur * pageSize + 1}–{Math.min(jobs.length, cur * pageSize + pageSize)} of {jobs.length}</span>
-            <span className="wa-row" style={{ margin: 0 }}>
-              <label className="wa-muted">Per page <select className="wa-input is-short" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(0); }}>{[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
-              <button className="rd-btn" disabled={cur === 0} onClick={() => setPage(0)} aria-label="First page">«</button>
-              <button className="rd-btn" disabled={cur === 0} onClick={() => setPage(cur - 1)}>Previous</button>
-              <span className="wa-muted">Page {cur + 1} of {pages}</span>
-              <button className="rd-btn" disabled={cur >= pages - 1} onClick={() => setPage(cur + 1)}>Next</button>
-              <button className="rd-btn" disabled={cur >= pages - 1} onClick={() => setPage(pages - 1)} aria-label="Last page">»</button>
-            </span>
-          </div>
-        ) : null}
+        {jobsData && jobsData.total > 0 ? <Pager page={jobsData.page} pages={jobsData.pages} total={jobsData.total} pageSize={jobsData.pageSize} shown={jobRows.length} onPage={setJobsPage} onSize={(n) => { setJobsSize(n); setJobsPage(1); }} /> : null}
       </Section>
 
       <Section title="What the model knows" subtitle={`${known.length} answered questions. ${s.lastLearn ? `Last learning ${when(s.lastLearn.at)}: merged ${s.lastLearn.merged}, trusted ${s.lastLearn.promoted}, ${s.lastLearn.titleWords || 0} title words weighted, ${s.lastLearn.rescored || 0} jobs re-scored${(s.lastLearn.learnedAvoid || []).length ? `, avoiding ${s.lastLearn.learnedAvoid.join(", ")}` : ""}.` : "It has not learned yet."}`}
@@ -319,14 +324,14 @@ export default function LinkedInApply() {
         {known.length === 0 ? <p className="wa-muted">Empty. It fills as forms are seen.</p> : (
           <div className="wa-table-wrap"><table className="wa-table">
             <thead><tr><th>Question</th><th>Answer</th><th>From</th><th /></tr></thead>
-            <tbody>{known.map((q) => <QuestionRow key={q.id} q={q} onSaved={load} />)}</tbody>
+            <tbody>{known.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} />)}</tbody>
           </table></div>
         )}
       </Section>
 
       <RunLog />
 
-      <SettingsCard s={s} onSaved={load} />
+      <SettingsCard s={s} onSaved={reload} />
     </div>
   );
 }

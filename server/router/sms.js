@@ -27,6 +27,7 @@ const WaLink = require("../models/waLink");
 const waLeads = require("../utils/waLeads");
 const ggn = require("../utils/ggnhomeApi");
 
+const { pageParams, newestWindow, cutNewest } = require("../utils/paging");
 const router = express.Router();
 const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, message: "Too many changes. Slow down." });
 
@@ -48,12 +49,12 @@ const LIMIT_KEYS = ["dailyLimit", "hourlyLimit", "gapMinSec", "gapMaxSec", "lunc
 const pick = (src, keys) => Object.fromEntries(keys.filter((k) => src && src[k] !== undefined).map((k) => [k, src[k]]));
 
 /** One call to We Three's SMS console; its answer (or a clear error) goes back to the browser. */
-async function relay(req, res, method, path, body) {
+async function relay(req, res, method, path, body, shape) {
     const owner = req.rootUser._id;
     try {
         if (!(await WaLink.exists({ owner }))) return res.status(409).json({ error: "Connect We Three first (WhatsApp sender → We Three sheets)." });
         const r = await waLeads.call(owner, method, "/sms-console" + path, body);
-        if (r.status >= 200 && r.status < 300) return res.json(r.json || {});
+        if (r.status >= 200 && r.status < 300) return res.json(shape ? shape(r.json || {}) : (r.json || {}));
         const e = r.json && r.json.error;
         const msg = (e && (e.message || (typeof e === "string" ? e : ""))) || (r.json && r.json.message) || `We Three answered HTTP ${r.status}`;
         if (r.status === 403) return res.status(403).json({ error: "The We Three account linked to Stashr is not an admin there, so it cannot manage SMS." });
@@ -77,17 +78,29 @@ router.put("/sms/sheets", authenticate, writeLimiter, (req, res) => {
 });
 router.patch("/sms/devices/:deviceId", authenticate, writeLimiter, (req, res) =>
     relay(req, res, "PATCH", `/devices/${encodeURIComponent(String(req.params.deviceId).slice(0, 64))}`, pick(req.body, ["name", "role", "enabled"])));
-router.get("/sms/log", authenticate, (req, res) => relay(req, res, "GET", `/log?limit=${Math.min(Math.max(Number(req.query.limit) || 50, 1), 200)}`));
+// The log, one page at a time: ?page=1&pageSize=25 -> { rows, page, pageSize, total (null while there may be more), hasMore }.
+// We Three answers "the newest N rows" (N up to 200), so a page is cut from that and the log is reachable 200 rows deep.
+// (Without ?page the old call, ?limit=, still works.)
+const LOG_DEPTH = 200;
+function logPaging(req) {
+    if (req.query.page === undefined) return null;
+    const w = newestWindow(pageParams(req.query, { size: 25, max: 100 }), LOG_DEPTH);
+    return { w, shape: (j) => ({ ...j, ...cutNewest(j.rows, w) }) };
+}
+router.get("/sms/log", authenticate, (req, res) => {
+    const paged = logPaging(req);
+    return relay(req, res, "GET", `/log?limit=${paged ? paged.w.want : Math.min(Math.max(Number(req.query.limit) || 50, 1), LOG_DEPTH)}`, undefined, paged && paged.shape);
+});
 router.post("/sms/test", authenticate, writeLimiter, (req, res) => {
     const b = req.body || {};
     return relay(req, res, "POST", "/test", { phoneNumber: String(b.phoneNumber || "").slice(0, 20), message: String(b.message || "").slice(0, 300) });
 });
 
 /** One call to the ggnHome SMS console; its answer (or a clear error) goes back to the browser. */
-async function relayGgn(res, method, path, body) {
+async function relayGgn(res, method, path, body, shape) {
     try {
         const r = await ggn.sms(method, path, body);
-        if (r.status >= 200 && r.status < 300) return res.json(r.json || {});
+        if (r.status >= 200 && r.status < 300) return res.json(shape ? shape(r.json || {}) : (r.json || {}));
         const msg = (r.json && (r.json.message || (r.json.error && (r.json.error.message || r.json.error)))) || `ggnHome answered HTTP ${r.status}`;
         if (r.status === 401) return res.status(502).json({ error: "ggnHome did not accept the SMS key. SMS_KEY on Stashr must be the same as on ggnHome." });
         return res.status(r.status >= 400 && r.status < 500 ? r.status : 502).json({ error: String(msg) });
@@ -108,7 +121,10 @@ router.patch("/sms/ggnhome/devices/:deviceId", authenticate, writeLimiter, (req,
     if (typeof b.enabled === "boolean") body.ggnhome = b.enabled;
     return relayGgn(res, "PATCH", `/phones/${encodeURIComponent(String(req.params.deviceId).slice(0, 64))}`, body);
 });
-router.get("/sms/ggnhome/log", authenticate, (req, res) => relayGgn(res, "GET", `/log?service=ggnhome&limit=${Math.min(Math.max(Number(req.query.limit) || 50, 1), 200)}`));
+router.get("/sms/ggnhome/log", authenticate, (req, res) => {
+    const paged = logPaging(req);
+    return relayGgn(res, "GET", `/log?service=ggnhome&limit=${paged ? paged.w.want : Math.min(Math.max(Number(req.query.limit) || 50, 1), LOG_DEPTH)}`, undefined, paged && paged.shape);
+});
 router.post("/sms/ggnhome/test", authenticate, writeLimiter, (req, res) => {
     const b = req.body || {};
     return relayGgn(res, "POST", "/test", { service: "ggnhome", phoneNumber: String(b.phoneNumber || "").replace(/\D/g, "").slice(-10), message: String(b.message || "").slice(0, 300) });

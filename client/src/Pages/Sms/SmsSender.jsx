@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import { getSmsOverview, getGgnSmsOverview, saveGgnSmsSettings, saveSmsSettings, saveSmsSheet, saveSmsDevice, getSmsLog, sendSmsTest, getWaOverview } from "../../api/client";
+import Pager from "../../Components/UI/Pager";
 import { Section, Skeleton } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
@@ -213,6 +214,9 @@ export default function SmsSender() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [log, setLog] = useState([]);
+  const [logPage, setLogPage] = useState(1);
+  const [logSize, setLogSize] = useState(25);
+  const [logMeta, setLogMeta] = useState(null);             // { page, pageSize, total (null while there may be more), hasMore }: the server pages the log
   const [waSheets, setWaSheets] = useState([]);
   const [testPhone, setTestPhone] = useState("");
   const [testText, setTestText] = useState("");
@@ -221,10 +225,12 @@ export default function SmsSender() {
 
   const load = useCallback(async () => {
     try {
-      const [d, l] = await Promise.all([getSmsOverview(), getSmsLog(40).catch(() => ({ rows: [] }))]);
+      const [d, l] = await Promise.all([getSmsOverview(), getSmsLog({ page: logPage, pageSize: logSize }).catch(() => ({ rows: [] }))]);
       setData(d); setLog(l.rows || []); setError("");
+      setLogMeta({ page: l.page || 1, pageSize: l.pageSize || logSize, total: Number.isFinite(l.total) ? l.total : null, hasMore: Boolean(l.hasMore) });
+      if (l.page && l.page !== logPage) setLogPage(l.page);   // the log shrank under the page: the server gave the last one
     } catch (e) { setError(errorMessage(e, "Could not load the SMS sender.")); }
-  }, []);
+  }, [logPage, logSize]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { getWaOverview().then((w) => setWaSheets((w.sheets || []).filter((s) => (s.texts || []).length))).catch(() => {}); }, []);
   usePolling(load, 20000);
@@ -308,6 +314,10 @@ export default function SmsSender() {
             </table>
           </div>
         )}
+        {logMeta && (log.length > 0 || logMeta.page > 1) ? (
+          <Pager page={logMeta.page} pages={Number.isFinite(logMeta.total) ? Math.max(1, Math.ceil(logMeta.total / logMeta.pageSize)) : logMeta.page + (logMeta.hasMore ? 1 : 0)}
+            total={logMeta.total} hasMore={logMeta.hasMore} pageSize={logMeta.pageSize} shown={log.length} onPage={setLogPage} onSize={(n) => { setLogSize(n); setLogPage(1); }} />
+        ) : null}
       </Section>
     </div>
   );

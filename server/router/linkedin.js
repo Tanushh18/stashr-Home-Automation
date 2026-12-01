@@ -2,7 +2,8 @@
  * LinkedIn auto-apply (utils/linkedin.js).
  *
  * The website (signed-in owner):
- *   GET    /linkedin                    settings, today's numbers, jobs with their timelines, the answer bank
+ *   GET    /linkedin                    settings, today's numbers (LinkedIn's and Naukri's counts), the answer bank (?jobs=0: no jobs)
+ *   GET    /linkedin/jobs               the jobs table, paged: ?page=&pageSize=&status=&platform=
  *   PUT    /linkedin/settings           { enabled, submit, dailyLimit, gapMin, gapMax, from, to, learnAt, minScore, searches, avoid, profile }
  *   POST   /linkedin/questions/:id      { answer }      answer (or change) a question in the bank
  *   DELETE /linkedin/questions/:id      forget a question
@@ -26,6 +27,7 @@ const li = require("../utils/linkedin");
 const brain = require("../utils/liBrain");
 const automation = require("../utils/homeAutomation");
 const homeRouter = require("./home");
+const { pageParams, windowOf } = require("../utils/paging");
 
 const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, message: "Too many changes. Slow down." });
 const agentLimiter = rateLimit({ windowMs: 60 * 1000, max: 120, message: "Too many requests." });
@@ -44,21 +46,47 @@ router.get("/linkedin", authenticate, async (req, res) => {
         const s = await li.settingsOf(owner);
         const local = automation.localParts(Date.now(), s.timezone);
         const nk = await require("../utils/naukri").settingsOf(owner);
-        const [jobs, questions, counts, today, nkToday] = await Promise.all([
-            LiJob.find({ owner }).sort({ updatedAt: -1 }).limit(300).lean(),
+        // The jobs table is paged: GET /linkedin/jobs. The overview sends only a first page, and none with ?jobs=0 (the website asks that way).
+        const [jobs, questions, countRows, today, nkToday] = await Promise.all([
+            req.query.jobs === "0" ? Promise.resolve([]) : LiJob.find({ owner }).sort({ updatedAt: -1 }).limit(25).lean(),
             LiQuestion.find({ owner }).sort({ status: -1, updatedAt: -1 }).limit(500).lean(),
-            LiJob.aggregate([{ $match: { owner } }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
+            LiJob.aggregate([{ $match: { owner } }, { $group: { _id: { p: { $cond: [{ $eq: ["$platform", "naukri"] }, "naukri", "linkedin"] }, s: "$status" }, n: { $sum: 1 } } }]),
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } }),
             LiJob.countDocuments({ owner, platform: "naukri", day: local.date, status: { $in: nk.submit ? ["applied"] : ["applied", "ready"] } })
         ]);
+        const byPlatform = { linkedin: {}, naukri: {} };
+        for (const c of countRows) if (c._id && byPlatform[c._id.p]) byPlatform[c._id.p][c._id.s] = c.n;
         res.json({
             settings: { enabled: s.enabled, submit: s.submit, dailyLimit: s.dailyLimit, gapMin: s.gapMin, gapMax: s.gapMax, from: s.from, to: s.to, learnAt: s.learnAt, minScore: s.minScore, searches: s.searches, avoid: s.avoid, nextAt: s.nextAt, lastLearn: s.lastLearn, lastSearchAt: s.lastSearchAt || null, lastStatus: s.lastStatus || "", lastStatusAt: s.lastStatusAt || null },
             naukri: { enabled: nk.enabled, submit: nk.submit, dailyLimit: nk.dailyLimit, gapMin: nk.gapMin, gapMax: nk.gapMax, from: nk.from, to: nk.to, minScore: nk.minScore, searches: nk.searches, nextAt: nk.nextAt, lastSearchAt: nk.lastSearchAt || null, lastStatus: nk.lastStatus || "", lastStatusAt: nk.lastStatusAt || null, today: nkToday },
             profile: li.profileOf(s),
-            today, counts: Object.fromEntries(counts.map((c) => [c._id, c.n])),
+            // LinkedIn's own numbers (they used to include the Naukri jobs); Naukri's are separate.
+            today, counts: byPlatform.linkedin, naukriCounts: byPlatform.naukri,
             jobs: jobs.map(jobOut), questions: questions.map(qOut)
         });
     } catch (e) { fail(res, e, "Could not load LinkedIn."); }
+});
+
+const JOB_STATUSES = new Set(["found", "queued", "applying", "acked", "needs_answer", "applied", "ready", "skipped", "external", "failed"]);
+/**
+ * The jobs table, one page at a time: GET /linkedin/jobs?page=1&pageSize=25&status=all&platform=all
+ *   status: all | found (= found + queued, "in line") | needs_answer | applied | ready | failed | skipped | external ...
+ *   platform: all | linkedin | naukri
+ * -> { jobs, total, page, pages, pageSize }   (a page past the end gives the last page)
+ */
+router.get("/linkedin/jobs", authenticate, async (req, res) => {
+    try {
+        const q = { owner: req.rootUser._id };
+        const platform = String(req.query.platform || "all");
+        if (platform === "naukri") q.platform = "naukri"; else if (platform === "linkedin") q.platform = { $ne: "naukri" };
+        const status = String(req.query.status || "all");
+        if (status === "found") q.status = { $in: ["found", "queued"] };
+        else if (status !== "all") { if (!JOB_STATUSES.has(status)) return res.status(400).json({ error: "Unknown status." }); q.status = status; }
+        const total = await LiJob.countDocuments(q);
+        const w = windowOf(total, pageParams(req.query, { size: 25, max: 100 }));
+        const rows = await LiJob.find(q).sort({ updatedAt: -1, _id: -1 }).skip(w.skip).limit(w.pageSize).lean();
+        res.json({ jobs: rows.map(jobOut), total: w.total, page: w.page, pages: w.pages, pageSize: w.pageSize });
+    } catch (e) { fail(res, e, "Could not load the jobs."); }
 });
 
 // Naukri's own settings (answers, profile and learning are LinkedIn's).
@@ -83,9 +111,20 @@ router.get("/linkedin/logs", authenticate, async (req, res) => {
         const owner = req.rootUser._id;
         const q = { owner };
         if (req.query.job && validId(req.query.job)) q.job = req.query.job;
+        const Log = require("../models/liLog");
+        const out = (r) => ({ at: r.at, src: r.src, level: r.level, step: r.step, msg: r.msg, data: r.data, job: r.job });
+        // ?page=N pages through the whole log (newest first); without it the old call, ?limit= up to 2000 lines, still works.
+        if (req.query.page !== undefined) {
+            if (req.query.src === "server" || req.query.src === "tablet") q.src = req.query.src;
+            if (req.query.problems === "1") q.level = { $ne: "info" };
+            const total = await Log.countDocuments(q);
+            const w = windowOf(total, pageParams(req.query, { size: 100, max: 500 }));
+            const rows = await Log.find(q).sort({ at: q.job ? 1 : -1, _id: q.job ? 1 : -1 }).skip(w.skip).limit(w.pageSize).lean();
+            return res.json({ lines: rows.map(out), total: w.total, page: w.page, pages: w.pages, pageSize: w.pageSize });
+        }
         const limit = Math.min(2000, Math.max(1, Number(req.query.limit) || 400));
-        const rows = await require("../models/liLog").find(q).sort({ at: q.job ? 1 : -1 }).limit(limit).lean();
-        res.json({ lines: rows.map((r) => ({ at: r.at, src: r.src, level: r.level, step: r.step, msg: r.msg, data: r.data, job: r.job })) });
+        const rows = await Log.find(q).sort({ at: q.job ? 1 : -1 }).limit(limit).lean();
+        res.json({ lines: rows.map(out) });
     } catch (e) { fail(res, e, "Could not read the log."); }
 });
 router.get("/linkedin/logs/summary", authenticate, async (req, res) => {

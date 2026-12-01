@@ -32,6 +32,7 @@ const MAX_IMAGES = 5;
 const MAX_IMPORT = 5000;
 const validId = (id) => /^[a-f0-9]{24}$/.test(String(id || ""));
 const fail = (res, e, fallback) => { if (!Number.isInteger(e.status)) console.log("[wa] request failed:", e && e.message); return res.status(Number.isInteger(e.status) ? e.status : 500).json({ error: Number.isInteger(e.status) ? e.message : fallback }); };
+const { pageParams, windowOf } = require("../utils/paging");
 const clamp = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : d; };
 
 function cleanTexts(list) {
@@ -68,6 +69,23 @@ router.post("/wa/threads/import", authenticate, writeLimiter, async (req, res) =
     try { res.json(await waLeads.importSheet(req.rootUser._id, (req.body || {}).origin, sender.normalizePhone)); } catch (e) { fail(res, e, "Could not import that sheet."); }
 });
 
+const sendRow = (r) => ({ id: r._id, account: r.account || "business", phone: r.phone, name: r.name, status: r.status, kind: r.kind, result: r.result, at: r.createdAt, doneAt: r.doneAt, steps: r.steps || [], failedWhere: r.failedWhere || "" });
+
+/** "Latest messages", one page at a time: GET /wa/sends?page=1&pageSize=25&status=all&kind=all -> { sends, total, page, pages, pageSize } (newest first). */
+router.get("/wa/sends", authenticate, async (req, res) => {
+    try {
+        const q = { owner: req.rootUser._id };
+        const status = String(req.query.status || "all");
+        if (status !== "all") { if (!["queued", "sent", "failed"].includes(status)) return res.status(400).json({ error: "Unknown status." }); q.status = status; }
+        const kind = String(req.query.kind || "all");
+        if (kind !== "all") { if (!/^[a-z]{1,20}$/.test(kind)) return res.status(400).json({ error: "Unknown kind." }); q.kind = kind; }
+        const total = await WaSend.countDocuments(q);
+        const w = windowOf(total, pageParams(req.query, { size: 25, max: 100 }));
+        const rows = await WaSend.find(q).sort({ createdAt: -1, _id: -1 }).skip(w.skip).limit(w.pageSize).lean();
+        res.json({ sends: rows.map(sendRow), total: w.total, page: w.page, pages: w.pages, pageSize: w.pageSize });
+    } catch (e) { fail(res, e, "Could not load the messages."); }
+});
+
 router.get("/wa/overview", authenticate, async (req, res) => {
     try {
         const owner = req.rootUser._id;
@@ -97,7 +115,7 @@ router.get("/wa/overview", authenticate, async (req, res) => {
                 const c = bySheet[String(s._id)] || {};
                 return { ...s, hasImage: withImage.has(String(s._id)), imageCount: imageCounts[String(s._id)] || 0, counts: { pending: c.pending || 0, queued: c.queued || 0, sent: c.sent || 0, failed: c.failed || 0, skipped: c.skipped || 0 }, sentToday: today[String(s._id)] || 0, plan: schedule.sheets[String(s._id)] || null };
             }),
-            recent: recent.map((r) => ({ id: r._id, account: r.account || "business", phone: r.phone, name: r.name, status: r.status, kind: r.kind, result: r.result, at: r.createdAt, doneAt: r.doneAt, steps: r.steps || [], failedWhere: r.failedWhere || "" }))
+            recent: recent.map(sendRow)
         });
     } catch (e) { fail(res, e, "Could not load the sender."); }
 });

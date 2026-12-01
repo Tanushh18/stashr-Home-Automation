@@ -713,9 +713,12 @@ export const deleteHouseModel = () => instance.delete("/home/map/model").then((r
 
 /* WhatsApp sender: sheets, limits, on/off and test messages sent from the tablet. */
 export const getWaOverview = () => instance.get("/wa/overview").then((r) => r.data);
+export const getWaSends = (params) => instance.get("/wa/sends", { params }).then((r) => r.data);
 export const saveWaSettings = (body) => instance.put("/wa/settings", body).then((r) => r.data);
 /* SMS sender: Shine One's SMS to the We Three sheets, sent by the SMS Service phones and managed here. */
-export const getLinkedIn = () => instance.get("/linkedin", { timeout: 30000 }).then((r) => r.data);
+// The overview carries no jobs (jobs: 0): the jobs table is paged, getLinkedInJobs.
+export const getLinkedIn = () => instance.get("/linkedin", { params: { jobs: 0 }, timeout: 30000 }).then((r) => r.data);
+export const getLinkedInJobs = (params) => instance.get("/linkedin/jobs", { params, timeout: 30000 }).then((r) => r.data);
 export const saveLinkedInSettings = (body) => instance.put("/linkedin/settings", body).then((r) => r.data);
 export const saveNaukriSettings = (body) => instance.put("/naukri/settings", body).then((r) => r.data);
 export const answerLinkedInQuestion = (id, answer) => instance.post(`/linkedin/questions/${id}`, { answer }).then((r) => r.data);
@@ -723,12 +726,12 @@ export const deleteLinkedInQuestion = (id) => instance.delete(`/linkedin/questio
 export const linkedInJobAction = (id, action) => instance.post(`/linkedin/jobs/${id}/${action}`).then((r) => r.data);
 export const runLinkedInLearning = () => instance.post("/linkedin/learn").then((r) => r.data);
 export const runLinkedInSearchNow = () => instance.post("/linkedin/search-now").then((r) => r.data);
-export const getLinkedInLogs = (limit = 300) => instance.get("/linkedin/logs", { params: { limit }, timeout: 30000 }).then((r) => r.data);
+export const getLinkedInLogs = (params = { page: 1, pageSize: 100 }) => instance.get("/linkedin/logs", { params, timeout: 30000 }).then((r) => r.data);
 export const getSmsOverview = () => instance.get("/sms/overview", { timeout: 60000 }).then((r) => r.data);
 export const saveSmsSettings = (body) => instance.put("/sms/settings", body).then((r) => r.data);
 export const saveSmsSheet = (body) => instance.put("/sms/sheets", body).then((r) => r.data);
 export const saveSmsDevice = (id, body) => instance.patch(`/sms/devices/${encodeURIComponent(id)}`, body).then((r) => r.data);
-export const getSmsLog = (limit = 50) => instance.get("/sms/log", { params: { limit } }).then((r) => r.data);
+export const getSmsLog = (params = { page: 1, pageSize: 25 }) => instance.get("/sms/log", { params }).then((r) => r.data);
 export const sendSmsTest = (phoneNumber, message) => instance.post("/sms/test", { phoneNumber, message }).then((r) => r.data);
 export const ggnAdminHttp = instance;
 export const getGgnSmsOverview = () => instance.get("/sms/ggnhome/overview", { timeout: 60000 }).then((r) => r.data);
