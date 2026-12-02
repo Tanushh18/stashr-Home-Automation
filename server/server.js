@@ -31,6 +31,8 @@ const server = app.listen(PORT, () =>
     // The Groq pool: which service may use which key, and the limits per service (utils/groqPool.js), read from the database
     require("./utils/groqPool").start();
     require("./utils/dealml/runner").start();
+    // Connected Google Sheets (Meta lead forms) -> leads in this database, every tab, new numbers only.
+    require("./utils/leadSheetSync").start();
     // The in-house Jarvis model reads its fixed prompt once now, so the first question is fast (utils/jarvisLLM.js warm).
     setTimeout(() => require("./utils/jarvisLLM").warm().catch(() => {}), 60 * 1000).unref();
 
