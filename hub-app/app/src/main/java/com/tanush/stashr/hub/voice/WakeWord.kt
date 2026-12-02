@@ -74,18 +74,26 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
         if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); return false }
         // The tablet's own speaker (Jarvis talking, music) is taken out of what the microphone hears, where the tablet can.
         val aec = if (AcousticEchoCanceler.isAvailable()) try { AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true } } catch (e: Exception) { null } else null
+        val agc = if (android.media.audiofx.AutomaticGainControl.isAvailable()) try { android.media.audiofx.AutomaticGainControl.create(rec.audioSessionId)?.apply { enabled = true } } catch (e: Exception) { null } else null
         val ns = if (NoiseSuppressor.isAvailable()) try { NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true } } catch (e: Exception) { null } else null
         running = true
         thread = Thread({
             val pcm = ShortArray(CHUNK); val f = FloatArray(CHUNK)
-            var cooldown = 0; var hits = 0
+            var cooldown = 0; var hits = 0; var noise = 200f
             try {
                 rec.startRecording()
                 while (running) {
                     var got = 0
                     while (got < CHUNK && running) { val n = rec.read(pcm, got, CHUNK - got); if (n <= 0) break; got += n }
                     if (!running || got < CHUNK) continue
-                    for (i in 0 until CHUNK) f[i] = pcm[i].toFloat()
+                    // Quiet speech: the detector was trained on normal loudness, so a soft "Hey Jarvis" from across the room is lifted
+                    // to it (up to 8x). The room's own hum is tracked and never lifted: only chunks clearly above it are boosted.
+                    var sum = 0.0
+                    for (i in 0 until CHUNK) sum += pcm[i].toDouble() * pcm[i]
+                    val rms = Math.sqrt(sum / CHUNK).toFloat()
+                    noise = if (rms < noise) noise * 0.9f + rms * 0.1f else noise * 0.999f + rms * 0.001f
+                    val gain = if (rms > noise * 2.2f && rms > 40f && rms < TARGET_RMS) minOf(MAX_GAIN, TARGET_RMS / rms) else 1f
+                    for (i in 0 until CHUNK) f[i] = (pcm[i] * gain).coerceIn(-32768f, 32767f)
                     val s = try { score(f) } catch (e: Exception) { 0f }
                     if (cooldown > 0) { cooldown--; continue }
                     // Jarvis's own voice must not wake it: scores are ignored while it is speaking.
@@ -98,7 +106,7 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
             } catch (e: Exception) { /* microphone lost: the caller restarts */ }
             finally {
                 try { rec.stop() } catch (_: Exception) {}
-                rec.release(); aec?.release(); ns?.release()
+                rec.release(); aec?.release(); ns?.release(); agc?.release()
             }
         }, "hey-jarvis").apply { isDaemon = true; start() }
         return true
@@ -118,7 +126,10 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
         const val CONTEXT = 480
         const val MEL_FRAMES = 76
         const val EMBEDS = 16
-        var THRESHOLD = 0.5f
+        var THRESHOLD = 0.42f
+        /** Speech is lifted toward this loudness (int16 RMS), at most MAX_GAIN times. */
+        const val TARGET_RMS = 2500f
+        const val MAX_GAIN = 8f
         const val HITS = 2
     }
 }

@@ -60,10 +60,10 @@ class Prefs(ctx: Context) {
     var voiceOn: Boolean
         get() = p.getBoolean("voiceOn", true)
         set(v) = p.edit().putBoolean("voiceOn", v).apply()
-    /** "Hey Jarvis" listens only while the screen is on: with the screen off the microphone is really off. */
+    /** "Hey Jarvis" listens only while the screen is on (off by default: it keeps listening with the screen off). */
     var wakeScreenOnly: Boolean
-        get() = p.getBoolean("wakeScreenOnly", true)
-        set(v) = p.edit().putBoolean("wakeScreenOnly", v).apply()
+        get() = p.getBoolean("wakeScreenOnly2", false)
+        set(v) = p.edit().putBoolean("wakeScreenOnly2", v).apply()
     /**
      * Where the on-device "Hey Jarvis" detector cannot run, Android's speech recogniser can listen in a loop instead. It keeps the
      * microphone busy (and beeps on some tablets), so it is off unless switched on in the dashboard.
