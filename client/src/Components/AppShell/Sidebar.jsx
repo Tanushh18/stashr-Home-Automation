@@ -42,6 +42,7 @@ export default function Sidebar() {
   const { theme, toggle } = useTheme();
   const { pathname } = useLocation();
   const [pinnedCollapsed, setPinnedCollapsed] = useState(readCollapsed);
+  const [expanded, setExpanded] = useState({ shine: pathname.startsWith("/media") || pathname.startsWith("/shine/crm") });
   const show = (status === "ready" || status === "locked") && !phone;
   const collapsed = tablet || pinnedCollapsed;
   const groups = useMemo(() => navGroups(profile), [profile]);
@@ -91,12 +92,28 @@ export default function Sidebar() {
             <ul>
               {g.items.map((it) => {
                 const on = active?.to === it.to;
+                const hasChildren = Boolean(it.children?.length);
+                const isExpanded = Boolean(expanded[it.to]);
                 return (
                   <li key={it.to}>
-                    <NavLink to={it.to} className={`sb__link ${on ? "is-active" : ""}`} aria-current={on ? "page" : undefined} title={collapsed ? it.label : undefined}>
-                      <NavIcon name={it.icon} />
-                      <span className="sb__label">{it.label}</span>
-                    </NavLink>
+                    {hasChildren ? (
+                      <>
+                        <button type="button" className={`sb__link sb__parent ${it.children.some((child) => pathname === child.to || pathname.startsWith(child.to + "/")) ? "is-active" : ""}`} title={collapsed ? it.label : undefined} aria-expanded={isExpanded} onClick={() => setExpanded((old) => ({ ...old, [it.to]: !old[it.to] }))}>
+                          <NavIcon name={it.icon} />
+                          <span className="sb__label">{it.label}</span>
+                          {!collapsed && <span className="sb__chevron" aria-hidden="true">{isExpanded ? "⌄" : "›"}</span>}
+                        </button>
+                        {isExpanded && !collapsed && <ul className="sb__subnav">{it.children.map((child) => {
+                          const childOn = active?.to === child.to;
+                          return <li key={child.to}><NavLink to={child.to} className={`sb__link sb__sublink ${childOn ? "is-active" : ""}`} aria-current={childOn ? "page" : undefined}><NavIcon name={child.icon} /><span className="sb__label">{child.label}</span></NavLink></li>;
+                        })}</ul>}
+                      </>
+                    ) : (
+                      <NavLink to={it.to} className={`sb__link ${on ? "is-active" : ""}`} aria-current={on ? "page" : undefined} title={collapsed ? it.label : undefined}>
+                        <NavIcon name={it.icon} />
+                        <span className="sb__label">{it.label}</span>
+                      </NavLink>
+                    )}
                   </li>
                 );
               })}
