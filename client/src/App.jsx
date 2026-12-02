@@ -177,6 +177,7 @@ export default function App() {
           <Route path="/server-manager" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><ServerManager /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/media" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><Media /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/shine/crm" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><ShineCrm /></Suspense></RequireAdmin></RequireVault>} />
+          <Route path="/shine/ids" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><ShineCrm /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/security" element={<RequireVault><RequireAdmin><Security /></RequireAdmin></RequireVault>} />
           <Route element={<RequireVault><InfraTabs /></RequireVault>}>
             <Route path="/services/map" element={<Suspense fallback={<Splash />}><ServiceMap /></Suspense>} />
