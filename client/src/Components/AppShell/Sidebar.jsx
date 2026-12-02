@@ -103,9 +103,9 @@ export default function Sidebar() {
                           <span className="sb__label">{it.label}</span>
                           {!collapsed && <span className="sb__chevron" aria-hidden="true">{isExpanded ? "⌄" : "›"}</span>}
                         </button>
-                        {isExpanded && !collapsed && <ul className="sb__subnav">{it.children.map((child) => {
+                        {isExpanded && !collapsed && <ul className="sb__subnav" style={{ listStyle: "none", margin: "2px 0 6px", padding: "0 0 0 14px" }}>{it.children.map((child) => {
                           const childOn = active?.to === child.to;
-                          return <li key={child.to}><NavLink to={child.to} className={`sb__link sb__sublink ${childOn ? "is-active" : ""}`} aria-current={childOn ? "page" : undefined}><NavIcon name={child.icon} /><span className="sb__label">{child.label}</span></NavLink></li>;
+                          return <li key={child.to}><NavLink to={child.to} className={`sb__link sb__sublink ${childOn ? "is-active" : ""}`} style={{ minHeight: 34, paddingLeft: 10, fontSize: "0.92em" }} aria-current={childOn ? "page" : undefined}><NavIcon name={child.icon} /><span className="sb__label">{child.label}</span></NavLink></li>;
                         })}</ul>}
                       </>
                     ) : (
