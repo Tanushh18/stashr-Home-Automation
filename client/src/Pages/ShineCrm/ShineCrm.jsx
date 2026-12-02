@@ -1,3 +1,4 @@
+import { shareLeadUrl } from "../../lib/shareLead";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { toast } from "react-toastify";
@@ -387,6 +388,7 @@ export default function ShineCrm() {
                     <div className="shine-crm__lead-actions">
                       <a className="btn btn--ghost btn--sm" href={"tel:" + lead.phone}>Call</a>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => openWhatsApp(lead)}>WhatsApp</button>
+                      <a className="btn btn--ghost btn--sm" href={shareLeadUrl(lead)} target="_blank" rel="noopener noreferrer" title="Send this lead's details to any WhatsApp chat">Share lead</a>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => void markWhatsApp(lead)}>{lead.whatsappSentAt ? "Undo sent" : "Mark sent"}</button>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => startEdit(lead)}>Details / edit</button>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => void toggleArchive(lead)}>{archived ? "Restore" : "Archive"}</button>
