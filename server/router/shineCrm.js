@@ -489,7 +489,7 @@ router.get("/shine/crm/sms-summary", async (_req, res) => {
             _id: "$origin",
             sent: { $sum: { $cond: [{ $in: ["$smsState", ["sent", "delivered"]] }, 1, 0] } },
             failed: { $sum: { $cond: [{ $eq: ["$smsState", "failed"] }, 1, 0] } },
-            left: { $sum: { $cond: [{ $in: ["$smsState", "", null] }, 1, 0] } }
+            left: { $sum: { $cond: [{ $in: [{ $ifNull: ["$smsState", ""] }, ["", "pending", "queued"]] }, 1, 0] } }
         } },
         { $sort: { _id: 1 } }
     ]);
