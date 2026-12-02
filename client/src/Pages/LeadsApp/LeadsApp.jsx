@@ -1,4 +1,3 @@
-import { shareLeadUrl } from "../../lib/shareLead";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./leadsApi";
 import "./LeadsApp.css";
@@ -112,7 +111,6 @@ function LeadCard({ lead, onOpen, onWhatsApp }) {
             <div className="la-actions" onClick={(e) => e.stopPropagation()}>
                 <a className="la-btn la-call" href={`tel:${lead.phone}`}>Call</a>
                 {wa && <a className="la-btn la-wa" href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer" onClick={() => onWhatsApp(lead)}>WhatsApp{lead.whatsappSentAt ? " ✓" : ""}</a>}
-                <a className="la-btn" href={shareLeadUrl(lead)} target="_blank" rel="noreferrer" title="Send this lead's details to any WhatsApp chat">Share on WhatsApp</a>
             </div>
         </div>
     );

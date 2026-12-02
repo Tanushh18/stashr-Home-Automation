@@ -844,3 +844,7 @@ export const getLeadsAppUsers = () => instance.get("/api/leads-app/users").then(
 export const addLeadsAppUser = (body) => instance.post("/api/leads-app/users", body).then((r) => r.data);
 export const updateLeadsAppUser = (id, body) => instance.patch("/api/leads-app/users/" + encodeURIComponent(id), body).then((r) => r.data);
 export const deleteLeadsAppUser = (id) => instance.delete("/api/leads-app/users/" + encodeURIComponent(id)).then((r) => r.data);
+// Stashr's Leads page: the home tablet sends a lead's details on WhatsApp to a saved person.
+export const getShareContacts = () => instance.get("/api/shine/share-contacts").then((r) => r.data);
+export const deleteShareContact = (id) => instance.delete("/api/shine/share-contacts/" + encodeURIComponent(id)).then((r) => r.data);
+export const shareLeadOnWhatsApp = (id, body) => instance.post("/api/shine/leads/" + encodeURIComponent(id) + "/share", body).then((r) => r.data);

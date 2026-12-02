@@ -174,10 +174,27 @@ router.patch("/leads-app/leads/:id", appLimiter, appAuth, async (req, res) => {
     } catch (e) { fail(res, e, "Could not save the lead."); }
 });
 
+// Website only (Stashr's Leads page): the home tablet sends a lead's details to a saved person, e.g. Papa, who calls the lead.
+const leadWa = require("../utils/leadWhatsApp");
+
 /* ---------------- Stashr admin ---------------- */
 
 const admin = [authenticate, (req, res, next) => (registry.isAdminUser(req.rootUser) ? next() : res.status(403).json({ error: "Not allowed." }))];
 const adminUser = (u) => ({ ...publicUser(u), origins: u.origins || [], blocked: !!u.blocked, approved: u.approved !== false, devices: (u.refreshTokens || []).length, lastLoginAt: u.lastLoginAt, createdAt: u.createdAt });
+
+router.get("/api/shine/share-contacts", ...admin, async (_req, res) => {
+    try { res.json({ contacts: await leadWa.contacts() }); } catch (e) { fail(res, e, "Could not load the saved numbers."); }
+});
+router.delete("/api/shine/share-contacts/:id", adminLimiter, ...admin, async (req, res) => {
+    try { await leadWa.removeContact(req.params.id); res.json({ ok: true }); } catch (e) { fail(res, e, "Could not remove the number."); }
+});
+router.post("/api/shine/leads/:id/share", adminLimiter, ...admin, async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "Lead not found." });
+        const b = req.body || {};
+        res.json({ ok: true, ...await leadWa.shareLead(req.params.id, { phone: b.phone, toName: clean(b.name, 80), note: clean(b.note, 300), byName: req.rootUser.name || "Stashr" }) });
+    } catch (e) { fail(res, e, "Could not send the lead on WhatsApp."); }
+});
 
 router.get("/api/leads-app/users", ...admin, async (_req, res) => {
     try {

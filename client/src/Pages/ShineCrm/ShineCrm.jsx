@@ -1,4 +1,4 @@
-import { shareLeadUrl } from "../../lib/shareLead";
+import SendLeadWhatsApp from "../../Components/LeadWhatsApp/SendLeadWhatsApp";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { toast } from "react-toastify";
@@ -77,6 +77,7 @@ export default function ShineCrm() {
   const location = useLocation();
   const idsOnly = location.pathname === "/shine/ids";
   const [tab, setTab] = useState(() => location.pathname === "/shine/ids" || new URLSearchParams(location.search).get("tab") === "ids" ? "ids" : "leads");
+  const [shareLead, setShareLead] = useState(null);
   const [meta, setMeta] = useState({ statusSuggestions: ["New", "Called — no answer", "Interested", "Site visit planned", "Follow-up", "Quotation sent", "Not interested", "Converted"] });
   const [summary, setSummary] = useState(null);
   const [origins, setOrigins] = useState([]);
@@ -260,6 +261,7 @@ export default function ShineCrm() {
 
   return (
     <main className="shine-crm page">
+      {shareLead ? <SendLeadWhatsApp lead={shareLead} onClose={() => setShareLead(null)} onSent={(r) => toast.success(`Sent to ${r.contact?.name || r.contact?.phone} from the tablet.`)} /> : null}
       <div className="shell shine-crm__shell">
         <header className="shine-crm__head">
           <div className="shine-crm__heading">
@@ -388,7 +390,7 @@ export default function ShineCrm() {
                     <div className="shine-crm__lead-actions">
                       <a className="btn btn--ghost btn--sm" href={"tel:" + lead.phone}>Call</a>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => openWhatsApp(lead)}>WhatsApp</button>
-                      <a className="btn btn--ghost btn--sm" href={shareLeadUrl(lead)} target="_blank" rel="noopener noreferrer" title="Send this lead's details to any WhatsApp chat">Share lead</a>
+                      <button className="btn btn--ghost btn--sm" type="button" onClick={() => setShareLead(lead)} title="The home tablet sends this lead's details on WhatsApp to a person you choose">Send lead</button>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => void markWhatsApp(lead)}>{lead.whatsappSentAt ? "Undo sent" : "Mark sent"}</button>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => startEdit(lead)}>Details / edit</button>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => void toggleArchive(lead)}>{archived ? "Restore" : "Archive"}</button>
