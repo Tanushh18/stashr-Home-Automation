@@ -34,13 +34,35 @@ const MAX_ATTEMPTS = 3;
 const MAX_EVENTS = 80;
 const TARGET = ["machine", "learning", "ml", "ai", "artificial", "intelligence", "data", "analyst", "analytics", "scientist", "science", "backend", "back-end", "developer", "engineer", "python", "node", "node.js", "genai", "llm", "nlp", "software", "associate", "junior", "intern", "graduate", "trainee", "fresher", "bi", "sql", "api", "mlops", "rag"];
 
+const LOW_LINE = 3;                          // this many in line (or fewer): search again soon, not after the usual wait
+const LOW_LINE_SEARCH_MS = 5 * 60 * 1000;
+const COOL_ZERO_RUNS = 2;                    // a search that found nothing new this many times in a row ...
+const COOL_MS = 24 * 3600 * 1000;            // ... rests for a day, so another field is searched instead
+
 const now0 = () => Date.now();
 const keyOf = (title, company) => `${String(title).toLowerCase().replace(/\s+/g, " ").trim()}|${String(company).toLowerCase().replace(/\s+/g, " ").trim()}`.slice(0, 300);
+/** A stable key for one saved search (safe as a Mongo field name). */
+const searchKey = (x) => Buffer.from(`${String(x.keywords || "").toLowerCase()}|${String(x.location || "").toLowerCase()}`).toString("base64url");
 
 async function settingsOf(owner) {
     let s = await LiSettings.findOne({ owner }).lean();
     if (!s) { try { s = (await LiSettings.create({ owner })).toObject(); } catch { s = await LiSettings.findOne({ owner }).lean(); } }
+    if (s && !s.searchesMerged) {
+        // One time: the saved searches gain the default fields they lack (accounts saved before the defaults grew keep theirs too).
+        const have = new Set((s.searches || []).map(searchKey));
+        s.searches = [...(s.searches || []), ...LiSettings.DEFAULT_SEARCHES.filter((x) => !have.has(searchKey(x))).map((x) => ({ ...x, on: true }))];
+        await LiSettings.updateOne({ owner }, { $set: { searches: s.searches, searchesMerged: true } });
+        s.searchesMerged = true;
+    }
     return s;
+}
+
+/** The next saved search. A field that keeps finding nothing new rests for a day, so the others get their turn. Pure. */
+function pickSearch(s, searches, now = now0()) {
+    const stats = s.searchStats || {};
+    const live = searches.filter((x) => { const st = stats[searchKey(x)]; return !(st && st.zero >= COOL_ZERO_RUNS && now - new Date(st.at || 0).getTime() < COOL_MS); });
+    const pool = live.length ? live : searches;
+    return pool[(Number(s.searchIndex) || 0) % pool.length];
 }
 /** Writes answered facts into the profile ({ fact: value }); answers "Yes"/"No" and numbers become booleans and numbers. */
 /** Each fact keeps its type: a number fact only takes a number, a yes/no fact only yes/no (a "No" to "at least 5 years in risk
@@ -180,7 +202,11 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     // Real sending counts only applications really sent today; a dry run counts its filled forms (so it never runs all day).
     const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
     if (done >= (Number(s.dailyLimit) || 15)) return { idle: "daily limit reached" };
-    if (s.nextAt && new Date(s.nextAt).getTime() > now) return { idle: "waiting for the gap" };
+    const inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
+    // Few jobs in line (LOW_LINE or fewer): the tablet searches again during the gap, so the line is not left to run dry.
+    const inLine = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } });
+    const low = inLine <= LOW_LINE;
+    if (inGap && !low) return { idle: "waiting for the gap" };
 
     const tablet = await tabletOf(owner, now);
     if (!tablet) return { idle: "tablet offline" };
@@ -199,25 +225,32 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const LI = { platform: { $ne: "naukri" } };
     const next = await LiJob.findOne({ owner, ...LI, status: "queued" }).sort({ updatedAt: 1 }).lean()
         || await LiJob.findOne({ owner, ...LI, status: "found", score: { $gte: minScore } }).sort({ score: -1, createdAt: 1 }).lean();
-    if (next) {
-        // One server per minute takes it ("Try again" sets attempts back to 0, so attempts alone would match an old claim for ever).
-        if (!await automation.claim(`li-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
-        const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: next.search || next.title, location: next.searchLocation || "", submit: s.submit === true });
-        if (!entry) return { idle: "the tablet's queue is full" };
-        await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", s.submit ? "Opening it on the tablet" : "Opening it on the tablet (dry run: it stops before Submit)")], $slice: -MAX_EVENTS } } });
-        await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + gapMs(s, random)) } });
-        return { applying: String(next._id) };
+    // A gap with few jobs in line: search (every few minutes) instead of idling. Nothing to apply to: search, every 25 minutes.
+    if (inGap) {
+        const r = await searchStep(owner, s, tablet, now, LOW_LINE_SEARCH_MS);
+        return r.searching ? r : { idle: "waiting for the gap" };
     }
+    if (!next) return searchStep(owner, s, tablet, now, SEARCH_EVERY_MS);
 
-    // Nothing to apply to: search (the searches take turns), not more often than every 25 minutes.
+    // One server per minute takes it ("Try again" sets attempts back to 0, so attempts alone would match an old claim for ever).
+    if (!await automation.claim(`li-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
+    const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: next.search || next.title, location: next.searchLocation || "", submit: s.submit === true });
+    if (!entry) return { idle: "the tablet's queue is full" };
+    await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", s.submit ? "Opening it on the tablet" : "Opening it on the tablet (dry run: it stops before Submit)")], $slice: -MAX_EVENTS } } });
+    await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + gapMs(s, random)) } });
+    return { applying: String(next._id) };
+}
+
+/** Sends the next saved search to the tablet, unless one was sent less than `every` ms ago. -> { searching } or { idle } */
+async function searchStep(owner, s, tablet, now, every) {
     const searches = (s.searches || []).filter((x) => x.on !== false && x.keywords);
     if (!searches.length) return { idle: "no searches set" };
-    if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < SEARCH_EVERY_MS) return { idle: "searched recently" };
-    const pick = searches[(Number(s.searchIndex) || 0) % searches.length];
-    if (!await automation.claim(`li-search:${owner}:${Math.floor(now / SEARCH_EVERY_MS)}`)) return { idle: "another server searches" };
+    if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < every) return { idle: "searched recently" };
+    const pick = pickSearch(s, searches, now);
+    if (!await automation.claim(`li-search:${owner}:${Math.floor(now / every)}`)) return { idle: "another server searches" };
     const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "" });
     if (!entry) return { idle: "the tablet's queue is full" };
-    await LiSettings.updateOne({ owner }, { $set: { searchIndex: ((Number(s.searchIndex) || 0) + 1) % searches.length, lastSearchAt: new Date(now) } });
+    await LiSettings.updateOne({ owner }, { $set: { searchIndex: (Number(s.searchIndex) || 0) + 1, lastSearchAt: new Date(now) } });
     return { searching: pick.keywords };
 }
 
@@ -230,10 +263,10 @@ async function searchNow(owner, now = now0()) {
     const tablet = await tabletOf(owner, now);
     if (!tablet) throw refuse(409, "The tablet is offline.");
     if (tabletBusy(tablet, now)) throw refuse(409, "The tablet is busy with another job or a WhatsApp message. Try again in a few minutes.");
-    const pick = searches[(Number(s.searchIndex) || 0) % searches.length];
+    const pick = pickSearch(s, searches, now);
     const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "" });
     if (!entry) throw refuse(409, "The tablet has too much queued already.");
-    await LiSettings.updateOne({ owner }, { $set: { searchIndex: ((Number(s.searchIndex) || 0) + 1) % searches.length, lastSearchAt: new Date(now) } });
+    await LiSettings.updateOne({ owner }, { $set: { searchIndex: (Number(s.searchIndex) || 0) + 1, lastSearchAt: new Date(now) } });
     await runLog(owner, null, "dispatch", `Search now (asked on the website): “${pick.keywords}” in ${pick.location || "any place"}`);
     return { searching: pick.keywords, location: pick.location || "" };
 }
@@ -327,6 +360,15 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
     }
     const total = Array.isArray(jobs) ? jobs.length : 0;
     await runLog(owner, null, "search", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${total} cards read, ${easy} Easy Apply, ${added} new, ${fresh} of them in line`, { platform, total, easy, added, fresh });
+    {
+        // What this search yielded: a field that keeps finding nothing new is rested by pickSearch (LinkedIn and Naukri alike).
+        const Model = naukri ? require("../models/nkSettings") : LiSettings;
+        const cur = naukri ? await require("./naukri").settingsOf(owner) : s;
+        const key = searchKey({ keywords, location });
+        const prior = ((cur.searchStats || {})[key] || {}).zero || 0;
+        const zero = fresh === 0 ? prior + 1 : 0;               // runs in a row with nothing new in line
+        await Model.updateOne({ owner }, { $set: { [`searchStats.${key}`]: { zero, at: new Date(), last: fresh } } });
+    }
     return { added, seen: jobs.length };
 }
 
@@ -501,6 +543,16 @@ async function askInTelegram(owner, q, job) {
     return Boolean(mid);
 }
 
+/** Once a question is answered (on the website or in Telegram), its question message leaves the chat too. Never throws. */
+async function clearQuestionMessage(owner, q) {
+    try {
+        if (!q || !q.tgMessageId) return;
+        const User = require("../models/schema");
+        const user = await User.findById(owner);
+        if (user && await require("./telegramBot").deleteMessageFor(user, q.tgMessageId)) await LiQuestion.updateOne({ _id: q._id }, { $set: { tgMessageId: null } });
+    } catch { /* the chat is optional */ }
+}
+
 /** You answered in Telegram (a reply to the question, or a button). -> the text to answer with, or null when it was not about LinkedIn. */
 async function answerFromTelegram(owner, { replyToId, text, questionId, optionIndex, useSuggestion } = {}) {
     let q = null;
@@ -511,6 +563,7 @@ async function answerFromTelegram(owner, { replyToId, text, questionId, optionIn
     if (answer === undefined) return "That option is gone.";
     const r = await brain.teach(owner, q._id, answer, "telegram");
     if (!r || r.error) return `❌ ${esc((r && r.error) || "Could not save that.")}`;
+    await clearQuestionMessage(owner, q);
     if (q.fact) await setFacts(owner, { [q.fact]: r.question.answer });
     const released = await releaseAnswered(owner);
     return `✅ Saved: “${esc(q.text.slice(0, 80))}” → <b>${esc(r.question.answer)}</b>.` + (released ? ` ${released} job${released > 1 ? "s" : ""} will be opened and filled again.` : "");
@@ -586,4 +639,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { LOW_LINE, LOW_LINE_SEARCH_MS, clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

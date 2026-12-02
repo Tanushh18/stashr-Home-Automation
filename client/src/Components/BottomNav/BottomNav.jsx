@@ -60,7 +60,7 @@ export default function BottomNav() {
               <section key={g.id} className="moresheet__group">
                 <h3>{g.label}</h3>
                 <ul>
-                  {g.items.map((it) => (
+                  {g.items.flatMap((it) => it.children?.length ? it.children : [it]).map((it) => (
                     <li key={it.to}>
                       <Link to={it.to} className={`moresheet__link ${active?.to === it.to ? "is-active" : ""}`} aria-current={active?.to === it.to ? "page" : undefined}>
                         <NavIcon name={it.icon} /> {it.label}

@@ -47,6 +47,13 @@ services:
       # /render/ops/tick with Authorization: Bearer <this secret>.
       - key: RENDER_MONITOR_CRON_SECRET
         sync: false
+      # SMS service (docs/SMS_SERVICE.md). SMS_KEY is the one key the SMS Service phones carry (it is built into the app).
+      # SMS_RELAY_KEYS has one key per website that hands its SMS to Stashr, written name=key,name=key
+      # (e.g. ggnhome=<long random>,shine=<long random>). Each website keeps only its own key.
+      - key: SMS_KEY
+        sync: false
+      - key: SMS_RELAY_KEYS
+        sync: false
       # Forgot-password emails (Brevo transactional email). Without these, "Forgot password" says it is not set up.
       - key: BREVO_API_KEY
         sync: false

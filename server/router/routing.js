@@ -393,6 +393,7 @@ router.use(require("./admin"));
 router.use(require("./passwordReset"));
 router.use(registry);
 router.use(require("./shineMedia"));
+router.use(require("./shineCrm"));
 router.use(require("./stashrPropagation"));
 
 module.exports = router;

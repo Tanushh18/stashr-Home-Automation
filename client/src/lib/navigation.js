@@ -39,7 +39,7 @@ export function navGroups(profile) {
       id: "products",
       label: "Products",
       items: [
-        ...(admin ? [{ to: "/media", label: "ShineOne Estate", icon: "image" }] : []),
+        ...(admin ? [{ to: "/media", label: "ShineOne Estate", icon: "image", children: [{ to: "/media", label: "Manager", icon: "image" }, { to: "/shine/crm", label: "Leads", icon: "users" }] }] : []),
         ...(admin ? [{ to: "/deal-model", label: "Deal Radar", icon: "chart" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/ggnhome-admin", label: "ggnHome", icon: "folder" }] : []),
       ],
@@ -69,6 +69,7 @@ export function navGroups(profile) {
             ...(f.adminPanel ? [{ to: "/admin", label: "Admin panel", icon: "users" }] : []),
             { to: "/servers", label: "Server URLs", icon: "server" },
             { to: "/server-manager", label: "Server Manager", icon: "server" },
+            { to: "/shine/ids", label: "IDs", icon: "folder" },
             { to: "/security", label: "Security scans", icon: "scan" },
           ]
         : [],
@@ -100,6 +101,7 @@ export function activeEntry(groups, pathname) {
   let best = null;
   for (const g of groups) for (const it of g.items) {
     if (isActivePath(it, pathname) && (!best || it.to.length > best.to.length)) best = it;
+    for (const child of it.children || []) if (isActivePath(child, pathname) && (!best || child.to.length > best.to.length)) best = child;
   }
   return best;
 }

@@ -1,0 +1,451 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { toast } from "react-toastify";
+import * as api from "../../api/client";
+import "./ShineCrm.css";
+
+const EMPTY_LEAD = {
+  name: "", phone: "", email: "", category: "", status: "New", requirement: "",
+  address: "", budget: "", plotInFarukhNagar: "", notes: "", info: "", origin: ""
+};
+const when = (value) => value ? new Date(value).toLocaleString() : "—";
+const digits = (value) => String(value || "").replace(/\D/g, "");
+const fileSize = (value) => {
+  const bytes = Number(value);
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+};
+
+function csvRows(source) {
+  const rows = [];
+  let row = [], cell = "", quoted = false;
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (c === '"') {
+      if (quoted && source[i + 1] === '"') { cell += '"'; i++; }
+      else quoted = !quoted;
+    } else if (c === "," && !quoted) { row.push(cell); cell = ""; }
+    else if ((c === "\n" || c === "\r") && !quoted) {
+      if (c === "\r" && source[i + 1] === "\n") i++;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += c;
+  }
+  if (cell.length || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+function csvContacts(source) {
+  const rows = csvRows(source.replace(/^\uFEFF/, ""));
+  if (rows.length < 2) return [];
+  const headers = rows.shift().map((h) => String(h || "").trim().toLowerCase().replace(/[_-]+/g, " "));
+  const index = (pattern) => headers.findIndex((h) => pattern.test(h));
+  const nameAt = index(/name|customer|client|buyer/);
+  const phoneAt = index(/phone|mobile|contact|number|whatsapp|cell/);
+  const emailAt = index(/e ?mail/);
+  const categoryAt = index(/category|type|adset/);
+  const statusAt = index(/^status|stage/);
+  const notesAt = index(/note|remark|comment|follow ?up/);
+  const addressAt = index(/address|location|city|pincode/);
+  const budgetAt = index(/budget/);
+  const requirementAt = index(/requirement|interest|property/);
+  return rows.filter((r) => r.some((v) => String(v || "").trim())).map((r) => ({
+    name: nameAt >= 0 ? r[nameAt] : "",
+    phone: phoneAt >= 0 ? r[phoneAt] : "",
+    email: emailAt >= 0 ? r[emailAt] : "",
+    category: categoryAt >= 0 ? r[categoryAt] : "",
+    status: statusAt >= 0 ? r[statusAt] : "",
+    notes: notesAt >= 0 ? r[notesAt] : "",
+    address: addressAt >= 0 ? r[addressAt] : "",
+    budget: budgetAt >= 0 ? r[budgetAt] : "",
+    requirement: requirementAt >= 0 ? r[requirementAt] : ""
+  })).filter((c) => c.phone);
+}
+
+function Field({ label, value, onChange, placeholder, type = "text", multiline = false, required = false }) {
+  return (
+    <label className="shine-crm__field">
+      <span>{label}</span>
+      {multiline
+        ? <textarea value={value || ""} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} rows={3} />
+        : <input type={type} value={value || ""} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} required={required} />}
+    </label>
+  );
+}
+
+export default function ShineCrm() {
+  const location = useLocation();
+  const idsOnly = location.pathname === "/shine/ids";
+  const [tab, setTab] = useState(() => location.pathname === "/shine/ids" || new URLSearchParams(location.search).get("tab") === "ids" ? "ids" : "leads");
+  const [meta, setMeta] = useState({ statusSuggestions: ["New", "Called — no answer", "Interested", "Site visit planned", "Follow-up", "Quotation sent", "Not interested", "Converted"] });
+  const [summary, setSummary] = useState(null);
+  const [origins, setOrigins] = useState([]);
+  const [leads, setLeads] = useState([]);
+  const [leadPage, setLeadPage] = useState({ page: 1, totalPages: 1, total: 0, whatsappSent: 0, stageCounts: [] });
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("all");
+  const [origin, setOrigin] = useState("all");
+  const [archived, setArchived] = useState(false);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [editor, setEditor] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [showAdd, setShowAdd] = useState(false);
+  const [newLead, setNewLead] = useState(EMPTY_LEAD);
+  const [smsOverview, setSmsOverview] = useState([]);
+  const [importing, setImporting] = useState(false);
+
+  const [idsData, setIdsData] = useState({ configured: false, folderUrl: "", files: [], nextPageToken: null });
+  const [folderUrl, setFolderUrl] = useState("");
+  const [idsSearch, setIdsSearch] = useState("");
+  const [idsLoading, setIdsLoading] = useState(false);
+  const [idsSaving, setIdsSaving] = useState(false);
+  const [idsError, setIdsError] = useState("");
+  const nextPageTokenRef = useRef("");
+
+  const loadOverview = useCallback(async () => {
+    try {
+      const [m, s, o, sms] = await Promise.all([
+        api.getShineCrmMeta(), api.getShineCrmSummary(), api.getShineCrmOrigins(), api.getShineCrmSmsSummary()
+      ]);
+      setMeta(m); setSummary(s); setOrigins(o.origins || []); setSmsOverview(sms.sheets || []);
+      setError("");
+    } catch (e) { setError(api.errorMessage(e, "Could not load ShineOne CRM data.")); }
+  }, []);
+
+  const loadLeads = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await api.getShineCrmLeads({ page, limit: 10, search, status, origin, archived });
+      setLeads(result.leads || []);
+      setLeadPage({ page: result.page || 1, totalPages: result.totalPages || 1, total: result.total || 0, whatsappSent: result.whatsappSent || 0, stageCounts: result.stageCounts || [] });
+    } catch (e) { setError(api.errorMessage(e, "Could not load leads.")); }
+    finally { setLoading(false); }
+  }, [page, search, status, origin, archived]);
+
+  const loadIds = useCallback(async (append = false) => {
+    setIdsLoading(true);
+    setIdsError("");
+    try {
+      const pageToken = append ? nextPageTokenRef.current : "";
+      const result = await api.getShineCrmIds(pageToken ? { pageToken } : {});
+      nextPageTokenRef.current = result.nextPageToken || "";
+      setIdsData((old) => ({ ...result, files: append ? [...(old.files || []), ...(result.files || [])] : (result.files || []) }));
+      setFolderUrl((current) => current || result.folderUrl || "");
+    } catch (e) { setIdsError(api.errorMessage(e, "Could not load IDs from the public Google Drive folder.")); }
+    finally { setIdsLoading(false); }
+  }, []);
+
+  useEffect(() => { void loadOverview(); }, [loadOverview]);
+  useEffect(() => {
+    const timer = setTimeout(() => { void loadLeads(); }, 250);
+    return () => clearTimeout(timer);
+  }, [loadLeads]);
+  useEffect(() => { if (tab === "ids") void loadIds(false); }, [tab, loadIds]);
+  useEffect(() => {
+    if (location.pathname === "/shine/ids") setTab("ids");
+    else setTab("leads");
+  }, [location.pathname]);
+
+  const statusCounts = useMemo(() => new Map((leadPage.stageCounts || []).map((x) => [x.stage, x.count])), [leadPage.stageCounts]);
+  const visibleIds = useMemo(() => (idsData.files || []).filter((file) => {
+    const query = idsSearch.trim().toLowerCase();
+    return !query || String(file.name || "").toLowerCase().includes(query) || String(file.id || "").toLowerCase().includes(query);
+  }), [idsData.files, idsSearch]);
+  const setNewField = (key, value) => setNewLead((old) => ({ ...old, [key]: value }));
+  const setEditorField = (key, value) => setEditor((old) => ({ ...old, [key]: value }));
+
+  const refreshAll = async () => {
+    await Promise.all([loadOverview(), loadLeads(), ...(tab === "ids" ? [loadIds(false)] : [])]);
+    toast.success("ShineOne data refreshed.");
+  };
+  const startEdit = (lead) => { setEditor({ ...lead }); setShowAdd(false); };
+  const saveLead = async (event) => {
+    event.preventDefault();
+    if (!editor) return;
+    setSaving(true);
+    try {
+      const result = await api.updateShineCrmLead(editor.id, editor);
+      setLeads((old) => old.map((x) => x.id === editor.id ? result.lead : x));
+      setEditor(null);
+      await Promise.all([loadOverview(), loadLeads()]);
+      toast.success("Lead updated.");
+    } catch (e) { toast.error(api.errorMessage(e, "Could not update this lead.")); }
+    finally { setSaving(false); }
+  };
+  const addLead = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      await api.addShineCrmLead(newLead);
+      setNewLead(EMPTY_LEAD); setShowAdd(false); setPage(1);
+      await Promise.all([loadOverview(), loadLeads()]);
+      toast.success("Lead added.");
+    } catch (e) { toast.error(api.errorMessage(e, "Could not add this lead.")); }
+    finally { setSaving(false); }
+  };
+  const changeStage = async (lead, next) => {
+    try {
+      const result = await api.updateShineCrmLead(lead.id, { status: next });
+      setLeads((old) => old.map((x) => x.id === lead.id ? result.lead : x));
+      await loadOverview();
+    } catch (e) { toast.error(api.errorMessage(e, "Could not update the stage.")); }
+  };
+  const toggleArchive = async (lead) => {
+    try {
+      await api.updateShineCrmLead(lead.id, { archived: !lead.archived });
+      await Promise.all([loadLeads(), loadOverview()]);
+      toast.success(lead.archived ? "Lead restored." : "Lead archived.");
+    } catch (e) { toast.error(api.errorMessage(e, "Could not change the archive status.")); }
+  };
+  const removeLead = async (lead) => {
+    if (!window.confirm("Permanently delete " + (lead.name || lead.phone) + "? This removes the CRM record.")) return;
+    try {
+      await api.deleteShineCrmLead(lead.id);
+      setEditor(null);
+      await Promise.all([loadLeads(), loadOverview()]);
+      toast.success("Lead deleted.");
+    } catch (e) { toast.error(api.errorMessage(e, "Could not delete this lead.")); }
+  };
+  const openWhatsApp = (lead) => {
+    const phone = digits(lead.phone);
+    if (!phone) return toast.error("This lead has no valid phone number.");
+    const message = "Hi " + (lead.name || "there") + ", thank you for your interest. How can we help you?";
+    window.open("https://wa.me/" + phone + "?text=" + encodeURIComponent(message), "_blank", "noopener,noreferrer");
+  };
+  const markWhatsApp = async (lead) => {
+    try {
+      const result = await api.updateShineCrmLead(lead.id, { whatsappSent: !lead.whatsappSentAt, whatsappTemplateName: "" });
+      setLeads((old) => old.map((x) => x.id === lead.id ? result.lead : x));
+      if (editor && editor.id === lead.id) setEditor(result.lead);
+      await loadOverview();
+      toast.success(lead.whatsappSentAt ? "WhatsApp send mark removed." : "WhatsApp send recorded.");
+    } catch (e) { toast.error(api.errorMessage(e, "Could not update WhatsApp history.")); }
+  };
+  const importFile = async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    setImporting(true);
+    try {
+      const contacts = csvContacts(await file.text());
+      if (!contacts.length) throw new Error("No rows with a phone/mobile column were found.");
+      const list = window.prompt("Name this imported list:", file.name.replace(/\.[^.]+$/, "")) || "Imported leads";
+      const result = await api.importShineCrmLeads({ contacts, list });
+      setPage(1);
+      await Promise.all([loadOverview(), loadLeads()]);
+      toast.success("Imported " + result.added + "; existing " + result.existing + "; invalid " + result.invalid + ".");
+    } catch (e) { toast.error(api.errorMessage(e, "Could not import this CSV.")); }
+    finally { setImporting(false); event.target.value = ""; }
+  };
+  const saveIdsFolder = async (event) => {
+    event.preventDefault();
+    setIdsSaving(true);
+    setIdsError("");
+    try {
+      const result = await api.saveShineCrmIdsFolder(folderUrl);
+      setFolderUrl(result.folderUrl || folderUrl);
+      nextPageTokenRef.current = "";
+      toast.success("Public Google Drive folder saved.");
+      await loadIds(false);
+    } catch (e) { setIdsError(api.errorMessage(e, "Could not save the Drive folder URL.")); }
+    finally { setIdsSaving(false); }
+  };
+  const copyId = async (id) => {
+    try {
+      await navigator.clipboard.writeText(String(id));
+      toast.success("ID copied.");
+    } catch { toast.error("Clipboard permission was blocked. Select and copy the ID manually."); }
+  };
+
+  return (
+    <main className="shine-crm page">
+      <div className="shell shine-crm__shell">
+        <header className="shine-crm__head">
+          <div className="shine-crm__heading">
+            <Link to={idsOnly ? "/media" : "/media"} className="shine-crm__back">← ShineOne Estate Manager</Link>
+            <p className="eyebrow">ShineOne Estate</p>
+            <h1>{idsOnly ? "IDs" : "Leads"}</h1>
+            <p className="shine-crm__lede">{idsOnly ? "Browse file IDs from your public Google Drive folder." : "Manage ShineOne Estate enquiries and follow-ups."}</p>
+          </div>
+          <button className="btn btn--ghost btn--sm" type="button" onClick={refreshAll}>Refresh</button>
+        </header>
+
+        {error && <p className="shine-crm__error">{error}</p>}
+        <section className="shine-crm__stats">
+          <div className="card"><span>Total leads</span><strong>{summary ? summary.total : "—"}</strong><small>{summary ? summary.active + " active · " + summary.archived + " archived" : "Loading"}</small></div>
+          <div className="card"><span>Active leads</span><strong>{summary ? summary.active : "—"}</strong><small>Not archived</small></div>
+          <div className="card"><span>WhatsApp marked sent</span><strong>{leadPage.whatsappSent}</strong><small>Recorded in lead history</small></div>
+        </section>
+
+        {!idsOnly && <nav className="shine-crm__tabs" aria-label="ShineOne Estate sections"><button type="button" className="is-active">Leads</button></nav>}
+
+        {!idsOnly && tab === "leads" && (
+          <>
+            <section className="shine-crm__toolbar card">
+              <input className="input" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search name, phone, notes, requirement…" />
+              <select className="input" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+                <option value="all">All stages</option>
+                {(meta.statusSuggestions || []).map((stage) => <option key={stage} value={stage}>{stage}</option>)}
+              </select>
+              <select className="input" value={origin} onChange={(e) => { setOrigin(e.target.value); setPage(1); }}>
+                <option value="all">All lists</option>
+                {origins.map((x) => <option key={x.name} value={x.name}>{x.name} ({x.count})</option>)}
+              </select>
+              <button type="button" className={"btn btn--sm " + (archived ? "btn--primary" : "btn--ghost")} onClick={() => { setArchived((x) => !x); setPage(1); }}>{archived ? "Showing archived" : "Archived leads"}</button>
+            </section>
+            <section className="shine-crm__stagebar">
+              <button type="button" className={status === "all" ? "is-active" : ""} onClick={() => { setStatus("all"); setPage(1); }}>All <b>{archived ? summary?.archived ?? 0 : summary?.active ?? 0}</b></button>
+              {(meta.statusSuggestions || []).map((stage) => (
+                <button type="button" key={stage} className={status === stage ? "is-active" : ""} onClick={() => { setStatus(stage); setPage(1); }}>{stage} <b>{statusCounts.get(stage) || 0}</b></button>
+              ))}
+            </section>
+            <div className="shine-crm__actions">
+              <button className="btn btn--primary btn--sm" type="button" onClick={() => { setShowAdd((x) => !x); setEditor(null); }}>+ Add lead</button>
+              <label className={"btn btn--ghost btn--sm " + (importing ? "is-disabled" : "")}>
+                {importing ? "Importing CSV…" : "Import CSV"}
+                <input type="file" accept=".csv,text/csv" hidden disabled={importing} onChange={importFile} />
+              </label>
+              <span>{leadPage.total} leads · Page {leadPage.page} of {leadPage.totalPages}</span>
+            </div>
+
+            {showAdd && (
+              <form className="card shine-crm__form" onSubmit={addLead}>
+                <div className="shine-crm__form-head"><h2>Add a lead</h2><button type="button" className="btn btn--ghost btn--sm" onClick={() => setShowAdd(false)}>Close</button></div>
+                <div className="shine-crm__form-grid">
+                  <Field label="Name" value={newLead.name} onChange={(v) => setNewField("name", v)} placeholder="Lead name" />
+                  <Field label="Mobile" type="tel" required value={newLead.phone} onChange={(v) => setNewField("phone", v)} placeholder="10-digit mobile" />
+                  <Field label="Email" value={newLead.email} onChange={(v) => setNewField("email", v)} />
+                  <Field label="Category" value={newLead.category} onChange={(v) => setNewField("category", v)} placeholder="Construction / Sale / Interior" />
+                  <label className="shine-crm__field"><span>Stage</span><select value={newLead.status} onChange={(e) => setNewField("status", e.target.value)}>{(meta.statusSuggestions || []).map((x) => <option key={x}>{x}</option>)}</select></label>
+                  <Field label="List / origin" value={newLead.origin} onChange={(v) => setNewField("origin", v)} placeholder="Meta Sheet, Calling Data…" />
+                  <Field label="Requirement" value={newLead.requirement} onChange={(v) => setNewField("requirement", v)} />
+                  <Field label="Budget" value={newLead.budget} onChange={(v) => setNewField("budget", v)} />
+                  <Field label="Address" value={newLead.address} onChange={(v) => setNewField("address", v)} />
+                  <Field label="Farukh Nagar plot" value={newLead.plotInFarukhNagar} onChange={(v) => setNewField("plotInFarukhNagar", v)} />
+                  <Field label="Notes" multiline value={newLead.notes} onChange={(v) => setNewField("notes", v)} />
+                  <Field label="Additional info" multiline value={newLead.info} onChange={(v) => setNewField("info", v)} />
+                </div>
+                <div className="shine-crm__form-actions"><button className="btn btn--primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Save lead"}</button></div>
+              </form>
+            )}
+
+            {editor && (
+              <form className="card shine-crm__form" onSubmit={saveLead}>
+                <div className="shine-crm__form-head"><div><p className="eyebrow">Edit lead</p><h2>{editor.name || editor.phone}</h2></div><button type="button" className="btn btn--ghost btn--sm" onClick={() => setEditor(null)}>Close</button></div>
+                <div className="shine-crm__form-grid">
+                  <Field label="Name" value={editor.name} onChange={(v) => setEditorField("name", v)} />
+                  <Field label="Mobile" type="tel" value={editor.phone} onChange={(v) => setEditorField("phone", v)} />
+                  <Field label="Email" value={editor.email} onChange={(v) => setEditorField("email", v)} />
+                  <Field label="Category" value={editor.category} onChange={(v) => setEditorField("category", v)} />
+                  <label className="shine-crm__field"><span>Stage</span><select value={editor.status || "New"} onChange={(e) => setEditorField("status", e.target.value)}>{(meta.statusSuggestions || []).map((x) => <option key={x}>{x}</option>)}{editor.status && !meta.statusSuggestions.includes(editor.status) && <option>{editor.status}</option>}</select></label>
+                  <Field label="Requirement" value={editor.requirement} onChange={(v) => setEditorField("requirement", v)} />
+                  <Field label="Budget" value={editor.budget} onChange={(v) => setEditorField("budget", v)} />
+                  <Field label="Address" value={editor.address} onChange={(v) => setEditorField("address", v)} />
+                  <Field label="Farukh Nagar plot" value={editor.plotInFarukhNagar} onChange={(v) => setEditorField("plotInFarukhNagar", v)} />
+                  <Field label="Notes / follow-up history" multiline value={editor.notes} onChange={(v) => setEditorField("notes", v)} />
+                  <Field label="Additional info" multiline value={editor.info} onChange={(v) => setEditorField("info", v)} />
+                </div>
+                <div className="shine-crm__history">
+                  <div><strong>Added</strong><span>{when(editor.createdAt)}</span></div>
+                  <div><strong>Last stage change</strong><span>{when(editor.statusUpdatedAt)}</span></div>
+                  <div><strong>Last edited</strong><span>{editor.updatedByName || "—"} · {when(editor.editedAt)}</span></div>
+                  <div><strong>WhatsApp status</strong><span>{editor.whatsappSentAt ? "Marked sent · " + when(editor.whatsappSentAt) : "Not marked sent"}</span></div>
+                  <div><strong>SMS status</strong><span>{editor.smsState || "Not sent"}{editor.smsError ? " · " + editor.smsError : ""}</span></div>
+                </div>
+                {editor.whatsappHistory?.length > 0 && <div className="shine-crm__history-list"><strong>WhatsApp history</strong>{editor.whatsappHistory.slice().reverse().map((x, i) => <p key={i}>{when(x.at)} · {x.templateName || "Message"} · {x.byName || "—"}</p>)}</div>}
+                {editor.smsHistory?.length > 0 && <div className="shine-crm__history-list"><strong>SMS history</strong>{editor.smsHistory.slice().reverse().map((x, i) => <p key={i}>{when(x.at)} · {x.sheet || "Sheet"} · {x.status || "—"} · {x.deviceName || "—"}</p>)}</div>}
+                <div className="shine-crm__form-actions">
+                  <button className="btn btn--primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Save changes"}</button>
+                  <button className="btn btn--ghost" type="button" onClick={() => void toggleArchive(editor)}>{editor.archived ? "Restore lead" : "Archive lead"}</button>
+                  <button className="btn btn--danger" type="button" onClick={() => void removeLead(editor)}>Delete lead</button>
+                </div>
+              </form>
+            )}
+
+            {loading ? <div className="card shine-crm__empty">Loading leads…</div> : leads.length === 0 ? <div className="card shine-crm__empty">No leads match these filters.</div> : (
+              <section className="shine-crm__lead-list">
+                {leads.map((lead) => (
+                  <article className="card shine-crm__lead" key={lead.id}>
+                    <div className="shine-crm__lead-main">
+                      <div className="shine-crm__lead-title"><strong>{lead.name || "Unnamed lead"}</strong><span>{lead.phone}</span></div>
+                      <div className="shine-crm__lead-meta">
+                        {lead.category && <span>{lead.category}</span>}
+                        {lead.origin && <span>{lead.origin}</span>}
+                        {lead.requirement && <span>{lead.requirement}</span>}
+                        <span>Added {when(lead.createdAt)}</span>
+                      </div>
+                      {lead.notes && <p className="shine-crm__notes">{lead.notes}</p>}
+                      <div className="shine-crm__lead-status">
+                        <select aria-label={"Stage for " + (lead.name || lead.phone)} value={lead.status || "New"} onChange={(e) => changeStage(lead, e.target.value)}>
+                          {(meta.statusSuggestions || []).map((x) => <option key={x}>{x}</option>)}
+                          {lead.status && !meta.statusSuggestions.includes(lead.status) && <option>{lead.status}</option>}
+                        </select>
+                        {lead.whatsappSentAt ? <span className="shine-crm__sent">WhatsApp sent · {when(lead.whatsappSentAt)}</span> : <span className="shine-crm__pending">WhatsApp not marked sent</span>}
+                        {lead.smsState && <span className={"shine-crm__sms shine-crm__sms--" + lead.smsState}>SMS {lead.smsState}</span>}
+                      </div>
+                    </div>
+                    <div className="shine-crm__lead-actions">
+                      <a className="btn btn--ghost btn--sm" href={"tel:" + lead.phone}>Call</a>
+                      <button className="btn btn--ghost btn--sm" type="button" onClick={() => openWhatsApp(lead)}>WhatsApp</button>
+                      <button className="btn btn--ghost btn--sm" type="button" onClick={() => void markWhatsApp(lead)}>{lead.whatsappSentAt ? "Undo sent" : "Mark sent"}</button>
+                      <button className="btn btn--ghost btn--sm" type="button" onClick={() => startEdit(lead)}>Details / edit</button>
+                      <button className="btn btn--ghost btn--sm" type="button" onClick={() => void toggleArchive(lead)}>{archived ? "Restore" : "Archive"}</button>
+                    </div>
+                  </article>
+                ))}
+              </section>
+            )}
+            {leadPage.totalPages > 1 && <div className="shine-crm__pagination"><button className="btn btn--ghost btn--sm" disabled={page <= 1} onClick={() => setPage((x) => x - 1)}>Previous</button><span>Page {page} of {leadPage.totalPages}</span><button className="btn btn--ghost btn--sm" disabled={page >= leadPage.totalPages} onClick={() => setPage((x) => x + 1)}>Next</button></div>}
+            {smsOverview.length > 0 && <section className="shine-crm__sms-section"><h3>SMS delivery summary</h3><div className="shine-crm__sms-grid">{smsOverview.map((x) => <div className="card" key={x.name}><strong>{x.name}</strong><span>Sent {x.sent} · Failed {x.failed} · Remaining {x.left}</span></div>)}</div></section>}
+          </>
+        )}
+
+        {idsOnly && tab === "ids" && (
+          <section className="shine-crm__ids-section">
+            <div className="shine-crm__section-head"><div><h2>Google Drive IDs</h2><p>Read-only list of every item directly inside the public folder.</p></div><span>{idsData.files.length} loaded IDs</span></div>
+            <form className="card shine-crm__ids-config" onSubmit={saveIdsFolder}>
+              <label className="shine-crm__field">
+                <span>Public Google Drive folder URL</span>
+                <input type="url" value={folderUrl} onChange={(e) => setFolderUrl(e.target.value)} placeholder="https://drive.google.com/drive/folders/…" required />
+              </label>
+              <div className="shine-crm__ids-config-actions">
+                <button className="btn btn--primary btn--sm" type="submit" disabled={idsSaving}>{idsSaving ? "Saving…" : "Save folder"}</button>
+                <button className="btn btn--ghost btn--sm" type="button" onClick={() => void loadIds(false)} disabled={idsLoading}>Refresh IDs</button>
+                {idsData.folderUrl && <a className="btn btn--ghost btn--sm" href={idsData.folderUrl} target="_blank" rel="noreferrer">Open folder</a>}
+              </div>
+            </form>
+            <p className="shine-crm__notice">The folder must be shared as “Anyone with the link · Viewer”. No Google account sign-in is used here.</p>
+            {idsError && <p className="shine-crm__error">{idsError}</p>}
+            {!idsData.configured && <div className="card shine-crm__empty">Paste your public Google Drive folder link above to load its IDs.</div>}
+            {idsLoading && <div className="card shine-crm__empty">Loading Drive IDs…</div>}
+            {idsData.configured && !idsLoading && (
+              <>
+                <div className="shine-crm__toolbar card">
+                  <input className="input" value={idsSearch} onChange={(e) => setIdsSearch(e.target.value)} placeholder="Search file name or ID…" />
+                  <span>{visibleIds.length} of {idsData.files.length} visible</span>
+                </div>
+                <div className="shine-crm__ids-list">
+                  {visibleIds.map((file) => (
+                    <article className="card shine-crm__id-row" key={file.id}>
+                      <div className="shine-crm__id-file">
+                        <strong>{file.name}</strong>
+                        <small>{file.isFolder ? "Folder" : (file.mimeType || "File")} {file.modifiedTime ? "· Modified " + when(file.modifiedTime) : ""} {fileSize(file.size) ? "· " + fileSize(file.size) : ""}</small>
+                      </div>
+                      <code className="shine-crm__id-value">{file.id}</code>
+                      <div className="shine-crm__id-actions">
+                        <button className="btn btn--ghost btn--sm" type="button" onClick={() => void copyId(file.id)}>Copy ID</button>
+                        <a className="btn btn--primary btn--sm" href={file.webViewLink} target="_blank" rel="noreferrer">Open</a>
+                      </div>
+                    </article>
+                  ))}
+                  {!visibleIds.length && <div className="card shine-crm__empty">{idsData.files.length ? "No IDs match your search." : "This folder is empty or its items are not public."}</div>}
+                </div>
+                {idsData.nextPageToken && <div className="shine-crm__pagination"><button className="btn btn--ghost" type="button" onClick={() => void loadIds(true)} disabled={idsLoading}>Load more IDs</button></div>}
+              </>
+            )}
+          </section>
+        )}
+      </div>
+    </main>
+  );
+}
