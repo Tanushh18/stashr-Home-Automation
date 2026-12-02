@@ -74,7 +74,8 @@ function Field({ label, value, onChange, placeholder, type = "text", multiline =
 
 export default function ShineCrm() {
   const location = useLocation();
-  const [tab, setTab] = useState(() => new URLSearchParams(location.search).get("tab") === "ids" ? "ids" : "leads");
+  const idsOnly = location.pathname === "/shine/ids";
+  const [tab, setTab] = useState(() => location.pathname === "/shine/ids" || new URLSearchParams(location.search).get("tab") === "ids" ? "ids" : "leads");
   const [meta, setMeta] = useState({ statusSuggestions: ["New", "Called — no answer", "Interested", "Site visit planned", "Follow-up", "Quotation sent", "Not interested", "Converted"] });
   const [summary, setSummary] = useState(null);
   const [origins, setOrigins] = useState([]);
@@ -142,9 +143,9 @@ export default function ShineCrm() {
   }, [loadLeads]);
   useEffect(() => { if (tab === "ids") void loadIds(false); }, [tab, loadIds]);
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    if (params.get("tab") === "ids") setTab("ids");
-  }, [location.search]);
+    if (location.pathname === "/shine/ids") setTab("ids");
+    else setTab("leads");
+  }, [location.pathname]);
 
   const statusCounts = useMemo(() => new Map((leadPage.stageCounts || []).map((x) => [x.stage, x.count])), [leadPage.stageCounts]);
   const visibleIds = useMemo(() => (idsData.files || []).filter((file) => {
@@ -261,10 +262,10 @@ export default function ShineCrm() {
       <div className="shell shine-crm__shell">
         <header className="shine-crm__head">
           <div className="shine-crm__heading">
-            <Link to="/media" className="shine-crm__back">← ShineOne Estate Manager</Link>
+            <Link to={idsOnly ? "/media" : "/media"} className="shine-crm__back">← ShineOne Estate Manager</Link>
             <p className="eyebrow">ShineOne Estate</p>
-            <h1>Leads &amp; IDs</h1>
-            <p className="shine-crm__lede">Manage enquiries and look up file IDs from your public Google Drive folder.</p>
+            <h1>{idsOnly ? "IDs" : "Leads"}</h1>
+            <p className="shine-crm__lede">{idsOnly ? "Browse file IDs from your public Google Drive folder." : "Manage ShineOne Estate enquiries and follow-ups."}</p>
           </div>
           <button className="btn btn--ghost btn--sm" type="button" onClick={refreshAll}>Refresh</button>
         </header>
@@ -276,12 +277,9 @@ export default function ShineCrm() {
           <div className="card"><span>WhatsApp marked sent</span><strong>{leadPage.whatsappSent}</strong><small>Recorded in lead history</small></div>
         </section>
 
-        <nav className="shine-crm__tabs" aria-label="ShineOne Estate sections">
-          <button type="button" className={tab === "leads" ? "is-active" : ""} onClick={() => setTab("leads")}>Leads</button>
-          <button type="button" className={tab === "ids" ? "is-active" : ""} onClick={() => setTab("ids")}>IDs</button>
-        </nav>
+        {!idsOnly && <nav className="shine-crm__tabs" aria-label="ShineOne Estate sections"><button type="button" className="is-active">Leads</button></nav>}
 
-        {tab === "leads" && (
+        {!idsOnly && tab === "leads" && (
           <>
             <section className="shine-crm__toolbar card">
               <input className="input" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search name, phone, notes, requirement…" />
@@ -402,7 +400,7 @@ export default function ShineCrm() {
           </>
         )}
 
-        {tab === "ids" && (
+        {idsOnly && tab === "ids" && (
           <section className="shine-crm__ids-section">
             <div className="shine-crm__section-head"><div><h2>Google Drive IDs</h2><p>Read-only list of every item directly inside the public folder.</p></div><span>{idsData.files.length} loaded IDs</span></div>
             <form className="card shine-crm__ids-config" onSubmit={saveIdsFolder}>
