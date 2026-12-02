@@ -42,7 +42,7 @@ export default function Sidebar() {
   const { theme, toggle } = useTheme();
   const { pathname } = useLocation();
   const [pinnedCollapsed, setPinnedCollapsed] = useState(readCollapsed);
-  const [expanded, setExpanded] = useState({ shine: pathname.startsWith("/media") || pathname.startsWith("/shine/crm") });
+  const [expanded, setExpanded] = useState({ "/media": pathname.startsWith("/media") || pathname.startsWith("/shine/crm") });
   const show = (status === "ready" || status === "locked") && !phone;
   const collapsed = tablet || pinnedCollapsed;
   const groups = useMemo(() => navGroups(profile), [profile]);
