@@ -35,7 +35,7 @@ function usePwaHead() {
             else { el = create(); document.head.appendChild(el); touched.push([el, null]); }
         };
         swap('link[rel="manifest"]', "href", "/leads-app.webmanifest", () => Object.assign(document.createElement("link"), { rel: "manifest", href: "/leads-app.webmanifest" }));
-        swap('meta[name="theme-color"]', "content", "#2563eb", () => { const m = document.createElement("meta"); m.name = "theme-color"; m.content = "#2563eb"; return m; });
+        swap('meta[name="theme-color"]', "content", "#08121a", () => { const m = document.createElement("meta"); m.name = "theme-color"; m.content = "#08121a"; return m; });
         return () => {
             document.title = prevTitle;
             touched.forEach(([el, attr, old]) => (attr ? el.setAttribute(attr, old) : el.remove()));
