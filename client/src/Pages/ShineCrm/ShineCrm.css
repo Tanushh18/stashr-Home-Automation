@@ -109,3 +109,7 @@
  .shine-crm__stats strong { font-size:1.3rem; }
  .shine-crm__head > .btn { flex:none; }
 }
+
+/* New, untouched leads from the last 7 days */
+.shine-crm__lead--new { border: 1.5px solid var(--accent, #2dd4bf); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #2dd4bf) 18%, transparent); background: color-mix(in srgb, var(--accent, #2dd4bf) 7%, var(--surface, transparent)); }
+.shine-crm__new-badge { display: inline-block; margin-right: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .06em; color: #04211d; background: var(--accent, #2dd4bf); vertical-align: middle; }

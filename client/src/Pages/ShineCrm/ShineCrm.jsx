@@ -73,6 +73,10 @@ function Field({ label, value, onChange, placeholder, type = "text", multiline =
   );
 }
 
+/** A lead nobody has worked yet (stage New) that came in during the last 7 days: shown highlighted at the top of the list. */
+const NEW_DAYS = 7;
+const isFreshNew = (lead) => !lead.archived && /^\s*(new)?\s*$/i.test(lead.status || "") && Date.now() - new Date(lead.createdAt || 0).getTime() < NEW_DAYS * 86400000;
+
 export default function ShineCrm() {
   const location = useLocation();
   const idsOnly = location.pathname === "/shine/ids";
@@ -368,9 +372,9 @@ export default function ShineCrm() {
             {loading ? <div className="card shine-crm__empty">Loading leads…</div> : leads.length === 0 ? <div className="card shine-crm__empty">No leads match these filters.</div> : (
               <section className="shine-crm__lead-list">
                 {leads.map((lead) => (
-                  <article className="card shine-crm__lead" key={lead.id}>
+                  <article className={"card shine-crm__lead" + (isFreshNew(lead) ? " shine-crm__lead--new" : "")} key={lead.id}>
                     <div className="shine-crm__lead-main">
-                      <div className="shine-crm__lead-title"><strong>{lead.name || "Unnamed lead"}</strong><span>{lead.phone}</span></div>
+                      <div className="shine-crm__lead-title">{isFreshNew(lead) && <span className="shine-crm__new-badge">NEW</span>}<strong>{lead.name || "Unnamed lead"}</strong><span>{lead.phone}</span></div>
                       <div className="shine-crm__lead-meta">
                         {lead.category && <span>{lead.category}</span>}
                         {lead.origin && <span>{lead.origin}</span>}
