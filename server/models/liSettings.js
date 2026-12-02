@@ -7,6 +7,26 @@ const searchSchema = new mongoose.Schema({
     on: { type: Boolean, default: true }
 }, { _id: false });
 
+/** The searches a new account starts with (also merged once into accounts saved before they were added). */
+const DEFAULT_SEARCHES = [
+    { keywords: "machine learning engineer", location: "Gurugram" },
+    { keywords: "AI engineer", location: "Gurugram" },
+    { keywords: "data analyst", location: "Gurugram" },
+    { keywords: "data scientist", location: "Gurugram" },
+    { keywords: "backend developer", location: "Gurugram" },
+    { keywords: "machine learning engineer", location: "India" },
+    { keywords: "data analyst", location: "India" },
+    // From the resume: generative AI / LLM work, Python, MongoDB and Node back-end, BI and MLOps
+    { keywords: "AI engineer", location: "India" },
+    { keywords: "data scientist", location: "India" },
+    { keywords: "backend developer", location: "India" },
+    { keywords: "generative AI engineer", location: "India" },
+    { keywords: "NLP engineer", location: "Gurugram" },
+    { keywords: "python developer", location: "Gurugram" },
+    { keywords: "business intelligence analyst", location: "Gurugram" },
+    { keywords: "MLOps engineer", location: "India" }
+];
+
 const liSettingsSchema = new mongoose.Schema({
     owner: { type: mongoose.Schema.Types.ObjectId, required: true, unique: true },
     enabled: { type: Boolean, default: false },
@@ -19,15 +39,9 @@ const liSettingsSchema = new mongoose.Schema({
     timezone: { type: String, default: "Asia/Kolkata" },
     learnAt: { type: String, default: "02:30" },          // the nightly learning run
     minScore: { type: Number, default: 0.25 },            // how well a job's title must match the resume to be applied to
-    searches: { type: [searchSchema], default: () => ([
-        { keywords: "machine learning engineer", location: "Gurugram" },
-        { keywords: "AI engineer", location: "Gurugram" },
-        { keywords: "data analyst", location: "Gurugram" },
-        { keywords: "data scientist", location: "Gurugram" },
-        { keywords: "backend developer", location: "Gurugram" },
-        { keywords: "machine learning engineer", location: "India" },
-        { keywords: "data analyst", location: "India" }
-    ]) },
+    searches: { type: [searchSchema], default: () => DEFAULT_SEARCHES.map((x) => ({ ...x })) },
+    searchesMerged: { type: Boolean, default: false },   // true once the defaults above were merged into this account's searches
+    searchStats: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },   // per search: { zero: runs in a row with nothing new in line, at }
     avoid: { type: [String], default: () => ["senior", "sr.", "lead", "principal", "manager", "director", "architect", "head of", "staff", "vp"] },
     profile: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },   // facts that answer questions (liSeed.DEFAULT_PROFILE merged with yours)
     nextAt: { type: Date, default: null },                // no new application before this (the random gap)
@@ -41,4 +55,6 @@ const liSettingsSchema = new mongoose.Schema({
     lastStatusAt: Date
 }, { timestamps: true });
 
-module.exports = mongoose.models.LiSettings || mongoose.model("LiSettings", liSettingsSchema);
+const LiSettings = mongoose.models.LiSettings || mongoose.model("LiSettings", liSettingsSchema);
+LiSettings.DEFAULT_SEARCHES = DEFAULT_SEARCHES;
+module.exports = LiSettings;

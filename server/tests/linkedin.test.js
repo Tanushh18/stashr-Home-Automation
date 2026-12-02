@@ -149,6 +149,29 @@ describe("the dispatcher shares the tablet", () => {
         assert.equal(cmd.args.submit, false);                      // a dry run until it is switched to really submit
     });
 
+    test("with 3 or fewer in line, the gap between two applications is used to search again", async () => {
+        await setup(); await tablet();
+        await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(NOW + 10 * 60000), lastSearchAt: new Date(NOW - 60 * 60000) } });
+        await LiJob.create({ owner, key: "low|one", title: "Machine Learning Engineer", company: "Low Co", status: "found", score: 1 });
+        const r = await li.tickOwner(owner, NOW);
+        assert.ok(r.searching, JSON.stringify(r));
+    });
+    test("with more than 3 in line, the gap is only waited out", async () => {
+        await setup(); await tablet();
+        await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(NOW + 10 * 60000), lastSearchAt: new Date(NOW - 60 * 60000) } });
+        for (let i = 0; i < 4; i++) await LiJob.create({ owner, key: `many|${i}`, title: "Machine Learning Engineer", company: `Many ${i}`, status: "found", score: 1 });
+        assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "waiting for the gap" });
+    });
+
+    test("a search that found nothing new twice rests for a day; the other fields are picked", () => {
+        const A = { keywords: "data analyst", location: "Gurugram" }, B = { keywords: "AI engineer", location: "Gurugram" };
+        const stats = { [li.searchKey(A)]: { zero: 2, at: new Date(NOW) } };
+        assert.equal(li.pickSearch({ searchIndex: 0, searchStats: stats }, [A, B], NOW).keywords, "AI engineer");
+        assert.equal(li.pickSearch({ searchIndex: 1, searchStats: stats }, [A, B], NOW).keywords, "AI engineer");
+        assert.equal(li.pickSearch({ searchIndex: 0, searchStats: stats }, [A, B], NOW + 25 * 3600000).keywords, "data analyst");
+        assert.equal(li.pickSearch({ searchIndex: 0, searchStats: stats }, [A], NOW).keywords, "data analyst");   // all resting: round-robin anyway
+    });
+
     test("nothing LinkedIn starts while a WhatsApp or reminder message is waiting on the tablet", async () => {
         await setup();
         await tablet([{ id: "x1", type: "send_wa", args: {}, status: "sent", createdAt: new Date(NOW - 60000) }]);
@@ -171,7 +194,8 @@ describe("the dispatcher shares the tablet", () => {
         await LiSettings.updateOne({ owner }, { $set: { dailyLimit: 1 } });
         await LiJob.create({ owner, key: "x|y", title: "x", company: "y", status: "applied", day: "2026-11-28" });
         assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "daily limit reached" });
-        await LiSettings.updateOne({ owner }, { $set: { dailyLimit: 15, nextAt: new Date(NOW + 60000) } });
+        // In the gap with few in line the tablet searches (see the test above); a search just sent means the gap simply holds.
+        await LiSettings.updateOne({ owner }, { $set: { dailyLimit: 15, nextAt: new Date(NOW + 60000), lastSearchAt: new Date(NOW) } });
         assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "waiting for the gap" });
     });
 
