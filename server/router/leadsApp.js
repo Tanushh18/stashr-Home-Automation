@@ -196,6 +196,42 @@ router.post("/api/shine/leads/:id/share", adminLimiter, ...admin, async (req, re
     } catch (e) { fail(res, e, "Could not send the lead on WhatsApp."); }
 });
 
+// Google Sheets as lead lists: a new sheet becomes a LeadSource (every tab read, gid "all"); the server's sheet sync
+// (utils/leadSheetSync.js) adds its new phone numbers as leads with the sheet's name as their list, which users can then be given.
+const LeadSource = require("../models/LeadSource");
+const sheetIdOf = (u) => (/\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/.exec(String(u || "")) || [])[1] || (/^[a-zA-Z0-9_-]{30,}$/.test(String(u || "").trim()) ? String(u).trim() : "");
+const sheetOut = (x) => ({ id: String(x._id), label: x.label || "", url: x.url || `https://docs.google.com/spreadsheets/d/${x.sheetId}`, enabled: x.enabled !== false, allTabs: x.gid === "all", lastSyncedAt: x.lastSyncedAt || null, lastCheckedAt: x.lastCheckedAt || null, lastError: x.lastError || "" });
+router.get("/api/leads-app/sheets", ...admin, async (_req, res) => {
+    try { res.json({ sheets: (await LeadSource.find({ kind: "sheet", sheetId: { $nin: ["", "manual"] } }).sort({ createdAt: -1 }).lean()).map(sheetOut) }); }
+    catch (e) { fail(res, e, "Could not load the sheets."); }
+});
+router.post("/api/leads-app/sheets", adminLimiter, ...admin, async (req, res) => {
+    try {
+        const b = req.body || {};
+        const sheetId = sheetIdOf(b.url);
+        const label = clean(b.label, 80);
+        if (!sheetId) return res.status(400).json({ error: "Paste a Google Sheets link (…/spreadsheets/d/…)." });
+        if (!label) return res.status(400).json({ error: "Give the list a name (what users get access to)." });
+        if (await LeadSource.exists({ kind: "sheet", sheetId })) return res.status(409).json({ error: "This sheet is already added." });
+        const src = await LeadSource.create({ ownerId: req.rootUser._id, kind: "sheet", url: String(b.url).trim().slice(0, 500), label, sheetId, gid: "all", enabled: true });
+        // Read it now so its leads show at once (the 5-minute sync would pick it up anyway). The sheet must be shared "Anyone with the link".
+        let synced = null;
+        try { synced = await require("../utils/leadSheetSync").syncSource(src.toObject()); } catch (e) { await LeadSource.updateOne({ _id: src._id }, { $set: { lastError: String(e.message || e).slice(0, 300) } }); }
+        res.status(201).json({ sheet: sheetOut(await LeadSource.findById(src._id).lean()), synced });
+    } catch (e) { fail(res, e, "Could not add the sheet."); }
+});
+router.patch("/api/leads-app/sheets/:id", adminLimiter, ...admin, async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "Sheet not found." });
+        const b = req.body || {}, set = {};
+        if (typeof b.enabled === "boolean") set.enabled = b.enabled;
+        if (typeof b.label === "string" && clean(b.label, 80)) set.label = clean(b.label, 80);
+        const x = await LeadSource.findOneAndUpdate({ _id: req.params.id, kind: "sheet" }, { $set: set }, { returnDocument: "after" }).lean();
+        if (!x) return res.status(404).json({ error: "Sheet not found." });
+        res.json({ sheet: sheetOut(x) });
+    } catch (e) { fail(res, e, "Could not update the sheet."); }
+});
+
 router.get("/api/leads-app/users", ...admin, async (_req, res) => {
     try {
         const [users, lists] = await Promise.all([

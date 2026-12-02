@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { getLeadsAppUsers, addLeadsAppUser, updateLeadsAppUser, deleteLeadsAppUser } from "../../api/client";
+import { getLeadsAppUsers, addLeadsAppUser, updateLeadsAppUser, deleteLeadsAppUser, getLeadSheets, addLeadSheet, updateLeadSheet } from "../../api/client";
 import { Section, Skeleton, Empty } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
 import { ago } from "../../lib/smartHome";
@@ -24,6 +24,55 @@ function ListPicker({ lists, value, onToggle, disabled }) {
         </label>
       ))}
     </div>
+  );
+}
+
+/** Google Sheets that feed lead lists: each sheet is one list (its name), read by the server every 5 minutes (every tab). */
+function LeadSheets({ onAdded }) {
+  const [sheets, setSheets] = useState(null);
+  const [f, setF] = useState({ url: "", label: "" });
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try { setSheets((await getLeadSheets()).sheets || []); } catch (e) { toast.error(errorMessage(e, "Could not load the sheets.")); setSheets((x) => x || []); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const add = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const r = await addLeadSheet({ url: f.url.trim(), label: f.label.trim() });
+      toast.success(r.sheet?.lastError ? `Added, but it could not be read yet: ${r.sheet.lastError}` : `Added “${f.label.trim()}”${r.synced && r.synced.added != null ? `: ${r.synced.added} leads read` : ""}.`);
+      setF({ url: "", label: "" });
+      await load(); onAdded && onAdded();
+    } catch (err) { toast.error(errorMessage(err, "Could not add the sheet.")); }
+    finally { setBusy(false); }
+  };
+  const toggle = async (x) => {
+    try { const { sheet } = await updateLeadSheet(x.id, { enabled: !x.enabled }); setSheets((all) => all.map((y) => (y.id === x.id ? sheet : y))); }
+    catch (err) { toast.error(errorMessage(err, "Could not update the sheet.")); }
+  };
+  return (
+    <Section title="Lead sheets" subtitle="Each Google Sheet is one lead list (its name). Every tab is read every 5 minutes; only new phone numbers are added. Share the sheet as “Anyone with the link can view”, then give users the list below.">
+      {!sheets ? <Skeleton lines={3} /> : sheets.length ? (
+        <div className="wa-table-wrap"><table className="wa-table">
+          <thead><tr><th>List name</th><th>Sheet</th><th>Last read</th><th>Status</th><th /></tr></thead>
+          <tbody>{sheets.map((x) => (
+            <tr key={x.id}>
+              <td><strong>{x.label || "—"}</strong></td>
+              <td><a href={x.url} target="_blank" rel="noopener noreferrer">Open ↗</a>{x.allTabs ? " · all tabs" : ""}</td>
+              <td>{x.lastSyncedAt ? ago(x.lastSyncedAt) : x.lastCheckedAt ? `checked ${ago(x.lastCheckedAt)}` : "not yet"}</td>
+              <td>{x.lastError ? <span className="wa-error" title={x.lastError}>Error: {x.lastError.slice(0, 60)}</span> : x.enabled ? "On" : "Paused"}</td>
+              <td><button className="rd-btn" onClick={() => toggle(x)}>{x.enabled ? "Pause" : "Turn on"}</button></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      ) : <Empty icon="📄" title="No sheets yet">Add a Google Sheet below to make it a lead list.</Empty>}
+      <form onSubmit={add} style={{ display: "grid", gap: 10, maxWidth: 620, marginTop: 12 }}>
+        <input className="wa-input" placeholder="Google Sheet link (https://docs.google.com/spreadsheets/d/…)" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} />
+        <input className="wa-input" placeholder="List name users will see (e.g. Meta leads Dec)" maxLength={80} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} />
+        <div><button className="rd-btn is-primary" type="submit" disabled={busy || !f.url.trim() || !f.label.trim()}>{busy ? "Adding and reading…" : "Add sheet"}</button></div>
+      </form>
+    </Section>
   );
 }
 
@@ -152,6 +201,8 @@ export default function LeadsAppUsers() {
           </table></div>
         )}
       </Section>
+
+      <LeadSheets onAdded={load} />
 
       <Section title="Add user">
         <form onSubmit={add} style={{ display: "grid", gap: 10, maxWidth: 520 }}>

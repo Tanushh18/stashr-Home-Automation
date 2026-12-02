@@ -848,3 +848,7 @@ export const deleteLeadsAppUser = (id) => instance.delete("/api/leads-app/users/
 export const getShareContacts = () => instance.get("/api/shine/share-contacts").then((r) => r.data);
 export const deleteShareContact = (id) => instance.delete("/api/shine/share-contacts/" + encodeURIComponent(id)).then((r) => r.data);
 export const shareLeadOnWhatsApp = (id, body) => instance.post("/api/shine/leads/" + encodeURIComponent(id) + "/share", body).then((r) => r.data);
+// Leads app users page: Google Sheets that feed lead lists (read every 5 minutes by the server).
+export const getLeadSheets = () => instance.get("/api/leads-app/sheets").then((r) => r.data);
+export const addLeadSheet = (body) => instance.post("/api/leads-app/sheets", body, { timeout: 90000 }).then((r) => r.data);
+export const updateLeadSheet = (id, body) => instance.patch("/api/leads-app/sheets/" + encodeURIComponent(id), body).then((r) => r.data);
