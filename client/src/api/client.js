@@ -799,3 +799,27 @@ export const setModelPrep = (sceneId, minutes) => instance.put("/home/models/pre
 export const getPlaceReminders = () => instance.get("/home/place-reminders").then((r) => r.data);
 export const addPlaceReminder = (body) => instance.post("/home/place-reminders", body).then((r) => r.data);
 export const deletePlaceReminder = (id) => instance.delete("/home/place-reminders/" + encodeURIComponent(id)).then((r) => r.data);
+
+
+/* ── ShineOne Estate CRM (same Mongo models/collections as Tasks) ── */
+export const getShineCrmMeta = () => instance.get("/shine/crm/meta").then((r) => r.data);
+export const getShineCrmSummary = () => instance.get("/shine/crm/summary").then((r) => r.data);
+export const getShineCrmOrigins = () => instance.get("/shine/crm/origins").then((r) => r.data);
+export const getShineCrmSources = () => instance.get("/shine/crm/sources").then((r) => r.data);
+export const getShineCrmLeads = (params) => instance.get("/shine/crm/leads", { params }).then((r) => r.data);
+export const addShineCrmLead = (body) => instance.post("/shine/crm/leads", body).then((r) => r.data);
+export const importShineCrmLeads = (body) => instance.post("/shine/crm/leads/import", body, { timeout: 60000 }).then((r) => r.data);
+export const updateShineCrmLead = (id, body) => instance.patch("/shine/crm/leads/" + encodeURIComponent(id), body).then((r) => r.data);
+export const deleteShineCrmLead = (id) => instance.delete("/shine/crm/leads/" + encodeURIComponent(id));
+export const createShineCrmList = (name) => instance.post("/shine/crm/lists", { name }).then((r) => r.data);
+export const renameShineCrmOrigin = (from, to) => instance.post("/shine/crm/origins/rename", { from, to }).then((r) => r.data);
+export const updateShineCrmSource = (id, body) => instance.patch("/shine/crm/sources/" + encodeURIComponent(id), body).then((r) => r.data);
+export const deleteShineCrmSource = (id) => instance.delete("/shine/crm/sources/" + encodeURIComponent(id));
+export const getShineCrmTemplates = () => instance.get("/shine/crm/templates").then((r) => r.data);
+export const addShineCrmTemplate = (body) => instance.post("/shine/crm/templates", body).then((r) => r.data);
+export const updateShineCrmTemplate = (id, body) => instance.patch("/shine/crm/templates/" + encodeURIComponent(id), body).then((r) => r.data);
+export const deleteShineCrmTemplate = (id) => instance.delete("/shine/crm/templates/" + encodeURIComponent(id));
+export const getShineCrmDocuments = (params) => instance.get("/shine/crm/documents", { params }).then((r) => r.data);
+export const addShineCrmDocument = (body) => instance.post("/shine/crm/documents", body).then((r) => r.data);
+export const deleteShineCrmDocument = (id) => instance.delete("/shine/crm/documents/" + encodeURIComponent(id));
+export const getShineCrmSmsSummary = () => instance.get("/shine/crm/sms-summary").then((r) => r.data);

@@ -241,6 +241,7 @@ export default function Media() {
           <h1 className="vault__title">ShineOne Estate Manager</h1>
           <p className="vault__count">Photos and videos you add here appear on the ShineOne Estate website, per sector or area. Same folders as the Tasks app.</p>
         </header>
+        <div className="media__crm-link"><Link className="btn btn--primary btn--sm" to="/shine/crm">Open leads &amp; documents →</Link></div>
         {error && <p className="servers__error">{error}</p>}
         {!projects && !error && <p className="servers__hint">Loading…</p>}
         {projects && !configured && <p className="servers__error">The website photo service isn't set up on the server yet (CLOUDINARY_*_shine variables).</p>}

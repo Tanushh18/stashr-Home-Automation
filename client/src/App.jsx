@@ -19,6 +19,7 @@ import Security from "./Pages/Security/Security";
 const PhotoImport = lazy(() => import("./Pages/PhotoCloud/PhotoImport"));
 const SharedFolder = lazy(() => import("./Pages/PhotoCloud/SharedFolder"));
 const Media = lazy(() => import("./Pages/Media/Media"));
+const ShineCrm = lazy(() => import("./Pages/ShineCrm/ShineCrm"));
 const ServerManager = lazy(() => import("./Pages/ServerManager/ServerManager"));
 const Admin = lazy(() => import("./Pages/Admin/Admin"));
 const AppUpdates = lazy(() => import("./Pages/AppUpdates/AppUpdates"));
@@ -175,6 +176,7 @@ export default function App() {
           <Route path="/servers" element={<RequireVault><RequireAdmin><Servers /></RequireAdmin></RequireVault>} />
           <Route path="/server-manager" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><ServerManager /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/media" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><Media /></Suspense></RequireAdmin></RequireVault>} />
+          <Route path="/shine/crm" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><ShineCrm /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/security" element={<RequireVault><RequireAdmin><Security /></RequireAdmin></RequireVault>} />
           <Route element={<RequireVault><InfraTabs /></RequireVault>}>
             <Route path="/services/map" element={<Suspense fallback={<Splash />}><ServiceMap /></Suspense>} />

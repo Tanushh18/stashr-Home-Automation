@@ -31,3 +31,5 @@
 .media__q span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .media__q--ok small { color: #2e9e5b; }
 .media__q--fail small { color: #d64545; }
+
+.media__crm-link { margin: -0.3rem 0 1rem; }
