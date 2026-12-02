@@ -31,6 +31,7 @@ const nkSettingsSchema = new mongoose.Schema({
     nextAt: { type: Date, default: null },
     lastSearchAt: { type: Date, default: null },
     searchIndex: { type: Number, default: 0 },
+    searchStats: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },   // per search: { zero: runs in a row with nothing new in line, at }
     lastStatus: { type: String, default: "" },
     lastStatusAt: Date
 }, { timestamps: true });

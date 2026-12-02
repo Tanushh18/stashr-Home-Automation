@@ -9,7 +9,7 @@ const NkSettings = require("../models/nkSettings");
 const automation = require("./homeAutomation");
 const li = require("./linkedin");
 
-const SEARCH_EVERY_MS = 25 * 60 * 1000;
+const SEARCH_EVERY_MS = 25 * 60 * 1000;   // a search at most this often when nothing is in line
 const APPLY_TIMEOUT_MS = 12 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
 const NK = { platform: "naukri" };
@@ -31,7 +31,11 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     if (!li.inWindow(s, local.minutes)) return { idle: "outside the time window" };
     const done = await LiJob.countDocuments({ owner, ...NK, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
     if (done >= (Number(s.dailyLimit) || 15)) return { idle: "daily limit reached" };
-    if (s.nextAt && new Date(s.nextAt).getTime() > now) return { idle: "waiting for the gap" };
+    const inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
+    // Few jobs in line (LOW_LINE or fewer): the tablet searches again during the gap, so the line does not run dry.
+    const inLine = await LiJob.countDocuments({ owner, ...NK, status: { $in: ["found", "queued"] } });
+    const low = inLine <= li.LOW_LINE;
+    if (inGap && !low) return { idle: "waiting for the gap" };
     const tablet = await li.tabletOf(owner, now);
     if (!tablet) return { idle: "tablet offline" };
     if (li.tabletBusy(tablet, now)) return { idle: "tablet busy" };
@@ -41,24 +45,37 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     const minScore = Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.25;
     const next = await LiJob.findOne({ owner, ...NK, status: "queued" }).sort({ updatedAt: 1 }).lean()
         || await LiJob.findOne({ owner, ...NK, status: "found", score: { $gte: minScore } }).sort({ score: -1, createdAt: 1 }).lean();
-    if (next) {
-        if (!await automation.claim(`nk-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
-        const myYears = Number(li.profileOf(await li.settingsOf(owner)).totalExperienceYears) || 0;
-        const entry = await automation.queue(tablet, "nk_apply", { jobId: String(next._id), title: next.title, company: next.company, search: next.search || next.title, location: next.searchLocation || "", submit: s.submit === true, myYears });
-        if (!entry) return { idle: "the tablet's queue is full" };
-        await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { at: new Date(now), step: "sent_to_tablet", note: s.submit ? "Opening it in Naukri" : "Opening it in Naukri (dry run: Apply is not pressed)" } } });
-        await NkSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + li.gapMs(s, random)) } });
-        return { applying: String(next._id) };
+    // A gap with few jobs in line: search (every few minutes) instead of idling. Nothing to apply to: search, every 25 minutes.
+    if (inGap) {
+        const r = await searchStep(owner, s, tablet, now, li.LOW_LINE_SEARCH_MS);
+        return r.searching ? r : { idle: "waiting for the gap" };
     }
+    if (!next) return searchStep(owner, s, tablet, now, SEARCH_EVERY_MS);
+    return applyNext(owner, s, tablet, next, now, random);
+}
+
+/** Sends the next Naukri search to the tablet, unless one was sent less than `every` ms ago. -> { searching } or { idle } */
+async function searchStep(owner, s, tablet, now, every) {
     const searches = (s.searches || []).filter((x) => x.on !== false && x.keywords);
     if (!searches.length) return { idle: "no searches set" };
-    if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < SEARCH_EVERY_MS) return { idle: "searched recently" };
-    const pick = searches[(Number(s.searchIndex) || 0) % searches.length];
-    if (!await automation.claim(`nk-search:${owner}:${Math.floor(now / SEARCH_EVERY_MS)}`)) return { idle: "another server searches" };
+    if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < every) return { idle: "searched recently" };
+    const pick = li.pickSearch(s, searches, now);
+    if (!await automation.claim(`nk-search:${owner}:${Math.floor(now / every)}`)) return { idle: "another server searches" };
     const entry = await automation.queue(tablet, "nk_search", { keywords: pick.keywords, location: pick.location || "" });
     if (!entry) return { idle: "the tablet's queue is full" };
-    await NkSettings.updateOne({ owner }, { $set: { searchIndex: ((Number(s.searchIndex) || 0) + 1) % searches.length, lastSearchAt: new Date(now) } });
+    await NkSettings.updateOne({ owner }, { $set: { searchIndex: (Number(s.searchIndex) || 0) + 1, lastSearchAt: new Date(now) } });
     return { searching: pick.keywords };
+}
+
+/** Sends one job to the tablet to apply. -> { applying: id } or { idle: reason } */
+async function applyNext(owner, s, tablet, next, now, random) {
+    if (!await automation.claim(`nk-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
+    const myYears = Number(li.profileOf(await li.settingsOf(owner)).totalExperienceYears) || 0;
+    const entry = await automation.queue(tablet, "nk_apply", { jobId: String(next._id), title: next.title, company: next.company, search: next.search || next.title, location: next.searchLocation || "", submit: s.submit === true, myYears });
+    if (!entry) return { idle: "the tablet's queue is full" };
+    await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { at: new Date(now), step: "sent_to_tablet", note: s.submit ? "Opening it in Naukri" : "Opening it in Naukri (dry run: Apply is not pressed)" } } });
+    await NkSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + li.gapMs(s, random)) } });
+    return { applying: String(next._id) };
 }
 
 const lastStatus = new Map();

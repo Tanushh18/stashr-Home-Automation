@@ -360,12 +360,14 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
     }
     const total = Array.isArray(jobs) ? jobs.length : 0;
     await runLog(owner, null, "search", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${total} cards read, ${easy} Easy Apply, ${added} new, ${fresh} of them in line`, { platform, total, easy, added, fresh });
-    if (!naukri) {
-        // What this search yielded: a field that keeps finding nothing new is rested by pickSearch.
+    {
+        // What this search yielded: a field that keeps finding nothing new is rested by pickSearch (LinkedIn and Naukri alike).
+        const Model = naukri ? require("../models/nkSettings") : LiSettings;
+        const cur = naukri ? await require("./naukri").settingsOf(owner) : s;
         const key = searchKey({ keywords, location });
-        const prior = ((s.searchStats || {})[key] || {}).zero || 0;
+        const prior = ((cur.searchStats || {})[key] || {}).zero || 0;
         const zero = fresh === 0 ? prior + 1 : 0;               // runs in a row with nothing new in line
-        await LiSettings.updateOne({ owner }, { $set: { [`searchStats.${key}`]: { zero, at: new Date(), last: fresh } } });
+        await Model.updateOne({ owner }, { $set: { [`searchStats.${key}`]: { zero, at: new Date(), last: fresh } } });
     }
     return { added, seen: jobs.length };
 }
@@ -637,4 +639,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { LOW_LINE, LOW_LINE_SEARCH_MS, clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
