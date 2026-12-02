@@ -838,3 +838,9 @@ export const deleteShineCrmDocument = (id) => instance.delete("/shine/crm/docume
 export const getShineCrmSmsSummary = () => instance.get("/shine/crm/sms-summary").then((r) => r.data);
 export const getShineCrmIds = (params = {}) => instance.get("/shine/crm/ids", { params, timeout: 60000 }).then((r) => r.data);
 export const saveShineCrmIdsFolder = (folderUrl) => instance.put("/shine/crm/ids/config", { folderUrl }).then((r) => r.data);
+
+/* ── Leads app users (admin) ── */
+export const getLeadsAppUsers = () => instance.get("/api/leads-app/users").then((r) => r.data);
+export const addLeadsAppUser = (body) => instance.post("/api/leads-app/users", body).then((r) => r.data);
+export const updateLeadsAppUser = (id, body) => instance.patch("/api/leads-app/users/" + encodeURIComponent(id), body).then((r) => r.data);
+export const deleteLeadsAppUser = (id) => instance.delete("/api/leads-app/users/" + encodeURIComponent(id)).then((r) => r.data);

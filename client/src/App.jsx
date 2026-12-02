@@ -20,6 +20,7 @@ const PhotoImport = lazy(() => import("./Pages/PhotoCloud/PhotoImport"));
 const SharedFolder = lazy(() => import("./Pages/PhotoCloud/SharedFolder"));
 const Media = lazy(() => import("./Pages/Media/Media"));
 const ShineCrm = lazy(() => import("./Pages/ShineCrm/ShineCrm"));
+const LeadsAppUsers = lazy(() => import("./Pages/ShineCrm/LeadsAppUsers"));
 const ServerManager = lazy(() => import("./Pages/ServerManager/ServerManager"));
 const Admin = lazy(() => import("./Pages/Admin/Admin"));
 const AppUpdates = lazy(() => import("./Pages/AppUpdates/AppUpdates"));
@@ -36,6 +37,7 @@ const WhatsAppSender = lazy(() => import("./Pages/WhatsApp/WhatsAppSender"));
 const SmsSender = lazy(() => import("./Pages/Sms/SmsSender"));
 const LinkedInApply = lazy(() => import("./Pages/LinkedIn/LinkedInApply"));
 const CompanySiteJobs = lazy(() => import("./Pages/LinkedIn/CompanySiteJobs"));
+const LeadsApp = lazy(() => import("./Pages/LeadsApp/LeadsApp"));
 const JobAgentTest = lazy(() => import("./Pages/JobAgentTest/JobAgentTest"));
 const GgnAdmin = lazy(() => import("./Pages/GgnAdmin/GgnAdmin"));
 const Bills = lazy(() => import("./Pages/Bills/Bills"));
@@ -125,6 +127,14 @@ function usePointerSpotlight() {
 
 export default function App() {
   usePointerSpotlight();
+  // The Leads app (/leads-app) is its own installable app: none of Stashr's navbar, sidebar, scenes or vault around it.
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/leads-app")) {
+    return (
+      <BrowserRouter>
+        <Routes><Route path="/leads-app/*" element={<Suspense fallback={<Splash />}><LeadsApp /></Suspense>} /></Routes>
+      </BrowserRouter>
+    );
+  }
   return (
     <div className="App">
       <BrowserRouter>
@@ -181,6 +191,7 @@ export default function App() {
           <Route path="/server-manager" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><ServerManager /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/media" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><Media /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/shine/crm" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><ShineCrm /></Suspense></RequireAdmin></RequireVault>} />
+          <Route path="/shine/leads-app-users" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><LeadsAppUsers /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/shine/ids" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><ShineCrm /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/security" element={<RequireVault><RequireAdmin><Security /></RequireAdmin></RequireVault>} />
           <Route element={<RequireVault><InfraTabs /></RequireVault>}>

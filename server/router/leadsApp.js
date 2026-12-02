@@ -1,0 +1,230 @@
+/**
+ * The Leads app (/leads-app on the website, installable on a phone).
+ *   /leads-app/*      the app itself: mobile + MPIN sign-in, a session that stays signed in (refresh token), the leads of the lists
+ *                     the user may see, status / category / notes updates.
+ *   /api/leads-app/*  Stashr admin: who uses the app, which lists each one sees, approving people who registered in the app.
+ */
+const express = require("express");
+const crypto = require("crypto");
+const bcrypt = require("bcrypt");
+const jwt = require("jsonwebtoken");
+const mongoose = require("mongoose");
+const authenticate = require("../middlewares/authenticate");
+const rateLimit = require("../middlewares/rateLimit");
+const registry = require("./registry");
+const Lead = require("../models/Lead");
+const LeadAppUser = require("../models/LeadAppUser");
+
+const router = express.Router();
+const ACCESS_TTL = "30m";
+const REFRESH_DAYS = 60;
+const STATUSES = ["New", "Called — no answer", "Interested", "Site visit planned", "Follow-up", "Quotation sent", "Not interested", "Converted"];
+const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, message: "Too many tries. Wait a few minutes." });
+const appLimiter = rateLimit({ windowMs: 60 * 1000, max: 120, message: "Too many requests. Slow down." });
+const adminLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, message: "Too many changes. Slow down." });
+
+const secret = () => String(process.env.SECRET_KEY || "") + ":leads-app";
+const sha = (t) => crypto.createHash("sha256").update(String(t)).digest("hex");
+const mobileOf = (v) => { const d = String(v || "").replace(/\D/g, "").slice(-10); return /^[6-9]\d{9}$/.test(d) ? d : null; };
+const mpinOk = (v) => /^\d{4,6}$/.test(String(v || ""));
+const clean = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const fail = (res, e, fallback) => res.status(Number.isInteger(e.status) ? e.status : 500).json({ error: Number.isInteger(e.status) ? e.message : fallback });
+
+const publicUser = (u) => ({ id: String(u._id), name: u.name, mobileNumber: u.mobileNumber, isAdmin: !!u.isAdmin, origins: u.isAdmin ? ["*"] : u.origins || [] });
+const leadOut = (l) => ({
+    id: String(l._id), name: l.name || "", phone: l.phone || "", alternatePhones: l.alternatePhones || [], category: l.category || "",
+    status: l.status || "", requirement: l.requirement || "", address: l.address || "", budget: l.budget || "", notes: l.notes || "",
+    origin: l.origin || "", plot: l.plotInFarukhNagar || "", email: l.email || "", info: l.info || "",
+    updatedByName: l.updatedByName || "", statusUpdatedAt: l.statusUpdatedAt || null, whatsappSentAt: l.whatsappSentAt || null,
+    createdAt: l.createdAt, updatedAt: l.updatedAt
+});
+
+/** A new session: a short access token and a long refresh token kept (hashed) on the user, one per device. */
+async function session(user, device = "") {
+    const refresh = crypto.randomBytes(32).toString("base64url");
+    const list = [...(user.refreshTokens || []), { hash: sha(refresh), at: new Date(), device: clean(device, 80) }].slice(-5);
+    await LeadAppUser.updateOne({ _id: user._id }, { $set: { refreshTokens: list, lastLoginAt: new Date(), failedLoginAttempts: 0, lockUntil: null } });
+    const access = jwt.sign({ sub: String(user._id), kind: "leads-app" }, secret(), { expiresIn: ACCESS_TTL });
+    return { accessToken: access, refreshToken: String(user._id) + "." + refresh, user: publicUser(user) };
+}
+
+/** The signed-in app user (Authorization: Bearer <access token>). */
+async function appAuth(req, res, next) {
+    try {
+        const h = String(req.headers.authorization || "");
+        const token = h.startsWith("Bearer ") ? h.slice(7) : "";
+        const p = jwt.verify(token, secret());
+        if (p.kind !== "leads-app") throw new Error("kind");
+        const u = await LeadAppUser.findById(p.sub).lean();
+        if (!u || u.blocked || !u.approved) return res.status(403).json({ error: "This account cannot use the Leads app.", code: "blocked" });
+        req.appUser = u;
+        next();
+    } catch { return res.status(401).json({ error: "Please sign in again.", code: "expired" }); }
+}
+
+/** The leads this user may see: their lists only (an admin sees every list); never archived ones. */
+const scope = (u) => (u.isAdmin ? { archived: { $ne: true } } : { archived: { $ne: true }, origin: { $in: u.origins || [] } });
+
+/* ---------------- the app ---------------- */
+
+router.post("/leads-app/login", loginLimiter, async (req, res) => {
+    try {
+        const b = req.body || {};
+        const mobile = mobileOf(b.mobileNumber);
+        if (!mobile || !mpinOk(b.mpin)) return res.status(400).json({ error: "Enter your 10-digit mobile number and MPIN." });
+        const u = await LeadAppUser.findOne({ mobileNumber: mobile });
+        if (!u) return res.status(401).json({ error: "Wrong mobile number or MPIN." });
+        if (u.lockUntil && u.lockUntil > new Date()) return res.status(429).json({ error: "Too many wrong tries. Try again in 15 minutes." });
+        if (!(await bcrypt.compare(String(b.mpin), u.mpinHash))) {
+            const n = (u.failedLoginAttempts || 0) + 1;
+            await LeadAppUser.updateOne({ _id: u._id }, { $set: { failedLoginAttempts: n, ...(n >= 5 ? { lockUntil: new Date(Date.now() + 15 * 60 * 1000), failedLoginAttempts: 0 } : {}) } });
+            return res.status(401).json({ error: "Wrong mobile number or MPIN." });
+        }
+        if (u.blocked) return res.status(403).json({ error: "This account is blocked." });
+        if (!u.approved) return res.status(403).json({ error: "Your account is waiting for approval.", code: "pending" });
+        res.json(await session(u, b.device));
+    } catch (e) { fail(res, e, "Could not sign in."); }
+});
+
+router.post("/leads-app/register", loginLimiter, async (req, res) => {
+    try {
+        const b = req.body || {};
+        const mobile = mobileOf(b.mobileNumber);
+        const name = clean(b.name, 80);
+        if (!name || !mobile || !mpinOk(b.mpin)) return res.status(400).json({ error: "Enter your name, 10-digit mobile number and a 4–6 digit MPIN." });
+        if (await LeadAppUser.exists({ mobileNumber: mobile })) return res.status(409).json({ error: "This number is already registered. Sign in instead." });
+        await LeadAppUser.create({ name, mobileNumber: mobile, mpinHash: await bcrypt.hash(String(b.mpin), 10), approved: false, origins: [] });
+        res.status(201).json({ ok: true, pending: true });
+    } catch (e) { fail(res, e, "Could not register."); }
+});
+
+router.post("/leads-app/refresh", appLimiter, async (req, res) => {
+    try {
+        const [id, raw] = String((req.body || {}).refreshToken || "").split(".");
+        if (!mongoose.isValidObjectId(id) || !raw) return res.status(401).json({ error: "Please sign in again.", code: "expired" });
+        const u = await LeadAppUser.findById(id);
+        const cutoff = Date.now() - REFRESH_DAYS * 86400 * 1000;
+        const hit = u && (u.refreshTokens || []).find((t) => t.hash === sha(raw) && new Date(t.at).getTime() > cutoff);
+        if (!hit) return res.status(401).json({ error: "Please sign in again.", code: "expired" });
+        if (u.blocked || !u.approved) return res.status(403).json({ error: "This account cannot use the Leads app.", code: "blocked" });
+        // The used refresh token is replaced by a new one (rotation).
+        u.refreshTokens = (u.refreshTokens || []).filter((t) => t.hash !== hit.hash);
+        res.json(await session(u, hit.device));
+    } catch (e) { fail(res, e, "Could not refresh the session."); }
+});
+
+router.post("/leads-app/logout", appLimiter, async (req, res) => {
+    const [id, raw] = String((req.body || {}).refreshToken || "").split(".");
+    if (mongoose.isValidObjectId(id) && raw) await LeadAppUser.updateOne({ _id: id }, { $pull: { refreshTokens: { hash: sha(raw) } } }).catch(() => {});
+    res.json({ ok: true });
+});
+
+router.get("/leads-app/me", appLimiter, appAuth, async (req, res) => {
+    try {
+        const u = req.appUser;
+        const lists = await Lead.aggregate([{ $match: scope(u) }, { $group: { _id: "$origin", n: { $sum: 1 } } }, { $sort: { n: -1 } }]);
+        const statuses = await Lead.aggregate([{ $match: scope(u) }, { $group: { _id: "$status", n: { $sum: 1 } } }, { $sort: { n: -1 } }]);
+        const categories = await Lead.aggregate([{ $match: { ...scope(u), category: { $nin: ["", null] } } }, { $group: { _id: "$category", n: { $sum: 1 } } }, { $sort: { n: -1 } }, { $limit: 40 }]);
+        res.json({ user: publicUser(u), lists: lists.map((x) => ({ name: x._id || "(no list)", count: x.n })),
+            statuses: statuses.map((x) => ({ name: x._id || "", count: x.n })), categories: categories.map((x) => ({ name: x._id, count: x.n })), statusSuggestions: STATUSES });
+    } catch (e) { fail(res, e, "Could not load your lists."); }
+});
+
+router.get("/leads-app/leads", appLimiter, appAuth, async (req, res) => {
+    try {
+        const q = req.query || {};
+        const and = [scope(req.appUser)];
+        if (q.list) and.push({ origin: String(q.list) === "(no list)" ? { $in: ["", null] } : String(q.list) });
+        if (q.status !== undefined && q.status !== "all") and.push({ status: String(q.status) === "" ? { $in: ["", null] } : String(q.status) });
+        if (q.category) and.push({ category: String(q.category) });
+        const text = clean(q.q, 80);
+        if (text) {
+            const re = new RegExp(escapeRe(text), "i");
+            const digits = text.replace(/\D/g, "");
+            and.push({ $or: [{ name: re }, { notes: re }, { requirement: re }, { address: re }, { category: re }, ...(digits.length >= 4 ? [{ phone: new RegExp(digits) }] : [])] });
+        }
+        const page = Math.max(1, Math.floor(Number(q.page) || 1)), size = Math.min(100, Math.max(10, Math.floor(Number(q.size) || 30)));
+        const filter = { $and: and };
+        const [total, rows] = await Promise.all([Lead.countDocuments(filter), Lead.find(filter).sort({ updatedAt: -1, _id: -1 }).skip((page - 1) * size).limit(size).lean()]);
+        res.json({ total, page, size, leads: rows.map(leadOut) });
+    } catch (e) { fail(res, e, "Could not load the leads."); }
+});
+
+router.patch("/leads-app/leads/:id", appLimiter, appAuth, async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "Lead not found." });
+        const lead = await Lead.findOne({ _id: req.params.id, ...scope(req.appUser) });
+        if (!lead) return res.status(404).json({ error: "Lead not found." });
+        const b = req.body || {};
+        for (const [k, max] of Object.entries({ category: 80, notes: 4000, requirement: 2000, budget: 100, name: 120 })) if (Object.prototype.hasOwnProperty.call(b, k)) lead[k] = clean(b[k], max);
+        if (Object.prototype.hasOwnProperty.call(b, "status")) {
+            const next = clean(b.status, 200);
+            if (next !== lead.status) {
+                lead.status = next;
+                lead.statusUpdatedAt = new Date();
+                lead.notInterestedAt = /not\s*int[e]?rest/i.test(next) ? (lead.notInterestedAt || new Date()) : null;
+            }
+        }
+        if (b.whatsappSent === true) { lead.whatsappSentAt = new Date(); lead.whatsappHistory.push({ at: new Date(), templateName: "", byName: req.appUser.name || "" }); }
+        lead.updatedByName = req.appUser.name || req.appUser.mobileNumber;
+        lead.editedAt = new Date();
+        await lead.save();
+        res.json({ lead: leadOut(lead) });
+    } catch (e) { fail(res, e, "Could not save the lead."); }
+});
+
+/* ---------------- Stashr admin ---------------- */
+
+const admin = [authenticate, (req, res, next) => (registry.isAdminUser(req.rootUser) ? next() : res.status(403).json({ error: "Not allowed." }))];
+const adminUser = (u) => ({ ...publicUser(u), origins: u.origins || [], blocked: !!u.blocked, approved: u.approved !== false, devices: (u.refreshTokens || []).length, lastLoginAt: u.lastLoginAt, createdAt: u.createdAt });
+
+router.get("/api/leads-app/users", ...admin, async (_req, res) => {
+    try {
+        const [users, lists] = await Promise.all([
+            LeadAppUser.find({}).sort({ approved: 1, name: 1 }).lean(),
+            Lead.aggregate([{ $match: { archived: { $ne: true } } }, { $group: { _id: "$origin", n: { $sum: 1 } } }, { $sort: { n: -1 } }])
+        ]);
+        res.json({ users: users.map(adminUser), lists: lists.map((x) => ({ name: x._id || "", count: x.n })).filter((x) => x.name) });
+    } catch (e) { fail(res, e, "Could not load the Leads app users."); }
+});
+
+router.post("/api/leads-app/users", adminLimiter, ...admin, async (req, res) => {
+    try {
+        const b = req.body || {};
+        const mobile = mobileOf(b.mobileNumber);
+        const name = clean(b.name, 80);
+        if (!name || !mobile || !mpinOk(b.mpin)) return res.status(400).json({ error: "Name, 10-digit mobile number and a 4–6 digit MPIN are needed." });
+        if (await LeadAppUser.exists({ mobileNumber: mobile })) return res.status(409).json({ error: "This number already has an account." });
+        const u = await LeadAppUser.create({ name, mobileNumber: mobile, mpinHash: await bcrypt.hash(String(b.mpin), 10), approved: true,
+            isAdmin: b.isAdmin === true, origins: Array.isArray(b.origins) ? b.origins.map((x) => clean(x, 120)).filter(Boolean).slice(0, 50) : [] });
+        res.status(201).json({ user: adminUser(u.toObject()) });
+    } catch (e) { fail(res, e, "Could not add the user."); }
+});
+
+router.patch("/api/leads-app/users/:id", adminLimiter, ...admin, async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "User not found." });
+        const b = req.body || {};
+        const set = {};
+        if (Array.isArray(b.origins)) set.origins = b.origins.map((x) => clean(x, 120)).filter(Boolean).slice(0, 50);
+        for (const k of ["blocked", "approved", "isAdmin"]) if (typeof b[k] === "boolean") set[k] = b[k];
+        if (typeof b.name === "string" && clean(b.name, 80)) set.name = clean(b.name, 80);
+        if (b.mpin !== undefined) { if (!mpinOk(b.mpin)) return res.status(400).json({ error: "The MPIN must be 4–6 digits." }); set.mpinHash = await bcrypt.hash(String(b.mpin), 10); set.refreshTokens = []; }
+        if (set.blocked === true) set.refreshTokens = [];      // blocking signs them out everywhere
+        const u = await LeadAppUser.findByIdAndUpdate(req.params.id, { $set: set }, { returnDocument: "after" }).lean();
+        if (!u) return res.status(404).json({ error: "User not found." });
+        res.json({ user: adminUser(u) });
+    } catch (e) { fail(res, e, "Could not update the user."); }
+});
+
+router.delete("/api/leads-app/users/:id", adminLimiter, ...admin, async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "User not found." });
+        await LeadAppUser.deleteOne({ _id: req.params.id });
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, "Could not remove the user."); }
+});
+
+module.exports = router;
+module.exports.STATUSES = STATUSES;

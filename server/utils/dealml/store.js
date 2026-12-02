@@ -72,6 +72,12 @@ async function loadCounters() {
  * Keep a crawled post in the pool unless its layout already has plenty (variety matters more than volume) or the pool is full.
  * Returns true when it was stored.
  */
+/** When an unlabelled post goes: DEAL_POST_TTL_DAYS (default 7) after it was posted, never sooner than a day from now. */
+function postExpiry(ts, now = Date.now() / 1000) {
+    const days = Math.max(1, Number(process.env.DEAL_POST_TTL_DAYS) || 7);
+    return new Date(Math.max(((Number(ts) || now) + days * 86400) * 1000, (now + 86400) * 1000));
+}
+
 async function keepPost(channel, post, now = Date.now() / 1000) {
     await loadCounters();
     const t = T.templateOf(post.text);
@@ -79,7 +85,7 @@ async function keepPost(channel, post, now = Date.now() / 1000) {
     if (!fresh && ((tpl.get(t) || 0) >= MAX_PER_TEMPLATE || kept >= MAX_POSTS)) return false;
     try {
         await DealMlPost.updateOne({ channel, postId: post.id }, {
-            $setOnInsert: { channel, postId: post.id, ts: post.ts, text: post.text.slice(0, 4000), photo: post.photo, tpl: t, rnd: Math.random(), state: "new", test: isTest(`${channel}:${post.id}`) }
+            $setOnInsert: { channel, postId: post.id, ts: post.ts, text: post.text.slice(0, 4000), photo: post.photo, tpl: t, rnd: Math.random(), state: "new", test: isTest(`${channel}:${post.id}`), expiresAt: postExpiry(post.ts, now) }
         }, { upsert: true }).then((r) => { if (r.upsertedCount) { tpl.set(t, (tpl.get(t) || 0) + 1); kept++; } return r; });
         return true;
     } catch { return false; }
@@ -88,4 +94,4 @@ async function keepPost(channel, post, now = Date.now() / 1000) {
 const counts = () => ({ templates: tpl ? tpl.size : 0, kept });
 const reset = () => { model = null; tpl = null; kept = 0; };
 
-module.exports = { getModel, saveModel, setModel, getState, patchState, sinceSeconds, keepPost, counts, reset, MAX_PER_TEMPLATE, MAX_POSTS };
+module.exports = { postExpiry, getModel, saveModel, setModel, getState, patchState, sinceSeconds, keepPost, counts, reset, MAX_PER_TEMPLATE, MAX_POSTS };

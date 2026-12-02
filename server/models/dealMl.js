@@ -19,11 +19,15 @@ const postSchema = new mongoose.Schema({
   state: { type: String, enum: ["new", "labeled", "untrusted"], default: "new" },   // untrusted = Groq answered, the answer was not in the post
   tries: { type: Number, default: 0 },
   label: { type: labelSchema, default: undefined },
-  test: { type: Boolean, default: false }                 // fixed hold-out (hash of the id): never trained on
+  test: { type: Boolean, default: false },                // fixed hold-out (hash of the id): never trained on
+  // Deals expire: a post nobody labelled is deleted by MongoDB DEAL_POST_TTL_DAYS (30) after it was posted. A labelled post is
+  // training data and has no expiry (runner.js unsets it).
+  expiresAt: { type: Date, default: undefined }
 }, { versionKey: false, collection: "dealml_posts" });
 postSchema.index({ channel: 1, postId: 1 }, { unique: true });
 postSchema.index({ state: 1, rnd: 1 });
 postSchema.index({ tpl: 1, state: 1 });
+postSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 const runSchema = new mongoose.Schema({
   at: { type: Date, default: Date.now, index: true },

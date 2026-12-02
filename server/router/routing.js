@@ -366,6 +366,8 @@ router.use(require("./extension"));
 router.use(require("./telegram"));
 router.use(require("./home"));
 router.use(require("./visualFormAgent"));
+// Before shineCrm: that router signs every request it sees in as a Stashr admin, and the Leads app has its own sign-in.
+router.use(require("./leadsApp"));
 router.use(require("./homeMore"));
 router.use(require("./homeWhere"));
 router.use(require("./homePlaces"));

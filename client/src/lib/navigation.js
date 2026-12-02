@@ -42,7 +42,7 @@ export function navGroups(profile) {
       id: "products",
       label: "Products",
       items: [
-        ...(admin ? [{ to: "/media", label: "ShineOne Estate", icon: "image", children: [{ to: "/media", label: "Manager", icon: "image" }, { to: "/shine/crm", label: "Leads", icon: "users" }] }] : []),
+        ...(admin ? [{ to: "/media", label: "ShineOne Estate", icon: "image", children: [{ to: "/media", label: "Manager", icon: "image" }, { to: "/shine/crm", label: "Leads", icon: "users" }, { to: "/shine/leads-app-users", label: "Leads app users", icon: "users" }] }] : []),
         ...(admin ? [{ to: "/deal-model", label: "Deal Radar", icon: "chart" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/ggnhome-admin", label: "ggnHome", icon: "folder" }] : []),
       ],

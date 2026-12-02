@@ -172,7 +172,7 @@ async function labelOnce({ fetchImpl, parallel = concurrency() } = {}) {
                 await DealMlLive.updateOne({ _id: b.ref._id }, { $set: { verified: true, ...(label ? { groq: { ...label, model: res.model, at: now } } : {}) } });
                 out.live++;
             } else if (label) {
-                await DealMlPost.updateOne({ _id: b.ref._id }, { $set: { state: "labeled", label: { ...label, model: res.model, at: now } } });
+                await DealMlPost.updateOne({ _id: b.ref._id }, { $set: { state: "labeled", label: { ...label, model: res.model, at: now } }, $unset: { expiresAt: 1 } });
             } else {
                 await DealMlPost.updateOne({ _id: b.ref._id }, { $set: { state: "untrusted" } });
             }
