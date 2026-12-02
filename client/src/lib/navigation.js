@@ -28,8 +28,11 @@ export function navGroups(profile) {
         ...(on(f, "smartHome") ? [{ to: "/smart-home", label: "Smart home", icon: "tv" }, { to: "/places", label: "Places by phone", icon: "pin" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/whatsapp", label: "WhatsApp sender", icon: "send" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/sms", label: "SMS sender", icon: "sms" }] : []),
-        ...(on(f, "smartHome") ? [{ to: "/linkedin", label: "Job auto-apply", icon: "work" }] : []),
-        ...(on(f, "smartHome") ? [{ to: "/job-agent-test", label: "Visual form lab", icon: "work" }] : []),
+        ...(on(f, "smartHome") ? [{ to: "/linkedin", label: "Job auto-apply", icon: "work", children: [
+          { to: "/linkedin", label: "Auto-apply", icon: "work", end: true },
+          { to: "/linkedin/company-sites", label: "Company-site jobs", icon: "work" },
+          { to: "/job-agent-test", label: "Visual form lab", icon: "work" }
+        ] }] : []),
         ...(on(f, "money") ? [{ to: "/money", label: "Money", icon: "rupee" }] : []),
         ...(on(f, "money") ? [{ to: "/bills", label: "My bills", icon: "clock" }] : []),
       ],

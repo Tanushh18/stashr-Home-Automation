@@ -20,9 +20,20 @@ android {
         (project.findProperty("hubIdSuffix") as String?)?.let { applicationIdSuffix = it }
         // Tablets are ARM: the wake word's ONNX Runtime ships for every CPU, which would make the app ~120 MB.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-                buildConfigField("String", "DEFAULT_SERVER", "\"https://password-manager-server-xxdr.onrender.com\"")
-                buildConfigField("String", "DEFAULT_SERVER2", "\"https://password-manager-server-g305.onrender.com\"")
-        buildConfigField("String", "DEFAULT_SERVERS", "\"https://api.130-210-11-74.sslip.io,https://password-manager-server-xxdr.onrender.com,https://password-manager-server-g305.onrender.com,https://password-manager-server-10od.onrender.com,https://stashr-home-automation.onrender.com,https://stashr-home-automation-gk9p.onrender.com\"")
+        // Local test build (e.g. -PlocalServer=http://127.0.0.1:8000 with `adb reverse tcp:8000 tcp:8000`): the Hub talks to that
+        // server only, never to a deployed one, and plain http is allowed for it.
+        val localServer = (project.findProperty("localServer") as String?)?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+        if (localServer != null) {
+            buildConfigField("String", "DEFAULT_SERVER", "\"$localServer\"")
+            buildConfigField("String", "DEFAULT_SERVER2", "\"$localServer\"")
+            buildConfigField("String", "DEFAULT_SERVERS", "\"$localServer\"")
+        } else {
+            buildConfigField("String", "DEFAULT_SERVER", "\"https://password-manager-server-xxdr.onrender.com\"")
+            buildConfigField("String", "DEFAULT_SERVER2", "\"https://password-manager-server-g305.onrender.com\"")
+            buildConfigField("String", "DEFAULT_SERVERS", "\"https://api.130-210-11-74.sslip.io,https://password-manager-server-xxdr.onrender.com,https://password-manager-server-g305.onrender.com,https://password-manager-server-10od.onrender.com,https://stashr-home-automation.onrender.com,https://stashr-home-automation-gk9p.onrender.com\"")
+        }
+        buildConfigField("boolean", "LOCAL_ONLY", (localServer != null).toString())
+        manifestPlaceholders["cleartext"] = (localServer != null).toString()
     }
     buildFeatures { buildConfig = true }
     buildTypes {

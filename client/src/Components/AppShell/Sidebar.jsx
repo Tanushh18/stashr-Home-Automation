@@ -9,7 +9,7 @@ import VersionBadge from "../WhatsNew/WhatsNew";
 import { ShieldLine } from "../Icons/Icons";
 import NavIcon from "./NavIcon";
 import { openPalette } from "../CommandPalette/CommandPalette";
-import { ModeToggle } from "../../three/Immersive";
+import { ModeToggle } from "../../three/Immersive.jsx";
 
 const COLLAPSE_KEY = "stashr_sidebar_collapsed";
 const readCollapsed = () => { try { return localStorage.getItem(COLLAPSE_KEY) === "1"; } catch { return false; } };

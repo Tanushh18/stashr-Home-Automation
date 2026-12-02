@@ -24,11 +24,16 @@ const SERVERS = (import.meta.env.VITE_API_URLS || import.meta.env.REACT_APP_API_
     .filter(Boolean);
 // The build-time list (VITE_API_URLS) goes first, and every known server is always added after it, so a short env list
 // can never leave the web with only servers that are suspended.
-for (const u of [...DEFAULT_SERVERS, WEB_STANDBY]) if (!SERVERS.includes(u)) SERVERS.push(u);
+// VITE_API_ONLY=true (local testing): use only the VITE_API_URLS list, never a deployed server.
+const API_ONLY = String(import.meta.env.VITE_API_ONLY || "") === "true" && SERVERS.length > 0;
+if (!API_ONLY) for (const u of [...DEFAULT_SERVERS, WEB_STANDBY]) if (!SERVERS.includes(u)) SERVERS.push(u);
 // The Oracle server is always the main one, whatever order VITE_API_URLS was built with: the rest stay behind it as fail-over.
 const PRIMARY_SERVER = DEFAULT_SERVERS[0];
-SERVERS.splice(SERVERS.indexOf(PRIMARY_SERVER), 1);
-SERVERS.unshift(PRIMARY_SERVER);
+if (!API_ONLY)
+{
+    SERVERS.splice(SERVERS.indexOf(PRIMARY_SERVER), 1);
+    SERVERS.unshift(PRIMARY_SERVER);
+}
 // The public status page is served by the API, so its link points at the first server.
 export const publicApiBase = SERVERS[0];
 export const webStandbyServer = WEB_STANDBY;
@@ -41,6 +46,7 @@ const REGISTRY_APP = "stashr";
 
 const mergeServers = (fresh) =>
 {
+    if (API_ONLY) return;
     const list = [...BOOTSTRAP, ...fresh].filter((u, i, a) => u && a.indexOf(u) === i);
     const current = SERVERS[active];
     SERVERS.splice(0, SERVERS.length, ...list);
@@ -718,6 +724,8 @@ export const saveWaSettings = (body) => instance.put("/wa/settings", body).then(
 /* SMS sender: Shine One's SMS to the We Three sheets, sent by the SMS Service phones and managed here. */
 // The overview carries no jobs (jobs: 0): the jobs table is paged, getLinkedInJobs.
 export const getLinkedIn = () => instance.get("/linkedin", { params: { jobs: 0 }, timeout: 30000 }).then((r) => r.data);
+export const getCompanySiteJobs = (show = "") => instance.get("/linkedin/external", { params: show ? { show } : {}, timeout: 30000 }).then((r) => r.data);
+export const companySiteJobAction = (id, action) => instance.post(`/linkedin/external/${encodeURIComponent(id)}`, { action }).then((r) => r.data);
 export const getLinkedInJobs = (params) => instance.get("/linkedin/jobs", { params, timeout: 30000 }).then((r) => r.data);
 export const saveLinkedInSettings = (body) => instance.put("/linkedin/settings", body).then((r) => r.data);
 export const saveNaukriSettings = (body) => instance.put("/naukri/settings", body).then((r) => r.data);

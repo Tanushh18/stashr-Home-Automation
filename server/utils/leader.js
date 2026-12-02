@@ -45,6 +45,9 @@ function requestHost(req) {
 
 /** "none" (no leader chosen), "leader" or "standby" for a request. */
 function roleFor(req, env = process.env) {
+    // LOCAL_LEADER=true: a developer's local server (sharing the database for a test) always serves its own requests,
+    // without changing the leader every other server follows.
+    if (String(env.LOCAL_LEADER || "") === "true") return "leader";
     if (!state.url) return "none";
     const lead = hostOf(state.url);
     if (requestHost(req) === lead || ownHosts(env).includes(lead)) return "leader";

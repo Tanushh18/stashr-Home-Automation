@@ -22,6 +22,8 @@ internal class OnDeviceQwen(context: Context) {
     companion object {
         const val MODEL_NAME = "Qwen3-0.6B INT4"
         private const val MODEL_URL = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm?download=true"
+        private const val LOW_RAM_BYTES = 4L * 1024L * 1024L * 1024L
+        private const val LOW_RAM_MAX_TOKENS = 2048
         private const val MIN_MODEL_BYTES = 250L * 1024L * 1024L
         private const val MAX_MODEL_BYTES = 600L * 1024L * 1024L
         private const val SYSTEM_PROMPT =
@@ -52,7 +54,11 @@ internal class OnDeviceQwen(context: Context) {
         withContext(dispatcher) {
             if (engine == null) {
                 var loaded = false
-                try {
+                // Low-RAM tablets (e.g. a 3 GB Galaxy Tab A7): GPU set-up of the model needs more memory than is free, and Android's
+                // low-memory killer stops the whole Hub mid-load. Those load on CPU with a small context window instead.
+                val lowRam = isLowRam()
+                val maxTokens = if (lowRam) LOW_RAM_MAX_TOKENS else null
+                if (!lowRam) try {
                     val candidate = Engine(EngineConfig(modelPath = file.absolutePath, backend = Backend.GPU(), cacheDir = app.cacheDir.absolutePath))
                     candidate.initialize()
                     engine = candidate
@@ -62,7 +68,7 @@ internal class OnDeviceQwen(context: Context) {
                     // LiteRT-LM engines are not closed when initialize() itself fails.
                 }
                 if (!loaded) {
-                    val candidate = Engine(EngineConfig(modelPath = file.absolutePath, backend = Backend.CPU(), cacheDir = app.cacheDir.absolutePath))
+                    val candidate = Engine(EngineConfig(modelPath = file.absolutePath, backend = Backend.CPU(), maxNumTokens = maxTokens, cacheDir = app.cacheDir.absolutePath))
                     candidate.initialize()
                     engine = candidate
                     backend = "CPU"
@@ -71,6 +77,12 @@ internal class OnDeviceQwen(context: Context) {
         }
         onProgress("$MODEL_NAME ready on $backend.")
         return backend
+    }
+
+    private fun isLowRam(): Boolean {
+        val am = app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val info = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        return am.isLowRamDevice || info.totalMem < LOW_RAM_BYTES
     }
 
     /** Fresh context per screen prevents old screen history accumulating in the model context window. */

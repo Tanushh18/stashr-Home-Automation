@@ -42,7 +42,7 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.StashrHub"
-        android:usesCleartextTraffic="false">
+        android:usesCleartextTraffic="${cleartext}">
 
         <!-- Optional GPU runtime libraries; model falls back to CPU when GPU is unavailable. -->
         <uses-native-library android:name="libvndksupport.so" android:required="false" />

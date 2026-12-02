@@ -13,6 +13,7 @@ const liJobSchema = new mongoose.Schema({
     search: { type: String, default: "" },                // the keywords that found it (used again to open it)
     searchLocation: { type: String, default: "" },
     easyApply: { type: Boolean, default: true },
+    applyUrl: { type: String, default: "" },              // the company's own apply page, for jobs that leave LinkedIn / Naukri
     score: { type: Number, default: 0 },
     scoreWhy: { type: String, default: "" },
     status: { type: String, enum: ["found", "skipped", "queued", "applying", "acked", "needs_answer", "applied", "ready", "external", "failed"], default: "found", index: true },

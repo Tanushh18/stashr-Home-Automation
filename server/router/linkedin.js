@@ -1,3 +1,4 @@
+const mongoose = require("mongoose");
 /**
  * LinkedIn auto-apply (utils/linkedin.js).
  *
@@ -194,6 +195,35 @@ for (const [path, status, step, note] of [["retry", "queued", "retry", "Put back
         } catch (e) { fail(res, e, "Could not change the job."); }
     });
 }
+
+// Jobs that send you to the company's own website (LinkedIn "Apply on company website", Naukri company-site jobs): one list to
+// apply from yourself. A job without a saved company link opens its LinkedIn / Naukri search instead.
+const careerLink = (j) => {
+    if (j.applyUrl) return j.applyUrl;
+    if (String(j.key || "").startsWith("career:")) return String(j.key).slice(7);
+    const q = encodeURIComponent(`${j.title || ""} ${j.company || ""}`.trim());
+    return j.platform === "naukri" ? `https://www.naukri.com/${q.replace(/%20/g, "-")}-jobs` : `https://www.linkedin.com/jobs/search/?keywords=${q}`;
+};
+router.get("/linkedin/external", authenticate, async (req, res) => {
+    try {
+        // The open list: every external job plus saved career-site links not yet applied to or hidden. ?show=all adds those too.
+        const companySite = { $or: [{ status: "external" }, { key: /^career:/ }] };
+        const open = req.query.show === "all" ? {} : { status: { $nin: ["applied", "skipped"] } };
+        const jobs = await LiJob.find({ owner: req.rootUser._id, ...companySite, ...open })
+            .sort({ updatedAt: -1 }).limit(300).select("title company location platform posted status result key applyUrl updatedAt createdAt").lean();
+        res.json({ jobs: jobs.map((j) => ({ id: String(j._id), title: j.title, company: j.company, location: j.location, platform: String(j.key || "").startsWith("career:") ? "company site" : j.platform, posted: j.posted, status: j.status, link: careerLink(j), direct: Boolean(j.applyUrl || String(j.key || "").startsWith("career:")), updatedAt: j.updatedAt })) });
+    } catch (e) { fail(res, e, "Could not load the company-site jobs."); }
+});
+router.post("/linkedin/external/:id", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const action = (req.body || {}).action;
+        if (!mongoose.isValidObjectId(req.params.id) || !["applied", "hide", "restore"].includes(action)) return res.status(400).json({ error: "Invalid request." });
+        const set = action === "applied" ? { status: "applied", result: "applied: by you on the company site", appliedAt: new Date() } : action === "hide" ? { status: "skipped", result: "hidden by you" } : { status: "external", result: "" };
+        const j = await LiJob.findOneAndUpdate({ _id: req.params.id, owner: req.rootUser._id }, { $set: set, $push: { events: { $each: [{ at: new Date(), step: "company_site", note: set.result || "back in the list" }], $slice: -80 } } }, { returnDocument: "after" });
+        if (!j) return res.status(404).json({ error: "Job not found." });
+        res.json({ ok: true, status: j.status });
+    } catch (e) { fail(res, e, "Could not update the job."); }
+});
 
 router.post("/linkedin/search-now", authenticate, writeLimiter, async (req, res) => {
     try { res.json({ ok: true, ...(await li.searchNow(req.rootUser._id)) }); } catch (e) { fail(res, e, "Could not start the search."); }

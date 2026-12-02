@@ -154,3 +154,14 @@ describe("choosing the leader on the Server Manager page", () => {
         assert.ok(off.body.history.length >= 3);
     });
 });
+
+test("LOCAL_LEADER=true makes a local test server serve its own requests", () => {
+    const leader = require("../utils/leader");
+    const saved = leader._state.url;
+    leader._state.url = "https://api.example.test";
+    try {
+        const req = { headers: { host: "localhost:8000" } };
+        assert.equal(leader.roleFor(req, {}), "standby");
+        assert.equal(leader.roleFor(req, { LOCAL_LEADER: "true" }), "leader");
+    } finally { leader._state.url = saved; }
+});

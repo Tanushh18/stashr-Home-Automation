@@ -4,7 +4,7 @@ import { useVault } from "../../state/vault";
 import ServiceStatus from "../../Components/ServiceStatus/ServiceStatus";
 import WorldScene from "../../Components/WorldScene/WorldScene";
 import { LockLine, ShieldLine, ShieldCheck, KeyLine, Globe, Arrow, Grid, Folder } from "../../Components/Icons/Icons";
-import { Immersive, ModeToggle } from "../../three/Immersive";
+import { Immersive, ModeToggle } from "../../three/Immersive.jsx";
 import { useWorkspaceMode } from "../../three/immersive";
 import { LOADERS } from "../../three/loaders";
 import useThemeName from "../../three/useThemeName";

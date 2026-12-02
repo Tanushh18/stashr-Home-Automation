@@ -23,6 +23,8 @@ class Prefs(ctx: Context) {
     /** Both servers, the one that worked last first. */
     val servers: List<String>
         get() {
+            // A local test build only ever talks to its one local server, whatever an older install saved.
+            if (com.tanush.stashr.hub.BuildConfig.LOCAL_ONLY) return listOf(com.tanush.stashr.hub.BuildConfig.DEFAULT_SERVER)
             // The built-in addresses always come after the saved ones: an address saved by an older version of the app (say, only the old
             // server) must never hide the current servers. The one that answered last is tried first.
             val all = (listOf(server, server2) + com.tanush.stashr.hub.BuildConfig.DEFAULT_SERVERS.split(",")).map { it.trim() }.filter { it.startsWith("https://") }.distinct()

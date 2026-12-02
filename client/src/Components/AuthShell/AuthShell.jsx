@@ -1,7 +1,7 @@
 import React from "react";
 import ServiceStatus from "../ServiceStatus/ServiceStatus";
 import AuthScene from "./AuthScene";
-import { Immersive } from "../../three/Immersive";
+import { Immersive } from "../../three/Immersive.jsx";
 import { LOADERS } from "../../three/loaders";
 import useThemeName from "../../three/useThemeName";
 import "../../styles/auth.css";
