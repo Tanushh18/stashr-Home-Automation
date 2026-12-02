@@ -39,7 +39,7 @@ export function navGroups(profile) {
       label: "Products",
       items: [
         ...(admin ? [{ to: "/media", label: "ShineOne Estate", icon: "image" }] : []),
-        ...(admin ? [{ to: "/shine/crm", label: "Leads & documents", icon: "users" }] : []),
+        ...(admin ? [{ to: "/shine/crm", label: "Leads & IDs", icon: "users" }] : []),
         ...(admin ? [{ to: "/deal-model", label: "Deal Radar", icon: "chart" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/ggnhome-admin", label: "ggnHome", icon: "folder" }] : []),
       ],
