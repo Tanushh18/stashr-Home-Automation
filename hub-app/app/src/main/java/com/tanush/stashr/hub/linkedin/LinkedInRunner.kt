@@ -47,23 +47,43 @@ object LinkedInRunner {
     interface Backend { fun post(path: String, body: JSONObject): JSONObject }
 
     internal class Yield : Exception("yield")
+    /** Card titles carry extras the saved title has not ("(Verified job)", "with verification"); companies differ in "Pvt Ltd" & co. */
+    private fun plain(x: String) = x.lowercase().replace(Regex("\\((verified job|verified)\\)|with verification|verified job"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+    private fun corp(x: String) = plain(x).replace(Regex("\\b(private|pvt|limited|ltd|inc|llc|llp|technologies|technology|solutions|india|the)\\b"), "").replace(Regex("\\s+"), " ").trim()
+    internal fun sameJob(a: String, b: String) = plain(a) == plain(b)
+    internal fun sameCompany(a: String, b: String) = corp(a) == corp(b) || (corp(a).length >= 4 && corp(b).length >= 4 && (corp(a).startsWith(corp(b)) || corp(b).startsWith(corp(a))))
+    /** LinkedIn's "You reached today's Easy Apply limit" sheet: not this job's fault. */
+    private val DAILY_LIMIT = Regex("(reached|hit) (today.s|your daily|the daily) Easy Apply limit", RegexOption.IGNORE_CASE)
     internal class Stop(val result: String) : Exception(result)
 
     suspend fun search(ctx: Context, args: JSONObject, backend: Backend): String = run(ctx) {
         val keywords = args.optString("keywords").trim()
         val location = args.optString("location").trim()
-        openSearch(ctx, keywords, location)
+        // "day": posted in the last 24 hours (newest first); "week": the last 7 days. The server picks it per search.
+        val window = args.optString("window").let { if (it == "day" || it == "week") it else "" }
+        // A search that does not open is tried once more from a fresh start (LinkedIn sometimes lands on its feed or a stale tab).
+        try { openSearch(ctx, keywords, location, window) } catch (e: Stop) {
+            li("search did not open, trying again: ${e.result}")
+            LiScreen.svc()?.back(); delay(1_500)
+            openSearch(ctx, keywords, location, window)
+        }
         val found = LinkedHashMap<String, LiScreen.Card>()
-        for (round in 0 until 5) {
+        var still = 0
+        for (round in 0 until 10) {
             checkYield()
+            val before = found.size
             LiScreen.cards().forEach { found.putIfAbsent(it.title + "|" + it.company, it) }
-            if (found.size >= 25) break
-            LiScreen.scrollDown(); delay(1_600)
+            if (found.size >= 30) break
+            // The end of the list: two scrolls in a row that show no new card.
+            still = if (found.size == before && round > 0) still + 1 else 0
+            if (still >= 2) break
+            if (!LiScreen.scrollDown()) { delay(800); if (!LiScreen.scrollDown()) still++ }
+            delay(1_600)
         }
         val list = JSONArray()
         for (c in found.values) list.put(JSONObject().put("title", c.title).put("company", c.company).put("location", c.location).put("posted", c.posted).put("easyApply", c.easyApply))
-        val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/jobs", JSONObject().put("keywords", keywords).put("location", location).put("jobs", list)) }
-        "Found ${found.size} jobs for “$keywords”, ${r.optInt("added")} new"
+        val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/jobs", JSONObject().put("keywords", keywords).put("location", location).put("window", window).put("jobs", list)) }
+        "Found ${found.size} jobs for “$keywords”${if (window == "week") " (past week)" else if (window == "day") " (last 24 h)" else ""}, ${r.optInt("added")} new"
     }
 
     suspend fun apply(ctx: Context, args: JSONObject, backend: Backend): String {
@@ -86,11 +106,20 @@ object LinkedInRunner {
                 openSearch(ctx, q, args.optString("location"))
                 for (round in 0 until 6) {
                     checkYield()
-                    card = LiScreen.cards().firstOrNull { it.title.equals(title, true) && it.company.equals(company, true) }
+                    card = LiScreen.cards().firstOrNull { sameJob(it.title, title) && sameCompany(it.company, company) }
                     if (card != null) break
                     LiScreen.scrollDown(); delay(1_500)
                 }
                 if (card != null) break
+            }
+            if (card == null) {
+                // Last try: the company's own name with the title, without the Easy Apply filter's sort (older postings).
+                openSearch(ctx, "$company $title", "")
+                for (round in 0 until 6) {
+                    card = LiScreen.cards().firstOrNull { sameJob(it.title, title) && sameCompany(it.company, company) }
+                    if (card != null) break
+                    LiScreen.scrollDown(); delay(1_500)
+                }
             }
             if (card == null) throw Stop("not_found: The job was not in LinkedIn's search any more")
             LiScreen.press(card.titleNode); delay(3_000)
@@ -121,7 +150,10 @@ object LinkedInRunner {
             var lastPage = ""; var samePage = 0; var retriedOn = ""
             for (step in 0 until 14) {
                 checkYield()
-                if (!waitFor(10_000) { LiScreen.formOpen() || LiScreen.anyText(LiScreen.SENT) }) throw Stop("failed: The form closed by itself (screen: ${LiScreen.summary()})")
+                if (!waitFor(10_000) { LiScreen.formOpen() || LiScreen.anyText(LiScreen.SENT) }) {
+                    if (LiScreen.anyText(DAILY_LIMIT)) throw Stop("limit: LinkedIn's daily Easy Apply limit is reached")
+                    throw Stop("failed: The form closed by itself (screen: ${LiScreen.summary()})")
+                }
                 if (LiScreen.anyText(LiScreen.SENT) && !LiScreen.formOpen()) return@run "applied: Application sent"
                 val page = LiScreen.formPage().ifEmpty { "page ${step + 1}" }
                 if (page == lastPage) { if (++samePage >= 2) throw Stop("failed: Stuck on $page: ${LiScreen.formError().ifEmpty { LiScreen.summary() }}") } else samePage = 0
@@ -233,7 +265,9 @@ object LinkedInRunner {
         }
         // Like a person: from the top, answer each question as it comes into view, check it right there, then scroll on a little.
         // One pass down the page (a second only for what did not stick), never back to the top for every question.
-        fun done(f: LiScreen.Field, answer: String, v: String) = v.equals(answer, true) || (f.kind == "select" && v.contains(answer, true)) ||
+        // A link or number the form shows its own way still counts ("linkedin.com/in/x" for "https://www.linkedin.com/in/x/", "3,00,000" for "300000").
+        fun loose(x: String) = x.trim().lowercase().removePrefix("https://").removePrefix("http://").removePrefix("www.").trimEnd('/').replace(Regex("[\\s,]"), "")
+        fun done(f: LiScreen.Field, answer: String, v: String) = v.equals(answer, true) || (v.isNotEmpty() && loose(v) == loose(answer)) || (f.kind == "select" && v.contains(answer, true)) ||
             (f.kind == "multi" && answer.split(";").map { it.trim() }.filter { it.isNotEmpty() }.all { a -> v.split(",").any { it.trim().equals(a, true) } }) ||
             (f.kind == "check" && v.isNotEmpty() && Regex("^(yes|true|agree)$", RegexOption.IGNORE_CASE).matches(answer))
         var todo: MutableList<Pair<LiScreen.Field, String>> = want.toMutableList()
@@ -375,8 +409,9 @@ object LinkedInRunner {
     }
 
     /** Opens LinkedIn's job search, Easy Apply only, newest first; turns the Easy Apply filter on when the link did not. */
-    private suspend fun openSearch(ctx: Context, keywords: String, location: String) {
-        val url = "https://www.linkedin.com/jobs/search/?keywords=" + Uri.encode(keywords) + (if (location.isNotEmpty()) "&location=" + Uri.encode(location) else "") + "&f_AL=true&sortBy=DD"
+    private suspend fun openSearch(ctx: Context, keywords: String, location: String, window: String = "") {
+        val posted = when (window) { "day" -> "&f_TPR=r86400"; "week" -> "&f_TPR=r604800"; else -> "" }
+        val url = "https://www.linkedin.com/jobs/search/?keywords=" + Uri.encode(keywords) + (if (location.isNotEmpty()) "&location=" + Uri.encode(location) else "") + "&f_AL=true&sortBy=DD" + posted
         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(LiScreen.PKG).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
         if (!waitFor(20_000) { LiScreen.byDesc(Regex("Filter by Easy Apply")) != null || LiScreen.cards().isNotEmpty() }) {
             throw Stop("failed: LinkedIn's job search did not open (screen: ${LiScreen.summary()}). Is LinkedIn signed in?")

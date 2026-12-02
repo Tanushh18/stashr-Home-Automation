@@ -58,6 +58,15 @@ async function settingsOf(owner) {
 }
 
 /** The next saved search. A field that keeps finding nothing new rests for a day, so the others get their turn. Pure. */
+/**
+ * How far back a search looks: the last 24 hours first (the newest jobs); when a 24-hour run found nothing new in line, the next run
+ * of that search looks back a week; after a week run it goes back to 24 hours. -> "day" | "week"
+ */
+function windowFor(s, search) {
+    const st = (s.searchStats || {})[searchKey(search)];
+    if (!st) return "day";
+    return st.window !== "week" && Number(st.last) === 0 ? "week" : "day";
+}
 function pickSearch(s, searches, now = now0()) {
     const stats = s.searchStats || {};
     const live = searches.filter((x) => { const st = stats[searchKey(x)]; return !(st && st.zero >= COOL_ZERO_RUNS && now - new Date(st.at || 0).getTime() < COOL_MS); });
@@ -248,10 +257,11 @@ async function searchStep(owner, s, tablet, now, every) {
     if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < every) return { idle: "searched recently" };
     const pick = pickSearch(s, searches, now);
     if (!await automation.claim(`li-search:${owner}:${Math.floor(now / every)}`)) return { idle: "another server searches" };
-    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "" });
+    const window = windowFor(s, pick);
+    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "", window });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiSettings.updateOne({ owner }, { $set: { searchIndex: (Number(s.searchIndex) || 0) + 1, lastSearchAt: new Date(now) } });
-    return { searching: pick.keywords };
+    return { searching: pick.keywords, window };
 }
 
 /** "Search now" from the website: sends the next saved search to the tablet at once (no 25-minute wait), to see whether searching works. */
@@ -264,11 +274,12 @@ async function searchNow(owner, now = now0()) {
     if (!tablet) throw refuse(409, "The tablet is offline.");
     if (tabletBusy(tablet, now)) throw refuse(409, "The tablet is busy with another job or a WhatsApp message. Try again in a few minutes.");
     const pick = pickSearch(s, searches, now);
-    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "" });
+    const window = windowFor(s, pick);
+    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "", window });
     if (!entry) throw refuse(409, "The tablet has too much queued already.");
     await LiSettings.updateOne({ owner }, { $set: { searchIndex: (Number(s.searchIndex) || 0) + 1, lastSearchAt: new Date(now) } });
-    await runLog(owner, null, "dispatch", `Search now (asked on the website): “${pick.keywords}” in ${pick.location || "any place"}`);
-    return { searching: pick.keywords, location: pick.location || "" };
+    await runLog(owner, null, "dispatch", `Search now (asked on the website): “${pick.keywords}” in ${pick.location || "any place"}, posted in the last ${window === "week" ? "week" : "24 hours"}`);
+    return { searching: pick.keywords, location: pick.location || "", window };
 }
 
 const lastStatus = new Map();      // owner -> the last status written (so a tick writes only when it changes)
@@ -332,7 +343,7 @@ async function logSummary(owner, days = 7, now = now0()) {
 /** "0-2 Yrs", "3-6 years" -> the lower bound, or null. Pure. */
 function expMinOf(v) { const m = /(\d+)\s*(?:-|to|–)\s*\d+\s*y|(\d+)\+?\s*y/i.exec(String(v || "")); return m ? Number(m[1] || m[2]) : null; }
 
-async function saveFound(owner, { keywords = "", location = "", jobs = [], platform = "linkedin" } = {}) {
+async function saveFound(owner, { keywords = "", location = "", jobs = [], platform = "linkedin", window = "" } = {}) {
     const s = await settingsOf(owner);
     const naukri = platform === "naukri";
     const minScore = naukri ? Number((await require("./naukri").settingsOf(owner)).minScore ?? 0.25) : (Number(s.minScore) || 0.25);
@@ -359,15 +370,18 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         if (raw.easyApply !== false) easy++;
     }
     const total = Array.isArray(jobs) ? jobs.length : 0;
-    await runLog(owner, null, "search", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${total} cards read, ${easy} Easy Apply, ${added} new, ${fresh} of them in line`, { platform, total, easy, added, fresh });
+    await runLog(owner, null, "search", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${total} cards read, ${easy} Easy Apply, ${added} new, ${fresh} of them in line${window ? ` (posted in the last ${window === "week" ? "week" : "24 hours"})` : ""}`, { platform, total, easy, added, fresh, window });
     {
         // What this search yielded: a field that keeps finding nothing new is rested by pickSearch (LinkedIn and Naukri alike).
         const Model = naukri ? require("../models/nkSettings") : LiSettings;
         const cur = naukri ? await require("./naukri").settingsOf(owner) : s;
         const key = searchKey({ keywords, location });
         const prior = ((cur.searchStats || {})[key] || {}).zero || 0;
-        const zero = fresh === 0 ? prior + 1 : 0;               // runs in a row with nothing new in line
-        await Model.updateOne({ owner }, { $set: { [`searchStats.${key}`]: { zero, at: new Date(), last: fresh } } });
+        // Runs in a row with nothing new in line. A 24-hour run that finds nothing only moves the search to a week (windowFor);
+        // the search rests only when its week runs keep finding nothing too.
+        const win = window === "week" || window === "day" ? window : "";
+        const zero = fresh === 0 ? (win === "day" ? prior : prior + 1) : 0;
+        await Model.updateOne({ owner }, { $set: { [`searchStats.${key}`]: { zero, at: new Date(), last: fresh, window: win } } });
     }
     return { added, seen: jobs.length };
 }
@@ -484,6 +498,12 @@ async function onAck(device, ack, now = now0()) {
     } else if (kind === "yield") {
         await addEvent(job._id, "paused", note || "WhatsApp needed the tablet; it will be tried again", { status: "queued" });
         await LiJob.updateOne({ _id: job._id }, { $inc: { attempts: -1 } });
+    } else if (kind === "limit") {
+        // LinkedIn's daily Easy Apply limit: the job goes back in line untouched and applying pauses for 12 hours.
+        await addEvent(job._id, "paused", note || "LinkedIn's daily Easy Apply limit", { status: "found" });
+        await LiJob.updateOne({ _id: job._id }, { $inc: { attempts: -1 } });
+        await LiSettings.updateOne({ owner: device.owner }, { $set: { nextAt: new Date(now + 12 * 3600 * 1000) } });
+        await notify(device.owner, "⏸ <b>LinkedIn's daily Easy Apply limit reached</b>\nApplying pauses for 12 hours; searching goes on.");
     } else if (kind === "skipped") {
         await addEvent(job._id, "skipped", note || "Not a fit", { status: "skipped", result: note });
     } else if (kind === "external" || kind === "not_found" || kind === "applied_before") {
@@ -639,4 +659,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { LOW_LINE, LOW_LINE_SEARCH_MS, clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
