@@ -823,3 +823,5 @@ export const getShineCrmDocuments = (params) => instance.get("/shine/crm/documen
 export const addShineCrmDocument = (body) => instance.post("/shine/crm/documents", body).then((r) => r.data);
 export const deleteShineCrmDocument = (id) => instance.delete("/shine/crm/documents/" + encodeURIComponent(id));
 export const getShineCrmSmsSummary = () => instance.get("/shine/crm/sms-summary").then((r) => r.data);
+export const getShineCrmIds = (params = {}) => instance.get("/shine/crm/ids", { params, timeout: 60000 }).then((r) => r.data);
+export const saveShineCrmIdsFolder = (folderUrl) => instance.put("/shine/crm/ids/config", { folderUrl }).then((r) => r.data);
