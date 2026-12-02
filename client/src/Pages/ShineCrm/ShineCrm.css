@@ -113,3 +113,23 @@
 /* New, untouched leads from the last 7 days */
 .shine-crm__lead--new { border: 1.5px solid var(--accent, #2dd4bf); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #2dd4bf) 18%, transparent); background: color-mix(in srgb, var(--accent, #2dd4bf) 7%, var(--surface, transparent)); }
 .shine-crm__new-badge { display: inline-block; margin-right: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .06em; color: #04211d; background: var(--accent, #2dd4bf); vertical-align: middle; }
+
+/* Motion: cards come in one after another, lift on hover; new leads glow softly. Off when the system asks for less motion. */
+@keyframes shineLeadIn { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes shineNewGlow { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #2dd4bf) 14%, transparent); } 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent, #2dd4bf) 26%, transparent); } }
+@keyframes shineBadgePulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+@keyframes shineFadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.shine-crm__lead { animation: shineLeadIn .42s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i, 0) * 45ms); transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
+.shine-crm__lead:hover { transform: translateY(-2px); box-shadow: 0 10px 28px rgba(0,0,0,.22); }
+.shine-crm__lead--new { animation: shineLeadIn .42s cubic-bezier(.2,.8,.2,1) both, shineNewGlow 2.6s ease-in-out .6s infinite; animation-delay: calc(var(--i, 0) * 45ms), .6s; }
+.shine-crm__new-badge { animation: shineBadgePulse 1.8s ease-in-out infinite; }
+.shine-crm__lead .btn { transition: transform .12s ease, background-color .15s ease; }
+.shine-crm__lead .btn:active { transform: scale(.96); }
+.shine-crm__lead-status select { transition: border-color .15s ease, box-shadow .15s ease; }
+.shine-crm__lead-status select:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #2dd4bf) 25%, transparent); }
+.shine-crm__empty, .shine-crm__lead-list + * { animation: shineFadeUp .35s ease both; }
+@media (prefers-reduced-motion: reduce) {
+  .shine-crm__lead, .shine-crm__lead--new, .shine-crm__new-badge, .shine-crm__empty { animation: none !important; }
+  .shine-crm__lead, .shine-crm__lead .btn { transition: none !important; }
+  .shine-crm__lead:hover { transform: none; }
+}

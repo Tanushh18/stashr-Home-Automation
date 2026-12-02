@@ -371,8 +371,8 @@ export default function ShineCrm() {
 
             {loading ? <div className="card shine-crm__empty">Loading leads…</div> : leads.length === 0 ? <div className="card shine-crm__empty">No leads match these filters.</div> : (
               <section className="shine-crm__lead-list">
-                {leads.map((lead) => (
-                  <article className={"card shine-crm__lead" + (isFreshNew(lead) ? " shine-crm__lead--new" : "")} key={lead.id}>
+                {leads.map((lead, i) => (
+                  <article className={"card shine-crm__lead" + (isFreshNew(lead) ? " shine-crm__lead--new" : "")} key={lead.id} style={{ "--i": Math.min(i, 12) }}>
                     <div className="shine-crm__lead-main">
                       <div className="shine-crm__lead-title">{isFreshNew(lead) && <span className="shine-crm__new-badge">NEW</span>}<strong>{lead.name || "Unnamed lead"}</strong><span>{lead.phone}</span></div>
                       <div className="shine-crm__lead-meta">
