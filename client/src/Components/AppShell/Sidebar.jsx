@@ -98,7 +98,7 @@ export default function Sidebar() {
                   <li key={it.to}>
                     {hasChildren ? (
                       <>
-                        <button type="button" className={`sb__link sb__parent ${it.children.some((child) => pathname === child.to || pathname.startsWith(child.to + "/")) ? "is-active" : ""}`} title={collapsed ? it.label : undefined} aria-expanded={isExpanded} onClick={() => setExpanded((old) => ({ ...old, [it.to]: !old[it.to] }))}>
+                        <button type="button" className={`sb__link sb__parent ${it.children.some((child) => pathname === child.to || pathname.startsWith(child.to + "/")) ? "is-active" : ""}`} style={{ width: "100%", border: 0, background: "transparent", textAlign: "left", cursor: "pointer" }} title={collapsed ? it.label : undefined} aria-expanded={isExpanded} onClick={() => setExpanded((old) => ({ ...old, [it.to]: !old[it.to] }))}>
                           <NavIcon name={it.icon} />
                           <span className="sb__label">{it.label}</span>
                           {!collapsed && <span className="sb__chevron" aria-hidden="true">{isExpanded ? "⌄" : "›"}</span>}
