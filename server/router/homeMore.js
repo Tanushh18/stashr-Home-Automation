@@ -25,7 +25,6 @@ const HomeSettings = require("../models/homeSettings");
 const HomePairCode = require("../models/homePairCode");
 const HomeSpeed = require("../models/homeSpeed");
 const HomeWidgetKey = require("../models/homeWidgetKey");
-const HomeLiveFrame = require("../models/homeLiveFrame");
 const home = require("../utils/home");
 const automation = require("../utils/homeAutomation");
 const media = require("../utils/homeMedia");
@@ -389,24 +388,30 @@ router.delete("/home/media/:id", authenticate, writeLimiter, async (req, res) =>
     } catch (e) { return fail(res, e, "Could not delete that."); }
 });
 
-// Live view: the tablet sends a small JPEG every second or two while someone is watching (2 minutes per request).
+// Live view: the tablet sends a small JPEG every second or two while someone is watching. The frame goes to the owner's Telegram
+// chat (one message, updated in place, at most one frame every 3 seconds). Nothing is stored in the database.
+const lastLiveFrame = new Map(); // device -> time of the last frame sent to Telegram
 router.post("/home/agent/live", agentLimiterLive(), agentAuth, express.raw({ type: ["image/jpeg"], limit: 512 * 1024 }), async (req, res) => {
     try {
-        if (req.device.kind !== "hub") return res.status(403).json({ error: "Only the tablet can send camera pictures." });
+        const d = req.device;
+        if (d.kind !== "hub") return res.status(403).json({ error: "Only the tablet can send camera pictures." });
         if (!media.looksLike("photo", req.body)) return res.status(400).json({ error: "Send a JPEG photo." });
-        await HomeLiveFrame.updateOne({ _id: req.device._id }, { $set: { owner: req.device.owner, at: new Date(), data: req.body } }, { upsert: true });
-        return res.json({ ok: true });
-    } catch (e) { return fail(res, e, "Could not save the frame."); }
+        const key = String(d._id);
+        if (Date.now() - (lastLiveFrame.get(key) || 0) < 3000) return res.json({ ok: true, sent: false });
+        lastLiveFrame.set(key, Date.now());
+        const User = require("../models/schema");
+        const bot = require("../utils/telegramBot");
+        const skip = Object.fromEntries([...User.HISTORY_FIELDS, ...User.PHOTO_FIELDS, "passwords"].map((f) => [f, 0]));
+        const user = await User.findById(d.owner, skip);
+        const sent = user ? await bot.sendLiveFrame(user, { key, buffer: req.body, caption: `🎥 Live · ${d.name} camera` }) : false;
+        return res.json({ ok: true, sent });
+    } catch (e) { return fail(res, e, "Could not send the frame."); }
 });
 
-router.get("/home/camera/live", authenticate, async (req, res) => {
-    try {
-        res.set("Cache-Control", "no-store");
-        const frame = await HomeLiveFrame.findOne({ owner: req.rootUser._id }).sort({ at: -1 }).lean();
-        if (!frame || Date.now() - new Date(frame.at).getTime() > 20 * 1000) return res.status(204).end();
-        res.set({ "Content-Type": "image/jpeg", "X-Frame-At": new Date(frame.at).toISOString(), "Access-Control-Expose-Headers": "X-Frame-At" });
-        return res.send(Buffer.from(frame.data.buffer || frame.data));
-    } catch (e) { return fail(res, e, "Could not load the live view."); }
+// The live view is only on Telegram now: nothing is served from the website.
+router.get("/home/camera/live", authenticate, (req, res) => {
+    res.set("Cache-Control", "no-store");
+    return res.status(204).end();
 });
 
 /* ───────── the tablet's screen ───────── */

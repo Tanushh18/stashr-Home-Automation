@@ -165,9 +165,11 @@ router.put("/linkedin/settings", authenticate, writeLimiter, async (req, res) =>
 router.post("/linkedin/questions/:id", authenticate, writeLimiter, async (req, res) => {
     try {
         if (!validId(req.params.id)) return res.status(400).json({ error: "Bad id." });
+        const before = await LiQuestion.findOne({ _id: req.params.id, owner: req.rootUser._id }).select("tgMessageId").lean();
         const r = await brain.teach(req.rootUser._id, req.params.id, (req.body || {}).answer, "web");
         if (!r) return res.status(404).json({ error: "No such question." });
         if (r.error) return res.status(400).json({ error: r.error });
+        await li.clearQuestionMessage(req.rootUser._id, before ? { _id: before._id, tgMessageId: before.tgMessageId } : null);
         if (r.question.fact) await li.setFacts(req.rootUser._id, { [r.question.fact]: r.question.answer });
         const released = await li.releaseAnswered(req.rootUser._id);
         res.json({ ok: true, released });

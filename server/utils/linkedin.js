@@ -541,6 +541,16 @@ async function askInTelegram(owner, q, job) {
     return Boolean(mid);
 }
 
+/** Once a question is answered (on the website or in Telegram), its question message leaves the chat too. Never throws. */
+async function clearQuestionMessage(owner, q) {
+    try {
+        if (!q || !q.tgMessageId) return;
+        const User = require("../models/schema");
+        const user = await User.findById(owner);
+        if (user && await require("./telegramBot").deleteMessageFor(user, q.tgMessageId)) await LiQuestion.updateOne({ _id: q._id }, { $set: { tgMessageId: null } });
+    } catch { /* the chat is optional */ }
+}
+
 /** You answered in Telegram (a reply to the question, or a button). -> the text to answer with, or null when it was not about LinkedIn. */
 async function answerFromTelegram(owner, { replyToId, text, questionId, optionIndex, useSuggestion } = {}) {
     let q = null;
@@ -551,6 +561,7 @@ async function answerFromTelegram(owner, { replyToId, text, questionId, optionIn
     if (answer === undefined) return "That option is gone.";
     const r = await brain.teach(owner, q._id, answer, "telegram");
     if (!r || r.error) return `❌ ${esc((r && r.error) || "Could not save that.")}`;
+    await clearQuestionMessage(owner, q);
     if (q.fact) await setFacts(owner, { [q.fact]: r.question.answer });
     const released = await releaseAnswered(owner);
     return `✅ Saved: “${esc(q.text.slice(0, 80))}” → <b>${esc(r.question.answer)}</b>.` + (released ? ` ${released} job${released > 1 ? "s" : ""} will be opened and filled again.` : "");
@@ -626,4 +637,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { pickSearch, searchKey, placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

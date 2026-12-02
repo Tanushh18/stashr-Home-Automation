@@ -903,6 +903,50 @@ async function notifyUserMedia(user, { kind, buffer, filename, caption, contentT
   } catch { return false; }
 }
 
+/* Live camera: frames go to the owner's chat only. No frame is stored anywhere; the chat keeps one message per live session and
+ * edits it in place, so the chat does not fill up. liveSessions remembers only the message id (not the picture). */
+const liveSessions = new Map();   // device key -> { chatId, messageId, at }
+
+async function sendLiveFrame(user, { key, buffer, caption }) {
+  try {
+    const s = await readState(user);
+    if (!s || !s.chatId || !s.botToken) return false;
+    const chatId = String(s.chatId);
+    const sess = liveSessions.get(key);
+    if (sess && sess.chatId === chatId && Date.now() - sess.at < 60 * 1000) {
+      const form = new FormData();
+      form.append("chat_id", chatId);
+      form.append("message_id", String(sess.messageId));
+      form.append("media", JSON.stringify({ type: "photo", media: "attach://frame", caption: String(caption || "").slice(0, 1000) }));
+      form.append("frame", new Blob([buffer], { type: "image/jpeg" }), "live.jpg");
+      const r = await fetch(API + s.botToken + "/editMessageMedia", { method: "POST", body: form, signal: AbortSignal.timeout(30000) });
+      const j = await r.json().catch(() => ({}));
+      if (j.ok) { sess.at = Date.now(); return true; }
+      // the message is gone or too old: a new one starts below
+    }
+    const form = new FormData();
+    form.append("chat_id", chatId);
+    form.append("caption", String(caption || "").slice(0, 1000));
+    form.append("photo", new Blob([buffer], { type: "image/jpeg" }), "live.jpg");
+    const r = await fetch(API + s.botToken + "/sendPhoto", { method: "POST", body: form, signal: AbortSignal.timeout(30000) });
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok || !j.result) return false;
+    liveSessions.set(key, { chatId, messageId: j.result.message_id, at: Date.now() });
+    for (const [k, v] of liveSessions) if (Date.now() - v.at > 10 * 60 * 1000) liveSessions.delete(k);
+    return true;
+  } catch { return false; }
+}
+
+/** Deletes one message from the owner's chat (a question that was answered). -> true when Telegram removed it. */
+async function deleteMessageFor(user, messageId) {
+  try {
+    const s = await readState(user);
+    if (!s || !s.chatId || !s.botToken || !messageId) return false;
+    const r = await tg(s.botToken, "deleteMessage", { chat_id: String(s.chatId), message_id: Number(messageId) });
+    return r.ok === true;
+  } catch { return false; }
+}
+
 /** /yaad: makes a place reminder from the words after the command, or lists the waiting ones. Returns the reply text. */
 async function placeReminderCommand(owner, text, who) {
   const PlaceReminder = require("../models/placeReminder"), HomeDevice = require("../models/homeDevice"), LearnedPlace = require("../models/learnedPlace"), HomeSettings = require("../models/homeSettings");
@@ -922,4 +966,4 @@ async function placeReminderCommand(owner, text, who) {
   return "✅ Yaad rakha: " + T.esc(r.person || "koi bhi") + (r.event === "leave" ? " jab " + T.esc(r.place) + " se nikle" : " jab " + T.esc(r.place) + " pahunche") + " → " + T.esc(r.text) + (on ? "" : "\n\n<i>Abhi models ka switch OFF hai, isliye ye bheja nahi jayega. Stashr Home → Places mein ON karo (20–25 din ke data ke baad).</i>");
 }
 
-module.exports = { snapshot, diagnose, repair, homeSay, notifyUser, notifyEvent, sendReminderCard, notifySystemEvent, notificationHistory, exportNotifications, notifyUserMedia, modeOf, MODES, connect, disconnect, updateSettings, readState, publicState, handleUpdate, askPlaceName, repointWebhooks, runAllDigests, sendTest, DIGEST_CHOICES, isValidHookId: (id) => mongoose.isValidObjectId(id) || /^[a-f0-9]{32}$/.test(String(id)), withProgress, send };
+module.exports = { snapshot, diagnose, repair, homeSay, notifyUser, notifyEvent, sendReminderCard, notifySystemEvent, notificationHistory, exportNotifications, notifyUserMedia, sendLiveFrame, deleteMessageFor, modeOf, MODES, connect, disconnect, updateSettings, readState, publicState, handleUpdate, askPlaceName, repointWebhooks, runAllDigests, sendTest, DIGEST_CHOICES, isValidHookId: (id) => mongoose.isValidObjectId(id) || /^[a-f0-9]{32}$/.test(String(id)), withProgress, send };

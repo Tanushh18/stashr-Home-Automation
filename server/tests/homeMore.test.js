@@ -270,14 +270,15 @@ describe("camera", () => {
         expect((await HomeEvent.find({ kind: "camera" })).length).toBe(1);
     });
 
-    test("live view: the tablet sends frames, the owner sees the newest", async () => {
+    test("live view goes to Telegram only: the tablet's frames are accepted, nothing is stored or served", async () => {
         const auth = await signUp();
         const hub = await pair(auth);
         expect((await request(app).get("/home/camera/live").set(auth)).status).toBe(204);
-        expect((await request(app).post("/home/agent/live").set(bearer(hub.token)).set("Content-Type", "image/jpeg").send(jpeg)).status).toBe(200);
-        const live = await request(app).get("/home/camera/live").set(auth).buffer(true).parse((res, cb) => { const c = []; res.on("data", (d) => c.push(d)); res.on("end", () => cb(null, Buffer.concat(c))); });
-        expect(live.status).toBe(200);
-        expect(live.body.length).toBe(jpeg.length);
+        const sent = await request(app).post("/home/agent/live").set(bearer(hub.token)).set("Content-Type", "image/jpeg").send(jpeg);
+        expect(sent.status).toBe(200);
+        expect(sent.body.sent).toBe(false);                 // this account has no Telegram chat linked
+        expect((await request(app).get("/home/camera/live").set(auth)).status).toBe(204);
+        expect(await mongoose.connection.db.listCollections({ name: "homeliveframes" }).toArray()).toEqual([]);
         const bob = await signUp("bob@example.com");
         expect((await request(app).get("/home/camera/live").set(bob)).status).toBe(204);
         expect(home.cleanCommand("hub", "camera", { action: "live" })).toEqual({ type: "camera", args: { action: "live" } });
