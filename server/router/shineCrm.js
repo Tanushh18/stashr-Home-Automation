@@ -14,6 +14,7 @@ const LeadSource = require("../models/LeadSource");
 const LeadTombstone = require("../models/LeadTombstone");
 const WhatsAppTemplate = require("../models/WhatsAppTemplate");
 const SharedDocument = require("../models/SharedDocument");
+const ShineIdConfig = require("../models/ShineIdConfig");
 
 const router = express.Router();
 const STATUS_SUGGESTIONS = [
@@ -68,6 +69,75 @@ const serializeTemplate = (doc) => ({
 });
 
 router.use(authenticate, requireAdmin);
+
+
+function parseDriveFolderUrl(value) {
+    const raw = clean(value, 2000);
+    try {
+        const url = new URL(raw);
+        if (!["drive.google.com", "www.drive.google.com"].includes(url.hostname)) return null;
+        const match = url.pathname.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+        if (!match) return null;
+        return { folderId: match[1], resourceKey: clean(url.searchParams.get("resourcekey"), 300) };
+    } catch { return null; }
+}
+
+router.put("/shine/crm/ids/config", limiter, async (req, res) => {
+    const folderUrl = clean(req.body && req.body.folderUrl, 2000);
+    const parsed = parseDriveFolderUrl(folderUrl);
+    if (!parsed) return res.status(400).json({ error: "Paste a valid Google Drive folder URL (drive.google.com/drive/folders/…)."});
+    const config = await ShineIdConfig.findOneAndUpdate(
+        { key: "shineone-ids" },
+        { $set: { folderId: parsed.folderId, resourceKey: parsed.resourceKey, folderUrl, updatedBy: req.rootUser._id } },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    return res.json({ configured: true, folderUrl: config.folderUrl });
+});
+
+router.get("/shine/crm/ids", async (req, res) => {
+    const config = await ShineIdConfig.findOne({ key: "shineone-ids" }).lean();
+    if (!config || !config.folderId) return res.json({ configured: false, folderUrl: "", files: [], nextPageToken: null });
+    const apiKey = String(process.env.GOOGLE_DRIVE_API_KEY || "").trim();
+    if (!apiKey) return res.status(503).json({ error: "Google Drive public listing is not configured. Add GOOGLE_DRIVE_API_KEY to the Stashr server environment." });
+
+    const query = new URLSearchParams({
+        key: apiKey,
+        q: "'" + config.folderId + "' in parents and trashed = false",
+        pageSize: "1000",
+        orderBy: "name",
+        supportsAllDrives: "true",
+        includeItemsFromAllDrives: "true",
+        fields: "nextPageToken,files(id,name,mimeType,modifiedTime,webViewLink,size)"
+    });
+    const pageToken = clean(req.query.pageToken, 2000);
+    if (pageToken) query.set("pageToken", pageToken);
+    const headers = {};
+    if (config.resourceKey) headers["X-Goog-Drive-Resource-Keys"] = config.folderId + "/" + config.resourceKey;
+
+    try {
+        const response = await fetch("https://www.googleapis.com/drive/v3/files?" + query.toString(), { headers });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            const reason = payload && payload.error && payload.error.message;
+            const message = response.status === 403
+                ? "Drive API denied the request. Check that the folder is public and the API key has the Drive API enabled."
+                : response.status === 404
+                    ? "The public Drive folder could not be found."
+                    : "Google Drive returned an error" + (reason ? ": " + reason : ".");
+            return res.status(502).json({ error: message });
+        }
+        const rows = (payload.files || []).map((file) => ({
+            id: file.id, name: file.name || "Untitled", mimeType: file.mimeType || "",
+            modifiedTime: file.modifiedTime || null, size: file.size || null,
+            webViewLink: file.webViewLink || ("https://drive.google.com/open?id=" + encodeURIComponent(file.id)),
+            isFolder: file.mimeType === "application/vnd.google-apps.folder"
+        }));
+        res.set("Cache-Control", "private, no-store");
+        return res.json({ configured: true, folderUrl: config.folderUrl, files: rows, nextPageToken: payload.nextPageToken || null });
+    } catch (error) {
+        return res.status(502).json({ error: "Could not read the public Google Drive folder. Please refresh and try again." });
+    }
+});
 
 router.get("/shine/crm/meta", (_req, res) => res.json({
     statusSuggestions: STATUS_SUGGESTIONS,
