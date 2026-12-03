@@ -67,6 +67,7 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="index" />
       <Tabs.Screen name="photos" />
+      <Tabs.Screen name="health" options={{ href: null }} />
       <Tabs.Screen name="explore" />
       <Tabs.Screen name="generator" />
       <Tabs.Screen name="settings" />
