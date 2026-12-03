@@ -12,7 +12,7 @@ android {
         minSdk 24
         targetSdk 34
         // 1.0.0 is the first public release; versionCode only goes up so phones with an earlier build can update.
-        versionCode (System.getenv('SMS_BUILD_NUMBER') ?: '1').toInteger()
+        versionCode = (System.getenv('SMS_BUILD_NUMBER') ?: '1').toInteger()
         versionName '1.0.0'
 
         // The phone talks to Stashr only. STASHR_SERVERS: the Stashr servers in the order they are tried (the new server first; the
