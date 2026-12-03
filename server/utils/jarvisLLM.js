@@ -33,8 +33,9 @@ const localModel = () => process.env.JARVIS_MODEL || "stashr-jarvis";
 /**
  * Groq models in the order tried. Each model has its own free per-minute limits, so when the best one is limited (HTTP 429) the
  * next one answers at once instead of the slow model on this server. JARVIS_GROQ_MODELS="a,b,c" changes the list.
+ * (Groq retired the Llama 3.x models in 2026; these three answered a tool call in 0.1-0.6 s on 2026-12-03.)
  */
-const groqModels = () => String(process.env.JARVIS_GROQ_MODELS || "openai/gpt-oss-120b,llama-3.3-70b-versatile,openai/gpt-oss-20b,llama-3.1-8b-instant").split(",").map((m) => m.trim()).filter(Boolean);
+const groqModels = () => String(process.env.JARVIS_GROQ_MODELS || "openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b").split(",").map((m) => m.trim()).filter(Boolean);
 const groqModel = () => process.env.JARVIS_GROQ_MODEL || groqModels()[0];
 const cooling = new Map();          // "key|model" -> time it may be used again (after a 429)
 
@@ -94,7 +95,8 @@ async function callGroq(key, model, { messages, tools, finalRound, onText, maxTo
     // The last round: tools stay listed (a conversation that already has tool calls needs them) but may not be called.
     const toolPart = tools && tools.length ? { tools, tool_choice: finalRound ? "none" : "auto" } : {};
     // gpt-oss models think before answering: "low" keeps a spoken answer quick.
-    const reasoning = /gpt-oss/.test(model) ? { reasoning_effort: process.env.JARVIS_REASONING || "low" } : {};
+    // Qwen 3 on Groq answers without thinking ("none"): same tool calls, quicker first word.
+    const reasoning = /gpt-oss/.test(model) ? { reasoning_effort: process.env.JARVIS_REASONING || "low" } : /qwen3/.test(model) ? { reasoning_effort: "none" } : {};
     const body = { model, messages, temperature: 0.5, max_tokens: maxTokens, stream: Boolean(onText), ...reasoning, ...toolPart };
     // Keep the first-token clock alive through the stream, not merely until HTTP headers arrive.
     const ctl = new AbortController();

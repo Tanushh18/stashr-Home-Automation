@@ -16,6 +16,7 @@ import org.json.JSONObject
  */
 class ShellSend : BroadcastReceiver() {
     override fun onReceive(ctx: Context, i: Intent) {
+        com.tanush.stashr.hub.core.PinGate.serverCommand(12 * 60_000L)     // automation: the PIN never covers it
         val args = JSONObject().put("phone", i.getStringExtra("phone") ?: "").put("text", i.getStringExtra("text") ?: "").put("account", i.getStringExtra("account") ?: "business")
         val app = ctx.applicationContext
         val pending = goAsync()

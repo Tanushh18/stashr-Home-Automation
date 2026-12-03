@@ -23,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.tanush.stashr.hub.core.Api
+import com.tanush.stashr.hub.core.PinGate
 import com.tanush.stashr.hub.core.Ui
 import com.tanush.stashr.hub.voice.JarvisVoice
 import com.tanush.stashr.hub.voice.TalkWords
@@ -59,7 +60,26 @@ class JarvisActivity : Activity() {
     private var busy = false
     private var turn = 0                                   // answers of an interrupted turn are ignored
     // Each sentence with its audio already being fetched, so the next one is ready the moment the previous ends (no gaps).
-    private val speakQueue = java.util.ArrayDeque<Pair<String, java.util.concurrent.Future<ByteArray?>>>()
+    private val speakQueue = java.util.ArrayDeque<Spoken>()
+    /** One sentence waiting to be said: its audio (being fetched) and what puts its text on screen when it starts. */
+    private class Spoken(val first: String, val second: java.util.concurrent.Future<ByteArray?>, val show: () -> Unit)
+    // The answer's panel: its text appears sentence by sentence as each one is SPOKEN (not as it is written), so the voice and
+    // the words on screen go together like a person talking. `liveFull` is the whole answer, shown at once if speech is cut.
+    private var liveText: TextView? = null
+    private var liveFull = StringBuilder()
+    // Listening: when it began, whether speech was heard, quick retries for Google's instant "no match", beep when ready.
+    private var listenStart = 0L
+    private var heardSpeech = false
+    private var quickRetries = 0
+    private var beepWhenReady = false
+    // The tablet PIN (core/PinGate.kt): the pad over the HUD, what it is doing, the first entry of a new PIN.
+    private var pinPad: FrameLayout? = null
+    private var pinMode = PIN_UNLOCK
+    private val pinEntry = StringBuilder()
+    private var pinFirst = ""
+    private lateinit var pinDots: TextView
+    private lateinit var pinMsg: TextView
+    private lateinit var lockBtn: TextView
     private val fetcher = java.util.concurrent.Executors.newFixedThreadPool(3)
     private var bargeRecognizer: SpeechRecognizer? = null           // listens while Jarvis speaks, to be interrupted
     private var spokenNow = ""                                       // what Jarvis is saying (its own echo is ignored)
@@ -106,6 +126,9 @@ class JarvisActivity : Activity() {
         handsPill = Hud.button(this, "Start talking") { toggleConversation() }
         top.addView(handsPill)
         top.addView(Hud.button(this, "Apps", Hud.CYAN) { startActivity(Intent(this, LauncherActivity::class.java)) })
+        // SET PIN (no PIN yet) / LOCK (open) / LOCKED. Press and hold while open: change or remove the PIN.
+        lockBtn = Hud.button(this, "Set PIN", Hud.DIM) { lockPressed() }.apply { setOnLongClickListener { pinOptions(); true } }
+        top.addView(lockBtn)
         // Jarvis is the only screen: the old dashboard (settings, switches) opens with a long press on the J.A.R.V.I.S. title.
         titles.setOnLongClickListener { startActivity(Intent(this, DashboardActivity::class.java).putExtra(DashboardActivity.EXTRA_STAY, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)); true }
         col.addView(top)
@@ -124,6 +147,7 @@ class JarvisActivity : Activity() {
             val listening = recognizer != null || bargeRecognizer != null
             micLabel.text = TalkWords.micLine(listening, VoiceListener.status() == "on")
             micLabel.setTextColor(if (listening) Hud.AMBER else Hud.DIM)
+            refreshLockLabel()
             val quiet = !conversation && !busy && !speakingNow && System.currentTimeMillis() - lastTouch > 90_000
             if (quiet && idleShade.visibility != View.VISIBLE) idleShade.visibility = View.VISIBLE
             if ((System.currentTimeMillis() / 1000) % 30 == 0L) refreshHud()
@@ -190,12 +214,15 @@ class JarvisActivity : Activity() {
             if (intent?.getBooleanExtra(EXTRA_LISTEN, false) == true) { conversation = true; handsPill.text = "END"; wakeLoop(false) }
             ask(it)
         } }
-        if (intent?.getBooleanExtra(EXTRA_LISTEN, false) == true && intent?.getStringExtra(EXTRA_ASK).isNullOrBlank()) main.postDelayed({ startConversation() }, 400)
+        if (intent?.getBooleanExtra(EXTRA_LISTEN, false) == true && intent?.getStringExtra(EXTRA_ASK).isNullOrBlank()) main.postDelayed({ startConversation() }, 120)
+        if (intent?.getBooleanExtra(EXTRA_PIN, false) == true && PinGate.locked(this)) main.post { showPin(PIN_UNLOCK) }
     }
 
     // "Hey Jarvis" while this screen is open (or anywhere on the tablet) brings it here: start talking, with the question if one was said.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // A person opened another app while the tablet is locked: the PIN pad.
+        if (intent.getBooleanExtra(EXTRA_PIN, false)) { if (PinGate.locked(this)) showPin(PIN_UNLOCK); return }
         val q = intent.getStringExtra(EXTRA_ASK)
         if (!q.isNullOrBlank()) { if (!conversation) { conversation = true; handsPill.text = "END" ; VoiceListener.stop() }; ask(q) }
         else if (intent.getBooleanExtra(EXTRA_LISTEN, false)) { if (conversation) { turn++; busy = false; interruptSpeech(); followUpListen = false; emptyListens = 0; listenSoon() } else startConversation() }
@@ -225,11 +252,11 @@ class JarvisActivity : Activity() {
     }
 
     /** Listen after the wake listener has let go of the microphone. */
-    private fun listenSoon() = main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 350)
+    private fun listenSoon() = main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 120)
 
     /** Jarvis is the home screen: Back ends a conversation but never leaves it. */
     @Deprecated("Back handling for API 26+")
-    override fun onBackPressed() { if (conversation) endConversation() else if (!com.tanush.stashr.hub.core.Prefs(this).jarvisHome) super.onBackPressed() }
+    override fun onBackPressed() { if (pinPad != null) hidePin() else if (conversation) endConversation() else if (!com.tanush.stashr.hub.core.Prefs(this).jarvisHome) super.onBackPressed() }
 
     override fun onDestroy() { main.removeCallbacksAndMessages(null); stopBarge(); fetcher.shutdownNow(); orb.stop(); super.onDestroy() }
 
@@ -242,7 +269,9 @@ class JarvisActivity : Activity() {
         conversation = true
         emptyListens = 0
         errorsInRow = 0
+        quickRetries = 0
         followUpListen = false
+        beepWhenReady = true                 // "speak now": a short tone the moment the recognizer is really listening
         handsPill.text = "END"
         handsPill.alpha = 1f
         wakeLoop(false)
@@ -270,6 +299,8 @@ class JarvisActivity : Activity() {
     }
 
     private fun interruptSpeech() {
+        // Cut off: the rest of the answer is still shown, so nothing is lost on screen.
+        liveText?.let { tv -> if (liveFull.isNotEmpty() && tv.text.length < liveFull.length) tv.text = liveFull.toString().trim() }
         speakQueue.forEach { it.second.cancel(true) }
         speakQueue.clear()
         speakingNow = false
@@ -282,21 +313,32 @@ class JarvisActivity : Activity() {
     private fun enqueue(sentence: String) {
         val priv = turnPrivate
         val app = applicationContext
+        val tv = liveText
+        val show = { if (tv != null) reveal(tv, sentence) }
         // Nothing is playing: this sentence is streamed (it starts while the server is still making it). Later sentences are
         // fetched in the background, so each is ready the moment the one before ends.
-        if (!speakingNow && speakQueue.isEmpty()) { speakStreamed(sentence, priv); return }
-        speakQueue.add(sentence to fetcher.submit<ByteArray?> { JarvisVoice.fetch(app, sentence, priv) })
+        if (!speakingNow && speakQueue.isEmpty()) { speakStreamed(sentence, priv, show); return }
+        speakQueue.add(Spoken(sentence, fetcher.submit<ByteArray?> { JarvisVoice.fetch(app, sentence, priv) }, show))
         if (!speakingNow) speakNext()
     }
 
-    private fun speakStreamed(sentence: String, priv: Boolean) {
+    /** Adds a spoken sentence to its panel (once). */
+    private fun reveal(tv: TextView, sentence: String) {
+        val now = tv.text.toString()
+        val s = sentence.trim()
+        if (s.isEmpty() || now.contains(s)) return
+        tv.text = if (now.isEmpty()) s else "$now $s"
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun speakStreamed(sentence: String, priv: Boolean, show: () -> Unit = {}) {
         speakingNow = true
         currentSentence = sentence
         spokenNow = (spokenNow + " " + sentence).takeLast(600)
         setState("Speaking… talk to interrupt", Reactor.SPEAKING)
         if (conversation && bargeRecognizer == null) bargeListen()
         val myTurn = turn
-        JarvisVoice.playStream(this, sentence, priv) { if (myTurn == turn && !isFinishing) speakNext() }
+        JarvisVoice.playStream(this, sentence, priv, onStart = show) { if (myTurn == turn && !isFinishing) speakNext() }
     }
 
     private fun speakNext() {
@@ -312,7 +354,7 @@ class JarvisActivity : Activity() {
             val audio = try { item.second.get(25, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { null }
             main.post {
                 if (myTurn != turn || isFinishing) return@post
-                JarvisVoice.play(this, item.first, audio) { if (myTurn == turn && !isFinishing) speakNext() }
+                JarvisVoice.play(this, item.first, audio, onStart = item.show) { if (myTurn == turn && !isFinishing) speakNext() }
             }
         }
     }
@@ -480,7 +522,110 @@ class JarvisActivity : Activity() {
     private fun poke() { lastTouch = System.currentTimeMillis(); if (::idleShade.isInitialized && idleShade.visibility == View.VISIBLE) idleShade.visibility = View.GONE }
     private fun wakeUp() { poke() }
 
-    override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean { poke(); return super.dispatchTouchEvent(ev) }
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
+        poke()
+        // Locked: a person's touch opens the PIN pad and reaches nothing else. Voice, alerts and automations carry on.
+        if (ev != null && pinPad == null && PinGate.locked(this)) {
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) showPin(PIN_UNLOCK)
+            return true
+        }
+        PinGate.touch(this)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun beep() { try { android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 60).startTone(android.media.ToneGenerator.TONE_PROP_ACK, 120) } catch (_: Exception) {} }
+
+    /* ───────── the tablet PIN ───────── */
+
+    private fun refreshLockLabel() {
+        if (!::lockBtn.isInitialized) return
+        val (t, c) = when { !PinGate.hasPin(this) -> "SET PIN" to Hud.DIM; PinGate.locked(this) -> "LOCKED" to Hud.AMBER; else -> "LOCK" to Hud.TEAL }
+        if (lockBtn.text != t) { lockBtn.text = t; lockBtn.setTextColor(c); lockBtn.background = Hud.panel(this, c) }
+    }
+
+    private fun lockPressed() {
+        if (!PinGate.hasPin(this)) { showPin(PIN_NEW); return }
+        PinGate.lock(); refreshLockLabel()
+        setState("Locked · touch to enter the PIN", Reactor.IDLE)
+    }
+
+    private fun pinOptions() {
+        if (!PinGate.hasPin(this) || PinGate.locked(this)) return
+        android.app.AlertDialog.Builder(this).setTitle("Tablet PIN")
+            .setItems(arrayOf("Change PIN", "Remove PIN")) { _, which ->
+                if (which == 0) showPin(PIN_NEW) else { PinGate.clear(this); refreshLockLabel(); bubble("The tablet PIN is removed.", mine = false) }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showPin(mode: Int) {
+        hidePin()
+        pinMode = mode; pinEntry.setLength(0)
+        val d = resources.displayMetrics.density
+        val pad = FrameLayout(this).apply { setBackgroundColor(Color.argb(232, 1, 6, 12)); isClickable = true }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        col.addView(Hud.label(this, when (mode) { PIN_NEW -> "SET A TABLET PIN"; PIN_AGAIN -> "ENTER IT AGAIN"; else -> "LOCKED  //  ENTER PIN" }, 22f, Hud.CYAN, 0.24f).apply { gravity = Gravity.CENTER })
+        col.addView(Hud.label(this, if (mode == PIN_UNLOCK) "Jarvis, WhatsApp sending and job applying keep running" else "4 to 8 digits. People need it; automations never do.", 12f, Hud.DIM, 0.08f).apply { gravity = Gravity.CENTER; setPadding(0, (8 * d).toInt(), 0, (18 * d).toInt()) })
+        pinDots = Hud.label(this, "", 30f, Hud.TEXT, 0.5f).apply { gravity = Gravity.CENTER }
+        col.addView(pinDots)
+        pinMsg = Hud.label(this, "", 13f, Hud.AMBER, 0.08f).apply { gravity = Gravity.CENTER; setPadding(0, (8 * d).toInt(), 0, (14 * d).toInt()) }
+        col.addView(pinMsg)
+        val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "CLEAR", "0", "⌫")
+        for (r in 0 until 4) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            for (c in 0 until 3) {
+                val k = keys[r * 3 + c]
+                val b = Hud.button(this, k, if (k.length == 1 && k[0].isDigit()) Hud.CYAN else Hud.DIM) { pinKey(k) }.apply { textSize = if (k.length == 1) 26f else 13f }
+                row.addView(b, LinearLayout.LayoutParams((92 * d).toInt(), (72 * d).toInt()).apply { setMargins((7 * d).toInt(), (7 * d).toInt(), (7 * d).toInt(), (7 * d).toInt()) })
+            }
+            col.addView(row)
+        }
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, (14 * d).toInt(), 0, 0) }
+        bottom.addView(Hud.button(this, "Cancel", Hud.DIM) { hidePin() }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = (14 * d).toInt() })
+        bottom.addView(Hud.button(this, "OK", Hud.TEAL) { pinSubmit() })
+        col.addView(bottom)
+        pad.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        rootView.addView(pad, FrameLayout.LayoutParams(-1, -1))
+        pinPad = pad
+        pinDraw()
+    }
+
+    private fun hidePin() { pinPad?.let { rootView.removeView(it) }; pinPad = null; pinEntry.setLength(0) }
+
+    private fun pinDraw(msg: String = "") {
+        val shown = maxOf(4, pinEntry.length)
+        pinDots.text = (0 until shown).joinToString(" ") { if (it < pinEntry.length) "●" else "○" }
+        pinMsg.text = msg
+    }
+
+    private fun pinKey(k: String) {
+        when (k) {
+            "CLEAR" -> pinEntry.setLength(0)
+            "⌫" -> if (pinEntry.isNotEmpty()) pinEntry.setLength(pinEntry.length - 1)
+            else -> if (pinEntry.length < 8) pinEntry.append(k)
+        }
+        pinDraw()
+        // Unlocking needs no OK once the PIN's own length is typed.
+        if (pinMode == PIN_UNLOCK && pinEntry.length == PinGate.length(this)) pinSubmit()
+    }
+
+    private fun pinSubmit() {
+        val e = pinEntry.toString()
+        when (pinMode) {
+            PIN_UNLOCK -> {
+                val wait = PinGate.waitSeconds()
+                if (wait > 0) { pinEntry.setLength(0); pinDraw("Too many tries. Wait $wait s."); return }
+                if (PinGate.check(this, e)) { hidePin(); refreshLockLabel(); setState(IDLE_TEXT, Reactor.IDLE) }
+                else { pinEntry.setLength(0); pinDraw(if (PinGate.waitSeconds() > 0) "Too many tries. Wait ${PinGate.waitSeconds()} s." else "Wrong PIN") }
+            }
+            PIN_NEW -> if (!PinGate.validPin(e)) pinDraw("Use 4 to 8 digits") else { pinFirst = e; pinMode = PIN_AGAIN; pinEntry.setLength(0); showPinAgain() }
+            PIN_AGAIN -> if (e != pinFirst) { pinFirst = ""; showPin(PIN_NEW); pinDraw("They didn't match. Start again.") } else {
+                PinGate.set(this, e); pinFirst = ""; hidePin(); refreshLockLabel()
+                bubble("PIN set. The tablet locks after 2 minutes without a touch, and when the screen goes off. Jarvis, WhatsApp sending and job applying keep working while it is locked.", mine = false)
+            }
+        }
+    }
+
+    private fun showPinAgain() { val first = pinFirst; showPin(PIN_AGAIN); pinFirst = first }
 
     /* ───────── live tiles ───────── */
 
@@ -570,6 +715,9 @@ class JarvisActivity : Activity() {
         confirmRow.visibility = View.GONE
         bubble(t, mine = true)
         val live = liveBubble()
+        liveText = live
+        liveFull = StringBuilder()
+        quickRetries = 0
         setState("Thinking…", Reactor.THINKING)
         // Sentences of a paused answer that arrive later are kept for "continue".
         val split = com.tanush.stashr.hub.voice.Sentences { s -> main.post { if (myTurn == turn) enqueue(s) else if (myTurn == pausedTurn) paused.add(s) } }
@@ -580,7 +728,7 @@ class JarvisActivity : Activity() {
                     if (line.optString("t") == "text") {
                         val piece = line.optString("text")
                         streamed = true
-                        main.post { if (myTurn == turn) { live.text = live.text.toString() + piece; scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } } }
+                        main.post { if (myTurn == turn) liveFull.append(piece) }
                         split.push(piece)
                     }
                 }
@@ -604,7 +752,9 @@ class JarvisActivity : Activity() {
                 if (myTurn != turn) return@post
                 busy = false
                 replyDone = true
-                if (!streamed) live.text = reply
+                if (!streamed) liveFull = StringBuilder(reply)
+                // Nothing could be spoken (no sentence came out of the splitter): show the answer as text.
+                if (live.text.isEmpty() && !speakingNow && speakQueue.isEmpty()) live.text = liveFull.toString().ifBlank { reply }
                 // Switched off on the website: the answer says so; remember it at once and stop listening.
                 if (done?.optBoolean("off") == true) { com.tanush.stashr.hub.core.Prefs(this).jarvisOn = false; if (conversation) endConversation(OFF_TEXT) }
                 if (done?.optString("open") == "today") startActivity(Intent(this, TodayActivity::class.java))
@@ -627,9 +777,11 @@ class JarvisActivity : Activity() {
         val rec = SpeechRecognizer.createSpeechRecognizer(this)
         recognizer = rec
         setState("Listening…", Reactor.LISTENING)
+        listenStart = android.os.SystemClock.elapsedRealtime()
+        heardSpeech = false
         rec.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
+            override fun onReadyForSpeech(params: Bundle?) { if (beepWhenReady) { beepWhenReady = false; beep() } }
+            override fun onBeginningOfSpeech() { heardSpeech = true }
             override fun onRmsChanged(rmsdB: Float) { orb.level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f) }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() { setState("Thinking…", Reactor.THINKING) }
@@ -649,15 +801,23 @@ class JarvisActivity : Activity() {
                     if (conversation) { again(); return }
                 }
                 val silent = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                // Google's recognizer sometimes answers "no match" within a second, before anyone could speak: that is not
+                // silence, listen again at once (it used to close the microphone, so Jarvis "didn't hear" the first time).
+                val early = android.os.SystemClock.elapsedRealtime() - listenStart < 1500 && !heardSpeech
+                if (conversation && (silent || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) && early && quickRetries < 4) {
+                    quickRetries++
+                    main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, if (silent) 60L else 300L); return
+                }
                 if (conversation) {
                     // Follow-up mode, like Alexa: after an answer the microphone stays open for ONE follow-up, then closes by itself.
                     if (silent) {
                         emptyListens++
-                        if (emptyListens >= FOLLOW_UP_TRIES) { endConversation("Say \u201CHey Jarvis\u201D when you need me."); return }
+                        // Right after "Hey Jarvis" two quiet listens are allowed (people take a breath); after an answer, one.
+                        if (emptyListens >= (if (followUpListen) FOLLOW_UP_TRIES else WAKE_TRIES)) { endConversation("Say \u201CHey Jarvis\u201D when you need me."); return }
                         again(); return
                     }
                     // Other errors retry a little, never forever (a stuck recogniser used to keep the microphone open).
-                    if (++errorsInRow >= 3) { endConversation("I can't hear right now. Tap the core to try again."); return }
+                    if (++errorsInRow >= 4) { endConversation("I can't hear right now. Tap the core to try again."); return }
                     main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 800L); return
                 }
                 setState(IDLE_TEXT, Reactor.IDLE)
@@ -693,8 +853,10 @@ class JarvisActivity : Activity() {
             // The question ends after ~0.7 s of silence. On-device recognition only once it is known to work here: without the
             // offline English pack Google's recognizer answers LANGUAGE_PACK_ERROR (13) and nothing is ever heard.
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offlineOk)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+            // 0.9 s of silence ends the question: 0.7 s cut people off when they paused mid-sentence ("papa ... kahan hain").
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
         })
     }
 
@@ -708,6 +870,11 @@ class JarvisActivity : Activity() {
         const val EXTRA_ASK = "ask"
         const val EXTRA_LISTEN = "listen"
         const val FOLLOW_UP_TRIES = 1                 // one quiet (or background-noise) listen after an answer: the microphone closes
+        const val WAKE_TRIES = 2                      // right after "Hey Jarvis" or a tap: two quiet listens before it closes
+        const val EXTRA_PIN = "pin"
+        private const val PIN_UNLOCK = 0
+        private const val PIN_NEW = 1
+        private const val PIN_AGAIN = 2
         const val IDLE_TEXT = "Say \u201CHey Jarvis\u201D or tap the core"
         const val OFF_TEXT = "Jarvis is off (turn it on from the Stashr website)"
         /** True while LinkedIn, Naukri or WhatsApp is driving the screen: the Jarvis screen must not cover it. */

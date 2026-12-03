@@ -220,7 +220,8 @@ if worse:
     log("not better than the live model: it stays"); sys.exit(0)
 merged = os.path.join(a.work, "merged")
 shutil.rmtree(merged, ignore_errors=True)
-model.merge_and_unload().save_pretrained(merged, safe_serialization=True)
+# bf16 on disk: half the size of float32 (~6 GB instead of ~12 GB for 3B); the GGUF is q8_0 either way.
+model.merge_and_unload().to(torch.bfloat16).save_pretrained(merged, safe_serialization=True)
 tok.save_pretrained(merged)
 here = os.path.dirname(os.path.abspath(__file__))
 # Ollama 0.40+ no longer imports Qwen safetensors (nor LoRA adapters): the merged model becomes a GGUF file with llama.cpp's

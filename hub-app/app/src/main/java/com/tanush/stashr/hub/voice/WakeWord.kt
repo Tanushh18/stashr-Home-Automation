@@ -80,6 +80,7 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
         thread = Thread({
             val pcm = ShortArray(CHUNK); val f = FloatArray(CHUNK)
             var cooldown = 0; var hits = 0; var noise = 200f
+            var woke = false
             try {
                 rec.startRecording()
                 while (running) {
@@ -101,20 +102,23 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
                     // Two frames in a row above the threshold (160 ms): a real "Hey Jarvis" scores high for several frames, a
                     // cough, a TV voice or "hey Travis" for one at most.
                     hits = if (s >= THRESHOLD) hits + 1 else 0
-                    if (hits >= HITS) { hits = 0; cooldown = 25; onWake() }      // ~2 s before it can wake again
+                    // Woken: the microphone is let go of FIRST (below), then Jarvis is told, so its recognizer can start at once
+                    // instead of fighting this one for the mic (that cost the first words of the question).
+                    if (hits >= HITS) { hits = 0; woke = true; running = false; break }
                 }
             } catch (e: Exception) { /* microphone lost: the caller restarts */ }
             finally {
                 try { rec.stop() } catch (_: Exception) {}
                 rec.release(); aec?.release(); ns?.release(); agc?.release()
             }
+            if (woke) onWake()
         }, "hey-jarvis").apply { isDaemon = true; start() }
         return true
     }
 
     fun stop() {
         running = false
-        thread?.join(600)
+        if (thread !== Thread.currentThread()) thread?.join(600)
         thread = null
     }
 

@@ -439,6 +439,23 @@ function researchSystem(ctx, now) {
         "Never ask for or repeat passwords, PINs or card numbers."].join("\n");
 }
 
+// What "open X" must not take: Stashr's own screens and things that are not apps on a device.
+const NOT_APP = /\b(settings|setting|dashboard|stashr|door|gate|garage|curtains?|lights?|fan|ac|windows?|tv|television|phone|mobile|reminders?|bills?|account|link|page|url|website|site|map|file|folder|pdf|mail|email|inbox|notifications?|camera feed|cctv)\b/;
+/**
+ * "open youtube", "launch the camera app", "youtube kholo", "whatsapp open karo", "open spotify on the tablet" ->
+ * { text: app, where?: "tablet"|"mac" }, or null. Pure.
+ */
+function openAppIntent(n) {
+    const dev = String.raw`(?:\s+(?:on|in|par|pe|mein)\s+(?:my\s+|the\s+|mere\s+)?(mac|macbook|laptop|computer|tablet|tab))?`;
+    const m = new RegExp(String.raw`^(?:(?:hey\s+)?jarvis\s+)?(?:please\s+|zara\s+)?(?:open|launch|start)\s+(?:the\s+|my\s+)?([a-z0-9][a-z0-9 .+-]{1,28}?)(?:\s+app)?${dev}(?:\s+please)?\s*$`).exec(n)
+        || new RegExp(String.raw`^(?:(?:hey\s+)?jarvis\s+)?([a-z0-9][a-z0-9 .+-]{1,28}?)(?:\s+app)?${dev}\s+(?:khol\w*|open\s*kar\w*|chalu\s*kar\w*|chala\s*do|start\s*kar\w*)(?:\s+(?:do|na|please|dena))?\s*$`).exec(n);
+    if (!m) return null;
+    const app = m[1].trim();
+    if (!app || NOT_APP.test(app) || app.split(" ").length > 4) return null;
+    const where = m[2] ? (/tab/.test(m[2]) ? "tablet" : "mac") : "";
+    return where ? { text: app, where } : { text: app };
+}
+
 /** A server COMMAND (restart, deploy, turn off) is for the model, not a status check. Pure. */
 const command0 = (n) => /\b(restart|redeploy|deploy karo|band karo|off karo|on karo|turn (on|off)|start|stop|suspend|resume|add|set up|setup|create|banao|delete|hatao)\b/.test(n);
 
@@ -460,7 +477,11 @@ function intentOf(text, ctx = {}) {
     const doAct = (action, extra = {}) => ({ tool: "stashr_do", args: { action, ...extra } });
     // "Open Chrome and search for Azure tutorials": browsers live on the Mac, so no device needs saying.
     if (BROWSER_WORDS.test(n) && /\b(search|google|look up|dhundo|dhoondo)\b/.test(n)) { const s = searchIntent(n); if (s) return s; }
-    if (BROWSER_WORDS.test(n) && /\b(open|launch|khol\w*)\b/.test(n) && !/\b(tv|tablet|tab|phone|mobile)\b/.test(n)) return doAct("mac_open_app", { text: BROWSER_WORDS.exec(n)[1] });
+    // Asked on the tablet, "open Chrome" opens it on the tablet (openAppIntent below); elsewhere browsers live on the Mac.
+    if (!ctx.fromHub && BROWSER_WORDS.test(n) && /\b(open|launch|khol\w*)\b/.test(n) && !/\b(tv|tablet|tab|phone|mobile)\b/.test(n)) return doAct("mac_open_app", { text: BROWSER_WORDS.exec(n)[1] });
+    // "Open YouTube", "WhatsApp kholo", "launch camera on the tablet": the app opens on the device you talk to (instant, no model).
+    const app = /\.[a-z]{2,}\b/i.test(String(text || "")) ? null : openAppIntent(n);      // "open github.com" is a site
+    if (app) return app.where === "mac" ? doAct("mac_open_app", { text: app.text }) : doAct("open_app", app);
     // The tablet's own music and volume: "pause music on my tablet", "tablet ki awaaz kam karo", "next song on the tab".
     if (/\b(tablet|tab)\b/.test(n) && /\b(pause|resume|next|previous|skip|stop|mute|unmute|volume|awaaz|awaz|aawaz|louder|quieter|ruko|roko|badhao|kam)\b/.test(n) && !/\b(screen|camera|photo|update|speed|tv|television|mac|laptop|phone|mobile|jab|when)\b/.test(n)) return doAct("tablet_media", { value: n });
     // "Any new mail?", "mere naye mails": a ranked summary (Smart Reading); searching mail stays with the model.
@@ -1206,4 +1227,4 @@ async function localStatus(fetchImpl) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { fixHeard, smallTalk, tierOf, followUp, searchIntent, lastRouted, sendToOwnPhone, mailItems, needsResearch, speed, timings, HOME_WORDS, macIntent, ackFor, localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { openAppIntent, fixHeard, smallTalk, tierOf, followUp, searchIntent, lastRouted, sendToOwnPhone, mailItems, needsResearch, speed, timings, HOME_WORDS, macIntent, ackFor, localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };

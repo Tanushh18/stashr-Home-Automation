@@ -115,3 +115,8 @@ Spoken on the tablet, at most a few times a day, and only when it matters:
 | Rules made by talking ("when Papa reaches Office, …") | Done |
 | Speed of every turn on the Jarvis page | Done |
 | Answer cards (map, chart) | Next |
+| Opens apps on the device you talk to ("open YouTube" on the tablet opens it there; from the website or Telegram, on the Mac; "on my Mac" / "on the tablet" picks) | Done (Hub 1.19.0) |
+| Hears the first time: the wake detector lets go of the microphone before listening starts, a beep says "speak now", Google's instant "no match" is retried, 0.9 s pause ends a question | Done (Hub 1.19.0) |
+| Voice and text together: each sentence appears as it is spoken; the first sentence streams through ExoPlayer (starts after ~150 ms of audio) | Done (Hub 1.19.0) |
+| Tablet PIN on the Jarvis home screen: people enter it, automations never do (WhatsApp, LinkedIn, Naukri, server commands, voice) | Done (Hub 1.19.0) |
+| Groq models: gpt-oss-120b, then qwen3.8-27b, then gpt-oss-20b (Llama 3.x retired by Groq) | Done |

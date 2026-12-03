@@ -340,6 +340,35 @@ add("tablet_media", "Tablet", "Music on the home tablet: pause, play, next, prev
     return deviceCommand(c, "hub", "media", { action }, said);
 });
 
+/* ── Opening an app on the device you are talking to (tablet or Mac) ── */
+/** "youtube", "the whatsapp app" -> "YouTube"-ish display name ("" when nothing is left). Pure. */
+function appName(v) {
+    const s = String(v || "").replace(/\b(the|my|app|application|please|jarvis)\b/gi, " ").replace(/\s+/g, " ").trim();
+    return s ? s.replace(/\b\w/g, (ch) => ch.toUpperCase()) : "";
+}
+/**
+ * Opens an app where it makes sense: `where` (tablet / mac) when said; else the device that asked (the tablet opens it on the
+ * tablet, the website or Telegram on the Mac when its agent is connected, else on the tablet).
+ */
+add("open_app", "Devices", "Open an app on the tablet or the Mac (text: app name; where: tablet or mac when the user said which)", async (c) => {
+    const app = appName(c.args.text || c.args.app);
+    if (!app) return "Which app should I open?";
+    const said = String(c.args.where || "").toLowerCase();
+    const mac = require("./macLink");
+    const where = /mac|laptop|computer/.test(said) ? "mac" : /tab/.test(said) ? "tablet" : c.fromHub ? "tablet" : mac.online(c.owner) ? "mac" : "tablet";
+    if (where === "mac") return macDo(c, "open_app", { app }, `Opening ${app} on your Mac.`);
+    if (c.fromHub) return { reply: `Opening ${app}.`, local: { type: "app", args: { action: app } } };
+    return deviceCommand(c, "hub", "open_app", { app }, `Opening ${app} on the tablet.`);
+});
+
+/* ── The tablet's PIN (people must enter it; automations never stop) ── */
+add("tablet_pin", "Tablet", "The home tablet's PIN: lock the tablet now, or remove a forgotten PIN (value: lock or remove)", async (c) => {
+    const remove = /\b(remove|clear|delete|hatao|forgot|reset|off)\b/i.test(String(c.args.value || c.args.text || ""));
+    // Said on the tablet itself, "remove the PIN" would let anyone in: only from the website or Telegram.
+    if (remove && c.fromHub) return "For safety, remove the tablet PIN from the Stashr website or Telegram, not from the tablet.";
+    return deviceCommand(c, "hub", remove ? "pin_clear" : "pin_lock", {}, remove ? "The tablet PIN is removed." : "The tablet is locked.");
+});
+
 /* ── Every device, the notifications, a web page ── */
 add("devices_list", "Smart home", "Every connected device (tablet, TV, Mac, laptop, phones): online or offline, battery", async (c) => {
     const d = require("./jarvisDevices");
@@ -495,4 +524,4 @@ async function run(owner, args, { confirmed = false, self = require("./stashrSel
     } catch (e) { return { reply: `That did not work: ${e.message || "error"}.`, failed: true, area: a.area }; }
 }
 
-module.exports = { ACTIONS: A, ACTION, TOOL, AREA_WORDS, run, phoneOf, compact, actionsFor, schemaFor };
+module.exports = { ACTIONS: A, ACTION, TOOL, AREA_WORDS, run, phoneOf, compact, actionsFor, schemaFor, appName };

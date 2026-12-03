@@ -41,46 +41,69 @@ object JarvisVoice {
      * Plays audio fetched earlier (or the device's voice for `text` when there is none); `done` on the main thread.
      * Unlike say(), it does not pause the "Hey Jarvis" listener: the Jarvis screen manages the microphone itself.
      */
-    fun play(ctx: Context, text: String, audio: ByteArray?, done: (() -> Unit)?) {
+    fun play(ctx: Context, text: String, audio: ByteArray?, onStart: (() -> Unit)? = null, done: (() -> Unit)?) {
         val app = ctx.applicationContext
         val t = SpeechText.clean(text)
-        if (t.isEmpty() || TabletLock.linkedInActive || TabletLock.whatsappWants()) { done?.let { main.post(it) }; return }
+        if (t.isEmpty() || TabletLock.linkedInActive || TabletLock.whatsappWants()) { main.post { onStart?.invoke(); done?.invoke() }; return }
         main.post {
-            player?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
-            player = null
+            releasePlayers()
             speaking = true
             val finish = { speaking = false; done?.invoke(); Unit }
-            if (audio != null && audio.size > 100) playWav(app, audio, finish) else speakTts(app, t, finish)
+            if (audio != null && audio.size > 100) playWav(app, audio, finish, onStart) else speakTts(app, t, finish, onStart)
         }
     }
 
     /**
-     * Plays a sentence while the server is still making it (the first words after ~0.5 s). Falls back to the finished file, then to
-     * the device's voice, when streaming fails. `done` on the main thread.
+     * Plays a sentence while the server is still making it. ExoPlayer starts after ~150 ms of audio (Android's MediaPlayer
+     * buffered seconds of a stream first, so the text was on screen long before the voice). `onStart` runs the moment sound
+     * begins (the screen shows the sentence then); falls back to the finished file, then to the device's voice. Main thread.
      */
-    fun playStream(ctx: Context, text: String, private: Boolean, done: (() -> Unit)?) {
+    fun playStream(ctx: Context, text: String, private: Boolean, onStart: (() -> Unit)? = null, done: (() -> Unit)?) {
         val app = ctx.applicationContext
         val t = SpeechText.clean(text)
-        if (t.isEmpty() || TabletLock.linkedInActive || TabletLock.whatsappWants()) { done?.let { main.post(it) }; return }
+        if (t.isEmpty() || TabletLock.linkedInActive || TabletLock.whatsappWants()) { main.post { onStart?.invoke(); done?.invoke() }; return }
         main.post {
-            player?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
-            player = null
+            releasePlayers()
             speaking = true
             var finished = false
+            var started = false
+            val begin = { if (!started) { started = true; onStart?.invoke() }; Unit }
             val finish = { if (!finished) { finished = true; speaking = false; done?.invoke() }; Unit }
-            val fallback = { thread { val wav = fetch(app, t, private); main.post { if (wav != null && wav.size > 100) playWav(app, wav, finish) else speakTts(app, t, finish) } }; Unit }
+            val fallback = { thread { val wav = fetch(app, t, private); main.post { if (finished) return@post; if (wav != null && wav.size > 100) playWav(app, wav, finish, begin) else speakTts(app, t, finish, begin) } }; Unit }
             try {
                 val (uri, headers) = Api(app).speakStream(t, private)
-                player = MediaPlayer().apply {
-                    setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                    setDataSource(app, uri, headers)
-                    setOnPreparedListener { it.start() }
-                    setOnCompletionListener { it.release(); if (player === it) player = null; finish() }
-                    setOnErrorListener { mp, _, _ -> mp.release(); if (player === mp) player = null; if (!finished) fallback(); true }
-                    prepareAsync()
-                }
+                val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                    .setDefaultRequestProperties(headers).setConnectTimeoutMs(5_000).setReadTimeoutMs(15_000)
+                val load = androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(800, 8_000, 150, 300).build()
+                val exo = androidx.media3.exoplayer.ExoPlayer.Builder(app).setLoadControl(load)
+                    .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(http)).build()
+                exo.setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(androidx.media3.common.C.USAGE_ASSISTANT)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_SPEECH).build(), false)
+                exo.addListener(object : androidx.media3.common.Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying && exoPlayer === exo) begin() }
+                    override fun onPlaybackStateChanged(state: Int) {
+                        if (state == androidx.media3.common.Player.STATE_ENDED) { exo.release(); if (exoPlayer === exo) exoPlayer = null; begin(); finish() }
+                    }
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        exo.release(); if (exoPlayer === exo) exoPlayer = null
+                        if (!finished) { if (started) finish() else fallback() }
+                    }
+                })
+                exoPlayer = exo
+                exo.setMediaItem(androidx.media3.common.MediaItem.fromUri(uri))
+                exo.playWhenReady = true
+                exo.prepare()
             } catch (e: Exception) { fallback() }
         }
+    }
+
+    private var exoPlayer: androidx.media3.exoplayer.ExoPlayer? = null
+
+    private fun releasePlayers() {
+        player?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
+        player = null
+        exoPlayer?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
+        exoPlayer = null
     }
 
     fun say(ctx: Context, text: String, private: Boolean, done: (() -> Unit)?) {
@@ -105,13 +128,12 @@ object JarvisVoice {
 
     fun stop() {
         main.post {
-            player?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
-            player = null
+            releasePlayers()
             tts?.stop()
         }
     }
 
-    private fun playWav(app: Context, wav: ByteArray, finish: () -> Unit) {
+    private fun playWav(app: Context, wav: ByteArray, finish: () -> Unit, onStart: (() -> Unit)? = null) {
         try {
             // MP3 (Microsoft voices) or WAV (Kokoro, own voice): the file name tells MediaPlayer which.
             val isWav = wav.size > 4 && String(wav, 0, 4, Charsets.US_ASCII) == "RIFF"
@@ -125,11 +147,13 @@ object JarvisVoice {
                 prepare()
                 start()
             }
-        } catch (e: Exception) { finish() }
+            onStart?.invoke()
+        } catch (e: Exception) { onStart?.invoke(); finish() }
     }
 
-    private fun speakTts(app: Context, text: String, finish: () -> Unit) {
+    private fun speakTts(app: Context, text: String, finish: () -> Unit, onStart: (() -> Unit)? = null) {
         val go = {
+            onStart?.invoke()
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String?) {}
                 override fun onDone(id: String?) { main.post { finish() } }

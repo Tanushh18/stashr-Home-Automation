@@ -804,8 +804,8 @@ class DashboardActivity : Activity() {
 
     /* ───────── lifecycle ───────── */
 
-    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean { lastTouch = System.currentTimeMillis(); return super.dispatchTouchEvent(ev) }
-    override fun onResume() { super.onResume(); resumed = true; lastTouch = System.currentTimeMillis(); renderChecks(); applyFullscreen(); applyJarvisSwitch() }
+    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean { lastTouch = System.currentTimeMillis(); com.tanush.stashr.hub.core.PinGate.touch(this); return super.dispatchTouchEvent(ev) }
+    override fun onResume() { super.onResume(); if (intent?.getBooleanExtra(EXTRA_STAY, false) == true && com.tanush.stashr.hub.core.PinGate.bounce(this)) return; resumed = true; lastTouch = System.currentTimeMillis(); renderChecks(); applyFullscreen(); applyJarvisSwitch() }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) applyFullscreen() }
 

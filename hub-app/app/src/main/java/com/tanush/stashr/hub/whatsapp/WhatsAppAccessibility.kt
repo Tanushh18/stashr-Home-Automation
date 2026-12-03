@@ -19,12 +19,45 @@ class WhatsAppAccessibility : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private var lastAttempt = 0L
 
-    override fun onServiceConnected() { instance = this }
+    override fun onServiceConnected() { instance = this; watchScope() }
+
+    /**
+     * Which apps this service hears from: only WhatsApp, LinkedIn and Naukri (as in the XML) unless a tablet PIN is set; with a
+     * PIN, every app's window changes too, so one opened by a person while locked is covered by the PIN (core/PinGate.kt).
+     */
+    fun watchScope() {
+        try {
+            val info = serviceInfo ?: return
+            info.packageNames = if (com.tanush.stashr.hub.core.PinGate.hasPin(this)) null
+                else arrayOf("com.whatsapp", "com.whatsapp.w4b", "com.linkedin.android", "naukriApp.appModules.login", packageName)
+            serviceInfo = info
+        } catch (e: Exception) { Log.w("StashrPin", "could not change the watched apps: ${e.message}") }
+    }
+
+    private var lastGuard = 0L
+    /** A person opened another app while the tablet is locked: Jarvis comes back with the PIN pad. */
+    private fun guard(e: AccessibilityEvent) {
+        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = e.packageName?.toString()
+        if (!com.tanush.stashr.hub.core.PinGate.mustGuard(this, pkg)) return
+        val now = System.currentTimeMillis()
+        if (now - lastGuard < 1200) return
+        lastGuard = now
+        Log.i("StashrPin", "locked: covering $pkg with the PIN")
+        try {
+            startActivity(android.content.Intent(this, com.tanush.stashr.hub.ui.JarvisActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                .putExtra(com.tanush.stashr.hub.ui.JarvisActivity.EXTRA_PIN, true))
+        } catch (ex: Exception) { performGlobalAction(GLOBAL_ACTION_HOME) }
+    }
     override fun onUnbind(intent: android.content.Intent?): Boolean { if (instance === this) instance = null; return super.onUnbind(intent) }
     override fun onInterrupt() {}
     override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
 
-    override fun onAccessibilityEvent(e: AccessibilityEvent?) { if (WhatsAppSender.job != null || WaLeadSender.job != null) poke() }
+    override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+        if (e != null) guard(e)
+        if (WhatsAppSender.job != null || WaLeadSender.job != null) poke()
+    }
 
     /** Called by events and by the sender's 500 ms loop; one attempt at a time, at most every 250 ms. */
     fun poke() { main.post { attempt() } }

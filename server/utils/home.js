@@ -48,6 +48,11 @@ const COMMANDS = {
         play_music: (a) => (okText(a.query, 120) ? { query: a.query.trim() } : null),
         // The tablet's own music and volume (core/TabletActions.kt): media keys to YouTube Music, the music stream's volume.
         media: (a) => (["pause", "play", "play_pause", "next", "previous", "volume_up", "volume_down", "mute", "unmute"].includes(a.action) ? { action: a.action } : null),
+        // "Open YouTube on the tablet" (Jarvis); the tablet finds the installed app for the spoken name.
+        open_app: (a) => { const app = String(a.app || "").replace(/[^\p{L}\p{N} .+-]/gu, "").trim().slice(0, 40); return app ? { app } : null; },
+        // The tablet's PIN, from the website: lock it now, or remove a forgotten PIN.
+        pin_lock: () => ({}),
+        pin_clear: () => ({}),
         camera: (a) => (["arm", "disarm", "snapshot", "clip", "live"].includes(a.action) ? { action: a.action } : null),
         show_today: () => ({}),
         show_map: () => ({}),

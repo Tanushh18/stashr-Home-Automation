@@ -66,8 +66,12 @@ class LauncherActivity : Activity() {
 
     override fun onNewIntent(intent: Intent?) { super.onNewIntent(intent); if (::content.isInitialized) { showAll = false; render() } }
 
+    /** Using the app list keeps the tablet open (PIN). */
+    override fun onUserInteraction() { super.onUserInteraction(); com.tanush.stashr.hub.core.PinGate.touch(this) }
+
     override fun onResume() {
         super.onResume()
+        if (com.tanush.stashr.hub.core.PinGate.bounce(this)) return
         if (!::content.isInitialized) return
         SystemBars.apply(this, prefs.hideStatusBar)
         render()

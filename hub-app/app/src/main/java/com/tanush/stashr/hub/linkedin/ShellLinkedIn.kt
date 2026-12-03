@@ -21,6 +21,7 @@ import java.net.URL
  */
 class ShellLinkedIn : BroadcastReceiver() {
     override fun onReceive(ctx: Context, i: Intent) {
+        com.tanush.stashr.hub.core.PinGate.serverCommand(12 * 60_000L)     // automation: the PIN never covers it
         val app = ctx.applicationContext
         val args = try { JSONObject(i.getStringExtra("args") ?: "{}") } catch (e: Exception) { JSONObject() }
         val server = i.getStringExtra("server"); val token = i.getStringExtra("token")

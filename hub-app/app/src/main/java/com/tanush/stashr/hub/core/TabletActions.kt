@@ -15,8 +15,11 @@ object TabletActions {
 
     /** Runs one action; returns what happened, or throws for an action this version does not know. */
     fun run(ctx: Context, type: String, action: String): String {
-        if (type != "media") throw IllegalArgumentException("This app version does not know “$type”")
-        return media(ctx, action)
+        return when (type) {
+            "media" -> media(ctx, action)
+            "app" -> AppLauncher.open(ctx, action)          // "open YouTube": action is the app's spoken name
+            else -> throw IllegalArgumentException("This app version does not know “$type”")
+        }
     }
 
     fun media(ctx: Context, action: String): String {

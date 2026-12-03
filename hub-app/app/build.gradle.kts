@@ -66,6 +66,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // "Hey Jarvis" on the device: openWakeWord's models run with ONNX Runtime (voice/WakeWord.kt).
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    // Jarvis's streamed voice: ExoPlayer starts after ~150 ms of audio (MediaPlayer buffered seconds of a stream first).
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.camera:camera-core:$camerax")
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")

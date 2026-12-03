@@ -47,7 +47,7 @@ describe("jarvis brain", () => {
         const f = fakeFetch({ groq: false });
         expect((await llm.chat({ messages, fetchImpl: f, log: () => {} })).provider).toBe("local");
         // Limited (429): each Groq model has its own limits, so the other Groq models are tried before the in-house one.
-        expect(f.calls).toEqual(["groq", "groq", "groq", "groq", "local"]);
+        expect(f.calls).toEqual(["groq", "groq", "groq", "local"]);
         const f2 = fakeFetch();
         expect((await llm.chat({ messages, fetchImpl: f2, mode: "local" })).provider).toBe("local");
         expect(f2.calls).toEqual(["local"]);

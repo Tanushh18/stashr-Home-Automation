@@ -34,8 +34,10 @@ object VoiceListener {
     /** "Hey Jarvis" heard by the on-device detector: a short tone, then the Jarvis screen opens and listens. */
     private fun onWakeWord() {
         if (!active) return
-        try { android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 70).startTone(android.media.ToneGenerator.TONE_PROP_ACK, 150) } catch (_: Exception) {}
-        openJarvis("")
+        // The detector has already let go of the microphone. The Jarvis screen beeps when its recognizer is ready ("speak now").
+        // Nothing opened (WhatsApp or LinkedIn has the screen): keep waiting for "Hey Jarvis".
+        val opened = !com.tanush.stashr.hub.ui.JarvisActivity.screenTaken() && openJarvis("")
+        if (!opened) wake?.start()
     }
     private var app: Context? = null
     private var recognizer: SpeechRecognizer? = null
@@ -58,6 +60,7 @@ object VoiceListener {
             // The on-device "Hey Jarvis" detector first. Android's recognizer loop (always busy, beeps on some tablets) only when the
             // detector cannot run here AND it was switched on in the dashboard; otherwise the core is tapped to talk.
             val w = wake ?: try { WakeWord(c) { main.post { onWakeWord() } }.also { wake = it } } catch (e: Throwable) { null }
+            w?.stop()           // a detector that stopped itself on a wake is started fresh
             if (w != null && w.start()) { lastStatus = "on"; return@post }
             if (!Prefs(c).wakeLoopFallback) { active = false; lastStatus = "wake word unavailable (tap the core to talk)"; return@post }
             lastStatus = "on"

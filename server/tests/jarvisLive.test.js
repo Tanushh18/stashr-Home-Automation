@@ -123,3 +123,23 @@ describe("jarvis makes things and sends them to the owner", () => {
         assert.match(reply, /^Done\. I sent the 2 day plan for rishikesh to your email as a PDF and Telegram\./);
     });
 });
+
+describe("jarvis opens apps on the device you talk to", () => {
+    const t = (q, fromHub) => { const r = jarvis.intentOf(q, { phones: [], aliases: {}, fromHub }); return r && [r.args.action, r.args.text || "", r.args.where || ""]; };
+    test("open words become open_app, Stashr's own words do not", () => {
+        assert.deepStrictEqual(t("open youtube", true), ["open_app", "youtube", ""]);
+        assert.deepStrictEqual(t("whatsapp kholo", true), ["open_app", "whatsapp", ""]);
+        assert.deepStrictEqual(t("netflix chala do", true), ["open_app", "netflix", ""]);
+        assert.deepStrictEqual(t("open chrome", true), ["open_app", "chrome", ""]);
+        assert.deepStrictEqual(t("open chrome", false), ["mac_open_app", "chrome", ""]);
+        assert.deepStrictEqual(t("open camera on the tablet", false), ["open_app", "camera", "tablet"]);
+        assert.deepStrictEqual(t("open spotify on my mac", true), ["mac_open_app", "spotify", ""]);
+        assert.strictEqual(t("open settings", true), null);
+        assert.strictEqual(t("open the door", true), null);
+    });
+    test("the app opens on the tablet that asked", async () => {
+        const acts = require("../utils/jarvisActions");
+        const out = await acts.ACTION.open_app.run({ owner: "nobody", fromHub: true, args: { text: "youtube music" } });
+        assert.deepStrictEqual(out, { reply: "Opening Youtube Music.", local: { type: "app", args: { action: "Youtube Music" } } });
+    });
+});
