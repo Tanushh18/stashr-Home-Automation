@@ -5,6 +5,9 @@
 # it stopped last time. It replaces the live model only when it scores at least as well (see train_server.py).
 set -euo pipefail
 Q="$HOME/stashr-qwen"; SRV="$HOME/stashr/server"
+# Training writes checkpoints on this disk: with less than 6 GiB free it does not start (a full disk would stop Stashr itself).
+FREE_GB=$(df -Pk "$HOME" | awk 'NR==2 {print int($4/1048576)}')
+if [ "$FREE_GB" -lt 6 ]; then echo "$(date -Is) training skipped: only ${FREE_GB} GiB free on the disk (needs 6)" >> "$Q/train.log"; exit 0; fi
 MIN=150; [ "$(date +%u)" = "7" ] && MIN=330                      # Sunday: the weekly long run
 cd "$Q"
 # Your answers come from the 02:30 export; before the first export, the built-in questions alone.
