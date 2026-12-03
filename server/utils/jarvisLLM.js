@@ -6,7 +6,7 @@
  * `mode` (auto / local / cloud) is the owner's brain choice; `log` receives every answer (the in-house model's lessons).
  *
  * chat({ messages, tools, privateOnly, onText }) -> { content, toolCalls: [{ id, name, args }], provider, model }
- * `onText(delta)` receives the answer text as it is written (Groq streams; the local model sends it in one piece).
+ * `onText(delta)` receives answer tokens as they arrive from both Groq and Ollama.
  */
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const TIMEOUT = Number(process.env.JARVIS_GROQ_TIMEOUT_MS) || 15000;
