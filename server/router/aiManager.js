@@ -199,6 +199,28 @@ router.post("/pull", adminOnly, rateLimit({ windowMs: 10 * 60 * 1000, max: 2, me
   }
 });
 
+router.post("/unload", adminOnly, rateLimit({ windowMs: 60 * 1000, max: 20, message: "Wait before unloading another model." }), async (req, res) => {
+  const model = String((req.body || {}).model || "").trim();
+  if (!/^[A-Za-z0-9._:-]{1,100}$/.test(model)) return res.status(400).json({ error: "Invalid model name." });
+  const base = ollamaBase();
+  if (!base) return res.status(503).json({ error: "Local Ollama is not configured on this host." });
+  try {
+    const tags = await ollamaRequest(base, "/api/tags");
+    const installed = (tags.models || []).some((x) => String(x.name || x.model || "") === model);
+    if (!installed) return res.status(404).json({ error: "That model is not installed." });
+    const response = await fetch(base + "/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model, prompt: "", stream: false, keep_alive: 0 }),
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) return res.status(502).json({ error: "Ollama could not unload that model." });
+    return res.json({ ok: true, model, unloaded: true });
+  } catch {
+    return res.status(503).json({ error: "Could not contact Ollama on localhost." });
+  }
+});
+
 router.get("/examples", adminOnly, async (req, res) => {
   try {
     const rows = await AiLearningExample.find({}).sort({ createdAt: -1 }).limit(50).select("scope prompt target source provider model status consent sanitized submittedByEmail createdAt reviewedBy reviewedAt").lean();
