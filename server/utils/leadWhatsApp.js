@@ -1,7 +1,7 @@
 /**
- * Shares a ShineOne lead on WhatsApp: the home tablet (the same tablet and queue as the WhatsApp sender) sends the lead's details
- * to a person you choose (e.g. Papa, who then calls the lead). The numbers you send to are saved and offered next time.
- * Used by the Leads app and by Stashr's Leads page. The tablet belongs to the Stashr administrator's account.
+ * Shares a ShineOne lead from normal WhatsApp: the home tablet sends the lead details
+ * to a person you choose (e.g. Papa, who then calls the lead). The chat is deliberately kept unarchived.
+ * Used by the Leads app and Stashr Leads page. Uses the administrator tablet and never archives this recipient chat.
  */
 const mongoose = require("mongoose");
 const Lead = require("../models/Lead");
@@ -60,7 +60,7 @@ async function shareLead(leadId, { phone = "", toName = "", note = "", byName = 
     const local = automation.localParts(now, s.timezone);
     const name = String(toName || "").trim().slice(0, 80);
     const send = await wa.dispatch({ owner, tablet, sheet: null, recipient: null, phone: to, name, text, kind: "lead", day: local.date, now,
-        account: wa.accountsOn(s)[0], archiveAfter: false });
+        account: "normal", archiveAfter: false });
     if (!send) throw err(409, "The tablet's queue is full. Try again in a few minutes.");
     const contact = await ShareContact.findOneAndUpdate({ phone: to }, { $set: { lastUsedAt: new Date(now), ...(name ? { name } : {}) }, $inc: { uses: 1 } }, { upsert: true, returnDocument: "after" });
     lead.whatsappHistory.push({ at: new Date(now), templateName: `Shared with ${contact.name || to}`, byName: String(byName || "").slice(0, 80) });
