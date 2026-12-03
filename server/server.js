@@ -35,6 +35,8 @@ const server = app.listen(PORT, () =>
     require("./utils/leadSheetSync").start();
     // The in-house Jarvis model reads its fixed prompt once now, so the first question is fast (utils/jarvisLLM.js warm).
     setTimeout(() => require("./utils/jarvisLLM").warm().catch(() => {}), 15 * 1000).unref();
+    // Jarvis's voice helper (Microsoft voices) starts now too: otherwise the tablet's first answer after a restart waited for it.
+    setTimeout(() => { try { require("./utils/jarvisTts").warm(); } catch { /* speaking still works, only slower */ } }, 10 * 1000).unref();
 
     // On the Oracle VM only: stay above Oracle's idle-reclamation thresholds (utils/keepBusy.js)
     startKeepBusy();
