@@ -9,14 +9,15 @@
  * `onText(delta)` receives the answer text as it is written (Groq streams; the local model sends it in one piece).
  */
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
-const TIMEOUT = 25000;
-const FIRST_BYTE_MS = Number(process.env.JARVIS_FIRST_BYTE_MS) || 6000;      // no answer headers by then: the next key/model
+const TIMEOUT = Number(process.env.JARVIS_GROQ_TIMEOUT_MS) || 15000;
+const FIRST_BYTE_MS = Number(process.env.JARVIS_FIRST_BYTE_MS) || 2500;      // no first token by then: next key/model
+const GROQ_BUDGET_MS = Number(process.env.JARVIS_GROQ_BUDGET_MS) || 6000;    // total time spent trying Groq per turn
 const LOCAL_TIMEOUT = 60000;
 /**
  * Token budgets per kind of question (the OpenJarvis complexity router idea, learning/routing/complexity.py, sized for speech):
  * small talk needs a sentence or two, a tool turn a short answer, a "plan / explain / compare" more room.
  */
-const BUDGET = { chat: 220, tools: 400, complex: 900 };
+const BUDGET = { chat: 160, tools: 320, complex: 750 };
 
 // The keys Jarvis may use: the Groq page (utils/groqPool.js) decides which keys and how much; [] when Jarvis is off or over its limit.
 function groqKeys() { return require("./groqPool").keysFor("jarvis"); }
@@ -59,7 +60,7 @@ function toolCallsOf(message) {
 }
 
 /** Reads an OpenAI-style SSE stream: text deltas go to onText; tool-call pieces are put together. Pure apart from the stream. */
-async function readStream(body, onText) {
+async function readStream(body, onText, onFirstChunk = null) {
     const dec = new TextDecoder();
     let buf = "", content = "";
     const calls = [];
@@ -75,8 +76,9 @@ async function readStream(body, onText) {
             let j; try { j = JSON.parse(data); } catch { continue; }
             const d = j.choices && j.choices[0] && j.choices[0].delta;
             if (!d) continue;
-            if (d.content) { content += d.content; if (onText) onText(d.content); }
+            if (d.content) { if (onFirstChunk) onFirstChunk(); content += d.content; if (onText) onText(d.content); }
             for (const tc of d.tool_calls || []) {
+                if (onFirstChunk) onFirstChunk();
                 const k = tc.index ?? 0;
                 calls[k] = calls[k] || { id: tc.id, function: { name: "", arguments: "" } };
                 if (tc.id) calls[k].id = tc.id;
@@ -91,30 +93,70 @@ async function readStream(body, onText) {
 async function callGroq(key, model, { messages, tools, finalRound, onText, maxTokens, fetchImpl, firstByteMs = FIRST_BYTE_MS }) {
     // The last round: tools stay listed (a conversation that already has tool calls needs them) but may not be called.
     const toolPart = tools && tools.length ? { tools, tool_choice: finalRound ? "none" : "auto" } : {};
-    // gpt-oss models think before answering: "low" keeps a spoken answer quick (~0.4 s to the first word instead of ~0.6-1 s).
+    // gpt-oss models think before answering: "low" keeps a spoken answer quick.
     const reasoning = /gpt-oss/.test(model) ? { reasoning_effort: process.env.JARVIS_REASONING || "low" } : {};
     const body = { model, messages, temperature: 0.5, max_tokens: maxTokens, stream: Boolean(onText), ...reasoning, ...toolPart };
-    // Two clocks: the answer must START within FIRST_BYTE_MS (a stuck key is left at once) and finish within TIMEOUT.
+    // Keep the first-token clock alive through the stream, not merely until HTTP headers arrive.
     const ctl = new AbortController();
-    const slow = setTimeout(() => ctl.abort(Object.assign(new Error("no answer yet"), { slow: true })), firstByteMs);
+    const slow = setTimeout(() => ctl.abort(Object.assign(new Error("no first token"), { slow: true })), firstByteMs);
     const whole = setTimeout(() => ctl.abort(new Error("too slow")), TIMEOUT);
     let r;
-    try { r = await fetchImpl(GROQ_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body), signal: ctl.signal }); }
-    catch (e) { clearTimeout(whole); throw Object.assign(new Error(`Groq ${model}: ${e.message}`), { network: true }); }
-    finally { clearTimeout(slow); }
-    try { return await readGroq(r, model, onText); } finally { clearTimeout(whole); }
+    try {
+        r = await fetchImpl(GROQ_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body), signal: ctl.signal });
+    } catch (e) {
+        clearTimeout(slow); clearTimeout(whole);
+        throw Object.assign(new Error(`Groq ${model}: ${e.message}`), { network: true, slow: Boolean(e && e.slow) });
+    }
+    if (!onText) clearTimeout(slow); // non-stream callers treat response headers as the first-byte signal
+    try {
+        return await readGroq(r, model, onText, () => clearTimeout(slow));
+    } finally {
+        clearTimeout(slow);
+        clearTimeout(whole);
+    }
 }
 
-async function readGroq(r, model, onText) {
+async function readGroq(r, model, onText, onFirstChunk = null) {
     if (!r.ok) {
         const wait = Number((r.headers && r.headers.get && r.headers.get("retry-after")) || 0);
         throw Object.assign(new Error(`Groq ${model} answered HTTP ${r.status}`), { status: r.status, retryAfter: wait });
     }
-    if (onText) return readStream(r.body, onText);
+    if (onText) return readStream(r.body, onText, onFirstChunk);
     const j = await r.json();
     const m = j.choices && j.choices[0] && j.choices[0].message;
     const used = j && j.usage ? (j.usage.total_tokens || (j.usage.prompt_tokens || 0) + (j.usage.completion_tokens || 0)) : 0;
     return { content: (m && m.content) || "", toolCalls: toolCallsOf(m), tokens: used };
+}
+
+async function readOllamaStream(body, onText) {
+    const decoder = new TextDecoder();
+    let pending = "", content = "", finalMessage = {};
+    const consume = (line) => {
+        const raw = line.trim();
+        if (!raw) return;
+        let item;
+        try { item = JSON.parse(raw); } catch { return; }
+        const message = item.message || {};
+        if (typeof message.content === "string" && message.content) {
+            content += message.content;
+            if (onText) onText(message.content);
+        }
+        if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
+            finalMessage.tool_calls = message.tool_calls;
+        }
+        if (item.done && message.role) finalMessage = { ...finalMessage, ...message };
+    };
+    for await (const chunk of body) {
+        pending += decoder.decode(chunk, { stream: true });
+        let newline;
+        while ((newline = pending.indexOf("\n")) >= 0) {
+            consume(pending.slice(0, newline));
+            pending = pending.slice(newline + 1);
+        }
+    }
+    pending += decoder.decode();
+    if (pending.trim()) consume(pending);
+    return { content, toolCalls: toolCallsOf(finalMessage) };
 }
 
 async function callLocal({ messages: given, tools: offered, finalRound, onText, maxTokens, fetchImpl, timeoutMs = LOCAL_TIMEOUT }) {
@@ -127,9 +169,20 @@ async function callLocal({ messages: given, tools: offered, finalRound, onText, 
     const threads = Number(process.env.JARVIS_THREADS) || 4;          // the plan is sized for 4 cores (Always Free)
     // Ollama's own API wants tool-call arguments as objects (OpenAI sends JSON strings).
     const msgs = messages.map((m) => (m.tool_calls ? { ...m, tool_calls: m.tool_calls.map((c) => ({ function: { name: c.function.name, arguments: (() => { try { return JSON.parse(c.function.arguments || "{}"); } catch { return {}; } })() } })) } : m));
-    const body = { model: localModel(), messages: msgs, stream: false, keep_alive: process.env.JARVIS_KEEP_ALIVE || "3m", options: { temperature: 0.3, num_predict: maxTokens, num_thread: threads, num_ctx: 6144 }, ...(tools && tools.length ? { tools } : {}) };
+    const streaming = Boolean(onText);
+    const body = {
+        model: localModel(), messages: msgs, stream: streaming,
+        // Jarvis is latency-sensitive: keep its small local brain resident instead of cold-loading it after 3 idle minutes.
+        keep_alive: process.env.JARVIS_KEEP_ALIVE || "-1",
+        options: { temperature: 0.3, num_predict: maxTokens, num_thread: threads, num_ctx: Number(process.env.JARVIS_CONTEXT) || 4096 },
+        ...(tools && tools.length ? { tools } : {})
+    };
     const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
     if (!r.ok) throw Object.assign(new Error(`Local model answered HTTP ${r.status}`), { status: r.status });
+    // Ollama streams newline-delimited JSON (not OpenAI SSE). Emit text as each token arrives so voice can start early.
+    if (streaming && r.body && typeof r.body[Symbol.asyncIterator] === "function") {
+        return readOllamaStream(r.body, onText);
+    }
     const j = await r.json();
     const m = j.message || {};
     const content = m.content || "";
@@ -142,6 +195,7 @@ async function chat({ messages, tools = [], finalRound = false, privateOnly = fa
     maxTokens = maxTokens || BUDGET[tier] || BUDGET.tools;
     let last = null;
     const list = brains({ privateOnly, mode, graduated });
+    const groqDeadline = Date.now() + GROQ_BUDGET_MS;
     // Every answer is logged (models/jarvisTurn.js): Groq's are the lessons the in-house model learns from at night.
     const done = (out, t0) => { if (log) void Promise.resolve(log({ messages: messages.slice(), withTools: Boolean(tools && tools.length), content: out.content, toolCalls: out.toolCalls, provider: out.provider, model: out.model, ms: Date.now() - t0 })).catch(() => {}); return out; };
     for (const b of list) {
@@ -152,7 +206,9 @@ async function chat({ messages, tools = [], finalRound = false, privateOnly = fa
             let failures = 0, wrote = false;
             const onT = onText ? (d) => { wrote = true; onText(d); } : null;
             for (const model of groqModels()) {
+                if (Date.now() >= groqDeadline) break;
                 for (const key of keyOrder()) {
+                    if (Date.now() >= groqDeadline) break;
                     const k = key.slice(-6) + "|" + model;
                     if ((cooling.get(k) || 0) > now()) continue;
                     try {
@@ -223,4 +279,4 @@ async function research({ messages, onText = null, fetchImpl = fetch }) {
     throw last || new Error("research failed");
 }
 
-module.exports = { research, warm, cooling, groqModels, chat, brains, groqKeys, toolCallsOf, readStream, localModel, groqModel, BUDGET };
+module.exports = { research, warm, cooling, groqModels, chat, brains, groqKeys, toolCallsOf, readStream, readOllamaStream, localModel, groqModel, BUDGET };
