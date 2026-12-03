@@ -58,6 +58,16 @@ export default function AIManagerPanel() {
   }, [pullRunning, refresh]);
 
   const installed = useMemo(() => new Set((overview && overview.local && overview.local.models || []).map((m) => m.name)), [overview]);
+  const unloadModel = async (model) => {
+    setSaving(true); setError(""); setNotice("");
+    try {
+      await api.unloadAiModel(model);
+      setNotice(model + " unloaded from memory. Its model files remain installed.");
+      await refresh();
+    } catch (e) { setError(errText(e, "Could not unload the model.")); }
+    finally { setSaving(false); }
+  };
+
   const startPull = async (model) => {
     setSaving(true); setNotice(""); setError("");
     try {
@@ -151,7 +161,7 @@ export default function AIManagerPanel() {
             return <article className="aim__model" key={m.name}>
               <div className="aim__row"><strong>{m.name}</strong><State value={loaded ? "loaded" : "installed"} /></div>
               <p>{m.sizeGb ? m.sizeGb.toFixed(2) + " GB" : bytes(m.sizeBytes)}{m.parameterSize ? " · " + m.parameterSize : ""}{m.quantization ? " · " + m.quantization : ""}</p>
-              <small>Updated {when(m.modifiedAt)}</small>
+              <div className="aim__model-foot"><small>Updated {when(m.modifiedAt)}</small>{loaded ? <button className="btn btn--ghost btn--sm" type="button" disabled={saving} onClick={() => unloadModel(m.name)}>Unload from RAM</button> : null}</div>
             </article>;
           })}
           {local && local.reachable && !(local.models || []).length ? <p className="aim__empty">No Ollama models are installed.</p> : null}
