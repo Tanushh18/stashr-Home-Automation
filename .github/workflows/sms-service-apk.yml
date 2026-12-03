@@ -1,0 +1,168 @@
+name: Stashr SMS Service Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sms-service-app/**"
+      - ".github/workflows/sms-service-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stashr-sms-service-release
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    name: Test, build, sign and publish SMS Service
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: sms-service-app
+    env:
+      SMS_KEY: ${{ secrets.SMS_KEY }}
+      SMS_STASHR_SERVERS: ${{ secrets.SMS_STASHR_SERVERS }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Restore persistent fallback signing key
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 == '' }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: stashr-sms-service-debug-keystore-v1
+
+      - name: Prepare persistent signing key
+        shell: bash
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            if [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+              echo "::error::Provide all four ANDROID_KEYSTORE_* secrets, or remove ANDROID_KEYSTORE_BASE64 to use the cached development key."
+              exit 1
+            fi
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/stashr-sms-service.jks"
+            keytool -list -keystore "$RUNNER_TEMP/stashr-sms-service.jks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+            {
+              echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/stashr-sms-service.jks"
+              echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+              echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+              echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Using the configured Stashr release signing key."
+          else
+            mkdir -p "$HOME/.android"
+            if [ ! -f "$HOME/.android/debug.keystore" ]; then
+              keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Stashr SMS Service, OU=Android, O=Stashr, L=Gurugram, ST=Haryana, C=IN"
+            fi
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 configured. Using the cached Stashr SMS Service signing key; configure the four ANDROID_KEYSTORE_* secrets for a managed release key."
+          fi
+
+      - name: Validate SMS authentication configuration
+        shell: bash
+        run: |
+          if [ -z "$SMS_KEY" ]; then
+            echo "::warning::SMS_KEY GitHub secret is not set. This APK will show the Set SMS key prompt on first run; enter the exact SMS_KEY configured on the Stashr server."
+          else
+            echo "A Stashr SMS key is configured for this build."
+          fi
+          if [ -n "$SMS_STASHR_SERVERS" ]; then
+            echo "Using the configured Stashr API server list."
+          else
+            echo "Using the Stashr API server failover list built into the app."
+          fi
+
+      - name: Set Android build number
+        run: echo "SMS_BUILD_NUMBER=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+
+      - name: Run unit tests and build release APK
+        run: gradle testDebugUnitTest assembleRelease --no-daemon
+
+      - name: Verify and prepare APK
+        id: apk
+        shell: bash
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK" || { echo "::error::SMS Service APK was not produced"; exit 1; }
+          cp "$APK" sms-service.apk
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          test -n "$APKSIGNER" || { echo "::error::Android apksigner was not found"; exit 1; }
+          "$APKSIGNER" verify --verbose sms-service.apk
+          SHA256=$(sha256sum sms-service.apk | cut -d ' ' -f 1)
+          SIZE=$(stat -c '%s' sms-service.apk)
+          PACKAGE="com.tanush.stashr.smsservice"
+          export SHA256 SIZE SMS_BUILD_NUMBER
+          {
+            echo "package_name=$PACKAGE"
+            echo "version=1.0.0"
+            echo "version_code=$SMS_BUILD_NUMBER"
+            echo "sha256=$SHA256"
+            echo "size=$SIZE"
+          } >> "$GITHUB_OUTPUT"
+          node - <<'NODE'
+          const fs = require("fs");
+          const manifest = {
+            packageName: "com.tanush.stashr.smsservice",
+            version: "1.0.0",
+            versionCode: Number(process.env.SMS_BUILD_NUMBER),
+            sha256: process.env.SHA256,
+            sizeBytes: Number(process.env.SIZE),
+            platform: "android",
+            app: "Stashr SMS Service",
+            delivery: "github-release",
+            builtAt: new Date().toISOString(),
+            commit: process.env.GITHUB_SHA
+          };
+          fs.writeFileSync("sms-service-update.json", JSON.stringify(manifest, null, 2) + "\n");
+          NODE
+          echo "SHA-256: $SHA256" > sms-service-build-info.txt
+          echo "Package: $PACKAGE" >> sms-service-build-info.txt
+          echo "Version code: $SMS_BUILD_NUMBER" >> sms-service-build-info.txt
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stashr-sms-service-v${{ github.run_number }}
+          path: |
+            sms-service-app/sms-service.apk
+            sms-service-app/sms-service-update.json
+            sms-service-app/sms-service-build-info.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish standalone SMS Service release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: stashr-sms-v1.0.0-build-${{ github.run_number }}
+          name: Stashr SMS Service 1.0.0 (build ${{ github.run_number }})
+          body: |
+            Standalone Stashr SMS Service Android app.
+
+            - Package: `com.tanush.stashr.smsservice`
+            - Version code: ${{ github.run_number }}
+            - SHA-256: ${{ steps.apk.outputs.sha256 }}
+            - Built from commit: ${{ github.sha }}
+
+            Configure the SMS key on first launch if one was not embedded.
+          files: |
+            sms-service-app/sms-service.apk
+            sms-service-app/sms-service-update.json
+            sms-service-app/sms-service-build-info.txt
+          make_latest: false
+          fail_on_unmatched_files: true

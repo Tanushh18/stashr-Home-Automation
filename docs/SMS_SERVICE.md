@@ -1,7 +1,7 @@
 # SMS service
 
 Every SMS goes through Stashr. The websites hand their messages to Stashr, and the phones running the **SMS Service** app
-(`sms-gateway-app/` in the ggnHome repo) fetch them from Stashr and send them from their SIM. Nothing else talks to the phones.
+(`sms-service-app/` in the Stashr repo) fetch them from Stashr and send them from their SIM. Nothing else talks to the phones.
 
 ```
 ggnHome / Shine One ──POST /api/sms-relay/send──▶ Stashr ◀──GET /api/sms-gateway/next?wait=25── SMS Service phone

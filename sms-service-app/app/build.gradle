@@ -1,0 +1,63 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'com.tanush.stashr.smsservice'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.tanush.stashr.smsservice'
+        minSdk 24
+        targetSdk 34
+        // 1.0.0 is the first public release; versionCode only goes up so phones with an earlier build can update.
+        versionCode (System.getenv('SMS_BUILD_NUMBER') ?: '1').toInteger()
+        versionName '1.0.0'
+
+        // The phone talks to Stashr only. STASHR_SERVERS: the Stashr servers in the order they are tried (the new server first; the
+        // others are the same Stashr on other hosts), override with the SMS_STASHR_SERVERS env var. STASHR_KEY is the ONE shared
+        // SMS_KEY (the GitHub build reads it from the SMS_KEY repo secret; the 'test123' default only works against a non-production server).
+        buildConfigField 'String', 'STASHR_SERVERS', "\"${System.getenv('SMS_STASHR_SERVERS') ?: 'https://api.130-210-11-74.sslip.io,https://password-manager-server-xxdr.onrender.com,https://stashr-home-automation.onrender.com,https://stashr-home-automation-gk9p.onrender.com,https://password-manager-server-10od.onrender.com,https://password-manager-server-g305.onrender.com'}\""
+        buildConfigField 'String', 'STASHR_KEY', "\"${System.getenv('SMS_KEY') ?: 'test123'}\""
+    }
+
+    // One key signs every APK: the release key from the build's secrets when it has one (stable updates and
+    // verified Stashr app links), otherwise the debug key so the APK still installs.
+    signingConfigs {
+        stashr {
+            def keystorePath = System.getenv("ANDROID_KEYSTORE_FILE")
+            if (keystorePath) {
+                storeFile file(keystorePath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    buildTypes {
+        // Signed with the release key when the build has it, otherwise with the debug key so the APK still installs.
+        release {
+            minifyEnabled false
+            signingConfig System.getenv("ANDROID_KEYSTORE_FILE") ? signingConfigs.stashr : signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+}
+
+// Intentionally no third-party dependencies: only the Android framework.
+// (The app itself ships none. JUnit is only used to test the address rules on a computer.)
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
