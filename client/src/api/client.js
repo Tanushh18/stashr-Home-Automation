@@ -224,6 +224,12 @@ export const getServerManager = () => instance.get("/api/server-manager/overview
 export const getLeader = () => instance.get("/api/server-manager/leader", { timeout: 20000 }).then((r) => r.data);
 export const setLeader = (body) => instance.put("/api/server-manager/leader", body, { timeout: 30000 }).then((r) => r.data);
 export const getServerLive = () => instance.get("/api/server-manager/live", { timeout: 12000 }).then((r) => r.data);
+export const getAiManager = () => instance.get("/api/ai-manager/overview", { timeout: 12000 }).then((r) => r.data);
+export const pullAiModel = (model) => instance.post("/api/ai-manager/pull", { model }, { timeout: 12000 }).then((r) => r.data);
+export const getAiLearningExamples = () => instance.get("/api/ai-manager/examples", { timeout: 12000 }).then((r) => r.data);
+export const addAiLearningExample = (body) => instance.post("/api/ai-manager/examples", body, { timeout: 12000 }).then((r) => r.data);
+export const reviewAiLearningExample = (id, action) => instance.patch("/api/ai-manager/examples/" + encodeURIComponent(id), { action }).then((r) => r.data);
+export const downloadAiLearningExamples = () => instance.get("/api/ai-manager/examples/export", { responseType: "blob", timeout: 30000 }).then((r) => r.data);
 export const getServerBuilds = () => instance.get("/api/server-manager/builds", { timeout: 20000 }).then((r) => r.data);
 export const saveRegistry = (app, urls, { force = false } = {}) => instance.put(`/registry/${app}`, { urls, force });
 /* ── ShineOne website photos, per sector / area (admin) ── */
