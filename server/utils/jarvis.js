@@ -1183,7 +1183,9 @@ const PHONE_WORDS = /\b(phone|fone|mobile|mobail)\b|\b(ring|lock)\b|\bko (bolo|b
 // Stashr data and reminders ("is mahine kitna kharch hua", "koi bill due hai", "papa ko kal 9 baje yaad dilana"): also Jarvis.
 const DATA_WORDS = /\b(kharch|kharcha|spend|spent|spending|expenses?|salary|balance|bills?|reminders?|remind|yaad dila\w*|linkedin|naukri|jobs?|servers?|websites?|deploy|whatsapp|watsapp|sms|sender|telegram|incidents?|camera|speed test|scenes?|share link|live link|voice|awaaz badlo)\b/;
 // The laptop ("mac pe gaana chalao", "laptop ki battery") is Jarvis's: the TV and tablet rules would take the song.
-const wantsJarvis = (sentence) => PHONE_WORDS.test(norm(sentence)) || DATA_WORDS.test(norm(sentence)) || /\b(laptop|mac|macbook)\b/.test(norm(sentence));
+// "Open YouTube" with no TV named opens the app on the device you talk to (Jarvis's open_app); "open YouTube on the TV" stays a TV rule.
+const wantsJarvis = (sentence) => PHONE_WORDS.test(norm(sentence)) || DATA_WORDS.test(norm(sentence)) || /\b(laptop|mac|macbook)\b/.test(norm(sentence))
+    || (!/\.[a-z]{2,}\b/i.test(String(sentence || "")) && Boolean(openAppIntent(norm(sentence))));
 
 /** True when this sentence answers the question Jarvis asked last (so "stop" / "ok" are not taken as TV commands). */
 function answersPending(owner, sentence, now = Date.now()) {

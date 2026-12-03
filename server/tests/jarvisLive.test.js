@@ -143,3 +143,12 @@ describe("jarvis opens apps on the device you talk to", () => {
         assert.deepStrictEqual(out, { reply: "Opening Youtube Music.", local: { type: "app", args: { action: "Youtube Music" } } });
     });
 });
+
+describe("open-app requests reach Jarvis before the TV rules", () => {
+    test("no TV named: Jarvis; TV named: the TV rules", () => {
+        assert.strictEqual(jarvis.wantsJarvis("open youtube"), true);
+        assert.strictEqual(jarvis.wantsJarvis("whatsapp kholo"), true);
+        assert.strictEqual(jarvis.wantsJarvis("open youtube on the tv"), false);
+        assert.strictEqual(jarvis.wantsJarvis("tv pe netflix kholo"), false);
+    });
+});
