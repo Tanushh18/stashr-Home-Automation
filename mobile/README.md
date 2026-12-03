@@ -17,6 +17,7 @@ It uses **the same API, database and encryption format** as the website, so one 
   other devices, delete account.
 - **Your data** — encrypted backup and CSV export through the share sheet; import Aurelia backups or
   Chrome / Bitwarden / 1Password / LastPass CSVs.
+- **Explore hub** — website-style Vault, Workspace, Products, Infrastructure and Admin groups. Native Android screens open in-app; website-only routes open the matching page in the browser.
 - **Offline** — the last synced (encrypted) vault opens read-only without a connection.
 - **Privacy** — screenshots blocked and the app hidden in recents; copied secrets are wiped from the
   clipboard after 30 s; revealed passwords hide after 20 s.
