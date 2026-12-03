@@ -12,7 +12,7 @@ test("vault command deck links only to existing vault destinations", async () =>
     readFile(appPath, "utf8"),
   ]);
 
-  assert.match(home, /Vault command deck/);
+  assert.match(home, /Stashr command deck/);
   assert.match(home, /aria-label="Vault stations"/);
   for (const route of ["/passwords", "/projects", "/security-center", "/generator"]) {
     assert.ok(home.includes(route), `expected command deck destination ${route}`);
