@@ -44,17 +44,18 @@ function Spark({ values = [], max = 100, label }) {
   </svg>;
 }
 
-function Metric({ label, value, detail, history, max = 100, warn = 75, bad = 90, unit }) {
+function Metric({ label, value, displayValue, detail, history, max = 100, warn = 75, bad = 90, unit, showMeter = true }) {
   const current = value === null || value === undefined ? null : Number(value);
   const state = tone(current, warn, bad);
+  const meterWidth = current === null ? 0 : Math.max(0, Math.min(100, (current / (max || 100)) * 100));
   return (
     <article className={"sm__metric sm__metric--" + state}>
       <div className="sm__metric-top">
         <span className="sm__metric-label">{label}</span>
         <span className="sm__metric-unit">{unit || "VM-wide"}</span>
       </div>
-      <strong className="sm__metric-value">{current === null ? "–" : label === "CPU" || label === "Memory" || label === "Disk" ? pct(current) : num(current, 1)}</strong>
-      {current !== null ? <div className="sm__meter" aria-label={label + " usage " + pct(current)}><span style={{ width: Math.max(0, Math.min(100, current)) + "%" }} /></div> : null}
+      <strong className="sm__metric-value">{displayValue || (current === null ? "–" : label === "CPU" || label === "Memory" || label === "Disk" ? pct(current) : num(current, 1))}</strong>
+      {showMeter && current !== null ? <div className="sm__meter" aria-label={label + " level " + num(meterWidth) + "%"}><span style={{ width: meterWidth + "%" }} /></div> : null}
       <Spark values={history} max={max} label={label + " history"} />
       <small>{detail || "Waiting for the first system sample"}</small>
     </article>
@@ -182,11 +183,11 @@ function VmDashboard({ data, error, now }) {
             <Metric label="CPU" value={n ? n.cpu : null} history={history.map((row) => row.cpu)} detail={n ? (n.cores || machine.cores) + " logical cores · whole-machine utilization" : "Sampling whole-machine CPU"} />
             <Metric label="Memory" value={memory ? memory.pct : null} history={history.map((row) => row.mem && row.mem.pct)} detail={memory ? num(memory.usedMb) + " MB used of " + num(memory.totalMb) + " MB total" : "Reading VM RAM"} />
             <Metric label="Disk" value={disk ? disk.pct : null} history={history.map((row) => row.disk && row.disk.pct)} detail={disk ? num(disk.usedGb, 1) + " GB used · " + num(Math.max(0, disk.totalGb - disk.usedGb), 1) + " GB free of " + num(disk.totalGb, 1) + " GB" : "Reading VM disk"} />
-            <Metric label="Network in" value={n ? n.netIn : null} max={Math.max(1024, ...history.map((row) => row.netIn || 0))} warn={Infinity} bad={Infinity} unit="Incoming" history={history.map((row) => row.netIn)} detail={n ? bytesPerSecond(n.netIn) + " · receive rate" : "Sampling incoming traffic"} />
-            <Metric label="Network out" value={n ? n.netOut : null} max={Math.max(1024, ...history.map((row) => row.netOut || 0))} warn={Infinity} bad={Infinity} unit="Outgoing" history={history.map((row) => row.netOut)} detail={n ? bytesPerSecond(n.netOut) + " · transmit rate" : "Sampling outgoing traffic"} />
+            <Metric label="Network in" value={n ? n.netIn : null} displayValue={n ? bytesPerSecond(n.netIn) : "–"} max={Math.max(1024, ...history.map((row) => row.netIn || 0))} warn={Infinity} bad={Infinity} unit="Incoming" history={history.map((row) => row.netIn)} detail="Whole-VM receive rate" />
+            <Metric label="Network out" value={n ? n.netOut : null} displayValue={n ? bytesPerSecond(n.netOut) : "–"} max={Math.max(1024, ...history.map((row) => row.netOut || 0))} warn={Infinity} bad={Infinity} unit="Outgoing" history={history.map((row) => row.netOut)} detail="Whole-VM transmit rate" />
             <Metric label="Load average" value={load.length ? load[0] : null} max={Math.max(1, machine.cores || 1, ...history.map((row) => row.load && row.load[0] || 0))} warn={machine.cores || 4} bad={(machine.cores || 4) * 1.5} unit="1 / 5 / 15 min" history={history.map((row) => row.load && row.load[0])} detail={load.length ? load.map((v) => Number(v).toFixed(2)).join(" / ") + " · 1, 5 and 15 minutes" : "Reading load averages"} />
             <Metric label="Requests / min" value={n ? n.reqPerMin : null} max={Math.max(1, ...history.map((row) => row.reqPerMin || 0))} warn={Infinity} bad={Infinity} unit="API traffic" history={history.map((row) => row.reqPerMin)} detail="Requests answered by Stashr's API process" />
-            <Metric label="Uptime" value={machine.uptimeSeconds} max={Math.max(1, machine.uptimeSeconds || 1)} warn={Infinity} bad={Infinity} unit="Since boot" detail={duration(machine.uptimeSeconds)} />
+            <Metric label="Uptime" value={machine.uptimeSeconds} displayValue={duration(machine.uptimeSeconds)} max={Math.max(1, machine.uptimeSeconds || 1)} warn={Infinity} bad={Infinity} unit="Since boot" showMeter={false} detail="Time since the operating system booted" />
           </section>
 
           <section className="sm__combined card">
@@ -198,7 +199,7 @@ function VmDashboard({ data, error, now }) {
             <div className="sm__combined-stats">
               <div><strong>{services && services.summary ? num(services.summary.total) : "–"}</strong><span>Tracked units</span></div>
               <div><strong>{services && services.summary ? num(services.summary.failed) : "–"}</strong><span>Failed</span></div>
-              <div><strong>{services && services.summary && services.summary.memoryMb !== null ? num(services.summary.memoryMb) + " MB" : "–"}</strong><span>Service RAM subtotal</span></div>
+              <div><strong>{services && services.summary && Number.isFinite(services.summary.memoryMb) ? num(services.summary.memoryMb) + " MB" : "–"}</strong><span>Service RAM subtotal</span></div>
               <div><strong>{machine.uptimeSeconds === null ? "–" : duration(machine.uptimeSeconds)}</strong><span>VM uptime</span></div>
             </div>
           </section>
@@ -215,7 +216,6 @@ function VmDashboard({ data, error, now }) {
 export default function ServerManager() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [now, setNow] = useState(Date.now());
   const [live, setLive] = useState(true);
   const [loading, setLoading] = useState(false);
 
@@ -236,7 +236,6 @@ export default function ServerManager() {
   useEffect(() => {
     refresh();
     const poll = setInterval(refresh, LIVE_POLL_MS);
-    const tick = setInterval(() => setNow(Date.now()), 1000);
     const onVisible = () => {
       const visible = document.visibilityState === "visible";
       setLive(visible);
@@ -245,7 +244,6 @@ export default function ServerManager() {
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearInterval(poll);
-      clearInterval(tick);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refresh]);
