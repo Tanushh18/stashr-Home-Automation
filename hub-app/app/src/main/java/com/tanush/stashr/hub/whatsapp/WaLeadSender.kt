@@ -20,7 +20,7 @@ import java.io.File
  * (with a picture) shares that exact picture file into the chat with the text as its caption, then lets
  * [WhatsAppAccessibility] press Send. The picture is a private file of this app, named for this message, so nothing else
  * saved to the gallery meanwhile can be sent by mistake (the old way picked "the newest photo" from the gallery).
- * Either WhatsApp Business or normal WhatsApp (the "account" of the command); a normal WhatsApp chat is archived once the message is out.
+ * Either WhatsApp Business or normal WhatsApp (the "account" of the command); normal WhatsApp chats are archived only when the command requests it. Send-lead commands set archive=false.
  * The result goes back to Stashr as the command's answer, and Stashr counts a message as sent only from that answer.
  */
 object WaLeadSender {
@@ -30,7 +30,7 @@ object WaLeadSender {
     private const val JOB_MS = 80_000L
 
     class Job(val phone: String, val text: String, val withImage: Boolean, @Volatile var deadline: Long, val pkg: String = PACKAGE, val archiveAfter: Boolean = true) {
-        val archive: Boolean get() = pkg == NORMAL && archiveAfter   // a lead chat messaged from normal WhatsApp is archived afterwards (Business chats stay; reminders are kept: archiveAfter = false)
+        val archive: Boolean get() = pkg == NORMAL && archiveAfter   // Send lead passes archive=false, so this recipient chat is left in the chat list.
         @Volatile var archiveNote = ""                       // "archived", or why it could not be
         @Volatile var stage = 0            // 0 wait for the chat (then share the picture), 3 the picture preview's Send, 4 wait for the chat to come back, 5-7 archive the chat (normal WhatsApp)
         @Volatile var shareWanted = false  // the chat is open: the picture file can be shared into it now
