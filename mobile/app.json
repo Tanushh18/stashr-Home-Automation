@@ -98,7 +98,8 @@
         "https://stashr-home-automation-gk9p.onrender.com",
         "https://api.130-210-11-74.sslip.io"
       ],
-      "router": {}
+      "router": {},
+      "websiteUrl": "https://stashr-client.onrender.com"
     },
     "runtimeVersion": {
       "policy": "appVersion"
