@@ -15,7 +15,7 @@ const EXPECTED = ["stashr.service", "deal-radar.service", "caddy.service"];
 const MATCH = /^(?:stashr(?:[-_.@].*)?|deal[-_]?radar(?:[-_.@].*)?|caddy|nginx|docker|containerd|mongod|mongodb|redis(?:-server)?|ollama|qwen)(?:@[^.]*)?\.service$/i;
 const LABELS = {
     "stashr.service": { label: "Stashr API", kind: "Application", bind: "0.0.0.0:8000", publicUrl: "https://api.130-210-11-74.sslip.io" },
-    "deal-radar.service": { label: "Deal Radar", kind: "Application", bind: "127.0.0.1:8100", publicUrl: "https://dealradar.130-210-11-74.sslip.io" },
+    "deal-radar.service": { label: "Deal Radar", kind: "Application", bind: "127.0.0.1:8100" },
     "caddy.service": { label: "Caddy reverse proxy", kind: "Gateway", bind: "80 / 443" },
     "nginx.service": { label: "Nginx reverse proxy", kind: "Gateway" },
     "docker.service": { label: "Docker engine", kind: "Infrastructure" },
@@ -100,7 +100,7 @@ async function serviceDetails(unit, listRow) {
         since,
         unitFileState: p.UnitFileState || null,
         bind: meta.bind || "",
-        publicUrl: meta.publicUrl || "",
+        publicUrl: unit === "deal-radar.service" ? (process.env.DEAL_RADAR_PUBLIC_URL || "") : (meta.publicUrl || ""),
         installed: loadState !== "not-found"
     };
 }
