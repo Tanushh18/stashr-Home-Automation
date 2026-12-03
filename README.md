@@ -1,12 +1,12 @@
-# Stashr — Password Vault & Project Secrets
+# Stashr — Personal Home & Services Command Center
 
-Stashr is a web and Android application for managing saved logins and project configuration from a shared API. The repository includes a React/Vite web client, an Express API, and an Expo/React Native mobile client.
+Stashr is a personal end-to-end management dashboard for your connected home, automations, infrastructure, messaging services and digital workspace. It brings home control, service operations, server monitoring, project environments, messaging senders and connected apps into one place. A password vault is one supporting module—not the product's identity. The repository includes a React/Vite web client, an Express API, an Expo/React Native main mobile app, and separate native Android companion apps.
 
 > **Security scope:** This README describes repository setup and the visible design. It is not a security audit or a guarantee that the deployed service is secure. Do not place real vault data, production tokens, API keys, private keys, database dumps, or password exports in Git.
 
 ## Contents
 
-- [Features](#features)
+- [What Stashr manages](#what-stashr-manages)
 - [Architecture](#architecture)
 - [App development, OTA and Android releases](APP_DEVELOPMENT_AND_RELEASE.md)
 - [Technology](#technology)
@@ -19,16 +19,16 @@ Stashr is a web and Android application for managing saved logins and project co
 - [Repository hygiene](#repository-hygiene)
 - [Troubleshooting](#troubleshooting)
 
-## Features
+## What Stashr manages
 
-- Password and login entry management, folders, favorites, password generation, and vault-health checks.
-- Project records for hosting, databases, cloud integrations, environment variables, and custom fields.
-- Web client and Android client using the same API.
-- Optional TOTP-based second factor and one-time recovery codes for account sign-in.
-- Import/export and encrypted backup flows.
-- Optional breach checks using Have I Been Pwned's k-anonymity range API.
-- Optional integrations including Google Photo Cloud/Drive, GitHub, Telegram alerts, Brevo email, and Groq-powered diagnostics.
-- API health/readiness endpoints and optional scheduler/keep-alive jobs.
+- **Home automation:** smart-home devices, rooms, home activity, media, location, routines and Jarvis-assisted workflows.
+- **Services:** a central workspace for WhatsApp Sender, SMS Sender, service integrations, usage and operational status.
+- **SMS infrastructure:** a standalone Stashr SMS Service Android app registers phones as SIM-based senders. Websites enqueue messages through Stashr; the phone polls Stashr and reports send/delivery results. It is separate from Stashr Hub and the main Stashr mobile app.
+- **Infrastructure operations:** server registry, health checks, Render services, deployments, cron jobs, alerts and project-specific servers.
+- **Projects and digital workspace:** hosting, databases, cloud resources, environment variables, custom project records and connected apps.
+- **Personal management:** bills, expenses, photo cloud, media and account tools.
+- **Security utilities:** password vault, generator, TOTP, recovery codes, device/session controls, encrypted backups and optional breach checks.
+- **Clients:** responsive web dashboard, main Android app, Chrome extension and purpose-built Android companion apps.
 
 Optional integrations require explicit configuration and their own provider credentials. A feature may be unavailable when the corresponding credentials are not configured.
 
@@ -38,8 +38,10 @@ Optional integrations require explicit configuration and their own provider cred
 .
 ├── server/       Express API, database models, authentication, integrations
 ├── client/       React + Vite web application
-├── mobile/       Expo + React Native Android application
-├── extension/    Chrome/Chromium autofill extension
+├── mobile/       Expo + React Native main Stashr Android application
+├── sms-service-app/  Standalone native Android SIM SMS gateway companion
+├── hub-app/     Standalone smart-home hub Android app
+├── extension/    Chrome/Chromium extension
 ├── docs/         Security design and project documentation
 ├── .github/      CI and the APK + OTA release workflow
 ├── render.yaml   Render Blueprint for web and API services
@@ -103,8 +105,8 @@ Use a supported Node.js LTS release and install the Android tooling according to
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/Tanushh18/password-manager.git
-cd password-manager
+git clone https://github.com/Tanushh18/stashr-Home-Automation.git
+cd stashr-Home-Automation
 ```
 
 ### 2. Configure the API server
@@ -243,7 +245,7 @@ cd mobile
 npm run doctor
 ```
 
-The signed APK and the OTA bundle are built by the **Stashr Android Release** GitHub Actions workflow and published as a GitHub Release. The Stashr API server serves both to the app. Local builds: `npx expo prebuild --platform android` and `cd android && ./gradlew assembleRelease`. See [APP_DEVELOPMENT_AND_RELEASE.md](APP_DEVELOPMENT_AND_RELEASE.md) for secrets and the release checklist.
+The main Stashr APK and OTA bundle are built by the **Stashr Android Release** workflow. The standalone **Stashr SMS Service** APK is built independently by `.github/workflows/sms-service-apk.yml` from `sms-service-app/`; Stashr Hub and other companion apps also have separate workflows. See [SMS service documentation](docs/SMS_SERVICE.md) and [APP_DEVELOPMENT_AND_RELEASE.md](APP_DEVELOPMENT_AND_RELEASE.md) for build/release details. The Stashr API server serves both to the app. Local builds: `npx expo prebuild --platform android` and `cd android && ./gradlew assembleRelease`. See [APP_DEVELOPMENT_AND_RELEASE.md](APP_DEVELOPMENT_AND_RELEASE.md) for secrets and the release checklist.
 
 ## Deployment
 
