@@ -228,6 +228,7 @@ export const getAiManager = () => instance.get("/api/ai-manager/overview", { tim
 export const pullAiModel = (model) => instance.post("/api/ai-manager/pull", { model }, { timeout: 12000 }).then((r) => r.data);
 export const unloadAiModel = (model) => instance.post("/api/ai-manager/unload", { model }, { timeout: 12000 }).then((r) => r.data);
 export const getAiLearningExamples = () => instance.get("/api/ai-manager/examples", { timeout: 12000 }).then((r) => r.data);
+export const draftAiLearningExample = (body) => instance.post("/api/ai-manager/examples/teach", body, { timeout: 30000 }).then((r) => r.data);
 export const addAiLearningExample = (body) => instance.post("/api/ai-manager/examples", body, { timeout: 12000 }).then((r) => r.data);
 export const reviewAiLearningExample = (id, action) => instance.patch("/api/ai-manager/examples/" + encodeURIComponent(id), { action }).then((r) => r.data);
 export const downloadAiLearningExamples = () => instance.get("/api/ai-manager/examples/export", { responseType: "blob", timeout: 30000 }).then((r) => r.data);
