@@ -11,12 +11,15 @@
  *                                       the shared SECRET_KEY (so the page sees all servers through whichever it reached)
  */
 const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
 const express = require("express");
 const router = express.Router();
 const authenticate = require("../middlewares/authenticate");
 const { isAdminEmail } = require("../utils/features");
 const stats = require("../utils/requestStats");
 const liveSpecs = require("../utils/liveSpecs");
+const vmServices = require("../utils/vmServices");
 const trainingExport = require("../utils/trainingExport");
 const leader = require("../utils/leader");
 const telegramBot = require("../utils/telegramBot");
@@ -207,25 +210,51 @@ router.get("/training-export", authenticate, adminOnly, async (req, res) => {
     } catch (e) { if (!res.headersSent) return res.status(500).json({ error: "Could not export the training data." }); return res.end(); }
 });
 
-/* ── Live specs ───────────────────────────────────────────────────────────────────────────────────────────────
- * Only the machine readings of every server (no health probe, no apps, no GitHub), light enough to ask every 5 seconds. */
+function readOsRelease() {
+    try {
+        const raw = fs.readFileSync("/etc/os-release", "utf8");
+        const get = (key) => {
+            const line = raw.split(/\r?\n/).find((x) => x.startsWith(key + "="));
+            return line ? line.slice(key.length + 1).replace(/^["']|["']$/g, "") : "";
+        };
+        return { name: get("PRETTY_NAME") || get("NAME") || os.platform(), version: get("VERSION_ID") || "" };
+    } catch (e) { return { name: os.platform(), version: "" }; }
+}
+function vmMachine(system) {
+    const release = readOsRelease();
+    let uptimeSeconds = null;
+    try { uptimeSeconds = Number(fs.readFileSync("/proc/uptime", "utf8").trim().split(/\s+/)[0]); } catch (e) { /* unsupported host */ }
+    const isRender = Boolean(process.env.RENDER);
+    return {
+        ...system.machine,
+        hostname: os.hostname(),
+        osName: release.name,
+        osVersion: release.version,
+        kernel: os.release(),
+        uptimeSeconds: Number.isFinite(uptimeSeconds) ? Math.round(uptimeSeconds) : null,
+        provider: isRender ? "Render host" : "Oracle Cloud",
+        instanceShape: process.env.OCI_SHAPE || (isRender ? "" : "VM.Standard.A1.Flex"),
+        region: process.env.OCI_REGION || (isRender ? "" : "ap-mumbai-1"),
+        publicIp: process.env.SERVER_PUBLIC_IP || ""
+    };
+}
+
+/* ── Single VM inventory ─────────────────────────────────────────────────────────────────────────────────────
+ * One local machine only. CPU/RAM/disk/network are sampled at VM level; service counters are supporting detail,
+ * never added to those machine-wide readings (which would double-count shared resources). */
 router.get("/live", authenticate, adminOnly, async (req, res) => {
     try {
         res.set("Cache-Control", "no-store");
-        let registryUrls = [];
-        try { const row = await Registry.findOne({ app: "stashr" }).lean(); registryUrls = (row && row.urls) || []; } catch (e) { /* none */ }
-        const urls = catalog.knownServers(registryUrls);
-        const servers = await Promise.all(urls.map(async (url) => {
-            const peer = await timed(url + "/api/server-manager/peer-stats", { "x-stashr-peer": peerHeader() }, 6000);
-            const b = peer.ok && peer.body ? peer.body : null;
-            return {
-                url, provider: /onrender\.com/.test(url) ? "Render" : /sslip\.io|oraclecloud|130\.210/.test(url) ? "Oracle Cloud" : "Other",
-                up: Boolean(b), ms: peer.ms, suspended: /suspend/i.test(peer.routing || ""), error: b ? "" : (peer.error || (peer.status ? "answered " + peer.status : "no answer")),
-                role: b ? b.role || "none" : null, serverVersion: b ? b.serverVersion : null, uptimeSeconds: b ? b.uptimeSeconds : null, system: b && b.system ? b.system : null
-            };
-        }));
-        return res.json({ generatedAt: new Date().toISOString(), servers });
-    } catch (e) { return res.status(500).json({ error: "Could not read the live specs." }); }
+        const system = liveSpecs.snapshot();
+        const services = await vmServices.snapshot();
+        return res.json({
+            generatedAt: new Date().toISOString(),
+            vm: { machine: vmMachine(system), now: system.now, history: system.history },
+            services
+        });
+    } catch (e) {
+        return res.status(500).json({ error: "Could not read the VM and its services." });
+    }
 });
 
 /* ── APK builds (GitHub Actions) ─────────────────────────────────────────────────────────────────────────────
