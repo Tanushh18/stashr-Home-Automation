@@ -1,16 +1,13 @@
 import React, { useMemo } from "react";
-import { Linking } from "react-native";
 import { router } from "expo-router";
 import { useVault } from "../../lib/vault";
 import { Page, Heading, Group, Line, Note, Status } from "../../components/kit";
 import { useToast } from "../../components/Toast";
 
-const WEBSITE = "https://password-website.onrender.com";
-
 /*
  * Native entries use a real Expo Router screen in this APK.
- * Website entries are features that currently exist only in the web client;
- * they open the matching website route instead of pretending to be native.
+ * Web entries keep the exact website screens and open them inside the Android app
+ * in the embedded website surface. Native entries continue to use native screens.
  */
 const SECTIONS = [
   {
@@ -103,27 +100,23 @@ export default function Explore() {
     }),
   })).filter((section) => section.items.length), [features, isAdmin]);
 
-  const open = async (item) => {
+  const open = (item) => {
     if (item.native) {
       router.push(item.path);
       return;
     }
-    try {
-      await Linking.openURL(`${WEBSITE}${item.path}`);
-    } catch (error) {
-      toast(error?.message || "Could not open the website page.", "error");
-    }
+    router.push({ pathname: "/website", params: { path: item.path, title: item.title } });
   };
 
   return (
     <Page
       title="Explore"
-      subtitle="Stashr features, arranged like the website. Native screens open in this app; remaining website screens open in your browser."
+      subtitle="Stashr features in one place. Native screens stay native; the remaining website screens open inside this app with the same website UI."
       back={false}
       bottom={44}
     >
       <Note tone="mute">
-        Website pages may ask you to sign in again in your browser. Bank SMS reading is available only through the Android Money screen with the required Android permissions.
+        Website pages open in an in-app view and may need a separate first sign-in there. Bank SMS reading remains native and requires Android SMS permission in the Money screen.
       </Note>
       {sections.map((section) => (
         <React.Fragment key={section.title}>
@@ -135,7 +128,7 @@ export default function Explore() {
                 title={item.title}
                 subtitle={item.subtitle}
                 icon={item.icon}
-                right={<Status text={item.native ? "In app" : "Website"} tone={item.native ? "ok" : "warn"} />}
+                right={<Status text={item.native ? "Native" : "Web UI"} tone="ok" />}
                 onPress={() => open(item)}
               />
             ))}
