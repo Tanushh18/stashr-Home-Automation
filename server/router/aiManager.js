@@ -230,6 +230,25 @@ router.get("/examples", adminOnly, async (req, res) => {
 
 const secretLike = (text) => /(?:gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{16,}|AKIA[A-Z0-9]{16}|mongodb(?:\+srv)?:\/\/[^\s:@/]+:[^\s@]+@|Bearer\s+[A-Za-z0-9._~-]{24,})/i.test(text);
 
+router.post("/examples/teach", adminOnly, rateLimit({ windowMs: 60 * 1000, max: 10, message: "Too many teacher requests." }), async (req, res) => {
+  const b = req.body || {};
+  const scope = String(b.scope || "");
+  const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
+  if (!["stashr", "dealradar", "general"].includes(scope)) return res.status(400).json({ error: "Choose a valid training scope." });
+  if (prompt.length < 5 || prompt.length > 4000) return res.status(400).json({ error: "Prompt must be between 5 and 4,000 characters." });
+  if (b.consent !== true || b.sanitized !== true) return res.status(400).json({ error: "Confirm the prompt is sanitized and approved to send to Groq." });
+  if (/(?:gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{16,}|AKIA[A-Z0-9]{16}|mongodb(?:\+srv)?:\/\/[^\s:@/]+:[^\s@]+@|Bearer\s+[A-Za-z0-9._~-]{24,})/i.test(prompt)) return res.status(400).json({ error: "This prompt resembles a credential or secret. Remove it before sending." });
+  try {
+    const ai = require("../utils/aiAssistant");
+    const system = "You are a careful teacher model helping prepare an example for a private application-specific AI dataset. Answer accurately, do not invent facts, state uncertainty, and never request or reveal passwords, credentials, or private personal information. Return only the proposed answer.";
+    const result = await ai.complete(system, prompt, { only: "groq", prefer: "groq", consumer: "assistant", maxTokens: 700 });
+    if (!result || !result.text) return res.status(503).json({ error: "Groq is unavailable for the Assistant service. Check Groq Pool assignments and daily limits." });
+    return res.json({ provider: "groq", model: process.env.GROQ_MODEL || "configured Groq model", draft: result.text.slice(0, 6000) });
+  } catch {
+    return res.status(502).json({ error: "Groq could not draft an answer right now." });
+  }
+});
+
 router.post("/examples", adminOnly, rateLimit({ windowMs: 60 * 1000, max: 20, message: "Too many examples." }), async (req, res) => {
   const b = req.body || {};
   const scope = String(b.scope || "");
@@ -241,7 +260,7 @@ router.post("/examples", adminOnly, rateLimit({ windowMs: 60 * 1000, max: 20, me
   if (secretLike(prompt) || secretLike(target)) return res.status(400).json({ error: "This example resembles a credential or secret. Remove it before submitting." });
   try {
     const row = await AiLearningExample.create({
-      scope, prompt, target, source: "manual", consent: true, sanitized: true, status: "pending",
+      scope, prompt, target, source: b.source === "groq-teacher" ? "groq-teacher" : "manual", provider: b.source === "groq-teacher" ? "groq" : "", model: b.source === "groq-teacher" ? String(b.model || process.env.GROQ_MODEL || "").slice(0, 120) : "", consent: true, sanitized: true, status: "pending",
       submittedBy: req.rootUser._id, submittedByEmail: String(req.rootUser.email || "").slice(0, 200)
     });
     return res.status(201).json({ ok: true, id: row._id, status: row.status });
