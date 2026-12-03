@@ -26,8 +26,10 @@ export function navGroups(profile) {
         ...(on(f, "projects") ? [{ to: "/projects", label: "Projects", icon: "folder" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/jarvis", label: "Jarvis", icon: "jarvis" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/smart-home", label: "Smart home", icon: "tv" }, { to: "/places", label: "Places by phone", icon: "pin" }] : []),
-        ...(on(f, "smartHome") ? [{ to: "/whatsapp", label: "WhatsApp sender", icon: "send" }] : []),
-        ...(on(f, "smartHome") ? [{ to: "/sms", label: "SMS sender", icon: "sms" }] : []),
+        ...(on(f, "smartHome") ? [{ to: "/services", label: "Services", icon: "send", children: [
+          { to: "/whatsapp", label: "WhatsApp sender", icon: "send" },
+          { to: "/sms", label: "SMS sender", icon: "sms" }
+        ] }] : []),
         ...(on(f, "smartHome") ? [{ to: "/linkedin", label: "Job auto-apply", icon: "work", children: [
           { to: "/linkedin", label: "Auto-apply", icon: "work", end: true },
           { to: "/linkedin/company-sites", label: "Company-site jobs", icon: "work" },
