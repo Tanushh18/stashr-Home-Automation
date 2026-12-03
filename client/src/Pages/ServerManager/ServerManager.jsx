@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Arrow } from "../../Components/Icons/Icons";
 import * as api from "../../api/client";
 import "./ServerManager.css";
+import AIManagerPanel from "./AIManagerPanel";
 
 const LIVE_POLL_MS = 5000;
 const num = (value, digits = 0) => value === null || value === undefined || !Number.isFinite(Number(value))
@@ -263,6 +264,7 @@ export default function ServerManager() {
           </p>
         </header>
         <VmDashboard data={data} error={error} />
+        <AIManagerPanel />
       </div>
     </div>
   );
