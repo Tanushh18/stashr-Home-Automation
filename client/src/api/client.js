@@ -213,30 +213,9 @@ export const refreshServers = async () =>
 };
 // A server Render no longer routes (deleted service) fails at once with no CORS headers; a sleeping one is just slow.
 // Drop the dead ones so a cold start never fails over to a server that does not exist.
-const pruneDeadServers = async () =>
-{
-    // The web standby (eore) is never pinged on page load: it stays asleep while any main server works.
-    const main = SERVERS.filter((u) => u !== WEB_STANDBY);
-    if (main.length < 2) return;
-    const dead = [];
-    await Promise.all(main.map(async (base) =>
-    {
-        const started = Date.now();
-        try
-        {
-            const res = await fetch(`${base}/health`, { signal: AbortSignal.timeout(90000) });
-            if (!res.ok && res.status === 404) dead.push(base);
-        }
-        catch (e) { if (Date.now() - started < 8000 && e?.name !== "TimeoutError") dead.push(base); }
-    }));
-    const alive = SERVERS.filter((u) => !dead.includes(u));
-    if (!alive.length || !dead.length) return;
-    const current = SERVERS[active];
-    SERVERS.splice(0, SERVERS.length, ...alive);
-    const i = SERVERS.indexOf(current);
-    setActive(i >= 0 ? i : 0);
-};
-refreshServers().finally(() => { pruneDeadServers().catch(() => {}); });
+// Discover live API addresses through the Stashr registry. Avoid browser-side health probes to
+// retired Render hosts: gateway errors from those hosts do not carry CORS headers and spam the console.
+void refreshServers();
 
 /* ── Server registry (admin only) ── */
 export const getRegistry = () => instance.get("/registry");
