@@ -174,7 +174,7 @@ async function callLocal({ messages: given, tools: offered, finalRound, onText, 
         model: localModel(), messages: msgs, stream: streaming,
         // Jarvis is latency-sensitive: keep its small local brain resident instead of cold-loading it after 3 idle minutes.
         keep_alive: process.env.JARVIS_KEEP_ALIVE || "-1",
-        options: { temperature: 0.3, num_predict: maxTokens, num_thread: threads, num_ctx: Number(process.env.JARVIS_CONTEXT) || 4096 },
+        options: { temperature: 0.3, num_predict: maxTokens, num_thread: threads, num_ctx: Number(process.env.JARVIS_CONTEXT) || 6144 },
         ...(tools && tools.length ? { tools } : {})
     };
     const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
