@@ -2,7 +2,6 @@ import React, { useMemo } from "react";
 import { router } from "expo-router";
 import { useVault } from "../../lib/vault";
 import { Page, Heading, Group, Line, Note, Status } from "../../components/kit";
-import { useToast } from "../../components/Toast";
 
 /*
  * Native entries use a real Expo Router screen in this APK.
@@ -86,7 +85,6 @@ const SECTIONS = [
 
 export default function Explore() {
   const { profile } = useVault();
-  const toast = useToast();
   const features = profile?.features || {};
   const isAdmin = Boolean(profile?.isAdmin);
 
