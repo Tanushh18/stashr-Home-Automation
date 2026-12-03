@@ -278,11 +278,13 @@ export default function ShineCrm() {
         </header>
 
         {error && <p className="shine-crm__error">{error}</p>}
+        {!idsOnly && (
         <section className="shine-crm__stats">
           <div className="card"><span>Total leads</span><strong>{summary ? summary.total : "—"}</strong><small>{summary ? summary.active + " active · " + summary.archived + " archived" : "Loading"}</small></div>
           <div className="card"><span>Active leads</span><strong>{summary ? summary.active : "—"}</strong><small>Not archived</small></div>
           <div className="card"><span>WhatsApp marked sent</span><strong>{leadPage.whatsappSent}</strong><small>Recorded in lead history</small></div>
         </section>
+        )}
 
         {!idsOnly && <nav className="shine-crm__tabs" aria-label="ShineOne Estate sections"><button type="button" className="is-active">Leads</button></nav>}
 
