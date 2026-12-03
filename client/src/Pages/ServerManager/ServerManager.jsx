@@ -148,7 +148,7 @@ function MachineDetails({ machine }) {
   );
 }
 
-function VmDashboard({ data, error, now }) {
+function VmDashboard({ data, error }) {
   const vm = data && data.vm;
   const machine = vm && vm.machine;
   const n = vm && vm.now;
@@ -262,7 +262,7 @@ export default function ServerManager() {
             <button type="button" className="btn btn--ghost btn--sm" onClick={refresh} disabled={loading}>Refresh now</button>
           </p>
         </header>
-        <VmDashboard data={data} error={error} now={now} />
+        <VmDashboard data={data} error={error} />
       </div>
     </div>
   );
