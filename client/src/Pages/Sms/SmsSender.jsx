@@ -235,7 +235,7 @@ export default function SmsSender() {
   useEffect(() => { getWaOverview().then((w) => setWaSheets((w.sheets || []).filter((s) => (s.texts || []).length))).catch(() => {}); }, []);
   usePolling(load, 20000);
 
-  if (error && !data) return <div className="rd-page"><Section title="SMS sender"><p className="wa-error">{error}</p></Section></div>;
+  if (error && !data) return <div className="rd-page wa-page"><header className="rd-pagehead"><h1>SMS sender</h1><p>Manage the Stashr-connected SMS sending service and registered SIM phones.</p></header><Section title="SMS service is temporarily unavailable"><p className="wa-error">{error}</p><p className="wa-muted">The dashboard is reachable, but the SMS management API or its connected campaign service did not respond. Your phone service and queued messages are not changed by this screen.</p><div className="wa-row"><button className="rd-btn is-primary" onClick={load}>Retry connection</button></div></Section></div>;
   if (!data) return <div className="rd-page"><Skeleton /></div>;
 
   const s = data.settings || {};
