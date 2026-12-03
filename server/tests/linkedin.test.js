@@ -104,6 +104,33 @@ describe("learning from job outcomes", () => {
     });
 });
 
+describe("what leaves the server for a cloud model", () => {
+    const bank = [
+        { status: "answered", answer: "800000", text: "What is your expected CTC?", norm: "expected ctc" },
+        { status: "answered", answer: "CashKaro", text: "Current company", norm: "current company" },
+        { status: "answered", answer: "Yes", text: "Have you worked with Python?", norm: "have you worked with python" }
+    ];
+    const field = { label: "Do you know SQL?", kind: "choice", options: ["Yes", "No"] };
+    test("the cloud prompt has skills, but not your name, employer, school, city, contacts or personal answers", () => {
+        const cloud = brain.modelPrompt(field, P, bank, { cloud: true });
+        assert.match(cloud, /Skills with years: .*python/);
+        assert.match(cloud, /Have you worked with Python\? => Yes/);
+        for (const secret of [P.fullName, P.firstName, P.currentCompany, P.university, String(P.cgpa), P.city, P.email, P.phone, "800000", "CashKaro"]) assert.ok(!cloud.includes(secret), `leaked: ${secret}`);
+    });
+    test("the local model still sees the full facts, and so does the training data", () => {
+        const local = brain.modelPrompt(field, P, bank);
+        assert.ok(local.includes(P.fullName) && local.includes(P.currentCompany) && local.includes("800000"));
+    });
+    test("askModel gives a cloud provider the trimmed prompt and the local one the full prompt", async () => {
+        const seen = [];
+        const complete = async (system, prompt, opts) => { seen.push({ prompt, only: opts.only }); return { provider: "x", text: '{"answer":"Yes","sure":true}' }; };
+        await brain.askModel(field, P, bank, { complete });
+        await brain.askModel(field, P, bank, { complete, local: true });
+        assert.ok(!seen[0].prompt.includes(P.fullName));
+        assert.ok(seen[1].prompt.includes(P.fullName));
+    });
+});
+
 describe("your saved written answers", () => {
     test("an essay question close to one you answered before gets your answer", async () => {
         const r = await brain.answerField({ label: "Why do you want to join us?", kind: "text", required: true }, { profile: P, bank: [], complete: noModel });

@@ -98,11 +98,20 @@ const SYSTEM = "You fill in job application forms for one candidate. Answer ONLY
     "visa/sponsorship, personal identity, references or anything you would have to guess, reply {\"answer\": \"UNKNOWN\", \"sure\": false}. Never invent experience.";
 
 /** Asks the AI model. -> { answer, provider } or null (no key, not sure, or no fitting answer). */
-/** The compact facts the model sees (a small local model answers faster with a short prompt; the bank adds what you told it). */
-function factsOf(p) {
+/** What a cloud model (Groq, Gemini, ...) must never see: who you are, where you work and study, contact and links. */
+const CLOUD_HIDE = /name|e-?mail|phone|mobile|whatsapp|linkedin|github|portfolio|website|company|employer|organi[sz]ation|university|college|school|institute|cgpa|gpa|percent|city|location|reside|based|live in|state|country|pin ?code|zip|address|current ctc|expected/i;
+
+/** The compact facts the model sees (a small local model answers faster with a short prompt; the bank adds what you told it).
+ *  { cloud: true } keeps only what does not identify you (experience, skills, open to on-site/remote): it is what leaves the server. */
+function factsOf(p, { cloud = false } = {}) {
     const skills = Object.entries(p.skillYears || {}).filter(([, y]) => Number(y) > 0).map(([k, y]) => `${k} ${y}y`).join(", ");
     const no = Object.entries(p.skillYears || {}).filter(([, y]) => Number(y) === 0).map(([k]) => k).join(", ");
     const line = (k, v) => (v === null || v === undefined || v === "" ? "" : `${k}: ${Array.isArray(v) ? v[0] : v}\n`);
+    if (cloud) {
+        return line("Total experience (years)", p.totalExperienceYears) + line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
+            line("Open to remote", p.openToRemote === true ? "yes" : "") + line("Languages", "English (professional), Hindi (native)") +
+            line("Skills with years", skills) + line("Skills NOT on the resume", no);
+    }
     return line("Name", p.fullName) + line("Location", [p.city, p.state, p.country].filter(Boolean).join(", ")) + line("Total experience (years)", p.totalExperienceYears) +
         line("Current company", p.currentCompany) + line("Current title", p.currentTitle) + line("Highest education", p.highestEducation) + line("Degree", p.degree) +
         line("University", p.university) + line("CGPA", p.cgpa) + line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
@@ -111,18 +120,20 @@ function factsOf(p) {
 }
 
 /** The prompt for one question: facts, the answers you gave to the most similar questions, the question. Also builds the training data. */
-function modelPrompt(field, profile, bank = []) {
+function modelPrompt(field, profile, bank = [], { cloud = false } = {}) {
     const n = norm(field.label);
-    const known = bank.filter((q) => q.status === "answered" && q.answer && q.norm !== n)
+    // For a cloud model the saved answers exclude anything personal (salary, notice, identity, employer, school, contacts).
+    const shareable = (q) => !cloud || !(PERSONAL.test(q.text) || CLOUD_HIDE.test(q.text));
+    const known = bank.filter((q) => q.status === "answered" && q.answer && q.norm !== n && shareable(q))
         .map((q) => ({ q, s: similarity(q.norm || norm(q.text), n) })).sort((a, b) => b.s - a.s).slice(0, 8)
         .map(({ q }) => `- ${q.text} => ${q.answer}`).join("\n");
-    return `Candidate facts:\n${factsOf(profile)}\nSimilar questions already answered:\n${known || "(none)"}\n\nQuestion: ${field.label}\nType: ${field.kind}` +
+    return `Candidate facts:\n${factsOf(profile, { cloud })}\nSimilar questions already answered:\n${known || "(none)"}\n\nQuestion: ${field.label}\nType: ${field.kind}` +
         (field.options && field.options.length ? `\nOptions: ${field.options.map((o) => JSON.stringify(o)).join(", ")}` : "");
 }
 
 async function askModel(field, profile, bank, { complete = ai.complete, local = false } = {}) {
     if (PERSONAL.test(field.label)) return null;
-    const prompt = modelPrompt(field, profile, bank);
+    const prompt = modelPrompt(field, profile, bank, { cloud: !local });   // only the local model sees who you are; the cloud ones get the trimmed prompt
     // The form waits for the cloud models only; the local model (slow on a 1-core server) runs later, for suggestions (see suggest).
     const r = await complete(SYSTEM, prompt, local ? { maxTokens: 150, only: "local" } : { maxTokens: 150, prefer: "groq", exclude: "local" }).catch(() => null);
     if (!r || !r.text) return null;
