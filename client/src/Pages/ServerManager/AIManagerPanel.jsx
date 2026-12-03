@@ -35,6 +35,8 @@ export default function AIManagerPanel() {
   const [scope, setScope] = useState("general");
   const [prompt, setPrompt] = useState("");
   const [target, setTarget] = useState("");
+  const [targetSource, setTargetSource] = useState("manual");
+  const [teacherModel, setTeacherModel] = useState("");
   const [confirmed, setConfirmed] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -78,12 +80,25 @@ export default function AIManagerPanel() {
     finally { setSaving(false); }
   };
 
+  const draftWithGroq = async () => {
+    if (!confirmed) { setError("Confirm that the prompt is sanitized before sending it to Groq."); return; }
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const result = await api.draftAiLearningExample({ scope, prompt, consent: true, sanitized: true });
+      setTarget(result.draft || "");
+      setTargetSource("groq-teacher");
+      setTeacherModel(result.model || "configured Groq model");
+      setNotice("Groq drafted an answer. Review and edit it before submitting for approval.");
+    } catch (e) { setError(errText(e, "Groq could not draft an answer.")); }
+    finally { setSaving(false); }
+  };
+
   const addExample = async (event) => {
     event.preventDefault();
     setSaving(true); setError(""); setNotice("");
     try {
-      await api.addAiLearningExample({ scope, prompt, target, consent: confirmed, sanitized: confirmed });
-      setPrompt(""); setTarget(""); setConfirmed(false);
+      await api.addAiLearningExample({ scope, prompt, target, source: targetSource, model: teacherModel, consent: confirmed, sanitized: confirmed });
+      setPrompt(""); setTarget(""); setTargetSource("manual"); setTeacherModel(""); setConfirmed(false);
       setNotice("Example added to the pending review queue. It will not be exported until approved.");
       await refresh();
     } catch (e) { setError(errText(e, "Could not save the training example.")); }
@@ -226,9 +241,10 @@ export default function AIManagerPanel() {
           <label>Sanitized prompt
             <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={4000} rows={3} placeholder="Enter a non-sensitive example prompt…" required />
           </label>
-          <label>Approved target answer
-            <textarea value={target} onChange={(e) => setTarget(e.target.value)} maxLength={6000} rows={3} placeholder="Enter the corrected answer you want the model to learn…" required />
+          <label>Target answer {targetSource === "groq-teacher" ? "(Groq draft — review before submitting)" : ""}
+            <textarea value={target} onChange={(e) => { setTarget(e.target.value); setTargetSource("manual"); }} maxLength={6000} rows={3} placeholder="Enter the corrected answer you want the model to learn…" required />
           </label>
+          <button className="btn btn--secondary btn--sm" type="button" onClick={draftWithGroq} disabled={saving || prompt.trim().length < 5 || !confirmed}>Draft answer with Groq</button>
           <label className="aim__consent"><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I have removed personal data, passwords, API keys, private messages and confidential information, and approve this example for training.</label>
           <button className="btn btn--primary" type="submit" disabled={saving || !confirmed || prompt.trim().length < 5 || target.trim().length < 2}>{saving ? "Saving…" : "Submit for review"}</button>
         </form>
