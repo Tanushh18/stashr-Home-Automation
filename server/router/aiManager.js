@@ -284,7 +284,7 @@ router.get("/examples/export", adminOnly, async (req, res) => {
   try {
     res.set({ "Cache-Control": "no-store", "Content-Type": "application/x-ndjson; charset=utf-8", "Content-Disposition": 'attachment; filename="stashr-approved-ai-examples.ndjson"' });
     const cursor = AiLearningExample.find({ status: "approved", consent: true, sanitized: true }).sort({ createdAt: 1 }).select("scope prompt target source provider model").lean().cursor();
-    for await (const row of cursor) res.write(JSON.stringify({ scope: row.scope, messages: [{ role: "user", content: row.prompt }, { role: "assistant", content: row.target }], source: row.source, provider: row.provider, model: row.model }) + "\\n");
+    for await (const row of cursor) res.write(JSON.stringify({ scope: row.scope, messages: [{ role: "user", content: row.prompt }, { role: "assistant", content: row.target }], source: row.source, provider: row.provider, model: row.model }) + "\n");
     return res.end();
   } catch { if (!res.headersSent) return res.status(500).json({ error: "Could not export approved examples." }); return res.end(); }
 });
