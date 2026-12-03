@@ -18,54 +18,54 @@ const DESTINATIONS = [
     code: "VLT",
     district: "vault",
     icon: <LockLine size={20} />,
-    title: "Vault",
-    tag: "Secure destination",
-    body: "Logins, 2FA codes and notes, each sealed with AES-256-GCM using a key unique to your account before it is stored.",
-    to: "/passwords",
+    title: "Home Control",
+    tag: "Your connected home",
+    body: "Bring smart-home devices, rooms, media, location and home activity into one control surface.",
+    to: "/smart-home",
   },
   {
     code: "GEN",
     district: "generator",
     icon: <KeyLine size={20} />,
-    title: "Generator",
-    tag: "Secure creation station",
-    body: "Create long random passwords or passphrases, with the length and character sets you choose, then copy one into a login.",
-    to: "/generator",
+    title: "Services",
+    tag: "Your service command center",
+    body: "Manage WhatsApp and SMS sending, connected services, service health and the tools that keep your workflows running.",
+    to: "/cron",
   },
   {
     code: "SEC",
     district: "security",
     icon: <ShieldCheck size={20} />,
-    title: "Security audit",
-    tag: "Security checkpoint",
-    body: "Spots weak, reused, old and breached passwords (checked with Have I Been Pwned), plus two-factor and device status, so you know what to fix first.",
-    to: "/security-center",
+    title: "Automation",
+    tag: "Workflows that run for you",
+    body: "Use Jarvis, smart-home routines and connected automation to coordinate everyday tasks across your devices and services.",
+    to: "/jarvis",
   },
   {
     code: "PRJ",
     district: "projects",
     icon: <Folder size={20} />,
-    title: "Projects",
-    tag: "Every stack, one terminal",
-    body: "Keep hosting, databases and env vars for every project in one tree. Search MONGO_URI and get the value.",
-    to: "/projects",
+    title: "Infrastructure",
+    tag: "Every server in one view",
+    body: "Track servers, deployments, project environments, databases and the infrastructure behind your apps.",
+    to: "/render",
   },
   {
     code: "CTL",
     district: "control",
     icon: <Grid size={20} />,
-    title: "Control Center",
-    tag: "Your connected city",
-    body: "Services, cron jobs and deploys for your infrastructure, watched from one place.",
-    to: "/services",
+    title: "Operations",
+    tag: "Monitor and manage",
+    body: "Review service usage, scheduled jobs, alerts, health checks and operational status from one dashboard.",
+    to: "/cron",
   },
   {
     code: "APP",
     district: "apps",
     icon: <Globe size={20} />,
-    title: "Web, Android, Chrome",
-    tag: "Connections everywhere",
-    body: "Same account everywhere. Android autofill and a Chrome extension fill logins for you.",
+    title: "Connected Apps",
+    tag: "One management layer",
+    body: "Connect Stashr web, Android, browser tools and your own services through a shared management workspace.",
     to: "/apps",
     open: true,
   },
@@ -134,7 +134,6 @@ function Home() {
   const { status, profile, items } = useVault();
   const signedIn = status === "ready" || status === "locked";
   const firstName = (profile?.name || "").split(" ")[0];
-  const count = status === "ready" ? items.length : 0;
   const theme = useThemeName();
   const { immersive } = useWorkspaceMode();
 
@@ -183,11 +182,11 @@ function Home() {
               {signedIn ? `Welcome back${firstName ? `, ${firstName}` : ""}` : "Stashr"}
             </p>
             <h1 className="hm-hero__title" id="hm-hero-title">
-              <span>Your Digital World.</span>
-              <span className="hm-hero__title-2">One Secure Destination.</span>
+              <span>Your Home. Your Services.</span>
+              <span className="hm-hero__title-2">One Control Center.</span>
             </h1>
             <p className="hm-hero__sub">
-              Every password, every account, every connection — protected in one beautifully designed vault.
+              Stashr is your personal end-to-end management panel: automate your home, operate your services, monitor infrastructure and manage connected apps from one dashboard.
             </p>
             {signedIn && (
               <p className="hm-hero__state">
@@ -200,10 +199,10 @@ function Home() {
             )}
             <div className="hm-hero__actions">
               <Link to={signedIn ? "/passwords" : "/signin"} className="btn btn--primary btn--lg hm-cta">
-                Open Your Vault <Arrow size={16} />
+                Open Dashboard <Arrow size={16} />
               </Link>
               <a href="#hm-destinations" onClick={scrollToSecurity} className="btn btn--ghost btn--lg hm-cta hm-cta--ghost">
-                Explore Security
+                Explore Workspace
               </a>
             </div>
             <p className="hm-hero__links">
@@ -219,10 +218,10 @@ function Home() {
               <ModeToggle />
             </div>
             <ul className="hm-hero__specs" aria-label="Security features">
-              <li>AES-256-GCM</li><li>TOTP 2FA</li><li>HIBP k-anonymity</li>
+              <li>Home automation</li><li>Service management</li><li>Infrastructure monitoring</li>
             </ul>
             <p className="hm-hero__trust">
-              <ShieldLine size={14} /> Your privacy. Your control. Your secure world.
+              <ShieldLine size={14} /> Your systems. Your workflows. Your control.
             </p>
           </div>
         </div>
@@ -230,11 +229,11 @@ function Home() {
 
       <section className="hm-command shell" aria-labelledby="hm-command-title">
         <div className="hm-command__intro">
-          <p className="hm-board-head__label">Vault command deck</p>
-          <h2 id="hm-command-title">Your whole digital life. One protected orbit.</h2>
-          <p>Move from personal logins to developer projects and security checks without losing your place. The scene is decorative; every station below opens a real Stashr feature.</p>
+          <p className="hm-board-head__label">Stashr command deck</p>
+          <h2 id="hm-command-title">Your home and digital operations. One control plane.</h2>
+          <p>Move between home automation, messaging services, infrastructure and connected apps without switching dashboards. Every station below opens a real Stashr feature.</p>
           <div className="hm-command__stats" aria-label="Vault overview">
-            <div><strong>{status === "ready" ? count : "—"}</strong><span>Vault items</span></div>
+            <div><strong>{status === "ready" ? count : "—"}</strong><span>Home & services</span></div>
             <div><strong>{status === "locked" ? "Locked" : signedIn ? "Ready" : "Private"}</strong><span>{signedIn ? "Account state" : "Sign in to view"}</span></div>
           </div>
           <Link to={signedIn ? "/security-center" : "/signin"} className="btn btn--primary hm-command__cta">
@@ -259,17 +258,17 @@ function Home() {
           />
         </div>
         <nav className="hm-command__stations" aria-label="Vault stations" onPointerLeave={() => setDeckFocus(null)} onBlur={() => setDeckFocus(null)}>
-          <Link to={signedIn ? "/passwords" : "/signin"} className="hm-station hm-station--vault" onPointerEnter={() => setDeckFocus("vault")} onFocus={() => setDeckFocus("vault")}>
-            <span className="hm-station__symbol"><LockLine size={19} /></span><span><strong>Password vault</strong><small>Logins, notes &amp; codes</small></span><Arrow size={15} />
+          <Link to={signedIn ? "/smart-home" : "/signin"} className="hm-station hm-station--vault" onPointerEnter={() => setDeckFocus("vault")} onFocus={() => setDeckFocus("vault")}>
+            <span className="hm-station__symbol"><Grid size={19} /></span><span><strong>Home Control</strong><small>Devices, rooms &amp; activity</small></span><Arrow size={15} />
           </Link>
-          <Link to={signedIn ? "/projects" : "/signin"} className="hm-station hm-station--dev" onPointerEnter={() => setDeckFocus("dev")} onFocus={() => setDeckFocus("dev")}>
-            <span className="hm-station__symbol"><Folder size={19} /></span><span><strong>Developer vault</strong><small>Projects &amp; configuration</small></span><Arrow size={15} />
+          <Link to={signedIn ? "/services" : "/signin"} className="hm-station hm-station--dev" onPointerEnter={() => setDeckFocus("dev")} onFocus={() => setDeckFocus("dev")}>
+            <span className="hm-station__symbol"><Globe size={19} /></span><span><strong>Services</strong><small>WhatsApp, SMS &amp; integrations</small></span><Arrow size={15} />
           </Link>
-          <Link to={signedIn ? "/security-center" : "/signin"} className="hm-station hm-station--security" onPointerEnter={() => setDeckFocus("security")} onFocus={() => setDeckFocus("security")}>
-            <span className="hm-station__symbol"><ShieldCheck size={19} /></span><span><strong>Security center</strong><small>Health, breaches &amp; sessions</small></span><Arrow size={15} />
+          <Link to={signedIn ? "/jarvis" : "/signin"} className="hm-station hm-station--security" onPointerEnter={() => setDeckFocus("security")} onFocus={() => setDeckFocus("security")}>
+            <span className="hm-station__symbol"><ShieldCheck size={19} /></span><span><strong>Automation</strong><small>Jarvis &amp; smart workflows</small></span><Arrow size={15} />
           </Link>
-          <Link to={signedIn ? "/generator" : "/signin"} className="hm-station hm-station--tools" onPointerEnter={() => setDeckFocus("tools")} onFocus={() => setDeckFocus("tools")}>
-            <span className="hm-station__symbol"><KeyLine size={19} /></span><span><strong>Creation lab</strong><small>Generate strong credentials</small></span><Arrow size={15} />
+          <Link to={signedIn ? "/render" : "/signin"} className="hm-station hm-station--tools" onPointerEnter={() => setDeckFocus("tools")} onFocus={() => setDeckFocus("tools")}>
+            <span className="hm-station__symbol"><KeyLine size={19} /></span><span><strong>Infrastructure</strong><small>Servers, projects &amp; deploys</small></span><Arrow size={15} />
           </Link>
         </nav>
       </section>
@@ -279,7 +278,7 @@ function Home() {
           <span className="hm-board-head__label">Destinations</span>
           <h2 className="hm-section__title" id="hm-dest-title">Everything you protect, one terminal away</h2>
           <p className="hm-section__lede">
-            Vault items are encrypted on our server with AES-256-GCM, using a per-account key that is itself wrapped by a server key.
+            Home & services are encrypted on our server with AES-256-GCM, using a per-account key that is itself wrapped by a server key.
           </p>
         </header>
         <ul className="hm-dests">
