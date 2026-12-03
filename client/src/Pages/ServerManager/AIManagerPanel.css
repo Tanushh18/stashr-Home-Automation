@@ -60,3 +60,5 @@
  .aim__host-stats { justify-content:space-between; }
  .aim__roles,.aim__training { grid-template-columns:1fr; }
 }
+
+.aim__model-foot { display:flex; align-items:center; justify-content:space-between; gap:.5rem; flex-wrap:wrap; margin-top:.35rem; }
