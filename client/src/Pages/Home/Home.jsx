@@ -131,7 +131,8 @@ function PhoneMockup() {
 }
 
 function Home() {
-  const { status, profile } = useVault();
+  const { status, profile, items = [] } = useVault();
+  const count = items.length;
   const signedIn = status === "ready" || status === "locked";
   const firstName = (profile?.name || "").split(" ")[0];
   const theme = useThemeName();
