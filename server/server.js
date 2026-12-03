@@ -34,7 +34,7 @@ const server = app.listen(PORT, () =>
     // Connected Google Sheets (Meta lead forms) -> leads in this database, every tab, new numbers only.
     require("./utils/leadSheetSync").start();
     // The in-house Jarvis model reads its fixed prompt once now, so the first question is fast (utils/jarvisLLM.js warm).
-    setTimeout(() => require("./utils/jarvisLLM").warm().catch(() => {}), 60 * 1000).unref();
+    setTimeout(() => require("./utils/jarvisLLM").warm().catch(() => {}), 15 * 1000).unref();
 
     // On the Oracle VM only: stay above Oracle's idle-reclamation thresholds (utils/keepBusy.js)
     startKeepBusy();
