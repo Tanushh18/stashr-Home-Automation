@@ -1,5 +1,7 @@
 # Stashr SMS Service
 
+> **Repository ownership:** This is the canonical standalone SMS Service Android app inside `Tanushh18/stashr-Home-Automation`. It is independent of `hub-app/` and `mobile/`; the Stashr workflow builds it as a separate APK.
+
 A standalone Android companion app for Stashr. It is intentionally separate from the Stashr Hub app and the main Stashr mobile app.
 
 ## What it does
