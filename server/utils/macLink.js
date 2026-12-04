@@ -31,6 +31,8 @@ const COMMANDS = {
     empty_trash: { say: "Empty the Mac's trash", confirm: true },
     brightness: { say: "Mac screen brightness up or down (action)" },
     search: { say: "Search the web in a browser on the Mac (url: the search address, browser: e.g. Google Chrome)", wait: true },
+    steps: { say: "Run a short list of safe steps on the Mac (steps: open_app, open_url, search, keys, type, media, menu, wait, whatsapp_chat, whatsapp_send)", wait: true },
+    keys: { say: "Press a keyboard shortcut on the Mac (keys: e.g. cmd+t)", wait: true },
     screen: { say: "Send a picture of the Mac's screen now (POST /home/mac/screen), so the tablet or website can show it", wait: true }
 };
 const screens = new Map();          // owner -> { buf, at, type } the last picture of the Mac's screen (kept 10 minutes)

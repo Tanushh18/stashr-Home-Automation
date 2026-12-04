@@ -19,7 +19,21 @@ class WhatsAppAccessibility : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private var lastAttempt = 0L
 
-    override fun onServiceConnected() { instance = this; watchScope() }
+    override fun onServiceConnected() { instance = this; watchScope(); com.tanush.stashr.hub.ui.JarvisBubble.attach(this) }
+
+    /** Back, Home, Recents (the floating Jarvis's "go back", "home"). */
+    fun global(action: Int): Boolean = performGlobalAction(action)
+
+    /** The window of the app in front (never Jarvis's own bubble, which can't take focus). */
+    fun activeRoot(): AccessibilityNodeInfo? = try { rootInActiveWindow } catch (e: Exception) { null }
+
+    /** Which app is in front: the floating Jarvis shows over other apps and works in them (core/ScreenAgent.kt). */
+    private fun noteFront(e: AccessibilityEvent) {
+        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val active = try { rootInActiveWindow?.packageName?.toString() } catch (_: Exception) { null }
+        val pkg = active ?: e.packageName?.toString()
+        if (com.tanush.stashr.hub.core.FrontApp.seen(pkg)) com.tanush.stashr.hub.ui.JarvisBubble.onFront()
+    }
 
     /**
      * Which apps this service hears from: only WhatsApp, LinkedIn and Naukri (as in the XML) unless a tablet PIN is set; with a
@@ -28,8 +42,8 @@ class WhatsAppAccessibility : AccessibilityService() {
     fun watchScope() {
         try {
             val info = serviceInfo ?: return
-            info.packageNames = if (com.tanush.stashr.hub.core.PinGate.hasPin(this)) null
-                else arrayOf("com.whatsapp", "com.whatsapp.w4b", "com.linkedin.android", "naukriApp.appModules.login", packageName)
+            // Every app: the PIN guard and the floating Jarvis bubble (it controls whatever app is in front) need to see them all.
+            info.packageNames = null
             serviceInfo = info
         } catch (e: Exception) { Log.w("StashrPin", "could not change the watched apps: ${e.message}") }
     }
@@ -50,12 +64,12 @@ class WhatsAppAccessibility : AccessibilityService() {
                 .putExtra(com.tanush.stashr.hub.ui.JarvisActivity.EXTRA_PIN, true))
         } catch (ex: Exception) { performGlobalAction(GLOBAL_ACTION_HOME) }
     }
-    override fun onUnbind(intent: android.content.Intent?): Boolean { if (instance === this) instance = null; return super.onUnbind(intent) }
+    override fun onUnbind(intent: android.content.Intent?): Boolean { if (instance === this) { instance = null; com.tanush.stashr.hub.ui.JarvisBubble.detach() }; return super.onUnbind(intent) }
     override fun onInterrupt() {}
-    override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
+    override fun onDestroy() { if (instance === this) { instance = null; com.tanush.stashr.hub.ui.JarvisBubble.detach() }; super.onDestroy() }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
-        if (e != null) guard(e)
+        if (e != null) { noteFront(e); guard(e) }
         if (WhatsAppSender.job != null || WaLeadSender.job != null) poke()
     }
 

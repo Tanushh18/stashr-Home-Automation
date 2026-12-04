@@ -57,6 +57,12 @@ object AppLauncher {
             .distinctBy { it.pkg }
     }
 
+    /** True when an installed app's name is exactly what was said ("open YouTube" inside WhatsApp is the app, not a chat). */
+    fun exactApp(ctx: Context, spoken: String): Boolean {
+        val k = key(spoken.replace(Regex("""\b(app|application)\b""", RegexOption.IGNORE_CASE), ""))
+        return k.length >= 2 && (KNOWN.containsKey(spoken.lowercase(Locale.ROOT).trim()) || installed(ctx).any { key(it.label) == k })
+    }
+
     /** Opens the app; returns what to say. Throws when nothing installed matches. */
     fun open(ctx: Context, spoken: String): String {
         val app = pick(spoken, installed(ctx)) ?: throw IllegalArgumentException("${spoken.trim()} isn't installed on this tablet")

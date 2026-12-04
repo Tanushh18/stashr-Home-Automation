@@ -93,7 +93,7 @@ async function phonesNow(owner, { settings, tz, now = Date.now() } = {}) {
     const phones = await HomeDevice.find({ owner, kind: "phone" }).lean();
     const learned = await LearnedPlace.findOne({ owner }).select("places").lean();
     const places = ((learned && learned.places) || []).map((p) => ({ name: p.name, lat: p.lat, lon: p.lon, radiusM: p.radiusM }));
-    return phones.map((p) => phoneNow({ phone: p, homeSpot: settings.homeSpot, places, now, tz }));
+    return phones.map((p) => ({ ...phoneNow({ phone: p, homeSpot: settings.homeSpot, places, now, tz }), name: String(p.name || "") }));
 }
 
 /** Everything for the page and for Telegram: the phones now, today so far against the usual, and how good the model's guesses are. */

@@ -539,21 +539,52 @@ class JarvisActivity : Activity() {
 
     private fun refreshLockLabel() {
         if (!::lockBtn.isInitialized) return
-        val (t, c) = when { !PinGate.hasPin(this) -> "SET PIN" to Hud.DIM; PinGate.locked(this) -> "LOCKED" to Hud.AMBER; else -> "LOCK" to Hud.TEAL }
+        // A PIN pad left open after the tablet stopped needing one (the phone came home in AUTO): it goes away by itself.
+        if (pinPad != null && pinMode == PIN_UNLOCK && !PinGate.locked(this)) hidePin()
+        val (t, c) = when {
+            !PinGate.hasPin(this) -> "SET PIN" to Hud.DIM
+            PinGate.locked(this) -> "LOCKED" to Hud.AMBER
+            PinGate.mode(this) == PinGate.MODE_OFF -> "PIN OFF" to Hud.DIM
+            PinGate.mode(this) == PinGate.MODE_AUTO -> (if (PinGate.ownerAway(this)) "AUTO · LOCK" else "AUTO · OPEN") to Hud.TEAL
+            else -> "LOCK" to Hud.TEAL
+        }
         if (lockBtn.text != t) { lockBtn.text = t; lockBtn.setTextColor(c); lockBtn.background = Hud.panel(this, c) }
     }
 
     private fun lockPressed() {
         if (!PinGate.hasPin(this)) { showPin(PIN_NEW); return }
-        PinGate.lock(); refreshLockLabel()
-        setState("Locked · touch to enter the PIN", Reactor.IDLE)
+        if (PinGate.locked(this)) { showPin(PIN_UNLOCK); return }
+        pinOptions()
     }
 
+    /** The PIN switch (only while open): off, on, auto with the phone it follows, lock now, change or remove. */
     private fun pinOptions() {
         if (!PinGate.hasPin(this) || PinGate.locked(this)) return
+        val mode = PinGate.mode(this)
+        val phone = PinGate.autoPhone(this)
+        val mark = { m: String -> if (mode == m) "●  " else "○  " }
+        val items = arrayListOf(
+            mark(PinGate.MODE_OFF) + "PIN off (never asks)",
+            mark(PinGate.MODE_ON) + "PIN on (always)",
+            mark(PinGate.MODE_AUTO) + "Auto: locked while “$phone” is away from home (now: ${PinGate.ownerState(this)})",
+            "Auto follows which phone…", "Lock now", "Change PIN", "Remove PIN")
         android.app.AlertDialog.Builder(this).setTitle("Tablet PIN")
-            .setItems(arrayOf("Change PIN", "Remove PIN")) { _, which ->
-                if (which == 0) showPin(PIN_NEW) else { PinGate.clear(this); refreshLockLabel(); bubble("The tablet PIN is removed.", mine = false) }
+            .setItems(items.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> { PinGate.setMode(this, PinGate.MODE_OFF); bubble("PIN is off. Nobody is asked for it until you switch it on.", mine = false) }
+                    1 -> { PinGate.setMode(this, PinGate.MODE_ON); bubble("PIN is on. The tablet locks after 2 minutes without a touch.", mine = false) }
+                    2 -> { PinGate.setMode(this, PinGate.MODE_AUTO); bubble("Auto lock is on: locked while $phone is away, open while it is home.", mine = false) }
+                    3 -> {
+                        val input = android.widget.EditText(this).apply { setText(phone); setSingleLine(true) }
+                        android.app.AlertDialog.Builder(this).setTitle("Part of the phone's name (e.g. A38)").setView(input)
+                            .setPositiveButton("Save") { _, _ -> val v = input.text.toString().trim(); if (v.isNotEmpty()) { PinGate.setAutoPhone(this, v); com.tanush.stashr.hub.core.HubService.reportNow(this) } }
+                            .setNegativeButton("Cancel", null).show()
+                    }
+                    4 -> { if (PinGate.mode(this) == PinGate.MODE_OFF) PinGate.setMode(this, PinGate.MODE_ON); PinGate.lock(); setState("Locked · touch to enter the PIN", Reactor.IDLE) }
+                    5 -> showPin(PIN_NEW)
+                    6 -> { PinGate.clear(this); bubble("The tablet PIN is removed.", mine = false) }
+                }
+                refreshLockLabel()
             }.setNegativeButton("Cancel", null).show()
     }
 
@@ -620,7 +651,7 @@ class JarvisActivity : Activity() {
             PIN_NEW -> if (!PinGate.validPin(e)) pinDraw("Use 4 to 8 digits") else { pinFirst = e; pinMode = PIN_AGAIN; pinEntry.setLength(0); showPinAgain() }
             PIN_AGAIN -> if (e != pinFirst) { pinFirst = ""; showPin(PIN_NEW); pinDraw("They didn't match. Start again.") } else {
                 PinGate.set(this, e); pinFirst = ""; hidePin(); refreshLockLabel()
-                bubble("PIN set. The tablet locks after 2 minutes without a touch, and when the screen goes off. Jarvis, WhatsApp sending and job applying keep working while it is locked.", mine = false)
+                bubble("PIN set and on. Tap the lock button to switch it off, or to Auto (locked only while ${PinGate.autoPhone(this)} is away from home). Jarvis, WhatsApp sending and job applying keep working while it is locked.", mine = false)
             }
         }
     }
@@ -712,6 +743,17 @@ class JarvisActivity : Activity() {
         interruptSpeech()
         if (isEnd(t)) { if (conversation) sayBye() else endConversation(); return }
         if (isGoodNight(t)) { bubble(t, mine = true); goodNight(); return }
+        // "Open Mukta's chat", "send hello to Papa", "play bhakti songs": done on the tablet by the floating Jarvis (it stays with
+        // the app that opens, and asks before sending a message).
+        val quick = com.tanush.stashr.hub.core.ScreenAgent.parse(t, packageName)
+        if ((quick is com.tanush.stashr.hub.core.ScreenAgent.Quick.WaChat || quick is com.tanush.stashr.hub.core.ScreenAgent.Quick.WaSend || quick is com.tanush.stashr.hub.core.ScreenAgent.Quick.Play)
+            && com.tanush.stashr.hub.whatsapp.WhatsAppAccessibility.instance != null) {
+            bubble(t, mine = true)
+            busy = false; replyDone = true
+            if (conversation) endConversation("On it.")
+            JarvisBubble.handle(applicationContext, t)
+            return
+        }
         confirmRow.visibility = View.GONE
         bubble(t, mine = true)
         val live = liveBubble()
@@ -745,7 +787,7 @@ class JarvisActivity : Activity() {
                 // What the answer does on this tablet happens even when the talking was paused: the music, the Mac's screen.
                 if (myTurn == turn || myTurn == pausedTurn) {
                     done?.optJSONObject("local")?.let { l ->
-                        try { com.tanush.stashr.hub.core.TabletActions.run(this, l.optString("type"), l.optJSONObject("args")?.optString("action").orEmpty()) } catch (e: Exception) { }
+                        try { com.tanush.stashr.hub.core.TabletActions.run(this, l.optString("type"), l.optJSONObject("args")?.optString("action").orEmpty()) } catch (e: Exception) { bubble(e.message ?: "That didn't work on the tablet.", mine = false); JarvisVoice.say(this, e.message ?: "That didn't work.") }
                     }
                     if (done?.optJSONObject("show")?.optString("kind") == "mac_screen") showMacScreen()
                 }

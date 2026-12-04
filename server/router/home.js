@@ -801,11 +801,21 @@ router.post("/home/agent/report", agentLimiter, (req, res, next) => agentAuth(re
         const out = { ok: true, commands: own.commands, childCommands, serverTime: new Date().toISOString(), ...(own.jarvis ? { jarvis: own.jarvis } : {}) };
         // The key for the tablet's local mode (tablet and TV talk to each other on the home Wi-Fi when the server is unreachable).
         if (d.kind === "hub" || d.kind === "tv") out.local = { key: await automation.localKeyOf(d.owner), port: 8765 };
+        // Who is home (the tablet's PIN can follow a phone: locked while that phone is away, open while it is home).
+        if (d.kind === "hub") out.presence = await presenceOf(d.owner).catch(() => []);
         return res.json(out);
     } catch (e) { return fail(res, e, "Could not save the report."); }
 });
 
+/** Each family phone: home, away or coming, from its last location (utils/phoneNow.js). Cheap: two reads, no network. */
+async function presenceOf(owner, now = Date.now()) {
+    const settings = await automation.settingsOf(owner);
+    const phones = await require("../utils/dailyModelStore").phonesNow(owner, { settings, tz: settings.timezone || "Asia/Kolkata", now });
+    return phones.map((p) => ({ name: p.name || p.person, person: p.person, state: p.state, km: p.distanceKm ?? null, ageMin: p.fixAgeMin ?? null, wifi: Boolean(p.wifi) }));
+}
+
 router.agentAuth = agentAuth;
+router.presenceOf = presenceOf;
 router.publicDevice = publicDevice;
 router.linkPhones = linkPhones;
 router.ingest = ingest;

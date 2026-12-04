@@ -57,6 +57,10 @@ class Prefs(ctx: Context) {
     var jarvisHome: Boolean
         get() = p.getBoolean("jarvisHome", true)
         set(v) = p.edit().putBoolean("jarvisHome", v).apply()
+    /** The small floating Jarvis over other apps (ui/JarvisBubble.kt). */
+    var bubbleOn: Boolean
+        get() = p.getBoolean("bubbleOn", true)
+        set(v) = p.edit().putBoolean("bubbleOn", v).apply()
     var voiceOn: Boolean
         get() = p.getBoolean("voiceOn", true)
         set(v) = p.edit().putBoolean("voiceOn", v).apply()

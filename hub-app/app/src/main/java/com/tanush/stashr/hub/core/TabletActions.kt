@@ -18,7 +18,19 @@ object TabletActions {
         return when (type) {
             "media" -> media(ctx, action)
             "app" -> AppLauncher.open(ctx, action)          // "open YouTube": action is the app's spoken name
+            "pin" -> pin(ctx, action)
             else -> throw IllegalArgumentException("This app version does not know “$type”")
+        }
+    }
+
+    /** "PIN off / on / auto / lock" said on the tablet: only while it is open (a stranger can't switch off a locked tablet). */
+    fun pin(ctx: Context, action: String): String {
+        if (!PinGate.hasPin(ctx)) throw IllegalStateException("No PIN is set yet: tap Set PIN on the Jarvis screen")
+        if (action != "lock" && action != "on" && PinGate.locked(ctx)) throw IllegalStateException("Unlock the tablet first")
+        return when (action) {
+            "lock" -> { if (PinGate.mode(ctx) == PinGate.MODE_OFF) PinGate.setMode(ctx, PinGate.MODE_ON); PinGate.lock(); "Locked" }
+            "on", "off", "auto" -> { PinGate.setMode(ctx, action); "PIN $action" }
+            else -> throw IllegalArgumentException("Unknown PIN action")
         }
     }
 

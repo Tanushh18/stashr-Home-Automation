@@ -48,7 +48,7 @@ object JarvisVoice {
         main.post {
             releasePlayers()
             speaking = true
-            val finish = { speaking = false; done?.invoke(); Unit }
+            val finish = track { speaking = false; done?.invoke() }
             if (audio != null && audio.size > 100) playWav(app, audio, finish, onStart) else speakTts(app, t, finish, onStart)
         }
     }
@@ -68,7 +68,7 @@ object JarvisVoice {
             var finished = false
             var started = false
             val begin = { if (!started) { started = true; onStart?.invoke() }; Unit }
-            val finish = { if (!finished) { finished = true; speaking = false; done?.invoke() }; Unit }
+            val finish = track { if (!finished) { finished = true; speaking = false; done?.invoke() } }
             val fallback = { thread { val wav = fetch(app, t, private); main.post { if (finished) return@post; if (wav != null && wav.size > 100) playWav(app, wav, finish, begin) else speakTts(app, t, finish, begin) } }; Unit }
             try {
                 val (uri, headers) = Api(app).speakStream(t, private)
@@ -114,23 +114,43 @@ object JarvisVoice {
         speaking = true
         val wasListening = VoiceListener.status() == "on"
         if (wasListening) VoiceListener.stop()
-        val finish = {
-            speaking = false
-            if (wasListening) VoiceListener.start(app)
-            done?.invoke()
-            Unit
-        }
-        thread {
-            val wav = try { Api(app).jarvisSpeak(t, private) } catch (e: Exception) { null }
-            main.post { if (wav != null && wav.size > 100) playWav(app, wav, finish) else speakTts(app, t, finish) }
+        // Tracked on the main thread after the stop() above has run, so that stop never ends THIS sentence.
+        main.post {
+            val finish = track {
+                speaking = false
+                if (wasListening) VoiceListener.start(app)
+                done?.invoke()
+            }
+            speaking = true
+            thread {
+                val wav = try { Api(app).jarvisSpeak(t, private) } catch (e: Exception) { null }
+                main.post { if (current !== finish) return@post; if (wav != null && wav.size > 100) playWav(app, wav, finish) else speakTts(app, t, finish) }
+            }
         }
     }
 
+    /**
+     * Stops speaking. The cut-off sentence's "done" still runs (once): without it `speaking` stayed true, so "Hey Jarvis" ignored
+     * every word and the floating Jarvis stayed busy for good. Callers that moved on (a newer turn) ignore it.
+     */
     fun stop() {
         main.post {
             releasePlayers()
             tts?.stop()
+            val f = current; current = null
+            speaking = false
+            f?.invoke()
         }
+    }
+
+    /** The "done" of what is being said now, run once: when it ends, or when it is stopped. */
+    private var current: (() -> Unit)? = null
+    private fun track(body: () -> Unit): () -> Unit {
+        var ran = false
+        lateinit var f: () -> Unit
+        f = { if (!ran) { ran = true; if (current === f) current = null; body() } }
+        current = f
+        return f
     }
 
     private fun playWav(app: Context, wav: ByteArray, finish: () -> Unit, onStart: (() -> Unit)? = null) {

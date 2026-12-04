@@ -9,7 +9,6 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
 import java.nio.FloatBuffer
 
 /**
@@ -65,64 +64,112 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
         }
     }
 
+    /** The highest score in the last couple of seconds (logged, and shown in the tablet's status for tuning). */
+    @Volatile var recentPeak = 0f
+        private set
+
     /** Starts listening on its own thread. False when the microphone could not be opened. */
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
         if (running) return true
-        val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val rec = try { AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, CHUNK * 4)) } catch (e: Exception) { return false }
-        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); return false }
-        // The tablet's own speaker (Jarvis talking, music) is taken out of what the microphone hears, where the tablet can.
-        val aec = if (AcousticEchoCanceler.isAvailable()) try { AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true } } catch (e: Exception) { null } else null
-        val agc = if (android.media.audiofx.AutomaticGainControl.isAvailable()) try { android.media.audiofx.AutomaticGainControl.create(rec.audioSessionId)?.apply { enabled = true } } catch (e: Exception) { null } else null
-        val ns = if (NoiseSuppressor.isAvailable()) try { NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true } } catch (e: Exception) { null } else null
+        // An older loop still finishing (it was told to stop while waiting for the microphone) must not run beside this one.
+        thread?.let { if (it.isAlive && it !== Thread.currentThread()) it.join(700) }
+        val rec = openMic() ?: return false
+        reset()
         running = true
-        thread = Thread({
-            val pcm = ShortArray(CHUNK); val f = FloatArray(CHUNK)
-            var cooldown = 0; var hits = 0; var noise = 200f
-            var woke = false
-            try {
-                rec.startRecording()
-                while (running) {
-                    var got = 0
-                    while (got < CHUNK && running) { val n = rec.read(pcm, got, CHUNK - got); if (n <= 0) break; got += n }
-                    if (!running || got < CHUNK) continue
-                    // Quiet speech: the detector was trained on normal loudness, so a soft "Hey Jarvis" from across the room is lifted
-                    // to it (up to 8x). The room's own hum is tracked and never lifted: only chunks clearly above it are boosted.
-                    var sum = 0.0
-                    for (i in 0 until CHUNK) sum += pcm[i].toDouble() * pcm[i]
-                    val rms = Math.sqrt(sum / CHUNK).toFloat()
-                    noise = if (rms < noise) noise * 0.9f + rms * 0.1f else noise * 0.999f + rms * 0.001f
-                    val gain = if (rms > noise * 2.2f && rms > 40f && rms < TARGET_RMS) minOf(MAX_GAIN, TARGET_RMS / rms) else 1f
-                    for (i in 0 until CHUNK) f[i] = (pcm[i] * gain).coerceIn(-32768f, 32767f)
-                    val s = try { score(f) } catch (e: Exception) { 0f }
-                    if (cooldown > 0) { cooldown--; continue }
-                    // Jarvis's own voice must not wake it: scores are ignored while it is speaking.
-                    if (JarvisVoice.speaking) { hits = 0; continue }
-                    // Two frames in a row above the threshold (160 ms): a real "Hey Jarvis" scores high for several frames, a
-                    // cough, a TV voice or "hey Travis" for one at most.
-                    hits = if (s >= THRESHOLD) hits + 1 else 0
-                    // Woken: the microphone is let go of FIRST (below), then Jarvis is told, so its recognizer can start at once
-                    // instead of fighting this one for the mic (that cost the first words of the question).
-                    if (hits >= HITS) { hits = 0; woke = true; running = false; break }
-                }
-            } catch (e: Exception) { /* microphone lost: the caller restarts */ }
-            finally {
-                try { rec.stop() } catch (_: Exception) {}
-                rec.release(); aec?.release(); ns?.release(); agc?.release()
-            }
-            if (woke) onWake()
-        }, "hey-jarvis").apply { isDaemon = true; start() }
+        val gen = ++generation
+        thread = Thread({ loop(rec, gen) }, "hey-jarvis").apply { isDaemon = true; priority = Thread.MAX_PRIORITY - 1; start() }
         return true
     }
 
-    fun stop() {
-        running = false
-        if (thread !== Thread.currentThread()) thread?.join(600)
-        thread = null
+    /** Fresh buffers: what was heard before (the last "Hey Jarvis" itself) must not wake it again. */
+    private fun reset() {
+        java.util.Arrays.fill(raw, 0f); rawFill = 0
+        for (m in mels) java.util.Arrays.fill(m, 1f)
+        for (e in embs) java.util.Arrays.fill(e, 0f)
     }
 
-    val isRunning get() = running
+    private class Mic(val rec: AudioRecord, val fx: List<android.media.audiofx.AudioEffect>) {
+        fun close() { try { rec.stop() } catch (_: Exception) {}; rec.release(); fx.forEach { try { it.release() } catch (_: Exception) {} } }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openMic(): Mic? {
+        val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val rec = try { AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, CHUNK * 8)) } catch (e: Exception) { return null }
+        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); return null }
+        // Only the echo canceller (the tablet's own speaker: Jarvis talking, music). The platform's noise suppressor and gain control
+        // smeared the "Hey Jarvis" sound the model was trained on (it was trained on plain audio), so they are left off.
+        val fx = ArrayList<android.media.audiofx.AudioEffect>()
+        if (AcousticEchoCanceler.isAvailable()) try { AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true }?.let { fx.add(it) } } catch (_: Exception) {}
+        try { rec.startRecording() } catch (e: Exception) { Mic(rec, fx).close(); return null }
+        if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) { Mic(rec, fx).close(); return null }
+        return Mic(rec, fx)
+    }
+
+    @Volatile private var generation = 0
+    private fun live(gen: Int) = running && gen == generation
+
+    private fun loop(first: Mic, gen: Int) {
+        var mic: Mic? = first
+        val pcm = ShortArray(CHUNK); val f = FloatArray(CHUNK)
+        var hits = 0; var noise = 300f; var gain = 1f
+        var woke = false
+        var zeroChunks = 0; var badReads = 0
+        var peak = 0f; var peakAt = System.currentTimeMillis()
+        var warm = WARM_CHUNKS                         // the model needs ~1.3 s of audio before its score means anything
+        try {
+            while (live(gen)) {
+                val m = mic ?: openMic().also { mic = it }
+                if (m == null) { Thread.sleep(500); continue }
+                var got = 0
+                while (got < CHUNK && live(gen)) { val n = m.rec.read(pcm, got, CHUNK - got); if (n <= 0) break; got += n }
+                if (!live(gen)) break
+                // The microphone failed (another app took it, audio server restart): it is opened again, never spun on.
+                if (got < CHUNK) {
+                    if (++badReads >= 3) { android.util.Log.w(TAG, "microphone reads failed, reopening"); m.close(); mic = null; badReads = 0; Thread.sleep(300) }
+                    continue
+                }
+                badReads = 0
+                var sum = 0.0; var nonZero = false
+                for (i in 0 until CHUNK) { val v = pcm[i].toInt(); if (v != 0) nonZero = true; sum += v.toDouble() * v }
+                // Pure zeros for 4 s: Android silenced this recording (another app had the microphone). Reopen it.
+                if (!nonZero) { if (++zeroChunks >= 50) { android.util.Log.w(TAG, "microphone silenced, reopening"); m.close(); mic = null; zeroChunks = 0; hits = 0; warm = WARM_CHUNKS; reset() }; continue }
+                zeroChunks = 0
+                val rms = Math.sqrt(sum / CHUNK).toFloat()
+                noise = if (rms < noise) noise * 0.9f + rms * 0.1f else noise * 0.998f + rms * 0.002f
+                // A quiet "Hey Jarvis" from across the room is lifted toward normal loudness (up to MAX_GAIN), the gain moving
+                // smoothly: a gain that jumped every 80 ms changed the sound's shape and the model missed the wake word.
+                val want = if (rms > noise * 2f && rms > 30f) (TARGET_RMS / rms).coerceIn(1f, MAX_GAIN) else gain
+                gain += (want - gain) * (if (want < gain) 0.6f else 0.25f)
+                for (i in 0 until CHUNK) f[i] = (pcm[i] * gain).coerceIn(-32768f, 32767f)
+                val s = try { score(f) } catch (e: Exception) { 0f }
+                if (warm > 0) { warm--; continue }
+                if (s > peak) peak = s
+                val now = System.currentTimeMillis()
+                if (now - peakAt >= 2000) { if (peak >= 0.05f) android.util.Log.i(TAG, "peak %.3f gain %.1f noise %.0f".format(peak, gain, noise)); recentPeak = peak; peak = 0f; peakAt = now }
+                // Jarvis's own voice must not wake it.
+                if (JarvisVoice.speaking) { hits = 0; continue }
+                // One clearly high frame, or two medium ones in a row (a real "Hey Jarvis" scores for several frames; a cough or
+                // a TV voice for one low frame at most).
+                hits = if (s >= THRESHOLD) hits + 1 else 0
+                if (s >= STRONG || hits >= HITS) { android.util.Log.i(TAG, "wake: score %.3f".format(s)); woke = true; running = false; break }
+            }
+        } catch (e: Exception) { android.util.Log.w(TAG, "wake loop stopped: ${e.message}") }
+        finally { mic?.close() }
+        if (woke && gen == generation) onWake()
+    }
+
+    /** Stops listening. Never waits on the main thread: the loop lets go of the microphone within one 80 ms chunk. */
+    fun stop() {
+        running = false
+        generation++
+        val t = thread
+        if (t != null && t !== Thread.currentThread() && android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) t.join(600)
+    }
+
+    /** Listening right now (the thread is alive). */
+    val isRunning get() = running && thread?.isAlive == true
 
     companion object {
         const val RATE = 16000
@@ -130,10 +177,15 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
         const val CONTEXT = 480
         const val MEL_FRAMES = 76
         const val EMBEDS = 16
-        var THRESHOLD = 0.42f
+        private const val TAG = "StashrWake"
+        /** Two frames in a row at or above this wake Jarvis... */
+        var THRESHOLD = 0.3f
+        /** ...or one frame at or above this. */
+        var STRONG = 0.55f
         /** Speech is lifted toward this loudness (int16 RMS), at most MAX_GAIN times. */
         const val TARGET_RMS = 2500f
         const val MAX_GAIN = 8f
         const val HITS = 2
+        private const val WARM_CHUNKS = 16
     }
 }

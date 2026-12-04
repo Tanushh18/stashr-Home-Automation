@@ -34,10 +34,13 @@ object VoiceListener {
     /** "Hey Jarvis" heard by the on-device detector: a short tone, then the Jarvis screen opens and listens. */
     private fun onWakeWord() {
         if (!active) return
+        wokeAt = System.currentTimeMillis()
         // The detector has already let go of the microphone. The Jarvis screen beeps when its recognizer is ready ("speak now").
         // Nothing opened (WhatsApp or LinkedIn has the screen): keep waiting for "Hey Jarvis".
-        val opened = !com.tanush.stashr.hub.ui.JarvisActivity.screenTaken() && openJarvis("")
-        if (!opened) wake?.start()
+        if (com.tanush.stashr.hub.ui.JarvisActivity.screenTaken()) { wake?.start(); return }
+        // Another app in front (YouTube, WhatsApp…): the floating Jarvis listens there, so the command works in that app.
+        if (com.tanush.stashr.hub.ui.JarvisBubble.takesWake()) { com.tanush.stashr.hub.ui.JarvisBubble.listen(fromWake = true); return }
+        if (!openJarvis("")) wake?.start()
     }
     private var app: Context? = null
     private var recognizer: SpeechRecognizer? = null
@@ -61,12 +64,29 @@ object VoiceListener {
             // detector cannot run here AND it was switched on in the dashboard; otherwise the core is tapped to talk.
             val w = wake ?: try { WakeWord(c) { main.post { onWakeWord() } }.also { wake = it } } catch (e: Throwable) { null }
             w?.stop()           // a detector that stopped itself on a wake is started fresh
-            if (w != null && w.start()) { lastStatus = "on"; return@post }
+            if (w != null && w.start()) { lastStatus = "on"; watchdog(); return@post }
             if (!Prefs(c).wakeLoopFallback) { active = false; lastStatus = "wake word unavailable (tap the core to talk)"; return@post }
             lastStatus = "on"
             listen()
         }
     }
+
+    /**
+     * Every 20 s: "Hey Jarvis" must be listening whenever it should be. The detector thread can end (the microphone was lost and
+     * could not be reopened, an exception); it used to stay off until the next app start, so "Hey Jarvis" "stopped working".
+     */
+    private val dog = object : Runnable { override fun run() {
+        val c = app ?: return
+        val w = wake
+        if (active && w != null && !w.isRunning && !com.tanush.stashr.hub.ui.JarvisBubble.busy && System.currentTimeMillis() - wokeAt > 20_000) {
+            android.util.Log.w("StashrWake", "detector was not running, starting it again")
+            if (!w.start()) lastStatus = "microphone busy"
+        }
+        main.removeCallbacks(this)
+        if (active) main.postDelayed(this, 20_000)
+    } }
+    @Volatile private var wokeAt = 0L
+    private fun watchdog() { main.removeCallbacks(dog); main.postDelayed(dog, 20_000) }
 
     @Volatile private var screenOn = true
     /** The screen went off or on (HubService). With "only while the screen is on", the microphone follows the screen. */
@@ -89,6 +109,9 @@ object VoiceListener {
 
     /** "on", "off", "no microphone permission", "not available" */
     fun status(): String = lastStatus
+
+    /** The detector's best score of the last 2 s (0..1): shown to tune "Hey Jarvis". */
+    fun peak(): Float = wake?.recentPeak ?: 0f
 
     private fun intent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

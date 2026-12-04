@@ -191,6 +191,8 @@ class HubService : LifecycleService() {
                     val prefs = Prefs(this)
                     if (prefs.jarvisOn != on) { prefs.jarvisOn = on; if (on) VoiceListener.start(this) else VoiceListener.stop() }
                 }
+                // Who is home: the tablet PIN in AUTO follows the owner's phone (core/PinGate.kt).
+                PinGate.onPresence(this, res.optJSONArray("presence"))?.let { Log.i(TAG, "PIN auto: $it") }
                 val cmds = res.optJSONArray("commands") ?: JSONArray()
                 for (i in 0 until cmds.length()) {
                     val c = cmds.getJSONObject(i)
@@ -272,7 +274,7 @@ class HubService : LifecycleService() {
         val id = c.optString("id"); val args = c.optJSONObject("args") ?: JSONObject()
         // Work from the server (WhatsApp sends, LinkedIn/Naukri applies, anything else) is never stopped by the tablet's PIN.
         val type0 = c.optString("type")
-        if (type0 != "pin_lock") PinGate.serverCommand(if (Regex("^(li|nk|naukri|linkedin)|apply|form").containsMatchIn(type0)) 12 * 60_000L else 3 * 60_000L)
+        if (type0 != "pin_lock" && type0 != "pin_mode") PinGate.serverCommand(if (Regex("^(li|nk|naukri|linkedin)|apply|form").containsMatchIn(type0)) 12 * 60_000L else 3 * 60_000L)
         lifecycleScope.launch {
             try {
                 val msg: String = when (c.optString("type")) {
@@ -285,7 +287,8 @@ class HubService : LifecycleService() {
                     "media" -> com.tanush.stashr.hub.core.TabletActions.media(this@HubService, args.optString("action"))
                     "open_app" -> withContext(Dispatchers.Main) { AppLauncher.open(this@HubService, args.optString("app")) }
                     "pin_clear" -> { PinGate.clear(this@HubService); "The tablet PIN is removed" }
-                    "pin_lock" -> { PinGate.lock(); "Tablet locked" }
+                    "pin_lock" -> { if (PinGate.hasPin(this@HubService) && PinGate.mode(this@HubService) == PinGate.MODE_OFF) PinGate.setMode(this@HubService, PinGate.MODE_ON); PinGate.lock(); "Tablet locked" }
+                    "pin_mode" -> { if (!PinGate.hasPin(this@HubService)) throw IllegalStateException("No PIN is set on the tablet yet"); PinGate.setMode(this@HubService, args.optString("mode")); "PIN ${args.optString("mode")}" }
                     "camera" -> when (args.optString("action")) {
                         "arm" -> { CameraWatch.arm(); "Watching for movement" }
                         "disarm" -> { CameraWatch.disarm(); "Camera alerts off" }

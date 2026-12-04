@@ -568,6 +568,17 @@ router.post("/home/agent/jarvis/talk", agentLimiter, agentAuth, (req, res) => {
     return homeRouter.talkStream(res, req.device.owner, req.body && req.body.text, { fromHub: true, alts: homeRouter.altsOf(req.body) });
 });
 
+// The floating Jarvis bubble on the tablet (Hub 1.20+): one step of controlling the app in front (utils/screenAgent.js).
+const screenLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, message: "Too many requests." });
+router.post("/home/agent/jarvis/screen", screenLimiter, agentAuth, async (req, res) => {
+    try {
+        if (req.device.kind !== "hub") return res.status(403).json({ error: "Only the tablet can do that." });
+        const b = req.body || {};
+        const nodes = Array.isArray(b.nodes) ? b.nodes.slice(0, 150) : [];
+        return res.json(await require("../utils/screenAgent").planTablet(req.device.owner, { command: b.command, app: b.app, label: b.label, nodes, history: b.history, step: b.step }));
+    } catch (e) { return res.json({ jarvis: true, actions: [] }); }
+});
+
 // A phone shares its notifications with Jarvis (Stashr Location → Share notifications with Jarvis, plus Android's Notification
 // access): new or changed ones and the keys it dismissed. Only app, title and a short text, codes removed, kept a day.
 const noticeLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, message: "Too many requests." });

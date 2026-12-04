@@ -307,6 +307,31 @@ add("mac_search", "Mac", "Search the web in a browser on the Mac (text: what to 
     const url = yt ? `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}` : `https://www.google.com/search?q=${encodeURIComponent(q)}`;
     return macDo(c, "search", { url, browser }, `Searching ${yt ? "YouTube" : "Google"} for “${q}”${browser ? ` in ${browser}` : ""} on your Mac.`);
 });
+/** Anything to do on the Mac that the fixed commands don't cover: planned as safe steps (utils/screenAgent.js), run by the agent. */
+async function macSteps(c) {
+    const mac = require("./macLink");
+    if (!mac.online(c.owner)) return "Your Mac isn't connected. On the Mac, run the Stashr Mac agent (Jarvis page, Mac section).";
+    const cmd = String(c.args.text || "").replace(/\b(on|in|par|pe|mein)\s+(my\s+|the\s+|mere\s+)?(mac|macbook|laptop|computer)\b/gi, " ").replace(/\s+/g, " ").trim();
+    if (!cmd) return "What should I do on the Mac?";
+    const sa = require("./screenAgent");
+    // After "yes": the very steps that were read out, not a new plan (checked again).
+    if (c.confirmed && Array.isArray(c.args.steps)) {
+        const again = sa.cleanMac({ steps: c.args.steps });
+        if (again.steps.length) return macDo(c, "steps", { steps: again.steps }, "Done on your Mac.");
+    }
+    const s = mac.streams.get(String(c.owner));
+    const plan = await sa.planMac(c.owner, { command: cmd, front: s && s.status && s.status.front }).catch(() => ({ say: "My brain didn't answer in time. Try again.", steps: [] }));
+    if (plan.jarvis || !plan.steps.length) return plan.say || "I'm not sure how to do that on the Mac.";
+    // A plan that sends or deletes asks first, whatever the words were ("write hi to Mukta" too).
+    if (plan.confirm && !c.confirmed) {
+        c.args.steps = plan.steps;
+        const what = plan.steps.filter((x) => x.do === "whatsapp_send").map((x) => `“${x.text}” to ${x.name}`).join(", ");
+        return { reply: `${what ? `Send ${what} from your Mac` : plan.say || "Do that on your Mac"}? Say “yes” to confirm.`, confirm: { tool: "stashr_do", action: "mac_do" } };
+    }
+    return macDo(c, "steps", { steps: plan.steps }, plan.say || "Done on your Mac.");
+}
+add("mac_do", "Mac", "Do anything on the Mac by steps: control the app in front, keyboard shortcuts, typing, open a WhatsApp desktop chat, media keys for YouTube/Spotify (text: the whole command)", macSteps);
+add("mac_send", "Mac", "Send a message from the Mac (WhatsApp desktop) or anything else that sends or deletes on the Mac (text: the whole command)", macSteps, { confirm: true });
 /** "Show my laptop screen": the Mac sends a picture of its screen; the tablet or the website shows it. */
 add("mac_screen", "Mac", "Show the Mac's screen right now (a live picture, shown on the tablet or the website)", async (c) => {
     const mac = require("./macLink");
@@ -362,11 +387,31 @@ add("open_app", "Devices", "Open an app on the tablet or the Mac (text: app name
 });
 
 /* ── The tablet's PIN (people must enter it; automations never stop) ── */
-add("tablet_pin", "Tablet", "The home tablet's PIN: lock the tablet now, or remove a forgotten PIN (value: lock or remove)", async (c) => {
-    const remove = /\b(remove|clear|delete|hatao|forgot|reset|off)\b/i.test(String(c.args.value || c.args.text || ""));
-    // Said on the tablet itself, "remove the PIN" would let anyone in: only from the website or Telegram.
-    if (remove && c.fromHub) return "For safety, remove the tablet PIN from the Stashr website or Telegram, not from the tablet.";
-    return deviceCommand(c, "hub", remove ? "pin_clear" : "pin_lock", {}, remove ? "The tablet PIN is removed." : "The tablet is locked.");
+/** "pin off", "auto lock on", "lock the tablet", "remove the pin" -> off | on | auto | lock | remove | "". Pure. */
+function pinModeOf(v) {
+    const s = String(v || "").toLowerCase();
+    if (/\b(pin (this|that|the|a|my|it|to)|pinned|unpin|pin (chat|message|msg|post))\b/.test(s) || /\b(chat|message|msg|post|note|tab)\b/.test(s)) return "";
+    const auto = /\b(auto|automatic|automatically|follow|when i (leave|go out)|bahar)\b/.test(s);
+    const off = /\b(off|band|disable|no pin|without pin|bina pin|unlock|hatao do)\b/.test(s) && !/\b(on|chalu|enable)\b\s*$/.test(s);
+    if (/\b(remove|clear|delete|forgot|forget|reset)\b/.test(s) || /\bpin hatao\b/.test(s)) return "remove";
+    if (auto && off) return "on";                 // "turn off auto lock": the PIN stays, auto is off
+    if (off) return "off";
+    if (auto) return "auto";
+    if (/\b(on|chalu|enable|always)\b/.test(s) && /\bpin\b/.test(s)) return "on";
+    if (/\block\b/.test(s)) return "lock";
+    return "";
+}
+add("tablet_pin", "Tablet", "The home tablet's PIN: lock now, PIN on, PIN off, auto (locked only while the owner's phone is away from home), or remove a forgotten PIN (value)", async (c) => {
+    const mode = pinModeOf(c.args.value || c.args.text) || "lock";
+    // Said on the tablet itself: the tablet checks it is unlocked first (a stranger can't say "PIN off" to a locked tablet).
+    if (c.fromHub) {
+        if (mode === "remove") return "For safety, remove the tablet PIN from the Stashr website or Telegram, not from the tablet.";
+        const said = { lock: "Tablet locked.", on: "Tablet PIN is on.", off: "Tablet PIN is off.", auto: "Auto lock is on: the tablet locks while your phone is away from home." }[mode];
+        return { reply: said, local: { type: "pin", args: { action: mode } } };
+    }
+    if (mode === "remove") return deviceCommand(c, "hub", "pin_clear", {}, "The tablet PIN is removed.");
+    if (mode === "lock") return deviceCommand(c, "hub", "pin_lock", {}, "The tablet is locked.");
+    return deviceCommand(c, "hub", "pin_mode", { mode }, { on: "Tablet PIN is on.", off: "Tablet PIN is off.", auto: "Auto lock is on: the tablet locks while your phone is away." }[mode]);
 });
 
 /* ── Every device, the notifications, a web page ── */
@@ -512,7 +557,7 @@ async function run(owner, args, { confirmed = false, self = require("./stashrSel
     if (a.confirm && !confirmed) return { reply: `${a.say}${args.text ? `: “${String(args.text).slice(0, 120)}”` : ""}${args.to ? ` to ${args.to}` : ""}? Say “yes” to confirm.`, confirm: { tool: "stashr_do", action: a.name } };
     const HomeDevice = require("../models/homeDevice");
     const c = {
-        owner, args: args || {}, fromHub, brain,
+        owner, args: args || {}, fromHub, brain, confirmed,
         call: (method, path, body) => self.call(owner, method, path, body),
         device: async (kind) => (await HomeDevice.find({ owner, kind }).sort({ lastSeen: -1 }).limit(1).lean())[0] || null
     };
@@ -524,4 +569,4 @@ async function run(owner, args, { confirmed = false, self = require("./stashrSel
     } catch (e) { return { reply: `That did not work: ${e.message || "error"}.`, failed: true, area: a.area }; }
 }
 
-module.exports = { ACTIONS: A, ACTION, TOOL, AREA_WORDS, run, phoneOf, compact, actionsFor, schemaFor, appName };
+module.exports = { pinModeOf, ACTIONS: A, ACTION, TOOL, AREA_WORDS, run, phoneOf, compact, actionsFor, schemaFor, appName };

@@ -371,6 +371,8 @@ function searchIntent(n) {
  */
 function macIntent(n, text) {
     const act = (action, extra = {}) => ({ tool: "stashr_do", args: { action, ...extra } });
+    // "Open Mukta's chat on WhatsApp on my laptop": WhatsApp desktop, by steps.
+    if (/\bwhats ?app\b/.test(n) && /\b(chat|message|msg|send|bhej\w*|bolo|tell)\b/.test(n)) return act(/\b(send|bhej\w*|bolo|tell|message)\b/.test(n) && !/\b(open|kholo)\b.*\bchat\b/.test(n) ? "mac_send" : "mac_do", { text: String(text || "") });
     if (/\b(youtube|video|song|songs|gaana|gaane)\b/.test(n) && !/\b(pause|next|previous|skip|resume)\b/.test(n)) return null;
     if (/\bunlock\b/.test(n)) return null;
     // "Show my laptop screen", "mac ki screen dikhao": a live picture of the screen, shown where he asked.
@@ -400,7 +402,12 @@ function macIntent(n, text) {
     const quit = /\b(?:quit|close|band karo|band kar do|kill)\s+([a-z0-9 .+-]{2,30}?)(?:\s+(?:on|in|par|pe)\s+(?:my |the )?(?:mac|macbook|laptop|computer)\b|$)/.exec(n);
     if (quit && !/\b(mac|laptop|computer)\b/.test(quit[1])) return act("mac_quit_app", { text: quit[1].trim() });
     const open = /\b(?:open|launch|start|khol\w*|chalu karo|chala do)\s+([a-z0-9 .+-]{2,30}?)(?:\s+(?:on|in|par|pe)\s+(?:my |the )?(?:mac|macbook|laptop|computer)\b|$)/.exec(n);
-    if (open && !/\b(mac|laptop|computer)\b/.test(open[1])) return act("mac_open_app", { text: open[1].trim() });
+    if (open && !/\b(mac|laptop|computer|tab|window|chat)\b/.test(open[1])) return act("mac_open_app", { text: open[1].trim() });
+    // Anything else to DO on the Mac ("on my mac open whatsapp chat of mukta", "new tab in chrome on the laptop"): planned as safe
+    // steps (utils/screenAgent.js). Questions about the Mac ("is my laptop charging") stay with the model.
+    if (/\b(open|close|play|pause|next|skip|type|write|likho|send|bhej\w*|message|search|new tab|tab|window|go to|scroll|click|press|start|stop|chalao|chala|kholo|band|mute|full ?screen|zoom)\b/.test(n) && !/^\s*(is|are|kya|what|how|when|where|why|kitna|kitni|kaun)\b/.test(n)
+        // Songs and videos stay with the music tools (they find the video first); a bare "laptop band karo" goes to the model.
+        && !/\b(songs?|gaan[ae]|music|bhajan\w*|video|play\s+\w+)\b|\b(gaan|chala)\w*\b/.test(n) && !/^(?:(?:my|mera|the)\s+)?(?:mac|macbook|laptop|computer)\s+(?:band|off|shut\s*down)\b/.test(n)) return act(/\b(send|bhej\w*|delete|post|reply)\b/.test(n) ? "mac_send" : "mac_do", { text: String(text || "") });
     return null;
 }
 
@@ -484,6 +491,8 @@ function intentOf(text, ctx = {}) {
     if (app) return app.where === "mac" ? doAct("mac_open_app", { text: app.text }) : doAct("open_app", app);
     // The tablet's own music and volume: "pause music on my tablet", "tablet ki awaaz kam karo", "next song on the tab".
     if (/\b(tablet|tab)\b/.test(n) && /\b(pause|resume|next|previous|skip|stop|mute|unmute|volume|awaaz|awaz|aawaz|louder|quieter|ruko|roko|badhao|kam)\b/.test(n) && !/\b(screen|camera|photo|update|speed|tv|television|mac|laptop|phone|mobile|jab|when)\b/.test(n)) return doAct("tablet_media", { value: n });
+    // The tablet's PIN: "pin off karo", "auto lock on", "lock the tablet", "tablet ka pin hatao".
+    if ((/\b(pin|auto ?lock)\b/.test(n) || /\block (the |my )?(tablet|tab)\b|\b(tablet|tab) (lock|ko lock)\b/.test(n)) && !/\b(mac|laptop|macbook|computer|door|gate|car|atm|card|bank|upi|code|pincode|location|map)\b/.test(n) && require("./jarvisActions").pinModeOf(n)) return doAct("tablet_pin", { value: n });
     // "Any new mail?", "mere naye mails": a ranked summary (Smart Reading); searching mail stays with the model.
     if (/\b(mails?|e mails?|emails?|inbox|gmail)\b/.test(n) && !/\b(send|bhejo|bhej|forward|reply|compose|write|likho|from|about|regarding|search|se aaya|se aayi|pdf)\b/.test(n) && !/\bmail me\b/.test(n)) return { tool: "read_mail", args: { query: "" } };
     // What's new: phone notifications, home alerts, bills, reminders (one short summary, utils/jarvisNotices.js).

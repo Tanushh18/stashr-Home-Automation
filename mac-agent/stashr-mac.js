@@ -76,6 +76,70 @@ async function status() {
     return { battery: b ? b.pct : null, charging: b ? b.charging : null, volume: v ? v.level : null, muted: v ? v.muted : null, front, host: os.hostname() };
 }
 
+
+/* ───────── keyboard, typing, media keys (need Accessibility for node: System Settings → Privacy & Security → Accessibility) ───────── */
+const KEY_CODES = { return: 36, enter: 36, tab: 48, space: 49, delete: 51, backspace: 51, escape: 53, esc: 53, left: 123, right: 124, down: 125, up: 126,
+    home: 115, end: 119, pageup: 116, pagedown: 121, f1: 122, f2: 120, f3: 99, f4: 118, f5: 96, f6: 97, f7: 98, f8: 100, f9: 101, f10: 109, f11: 103, f12: 111 };
+const MODS = { cmd: "command down", command: "command down", shift: "shift down", option: "option down", alt: "option down", ctrl: "control down", control: "control down" };
+/** "cmd+shift+t" -> the System Events line that presses it, or "" when it is not a plain shortcut. Pure. */
+function keyScript(keys) {
+    const parts = String(keys || "").toLowerCase().replace(/\s+/g, "").split("+").filter(Boolean);
+    if (!parts.length || parts.length > 4) return "";
+    const key = parts.pop();
+    const mods = parts.map((m) => MODS[m]);
+    if (mods.some((m) => !m)) return "";
+    const using = mods.length ? ` using {${mods.join(", ")}}` : "";
+    if (KEY_CODES[key] !== undefined) return `tell application "System Events" to key code ${KEY_CODES[key]}${using}`;
+    if (/^[a-z0-9\-=[\];',./`]$/.test(key)) return `tell application "System Events" to keystroke "${q(key)}"${using}`;
+    return "";
+}
+async function pressKeys(keys) {
+    const script = keyScript(keys);
+    if (!script) return { ok: false, text: `I can't press ${keys}` };
+    const r = await osa(script);
+    return r.ok ? {} : { ok: false, text: "macOS needs permission: allow node under Privacy & Security → Accessibility" };
+}
+/** Types any text (Hindi too) by pasting it, then puts the clipboard back. */
+async function typeText(text) {
+    const old = await run("/usr/bin/pbpaste", []);
+    await new Promise((resolve) => { const p = require("child_process").spawn("/usr/bin/pbcopy"); p.on("close", resolve); p.stdin.end(String(text)); });
+    const r = await osa(`tell application "System Events" to keystroke "v" using {command down}`);
+    setTimeout(() => { const p = require("child_process").spawn("/usr/bin/pbcopy"); p.stdin.end(old.out || ""); }, 1500);
+    return r.ok ? {} : { ok: false, text: "macOS needs permission: allow node under Privacy & Security → Accessibility" };
+}
+/** The keyboard's own media keys: whatever is playing answers (Spotify, Music, YouTube in Chrome or Safari). */
+async function mediaKey(action) {
+    const code = { play_pause: 16, play: 16, pause: 16, next: 17, previous: 18 }[action] ?? 16;
+    const js = `ObjC.import("Cocoa"); ObjC.import("CoreGraphics");
+function post(down) {
+  const ev = $.NSEvent.otherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(14, {x: 0, y: 0}, down ? 0xa00 : 0xb00, 0, 0, $(), 8, (${code} << 16) | ((down ? 0xa : 0xb) << 8), -1);
+  $.CGEventPost(0, ev.CGEvent);
+}
+post(true); post(false);`;
+    const r = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", js]);
+    return r.ok ? {} : { ok: false, text: "macOS needs permission: allow node under Privacy & Security → Accessibility" };
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** WhatsApp desktop: search the chat list for a name and open the first match. */
+async function whatsappChat(name) {
+    const r = await run("/usr/bin/open", ["-a", "WhatsApp"]);
+    if (!r.ok) return { ok: false, text: "WhatsApp isn't installed on the Mac" };
+    await sleep(1500);
+    await osa(`tell application "WhatsApp" to activate`);
+    await sleep(300);
+    let k = await pressKeys("cmd+f");
+    if (k.ok === false) return k;
+    await sleep(500);
+    await pressKeys("cmd+a");
+    await typeText(name);
+    await sleep(1600);
+    await pressKeys("down");
+    await sleep(250);
+    await pressKeys("return");
+    await sleep(900);
+    return { text: `Opened ${name}'s chat.` };
+}
+
 /* ───────── the commands (the same list as server/utils/macLink.js) ───────── */
 async function runningApp(names) {
     for (const n of names) { const r = await osa(`application "${q(n)}" is running`); if (r.out === "true") return n; }
@@ -107,6 +171,12 @@ const COMMANDS = {
         return { text: v.muted ? "Your Mac is muted." : `Mac volume is at ${v.level} percent.` };
     },
     async media({ action }) {
+        // YouTube (or anything else) playing in a browser: the keyboard's media keys reach it.
+        const front = await frontApp().catch(() => "");
+        if (/chrome|safari|arc|firefox|edge|brave|youtube/i.test(front) || (action !== "play" && action && !(await runningApp(["Spotify", "Music"])))) {
+            const k = await mediaKey(action === "pause" || action === "play" ? "play_pause" : action);
+            if (k.ok !== false) return { text: { next: "Next.", previous: "Previous.", pause: "Paused.", play: "Playing." }[action] || "Done." };
+        }
         let app = await runningApp(["Spotify", "Music"]);
         // "Play some music on my laptop" with no player open: open Spotify (or Apple Music) and start it.
         if (!app && (action === "play" || !action)) {
@@ -165,6 +235,39 @@ const COMMANDS = {
         } catch (e) { return { ok: false, text: `the upload failed: ${e.message}` }; }
         finally { try { fs.unlinkSync(file); } catch (e) { /* gone */ } }
     },
+    async keys({ keys }) { return pressKeys(keys); },
+    /** A short plan from Jarvis (server/utils/screenAgent.js): only these steps, each checked here again. */
+    async steps({ steps }) {
+        const said = [];
+        for (const st of (Array.isArray(steps) ? steps : []).slice(0, 12)) {
+            let r = {};
+            if (st.do === "open_app") r = await COMMANDS.open_app({ app: st.app });
+            else if (st.do === "open_url") r = await COMMANDS.open_url({ url: st.url });
+            else if (st.do === "search") {
+                const url = st.site === "youtube" ? `https://www.youtube.com/results?search_query=${encodeURIComponent(st.text)}` : `https://www.google.com/search?q=${encodeURIComponent(st.text)}`;
+                r = await COMMANDS.search({ url });
+            }
+            else if (st.do === "keys") r = await pressKeys(st.keys);
+            else if (st.do === "type") r = await typeText(String(st.text || "").slice(0, 1000));
+            else if (st.do === "media") r = await mediaKey(st.action);
+            else if (st.do === "wait") await sleep(Math.max(100, Math.min(5000, Number(st.ms) || 800)));
+            else if (st.do === "menu") {
+                const app = appName(st.app) || st.app || await frontApp();
+                const m = await osa(`tell application "${q(app)}" to activate\ndelay 0.3\ntell application "System Events" to tell process "${q(app)}" to click menu item "${q(st.item)}" of menu "${q(st.menu)}" of menu bar 1`);
+                r = m.ok ? {} : { ok: false, text: `no menu item ${st.item} in ${st.menu}` };
+            }
+            else if (st.do === "whatsapp_chat") r = await whatsappChat(st.name);
+            else if (st.do === "whatsapp_send") {
+                r = await whatsappChat(st.name);
+                if (r.ok !== false) { await typeText(String(st.text || "").slice(0, 1000)); await sleep(400); await pressKeys("return"); r = { text: `Sent to ${st.name}.` }; }
+            }
+            else continue;
+            if (r && r.ok === false) return { ok: false, text: r.text || `step ${st.do} failed` };
+            if (r && r.text) said.push(r.text);
+            if (st.do === "open_app" || st.do === "open_url" || st.do === "search") await sleep(1200);
+        }
+        return { text: said.length ? said[said.length - 1] : "" };
+    },
     async brightness({ action }) {
         const r = await osa(`tell application "System Events" to key code ${action === "down" ? 145 : 144}`);
         return r.ok ? {} : { ok: false, text: "macOS needs permission: allow node under Accessibility" };
@@ -218,5 +321,5 @@ async function connect() {
 }
 
 setInterval(async () => post("/home/mac/status", { status: await status() }), 60000).unref();
-module.exports = { appName, COMMANDS, status };
+module.exports = { appName, COMMANDS, status, keyScript };
 if (require.main === module) connect();
