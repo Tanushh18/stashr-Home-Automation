@@ -30,7 +30,9 @@ function buildBody({ model, messages, params, settings, stream }) {
   if (params.top_p !== undefined) options.top_p = params.top_p;
   if (params.max_tokens !== undefined) options.num_predict = params.max_tokens;
   if (params.stop !== undefined) options.stop = params.stop;
-  return { model, messages, stream, think: settings.think === true, keep_alive: settings.keepAlive, options };
+  // Ollama wants a number for "forever"/"now" (-1, 0) and a unit string for a delay ("3m"); a bare "-1" string is rejected.
+  const keep = /^-?\d+$/.test(String(settings.keepAlive)) ? Number(settings.keepAlive) : settings.keepAlive;
+  return { model, messages, stream, think: settings.think === true, keep_alive: keep, options };
 }
 
 /** One non-streaming chat. Returns { text, inputTokens, outputTokens, finish, exact }. */
