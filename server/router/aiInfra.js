@@ -16,6 +16,7 @@ const acct = require("../aiGateway/lib/accounting");
 const prompts = require("../aiGateway/lib/prompts");
 const ollama = require("../aiGateway/lib/ollama");
 const sys = require("../aiGateway/lib/sysmetrics");
+const { isProtected } = require("../aiGateway/lib/protected");
 
 const router = express.Router();
 const PERMS = ["chat", "models", "usage", "account"];
@@ -42,6 +43,7 @@ const parsePerms = (p) => { if (p === undefined) return undefined; if (!Array.is
 const parseModels = async (list) => {
   if (list === undefined) return undefined;
   if (!Array.isArray(list) || list.length > 50 || !list.every((x) => typeof x === "string" && MODEL_RE.test(x))) throw httpError(400, "allowedModels must be a list of model names.");
+  if (list.some(isProtected)) throw httpError(403, "Stashr app models are locked and cannot be granted to anyone.");
   const known = new Set((await M.AiModel.find({}).select("name").lean()).map((m) => m.name));
   const unknown = list.filter((x) => !known.has(x));
   if (unknown.length) throw httpError(400, "Unknown model: " + unknown[0]);
@@ -282,15 +284,17 @@ router.get("/admin/models", adminOnly, wrap(async (req, res) => {
   const [reg, oll] = await Promise.all([M.AiModel.find({}).sort({ createdAt: 1 }).lean(), ollamaState()]);
   const inst = new Map(oll.installed.map((m) => [m.name, m])), loaded = new Set(oll.loaded.map((m) => m.name));
   const registered = new Set(reg.map((m) => m.name));
-  res.json({ ollamaReachable: oll.reachable, models: reg.map((m) => ({ ...m, installed: inst.has(m.name), sizeBytes: inst.has(m.name) ? inst.get(m.name).size : 0, loaded: loaded.has(m.name) })), unregistered: oll.installed.filter((m) => !registered.has(m.name)).map((m) => ({ name: m.name, sizeBytes: m.size })), note: "Installing a model never routes traffic to it. Register it, test it, then enable it and (separately) make it the default." });
+  res.json({ ollamaReachable: oll.reachable, models: reg.filter((m) => !isProtected(m.name)).map((m) => ({ ...m, installed: inst.has(m.name), sizeBytes: inst.has(m.name) ? inst.get(m.name).size : 0, loaded: loaded.has(m.name) })), unregistered: oll.installed.filter((m) => !registered.has(m.name)).map((m) => ({ name: m.name, sizeBytes: m.size, protected: isProtected(m.name) })), note: "Installing a model never routes traffic to it. Register it, test it, then enable it and (separately) make it the default." });
 }));
 router.post("/admin/models", adminOnly, wrap(async (req, res) => {
   const b = req.body || {}; if (!MODEL_RE.test(String(b.name || ""))) throw httpError(400, "Invalid model name.");
+  if (isProtected(b.name)) throw httpError(403, "That model belongs to a Stashr app (Jarvis, Stashr Qwen, Deal Radar) and is locked: it can never be used through the API.");
   if (await M.AiModel.exists({ name: b.name })) throw httpError(409, "That model is already registered.");
   const m = await M.AiModel.create({ name: b.name, label: String(b.label || "").slice(0, 80), contextLength: int(b.contextLength || 4096, "contextLength", 262144), notes: String(b.notes || "").slice(0, 300), enabled: false });
   await audit(req, "model.register", m.name); res.status(201).json({ model: m });
 }));
 router.patch("/admin/models/:name", adminOnly, wrap(async (req, res) => {
+  if (isProtected(req.params.name)) throw httpError(403, "That model is locked and can never be used through the API.");
   const b = req.body || {}, m = await M.AiModel.findOne({ name: req.params.name }); if (!m) throw httpError(404, "Unknown model.");
   if (b.label !== undefined) m.label = String(b.label).slice(0, 80);
   if (b.aliases !== undefined) {
@@ -311,6 +315,7 @@ router.patch("/admin/models/:name", adminOnly, wrap(async (req, res) => {
 }));
 /** A small real inference, timed, with Ollama's memory before and after. Refused when the gateway is busy so it cannot starve users. */
 router.post("/admin/models/:name/test", adminOnly, rateLimit({ windowMs: 60000, max: 4, message: "Wait before testing again." }), wrap(async (req, res) => {
+  if (isProtected(req.params.name)) throw httpError(403, "That model is locked and can never be used through the API.");
   const m = await M.AiModel.findOne({ name: req.params.name }); if (!m) throw httpError(404, "Unknown model.");
   const gw = await gatewayState(); if (gw.online && gw.queue && (gw.queue.active > 0 || gw.queue.waiting > 0)) throw httpError(409, "The gateway is serving requests; test again when idle.");
   const settings = await settingsLib.getSettings(true), before = sys.processRssBytes("ollama"), t0 = Date.now();

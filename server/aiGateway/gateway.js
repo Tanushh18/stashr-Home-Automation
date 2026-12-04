@@ -13,6 +13,8 @@ const groq = require("./lib/groq");
 const prompts = require("./lib/prompts");
 const acct = require("./lib/accounting");
 const InferenceQueue = require("./lib/queue");
+const routing = require("./lib/routing");
+const { isProtected } = require("./lib/protected");
 
 const queue = new InferenceQueue();
 const VERSION = "1.0.0";
@@ -82,15 +84,7 @@ async function modelPolicy(user, key, settings) {
   const registered = await AiModel.find({ enabled: true }).lean();
   const byUser = user.allowedModels.length ? user.allowedModels : [settings.defaultModel];
   const byKey = key.allowedModels && key.allowedModels.length ? key.allowedModels : null;
-  return registered.filter((m) => byUser.includes(m.name) && (!byKey || byKey.includes(m.name)));
-}
-
-/** "auto": code-looking or long requests go to the model aliased "code"/"quality", short plain ones to "fast"; otherwise the default. Only models the caller may use are considered. */
-function pickAuto(allowed, messages, settings) {
-  const by = (alias) => allowed.find((m) => m.aliases && m.aliases.includes(alias));
-  const text = messages.map((m) => m.content).join("\n");
-  const codey = /```|\b(function|def |class |import |const |SELECT |npm |git |docker|systemctl|journalctl|stack trace|error:|exception)\b/i.test(text);
-  return (codey && by("code")) || (text.length > 1500 && by("quality")) || (!codey && text.length < 300 && by("fast")) || allowed.find((m) => m.name === settings.defaultModel) || allowed[0] || null;
+  return registered.filter((m) => !isProtected(m.name)).filter((m) => byUser.includes(m.name) && (!byKey || byKey.includes(m.name)));
 }
 
 /* ---------- request validation ---------- */
@@ -122,8 +116,9 @@ function validateChat(body, settings) {
   if (body.stream !== undefined && typeof body.stream !== "boolean") return bad("'stream' must be a boolean.");
   if (body.n !== undefined && body.n !== 1) return bad("Only n=1 is supported.");
   if (body.model !== undefined && (typeof body.model !== "string" || body.model.length > 100)) return bad("'model' must be a string.");
+  if (body.task !== undefined && !routing.TASKS.includes(body.task)) return bad("'task' must be one of: " + routing.TASKS.join(", ") + ".");
   if (body.conversation_id !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(String(body.conversation_id))) return bad("'conversation_id' must be 1-64 letters, digits, - or _.");
-  return { messages, params, stream: body.stream === true, model: body.model, includeUsage: Boolean(body.stream_options && body.stream_options.include_usage), conversationId: body.conversation_id, profile: typeof body.prompt_profile === "string" ? body.prompt_profile.slice(0, 60) : "" };
+  return { messages, params, stream: body.stream === true, model: body.model, includeUsage: Boolean(body.stream_options && body.stream_options.include_usage), conversationId: body.conversation_id, task: body.task, profile: typeof body.prompt_profile === "string" ? body.prompt_profile.slice(0, 60) : "" };
 }
 
 const chunk = (id, created, model, delta, finish, usage) => ({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta, finish_reason: finish || null }], ...(usage ? { usage } : {}) });
@@ -138,12 +133,18 @@ async function chatHandler(req, res) {
   if (v.error) return refuse(400, "invalid_request", v.error, { category: "validation" });
 
   const allowed = await modelPolicy(user, key, settings);
+  const history0 = [];
   const asked = v.model || settings.defaultModel;
-  const registered = asked === "auto" ? pickAuto(allowed, v.messages, settings) : await AiModel.findOne({ $or: [{ name: asked }, { aliases: asked }] }).lean();
+  let task = "";
+  let registered;
+  if (asked === "auto") { const r = routing.route({ allowed, messages: [...history0, ...v.messages], settings, hint: v.task }); registered = r.model; task = r.task; }
+  else registered = await AiModel.findOne({ $or: [{ name: asked }, { aliases: asked }] }).lean();
+  if (registered && isProtected(registered.name)) registered = null;     // Stashr's own models are never served, even if one was registered by mistake
   if (!registered || !registered.enabled) return refuse(404, "model_not_found", `The model '${asked}' does not exist.`, { category: "model" });
   const wanted = registered.name;                                  // an alias or "auto" resolves to a real model, then the normal permission check applies
   if (!allowed.some((m) => m.name === wanted)) return refuse(403, "model_not_allowed", `Your key is not allowed to use '${wanted}'.`, { category: "model" }, "permission_error");
   ctx.model = wanted;
+  if (task) { res.set("X-Stashr-Task", task); } res.set("X-Stashr-Model", wanted);
 
   const retryRpm = hitWindow("k:" + key.keyId, key.limits.rpm) || hitWindow("u:" + user.userId, user.limits.rpm);
   if (retryRpm) return refuse(429, "rate_limit_exceeded", "Too many requests per minute. Slow down.", { category: "rate_limit", retryAfter: retryRpm }, "rate_limit_error");

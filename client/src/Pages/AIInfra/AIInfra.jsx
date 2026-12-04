@@ -143,7 +143,7 @@ function Models() {
             {m.enabled && !m.isDefault && <button className="btn btn--ghost btn--sm" type="button" onClick={() => window.confirm(`Send ALL default traffic to ${m.name}?`) && run("d" + m.name, () => aiAdmin.saveModel(m.name, { isDefault: true, confirm: m.name }), "Default changed")}>Make default</button>}</span>] }))} empty="No models." />
       </Card>
       {d && d.unregistered.length > 0 && <Card title="Installed in Ollama but not registered" hint="Existing models (Jarvis, Stashr Qwen…) are untouched and never served until you register and enable them.">
-        <Table head={["Model", "Size", ""]} rows={d.unregistered.map((m) => ({ key: m.name, cells: [m.name, gb(m.sizeBytes), <button className="btn btn--ghost btn--sm" type="button" onClick={() => run("r" + m.name, () => aiAdmin.addModel({ name: m.name }), "Registered (disabled)")}>Register</button>] }))} />
+        <Table head={["Model", "Size", ""]} rows={d.unregistered.map((m) => ({ key: m.name, cells: [m.name, gb(m.sizeBytes), m.protected ? <Tone v="bad">locked: Stashr app model</Tone> : <button className="btn btn--ghost btn--sm" type="button" onClick={() => run("r" + m.name, () => aiAdmin.addModel({ name: m.name }), "Registered (disabled)")}>Register</button>] }))} />
       </Card>}
       <Card title="Register another model" hint="Install it first with `ollama pull <name>` on the VM (the AI Manager on the Server Manager page can pull approved models). Registering never routes traffic.">
         <div className="aii-row"><input placeholder="e.g. qwen3.5:9b" value={name} onChange={(e) => setName(e.target.value)} /><button className="btn btn--secondary btn--sm" type="button" disabled={!name} onClick={() => run("add", () => aiAdmin.addModel({ name }), "Registered").then(() => setName(""))}>Register</button></div>
@@ -219,6 +219,9 @@ function Settings() {
           <Field label="Keep model loaded after use" hint="e.g. 3m, 0 = unload at once"><input value={s.keepAlive} onChange={(e) => setS({ ...s, keepAlive: e.target.value })} /></Field>
           <Field label="Public API address" hint="Shown in the docs, e.g. https://ai.your-domain.com"><input value={s.publicBaseUrl} onChange={(e) => setS({ ...s, publicBaseUrl: e.target.value })} /></Field></div>
         <label className="aii-check"><input type="checkbox" checked={s.think} onChange={(e) => setS({ ...s, think: e.target.checked })} />Let the model "think" before answering (slower)</label>
+      </Card>
+      <Card title="Auto routing by type of work" hint='A request with "model": "auto" is classified (code, infra, hindi, extract, quick, longform, general) and sent to the alias below. A request may also force one with "task". Stashr app models are locked and can never be a target.'>
+        <div className="aii-grid">{Object.keys(s.routing).map((t) => <Field key={t} label={t}><input value={s.routing[t]} onChange={(e) => setS({ ...s, routing: { ...s.routing, [t]: e.target.value.trim() } })} /></Field>)}</div>
       </Card>
       <Card title="Data and retention" hint="Prompts and answers are never logged. Request metadata is deleted automatically after the retention period.">
         {num("retentionDays", "Request log retention (days)")}

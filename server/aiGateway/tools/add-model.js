@@ -12,6 +12,7 @@ const { AiModel } = require("../models");
 const ollama = require("../lib/ollama");
 const { getSettings, seedModels } = require("../lib/settings");
 const sys = require("../lib/sysmetrics");
+const { isProtected } = require("../lib/protected");
 
 const args = process.argv.slice(2);
 const name = args.find((a) => !a.startsWith("--") && args[args.indexOf(a) - 1] !== "--alias");
@@ -19,6 +20,7 @@ const aliases = args.flatMap((a, i) => (args[i - 1] === "--alias" ? a.split(",")
 const enable = args.includes("--enable");
 if (!name || !/^[A-Za-z0-9._:/-]{1,100}$/.test(name)) { console.error("usage: add-model.js <ollama-model> [--alias a,b] [--enable]"); process.exit(2); }
 
+if (isProtected(name)) { console.error(`REFUSED ${name} belongs to a Stashr app (Jarvis / Stashr Qwen / Deal Radar) and is locked: it can never be used through the API.`); process.exit(3); }
 (async () => {
   await mongoose.connect(databaseUrl()); await seedModels();
   const settings = await getSettings(true);
