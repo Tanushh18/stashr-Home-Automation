@@ -85,6 +85,14 @@ async function modelPolicy(user, key, settings) {
   return registered.filter((m) => byUser.includes(m.name) && (!byKey || byKey.includes(m.name)));
 }
 
+/** "auto": code-looking or long requests go to the model aliased "code"/"quality", short plain ones to "fast"; otherwise the default. Only models the caller may use are considered. */
+function pickAuto(allowed, messages, settings) {
+  const by = (alias) => allowed.find((m) => m.aliases && m.aliases.includes(alias));
+  const text = messages.map((m) => m.content).join("\n");
+  const codey = /```|\b(function|def |class |import |const |SELECT |npm |git |docker|systemctl|journalctl|stack trace|error:|exception)\b/i.test(text);
+  return (codey && by("code")) || (text.length > 1500 && by("quality")) || (!codey && text.length < 300 && by("fast")) || allowed.find((m) => m.name === settings.defaultModel) || allowed[0] || null;
+}
+
 /* ---------- request validation ---------- */
 function validateChat(body, settings) {
   const bad = (m) => ({ error: m });
@@ -130,9 +138,10 @@ async function chatHandler(req, res) {
   if (v.error) return refuse(400, "invalid_request", v.error, { category: "validation" });
 
   const allowed = await modelPolicy(user, key, settings);
-  const wanted = v.model || settings.defaultModel;
-  const registered = await AiModel.findOne({ name: wanted }).lean();
-  if (!registered || !registered.enabled) return refuse(404, "model_not_found", `The model '${wanted}' does not exist.`, { category: "model" });
+  const asked = v.model || settings.defaultModel;
+  const registered = asked === "auto" ? pickAuto(allowed, v.messages, settings) : await AiModel.findOne({ $or: [{ name: asked }, { aliases: asked }] }).lean();
+  if (!registered || !registered.enabled) return refuse(404, "model_not_found", `The model '${asked}' does not exist.`, { category: "model" });
+  const wanted = registered.name;                                  // an alias or "auto" resolves to a real model, then the normal permission check applies
   if (!allowed.some((m) => m.name === wanted)) return refuse(403, "model_not_allowed", `Your key is not allowed to use '${wanted}'.`, { category: "model" }, "permission_error");
   ctx.model = wanted;
 

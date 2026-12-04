@@ -293,6 +293,12 @@ router.post("/admin/models", adminOnly, wrap(async (req, res) => {
 router.patch("/admin/models/:name", adminOnly, wrap(async (req, res) => {
   const b = req.body || {}, m = await M.AiModel.findOne({ name: req.params.name }); if (!m) throw httpError(404, "Unknown model.");
   if (b.label !== undefined) m.label = String(b.label).slice(0, 80);
+  if (b.aliases !== undefined) {
+    if (!Array.isArray(b.aliases) || b.aliases.length > 6 || !b.aliases.every((a) => /^[a-z0-9-]{2,30}$/.test(a) && a !== "auto")) throw httpError(400, "Aliases are up to 6 short lowercase names (not 'auto').");
+    const clash = await M.AiModel.findOne({ name: { $ne: m.name }, $or: [{ aliases: { $in: b.aliases } }, { name: { $in: b.aliases } }] }).lean();
+    if (clash) throw httpError(409, "Another model already uses that alias.");
+    m.aliases = b.aliases;
+  }
   if (b.notes !== undefined) m.notes = String(b.notes).slice(0, 300);
   if (b.enabled !== undefined) { if (b.enabled === true && !m.benchmark) throw httpError(409, "Run the model test first: a model must be tested before it can serve traffic."); if (b.enabled === false && m.isDefault) throw httpError(409, "Switch the default model first."); m.enabled = b.enabled === true; }
   if (b.isDefault === true) {

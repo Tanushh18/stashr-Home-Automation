@@ -117,6 +117,7 @@ const aiModelSchema = new Schema({
   label: { type: String, default: "" },
   enabled: { type: Boolean, default: false },                           // served to API users only after an admin turns it on
   isDefault: { type: Boolean, default: false },
+  aliases: { type: [String], default: [] },                             // friendly names a request may use: fast, code, quality...
   contextLength: { type: Number, default: 4096 },
   notes: { type: String, default: "" },
   benchmark: { type: Schema.Types.Mixed, default: null },               // result of the last admin-run test
