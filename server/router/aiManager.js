@@ -17,8 +17,8 @@ const AiLearningExample = require("../models/aiLearningExample");
 const router = express.Router();
 const adminOnly = [authenticate, (req, res, next) => isAdminEmail(req.rootUser && req.rootUser.email) ? next() : res.status(403).json({ error: "Not allowed." })];
 const GB = 1024 ** 3;
-const ALLOWED_PULLS = new Set(["gemma3:4b", "phi4-mini", "qwen3:4b"]);
-const PULL_MIN_FREE_GB = 8;
+const ALLOWED_PULLS = new Set(["qwen3.5:9b", "gemma3:4b", "phi4-mini", "qwen3:4b"]);
+const PULL_MIN_FREE_GB = 8;   // qwen3.5:9b is ~6.6 GB; the 6 GB RAM check below also guards the download
 let pullJob = null;
 let pullChild = null;
 
@@ -131,6 +131,7 @@ async function snapshot() {
       jarvisThreads: Number(process.env.JARVIS_THREADS) || 4
     },
     candidates: [
+      { name: "qwen3.5:9b", label: "Qwen 3.5 9B", purpose: "Primary model of the Stashr AI API", approximateDownloadGb: 6.6 },
       { name: "gemma3:4b", label: "Gemma 3 4B", purpose: "General assistant benchmark", approximateDownloadGb: 3.3 },
       { name: "phi4-mini", label: "Phi-4 Mini", purpose: "Reasoning benchmark", approximateDownloadGb: 2.5 },
       { name: "qwen3:4b", label: "Qwen3 4B", purpose: "General assistant benchmark", approximateDownloadGb: 2.5 }

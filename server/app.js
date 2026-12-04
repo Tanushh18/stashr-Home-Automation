@@ -193,6 +193,7 @@ app.use("/api/ota", require("./router/ota"));
 app.use("/api/reminders", require("./router/reminders"));
 app.use("/api/server-manager", require("./router/serverManager"));
 app.use("/api/ai-manager", require("./router/aiManager"));
+app.use("/api/ai-infra", require("./router/aiInfra"));   // AI platform control plane: API keys, users, quotas, prompts, analytics (the public API is the separate AI gateway)
 // The SMS service: the phones (SMS Service app) and the websites that hand their SMS to Stashr (router/smsGateway.js)
 const smsService = require("./router/smsGateway");
 app.use("/api/sms-gateway", smsService.gateway);
