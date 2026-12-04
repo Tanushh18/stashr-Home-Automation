@@ -29,6 +29,12 @@ const mobileOf = (v) => { const d = String(v || "").replace(/\D/g, "").slice(-10
 const mpinOk = (v) => /^\d{4,6}$/.test(String(v || ""));
 const clean = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The digits of a typed number without +91 / 0091 / a leading 0, so "098111 11111" finds "+919811111111". "" if under 3 digits. */
+const phoneDigits = (t) => {
+    let d = String(t || "").replace(/\D/g, "");
+    if (d.length > 10) d = d.replace(/^(0091|091|91|0)/, "");
+    return d.length >= 3 ? d.slice(0, 10) : "";
+};
 const fail = (res, e, fallback) => res.status(Number.isInteger(e.status) ? e.status : 500).json({ error: Number.isInteger(e.status) ? e.message : fallback });
 
 const publicUser = (u) => ({ id: String(u._id), name: u.name, mobileNumber: u.mobileNumber, isAdmin: !!u.isAdmin, origins: u.isAdmin ? ["*"] : u.origins || [] });
@@ -124,7 +130,9 @@ router.get("/leads-app/me", appLimiter, appAuth, async (req, res) => {
     try {
         const u = req.appUser;
         const lists = await Lead.aggregate([{ $match: scope(u) }, { $group: { _id: "$origin", n: { $sum: 1 } } }, { $sort: { n: -1 } }]);
-        const statuses = await Lead.aggregate([{ $match: scope(u) }, { $group: { _id: "$status", n: { $sum: 1 } } }, { $sort: { n: -1 } }]);
+        // "New" and no status are the same thing: one chip, always first.
+        const statuses = await Lead.aggregate([{ $match: scope(u) }, { $group: { _id: { $cond: [{ $in: [{ $ifNull: ["$status", ""] }, ["", "New"]] }, "", "$status"] }, n: { $sum: 1 } } }, { $sort: { n: -1 } }]);
+        statuses.sort((a, b) => (a._id === "" ? -1 : b._id === "" ? 1 : 0));
         const categories = await Lead.aggregate([{ $match: { ...scope(u), category: { $nin: ["", null] } } }, { $group: { _id: "$category", n: { $sum: 1 } } }, { $sort: { n: -1 } }, { $limit: 40 }]);
         res.json({ user: publicUser(u), lists: lists.map((x) => ({ name: x._id || "(no list)", count: x.n })),
             statuses: statuses.map((x) => ({ name: x._id || "", count: x.n })), categories: categories.map((x) => ({ name: x._id, count: x.n })), statusSuggestions: STATUSES });
@@ -136,17 +144,19 @@ router.get("/leads-app/leads", appLimiter, appAuth, async (req, res) => {
         const q = req.query || {};
         const and = [scope(req.appUser)];
         if (q.list) and.push({ origin: String(q.list) === "(no list)" ? { $in: ["", null] } : String(q.list) });
-        if (q.status !== undefined && q.status !== "all") and.push({ status: String(q.status) === "" ? { $in: ["", null] } : String(q.status) });
+        if (q.status !== undefined && q.status !== "all") and.push({ status: ["", "New"].includes(String(q.status)) ? { $in: ["", null, "New"] } : String(q.status) });
         if (q.category) and.push({ category: String(q.category) });
         const text = clean(q.q, 80);
         if (text) {
             const re = new RegExp(escapeRe(text), "i");
-            const digits = text.replace(/\D/g, "");
-            and.push({ $or: [{ name: re }, { notes: re }, { requirement: re }, { address: re }, { category: re }, ...(digits.length >= 4 ? [{ phone: new RegExp(digits) }] : [])] });
+            const num = phoneDigits(text);
+            const byPhone = num ? [{ phone: new RegExp(num) }, { alternatePhones: new RegExp(num) }] : [];
+            // A number typed with spaces, dashes, +91 or a leading 0 still finds the lead (main or other numbers).
+            and.push({ $or: /^[\d\s()+-]+$/.test(text) && num ? byPhone : [{ name: re }, { notes: re }, { requirement: re }, { address: re }, { category: re }, { email: re }, ...byPhone] });
         }
         const page = Math.max(1, Math.floor(Number(q.page) || 1)), size = Math.min(100, Math.max(10, Math.floor(Number(q.size) || 30)));
         const filter = { $and: and };
-        const [total, rows] = await Promise.all([Lead.countDocuments(filter), Lead.find(filter).sort({ updatedAt: -1, _id: -1 }).skip((page - 1) * size).limit(size).lean()]);
+        const [total, rows] = await Promise.all([Lead.countDocuments(filter), Lead.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * size).limit(size).lean()]);
         res.json({ total, page, size, leads: rows.map(leadOut) });
     } catch (e) { fail(res, e, "Could not load the leads."); }
 });
@@ -292,4 +302,5 @@ router.delete("/api/leads-app/users/:id", adminLimiter, ...admin, async (req, re
 });
 
 module.exports = router;
+module.exports.phoneDigits = phoneDigits;
 module.exports.STATUSES = STATUSES;

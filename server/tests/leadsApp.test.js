@@ -74,4 +74,24 @@ describe("Leads app", () => {
     test("only a signed-in Stashr user can reach the admin list", async () => {
         assert.equal((await request(app).get("/api/leads-app/users")).status, 401);
     });
+
+    test("a number finds its lead however it is typed; New and no status are one chip, first; newest leads stay on top", async () => {
+        const auth = { Authorization: "Bearer " + (await login("9811000000", "1234")).body.accessToken };
+        await Lead.create([
+            { ownerId: owner, phone: "+919876500001", name: "D", origin: "Calling data", status: "New", alternatePhones: ["+919999012345"] },
+            { ownerId: owner, phone: "+919811111114", name: "E", origin: "Calling data", status: "Interested" }
+        ]);
+        const names = async (qs) => (await request(app).get("/leads-app/leads?" + qs).set(auth)).body.leads.map((l) => l.name);
+        for (const typed of ["98765 00001", "+91 98765-00001", "098765 00001", "0091 9876500001", "76500"]) assert.deepEqual(await names("q=" + encodeURIComponent(typed)), ["D"], typed);
+        assert.deepEqual(await names("q=" + encodeURIComponent("99990 12345")), ["D"]);              // the other number
+        assert.deepEqual(await names("q=1111"), ["E", "A"]);                                            // digits never match names or notes
+        assert.deepEqual(await names("status="), ["D", "A"]);                                           // "New" and blank together
+        assert.deepEqual(await names("status=New"), ["D", "A"]);
+        assert.deepEqual(await names("status=all"), ["E", "D", "A"]);                                   // newest first
+        await request(app).patch(`/leads-app/leads/${(await Lead.findOne({ name: "A" }))._id}`).set(auth).send({ notes: "x" });
+        assert.deepEqual(await names("status=all"), ["E", "D", "A"]);                                   // an edit does not move it
+        const me = (await request(app).get("/leads-app/me").set(auth)).body;
+        assert.deepEqual(me.statuses[0], { name: "", count: 2 });
+        assert.equal(me.statuses.filter((s) => s.name === "New").length, 0);
+    });
 });
