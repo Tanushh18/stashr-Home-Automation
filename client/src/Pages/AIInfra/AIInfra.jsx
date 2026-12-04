@@ -107,7 +107,7 @@ function ApiManager({ models }) {
           <Field label="Expires"><input type="date" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} /></Field>
         </div>
         <Field label="Permissions"><PermPicker value={form.permissions} onChange={(permissions) => setForm({ ...form, permissions })} /></Field>
-        <Field label="Models (empty = whatever the user may use)"><ModelPicker models={models} value={form.allowedModels} onChange={(allowedModels) => setForm({ ...form, allowedModels })} /></Field>
+        <Field label={form.userId === "__new" ? "Models (none ticked = every enabled model)" : "Models (none ticked = the user's allowed models; an existing user with none gets only the default)"}><ModelPicker models={models} value={form.allowedModels} onChange={(allowedModels) => setForm({ ...form, allowedModels })} /></Field>
         <Field label="Key limits (0 = follow the user's limits; the smaller always wins)"><LimitFields value={form.limits} onChange={(limits) => setForm({ ...form, limits })} /></Field>
         <button className="btn btn--primary btn--sm" type="button" disabled={!form.userId || !form.name || (form.userId === "__new" && !(form.person || "").trim())} onClick={create}>Generate key</button>
       </Card>

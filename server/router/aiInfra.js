@@ -208,7 +208,9 @@ router.post("/admin/keys", adminOnly, rateLimit({ windowMs: 60000, max: 30, mess
     const nm = String(b.newUser.name || "").trim();
     if (!nm || nm.length > 80) throw httpError(400, "Give the person a name (up to 80 characters).");
     const limits = b.limits && Object.keys(b.limits).some((k) => Number(b.limits[k]) > 0) ? parseLimits(b.limits) : undefined;
-    user = (await M.AiUser.create({ userId: "ext_" + require("node:crypto").randomBytes(6).toString("hex"), name: nm, email: String(b.newUser.email || "").slice(0, 200), external: true, enabled: true, allowedModels: am || [], ...(limits ? { limits } : {}) })).toObject();
+    // Nothing ticked = open: the person may use every model that is enabled right now (Stashr app models are locked and never included). Models enabled later are not added automatically.
+    const open = (await M.AiModel.find({ enabled: true }).select("name").lean()).map((m) => m.name).filter((n) => !isProtected(n));
+    user = (await M.AiUser.create({ userId: "ext_" + require("node:crypto").randomBytes(6).toString("hex"), name: nm, email: String(b.newUser.email || "").slice(0, 200), external: true, enabled: true, allowedModels: am && am.length ? am : open, ...(limits ? { limits } : {}) })).toObject();
     await audit(req, "user.create.external", user.userId, { name: nm });
   } else {
     user = await M.AiUser.findOne({ userId: String(b.userId || "") }).lean();
