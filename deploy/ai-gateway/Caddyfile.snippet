@@ -1,0 +1,25 @@
+# Append to the existing Caddyfile (do not replace it). Replace ai.example.com with a hostname whose DNS A/AAAA record
+# ALREADY points at this VM: Caddy only gets a certificate for a name that resolves here. install.sh refuses to continue otherwise.
+ai.example.com {
+	encode zstd gzip
+	request_body {
+		max_size 512KB
+	}
+	# Only the public API paths leave the VM; everything else, including any admin path, is not routed at all.
+	@api path /v1/*
+	handle @api {
+		reverse_proxy 127.0.0.1:8788 {
+			flush_interval -1          # do not buffer server-sent events
+			transport http {
+				response_header_timeout 200s
+			}
+		}
+	}
+	handle {
+		respond "Not found" 404
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

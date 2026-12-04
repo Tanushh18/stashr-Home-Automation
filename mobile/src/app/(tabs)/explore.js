@@ -33,7 +33,7 @@ const SECTIONS = [
       { title: "Money and bank SMS", subtitle: "Read permitted bank SMS on this Android device and sync payments", icon: "note", path: "/money", native: true, feature: "money" },
       { title: "Bills", subtitle: "Recurring bills, due dates and payment tracking", icon: "clock", path: "/bills", native: false, feature: "money" },
       { title: "SMS sender console", subtitle: "Manage campaign sheets, limits, sending phones and delivery logs", icon: "mail", path: "/sms", native: false, feature: "smartHome" },
-      { title: "LinkedIn job auto-apply", subtitle: "Job search and application workflow", icon: "user", path: "/linkedin", native: false, feature: "smartHome" },
+      { title: "LinkedIn job auto-apply", subtitle: "Job search and application workflow", icon: "user", path: "/linkedin", native: true, feature: "smartHome" },
       { title: "Company-site jobs", subtitle: "Apply through employer career sites", icon: "globe", path: "/linkedin/company-sites", native: false, feature: "smartHome" },
       { title: "Visual form lab", subtitle: "Test form detection and application status", icon: "scan", path: "/job-agent-test", native: false, feature: "smartHome" },
     ],

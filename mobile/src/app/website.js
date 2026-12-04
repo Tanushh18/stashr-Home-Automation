@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   BackHandler,
   Linking,
   Platform,
@@ -20,6 +19,8 @@ const WEBSITE_BASE = String(
   Constants.expoConfig?.extra?.websiteUrl ||
   "https://stashr-client.onrender.com"
 ).replace(/\/+$/, "");
+
+const FIT_JS = `(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';document.head&&document.head.appendChild(m);}m&&(m.content='width=device-width,initial-scale=1,viewport-fit=cover');document.addEventListener('DOMContentLoaded',function(){var s=document.createElement('style');s.textContent='html,body{max-width:100vw;overflow-x:hidden;-webkit-tap-highlight-color:transparent}img,video{max-width:100%}';document.head.appendChild(s);});})();true;`;
 
 function first(value) {
   return Array.isArray(value) ? value[0] : value;
@@ -49,6 +50,7 @@ export default function WebsiteScreen() {
   const [url, setUrl] = useState(() => makeTarget(params.path));
   const [canGoBack, setCanGoBack] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
 
   const pageTitle = String(first(params.title) || "Stashr website");
@@ -62,7 +64,6 @@ export default function WebsiteScreen() {
     setUrl(makeTarget(params.path));
     setCanGoBack(false);
     setError("");
-    setLoading(true);
   }, [params.path]);
 
   const back = useCallback(() => {
@@ -157,6 +158,7 @@ export default function WebsiteScreen() {
         </Pressable>
       </View>
 
+      {loading && progress < 1 ? <View style={{ height: 3, width: `${Math.max(8, progress * 100)}%`, backgroundColor: theme.accent }} /> : null}
       {error ? (
         <View style={styles.error}>
           <Text style={styles.errorText}>{error}</Text>
@@ -165,7 +167,6 @@ export default function WebsiteScreen() {
 
       <WebView
         ref={web}
-        key={url}
         source={{ uri: url }}
         style={{ flex: 1, backgroundColor: theme.bg }}
         originWhitelist={["https://*", "about:blank"]}
@@ -197,13 +198,14 @@ export default function WebsiteScreen() {
           const downloadUrl = event?.nativeEvent?.downloadUrl;
           if (downloadUrl && downloadUrl.startsWith("https://")) Linking.openURL(downloadUrl).catch(() => {});
         }}
-        startInLoadingState
-        renderLoading={() => (
-          <View style={styles.loading}>
-            <ActivityIndicator color={theme.accent} size="large" />
-            <Text style={styles.loadingText}>Opening {pageTitle}…</Text>
-          </View>
-        )}
+        onLoadProgress={(e) => setProgress(e.nativeEvent.progress)}
+        injectedJavaScriptBeforeContentLoaded={FIT_JS}
+        androidLayerType="hardware"
+        overScrollMode="never"
+        setBuiltInZoomControls={false}
+        textZoom={100}
+        decelerationRate="normal"
+        nestedScrollEnabled
       />
       {error ? (
         <Pressable onPress={load} style={{ padding: 12, alignItems: "center", backgroundColor: theme.surfaceSolid }}>

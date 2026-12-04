@@ -232,6 +232,35 @@ export const draftAiLearningExample = (body) => instance.post("/api/ai-manager/e
 export const addAiLearningExample = (body) => instance.post("/api/ai-manager/examples", body, { timeout: 12000 }).then((r) => r.data);
 export const reviewAiLearningExample = (id, action) => instance.patch("/api/ai-manager/examples/" + encodeURIComponent(id), { action }).then((r) => r.data);
 export const downloadAiLearningExamples = () => instance.get("/api/ai-manager/examples/export", { responseType: "blob", timeout: 30000 }).then((r) => r.data);
+/* ── AI Infrastructure (Stashr AI platform): admin control plane and the signed-in user's own AI API ── */
+const ai = (path, opt = {}) => instance.request({ url: "/api/ai-infra" + path, timeout: 20000, ...opt }).then((r) => r.data);
+export const aiAdmin = {
+  overview: () => ai("/admin/overview"), health: () => ai("/admin/health"),
+  settings: () => ai("/admin/settings"), saveSettings: (data) => ai("/admin/settings", { method: "PUT", data }),
+  stashrUsers: (q) => ai("/admin/stashr-users", { params: { q } }), users: () => ai("/admin/users"),
+  saveUser: (id, data) => ai("/admin/users/" + encodeURIComponent(id), { method: "PUT", data }),
+  suspendUser: (id, data) => ai("/admin/users/" + encodeURIComponent(id) + "/suspend", { method: "POST", data }),
+  keys: (userId) => ai("/admin/keys", { params: userId ? { userId } : {} }), createKey: (data) => ai("/admin/keys", { method: "POST", data }),
+  saveKey: (id, data) => ai("/admin/keys/" + encodeURIComponent(id), { method: "PATCH", data }),
+  revokeKey: (id) => ai("/admin/keys/" + encodeURIComponent(id) + "/revoke", { method: "POST" }),
+  rotateKey: (id) => ai("/admin/keys/" + encodeURIComponent(id) + "/rotate", { method: "POST" }),
+  keyStats: (id) => ai("/admin/keys/" + encodeURIComponent(id) + "/stats"),
+  requests: (params) => ai("/admin/requests", { params }), authFailures: () => ai("/admin/auth-failures"), audit: () => ai("/admin/audit"),
+  analytics: (params) => ai("/admin/analytics", { params }),
+  models: () => ai("/admin/models"), addModel: (data) => ai("/admin/models", { method: "POST", data }),
+  saveModel: (name, data) => ai("/admin/models/" + encodeURIComponent(name), { method: "PATCH", data }),
+  testModel: (name) => ai("/admin/models/" + encodeURIComponent(name) + "/test", { method: "POST", timeout: 300000 }),
+  prompts: () => ai("/admin/prompts"), addPrompt: (data) => ai("/admin/prompts", { method: "POST", data }),
+  savePrompt: (id, data) => ai("/admin/prompts/" + id, { method: "PATCH", data }), promptVersions: (id) => ai("/admin/prompts/" + id + "/versions"),
+  rollbackPrompt: (id, version) => ai("/admin/prompts/" + id + "/rollback", { method: "POST", data: { version } }),
+  previewPrompt: (data) => ai("/admin/prompts/preview", { method: "POST", data })
+};
+export const aiMine = {
+  me: () => ai("/me"), keys: () => ai("/me/keys"), createKey: (data) => ai("/me/keys", { method: "POST", data }),
+  revokeKey: (id) => ai("/me/keys/" + encodeURIComponent(id) + "/revoke", { method: "POST" }),
+  usage: (days) => ai("/me/usage", { params: { days } }), requests: (params) => ai("/me/requests", { params }), models: () => ai("/me/models"),
+  test: (inference) => ai("/me/test", { method: "POST", data: { inference }, timeout: 120000 })
+};
 export const getServerBuilds = () => instance.get("/api/server-manager/builds", { timeout: 20000 }).then((r) => r.data);
 export const saveRegistry = (app, urls, { force = false } = {}) => instance.put(`/registry/${app}`, { urls, force });
 /* ── ShineOne website photos, per sector / area (admin) ── */
@@ -839,3 +868,6 @@ export const shareLeadOnWhatsApp = (id, body) => instance.post("/api/shine/leads
 export const getLeadSheets = () => instance.get("/api/leads-app/sheets").then((r) => r.data);
 export const addLeadSheet = (body) => instance.post("/api/leads-app/sheets", body, { timeout: 90000 }).then((r) => r.data);
 export const updateLeadSheet = (id, body) => instance.patch("/api/leads-app/sheets/" + encodeURIComponent(id), body).then((r) => r.data);
+export const shareLeadsBatch = (body) => instance.post("/api/shine/leads/share-batch", body).then((r) => r.data);
+export const getLeadBatches = () => instance.get("/api/shine/leads/share-batch").then((r) => r.data);
+export const cancelLeadBatch = (id) => instance.delete("/api/shine/leads/share-batch/" + encodeURIComponent(id)).then((r) => r.data);

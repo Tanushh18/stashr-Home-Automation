@@ -1,0 +1,29 @@
+[Unit]
+Description=Stashr AI Gateway (authenticated OpenAI-compatible API in front of local Ollama)
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/stashr/server
+EnvironmentFile=-/home/ubuntu/stashr/server/config.env
+EnvironmentFile=-/home/ubuntu/stashr/server/aiGateway/.env
+ExecStart=/usr/bin/node aiGateway/standalone.js
+Restart=on-failure
+RestartSec=3
+# Graceful stop: the gateway drains its queue on SIGTERM; give it time to finish a running answer.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+# The gateway holds no model; it should stay small. A leak is killed and restarted instead of squeezing Ollama.
+MemoryMax=512M
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=stashr-ai-gateway
+
+[Install]
+WantedBy=multi-user.target

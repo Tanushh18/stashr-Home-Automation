@@ -1,4 +1,5 @@
 import SendLeadWhatsApp from "../../Components/LeadWhatsApp/SendLeadWhatsApp";
+import SendLeadsBatch from "../../Components/LeadWhatsApp/SendLeadsBatch";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { toast } from "react-toastify";
@@ -86,6 +87,8 @@ export default function ShineCrm() {
   const [summary, setSummary] = useState(null);
   const [origins, setOrigins] = useState([]);
   const [leads, setLeads] = useState([]);
+  const [picked, setPicked] = useState({});
+  const [batchOpen, setBatchOpen] = useState(false);
   const [leadPage, setLeadPage] = useState({ page: 1, totalPages: 1, total: 0, whatsappSent: 0, stageCounts: [] });
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
@@ -265,6 +268,7 @@ export default function ShineCrm() {
 
   return (
     <main className="shine-crm page">
+      {batchOpen ? <SendLeadsBatch leads={Object.values(picked)} onClose={() => setBatchOpen(false)} onDone={(b, w) => { setPicked({}); toast.success(w === "now" ? `Sending ${b.total} leads from the tablet.` : `${b.total} leads scheduled.`); }} /> : null}
       {shareLead ? <SendLeadWhatsApp lead={shareLead} onClose={() => setShareLead(null)} onSent={(r) => toast.success(`Sent to ${r.contact?.name || r.contact?.phone} from the tablet.`)} /> : null}
       <div className="shell shine-crm__shell">
         <header className="shine-crm__head">
@@ -373,10 +377,14 @@ export default function ShineCrm() {
 
             {loading ? <div className="card shine-crm__empty">Loading leads…</div> : leads.length === 0 ? <div className="card shine-crm__empty">No leads match these filters.</div> : (
               <section className="shine-crm__lead-list">
+                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                  <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={leads.length > 0 && leads.every((l) => picked[l.id])} onChange={(e) => setPicked((p) => { const n = { ...p }; for (const l of leads) { if (e.target.checked) n[l.id] = l; else delete n[l.id]; } return n; })} />Select this page</label>
+                  {Object.keys(picked).length > 0 && <><span>{Object.keys(picked).length} selected</span><button className="btn btn--primary btn--sm" type="button" disabled={Object.keys(picked).length < 2} onClick={() => setBatchOpen(true)} title={Object.keys(picked).length < 2 ? "Pick two or more leads to send together" : ""}>Send / schedule selected</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => setPicked({})}>Clear</button></>}
+                </div>
                 {leads.map((lead, i) => (
                   <article className={"card card--hover shine-crm__lead" + (isFreshNew(lead) ? " shine-crm__lead--new" : "")} key={lead.id} style={{ "--i": Math.min(i, 12) }}>
                     <div className="shine-crm__lead-main">
-                      <div className="shine-crm__lead-title">{isFreshNew(lead) && <span className="shine-crm__new-badge">NEW</span>}<strong>{lead.name || "Unnamed lead"}</strong><span>{lead.phone}</span></div>
+                      <div className="shine-crm__lead-title"><input type="checkbox" aria-label={"Select " + (lead.name || lead.phone)} checked={!!picked[lead.id]} onChange={(e) => setPicked((p) => { const n = { ...p }; if (e.target.checked) n[lead.id] = lead; else delete n[lead.id]; return n; })} />{isFreshNew(lead) && <span className="shine-crm__new-badge">NEW</span>}<strong>{lead.name || "Unnamed lead"}</strong><span>{lead.phone}</span></div>
                       <div className="shine-crm__lead-meta">
                         {lead.category && <span>{lead.category}</span>}
                         {lead.origin && <span>{lead.origin}</span>}
