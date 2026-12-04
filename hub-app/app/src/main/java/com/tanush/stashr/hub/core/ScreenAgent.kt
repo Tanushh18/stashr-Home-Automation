@@ -225,21 +225,24 @@ object ScreenAgent {
                 sleep(700)
                 val root = svc()?.rootOf(YT) ?: continue
                 val video = firstVideo(root)
-                if (video != null && svc()?.press(video) == true) return Result("Playing ${q.query} on YouTube.")
+                // Newer YouTube puts the duration on a label over the thumbnail that is not clickable itself: a tap there plays it.
+                if (video != null && (if (video.isClickable) svc()?.press(video) else svc()?.tapNode(video)) == true) return Result("Playing ${q.query} on YouTube.")
             }
             return Result("Here are the YouTube results for ${q.query}.")
         }
         return Result(main { com.tanush.stashr.hub.voice.Music.play(ctx, q.query) }.let { if (it.startsWith("Playing")) "Playing ${q.query}." else it })
     }
 
-    /** The first video in YouTube's results: a clickable row whose description has a duration ("… 4 minutes …" or "- 3:45 -"). */
+    /** The first video in YouTube's results: a row or thumbnail label whose description has a duration ("… 4 minutes …" or "- 3:45 -"). */
     private fun firstVideo(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val dur = Regex("""\b(\d+ (minutes?|seconds?|hours?))\b|\b\d{1,2}:\d{2}\b""")
         var hit: AccessibilityNodeInfo? = null
         fun walk(n: AccessibilityNodeInfo?, d: Int) {
             if (n == null || hit != null || d > 40) return
             val desc = n.contentDescription?.toString().orEmpty()
-            if (n.isClickable && n.isVisibleToUser && desc.length > 12 && dur.containsMatchIn(desc) && !desc.contains("Shorts", true)) { hit = n; return }
+            val row = n.isClickable && desc.length > 12
+            val label = !n.isClickable && Regex("""^(\d+ hours?, )?\d+ minutes?(, \d+ seconds?)?$|^\d+ seconds?$""").matches(desc)
+            if (n.isVisibleToUser && (row || label) && dur.containsMatchIn(desc) && !desc.contains("Shorts", true)) { hit = n; return }
             for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
         }
         walk(root, 0)
