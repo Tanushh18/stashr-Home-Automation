@@ -187,7 +187,7 @@ async function chatHandler(req, res) {
 
   try {
     try {
-      const args = { model: wanted, messages, params, settings };
+      const args = { model: wanted, messages, params, settings: registered.keepAlive ? { ...settings, keepAlive: registered.keepAlive } : settings };
       result = v.stream ? await ollama.chatStream(args, (t) => { openStream(); send(chunk(id, created, wanted, { content: t })); }, abort.signal) : await ollama.chat(args, abort.signal);
     } catch (e) {
       if (e && e.name === "AbortError") throw e;

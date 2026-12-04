@@ -316,6 +316,7 @@ router.patch("/admin/models/:name", adminOnly, wrap(async (req, res) => {
     if (clash) throw httpError(409, "Another model already uses that alias.");
     m.aliases = b.aliases;
   }
+  if (b.keepAlive !== undefined) { if (b.keepAlive !== "" && !/^(\d{1,4}[smh]|-1|0)$/.test(String(b.keepAlive))) throw httpError(400, "keepAlive must look like 10m, 30s, 1h, 0, -1 or empty."); m.keepAlive = String(b.keepAlive); }
   if (b.notes !== undefined) m.notes = String(b.notes).slice(0, 300);
   if (b.enabled !== undefined) { if (b.enabled === true && !m.benchmark) throw httpError(409, "Run the model test first: a model must be tested before it can serve traffic."); if (b.enabled === false && m.isDefault) throw httpError(409, "Switch the default model first."); m.enabled = b.enabled === true; }
   if (b.isDefault === true) {

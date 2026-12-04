@@ -15,7 +15,9 @@ const sys = require("../lib/sysmetrics");
 const { isProtected } = require("../lib/protected");
 
 const args = process.argv.slice(2);
-const name = args.find((a) => !a.startsWith("--") && args[args.indexOf(a) - 1] !== "--alias");
+const name = args.find((a, i) => !a.startsWith("--") && args[i - 1] !== "--alias" && args[i - 1] !== "--keep-alive");
+const keepAlive = args.includes("--keep-alive") ? args[args.indexOf("--keep-alive") + 1] : undefined;
+if (keepAlive !== undefined && !/^(\d{1,4}[smh]|-1|0)$/.test(keepAlive)) { console.error("--keep-alive must look like 10m, 0 or -1"); process.exit(2); }
 const aliases = args.flatMap((a, i) => (args[i - 1] === "--alias" ? a.split(",") : [])).map((a) => a.trim()).filter(Boolean);
 const enable = args.includes("--enable");
 if (!name || !/^[A-Za-z0-9._:/-]{1,100}$/.test(name)) { console.error("usage: add-model.js <ollama-model> [--alias a,b] [--enable]"); process.exit(2); }
@@ -40,8 +42,9 @@ if (isProtected(name)) { console.error(`REFUSED ${name} belongs to a Stashr app 
     if (clash) { console.error(`FAIL alias already used by ${clash.name}`); process.exit(1); }
     m.aliases = aliases;
   }
+  if (keepAlive !== undefined) m.keepAlive = keepAlive;
   if (enable && bench.ok) m.enabled = true;
   await m.save();
-  console.log(`${bench.ok ? "PASS" : "FAIL"} ${name}  ${bench.ok ? `${bench.tokensPerSec} tok/s, load ${bench.loadMs} ms, ollama RAM ${bench.ollamaRssGbAfter} GB` : bench.error}  aliases=[${m.aliases}] enabled=${m.enabled} default=${m.isDefault}`);
+  console.log(`${bench.ok ? "PASS" : "FAIL"} ${name}  ${bench.ok ? `${bench.tokensPerSec} tok/s, load ${bench.loadMs} ms, ollama RAM ${bench.ollamaRssGbAfter} GB` : bench.error}  aliases=[${m.aliases}] keepAlive=${m.keepAlive || "(global)"} enabled=${m.enabled} default=${m.isDefault}`);
   await mongoose.disconnect(); process.exit(bench.ok ? 0 : 1);
 })().catch((e) => { console.error("FAIL", e.message); process.exit(1); });
