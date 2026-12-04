@@ -64,7 +64,7 @@ function Users({ models }) {
         {found.map((u) => <div key={u.userId} className="aii-row aii-between aii-line"><span>{u.name} · {u.email}</span>{u.aiEnabled ? <Tone v="active">has access</Tone> : <button className="btn btn--primary btn--sm" type="button" onClick={() => grant(u)}>Enable AI</button>}</div>)}
       </Card>
       <Card title="Users with AI access">
-        <Table head={["User", "State", "Keys", "Today", "Month", ""]} rows={(d ? d.users : []).map((u) => ({ key: u.userId, cells: [<span>{u.name}<br /><small className="aii-dim">{u.email}</small></span>, u.suspended ? <Tone v="suspended" /> : u.enabled ? <Tone v="active" /> : "disabled", u.keys, `${n(u.today.requests)} req`, `${n(u.month.requests)} req · ${n(u.month.tokens)} tok`, <span className="aii-row"><button className="btn btn--ghost btn--sm" type="button" onClick={() => setEdit(JSON.parse(JSON.stringify(u)))}>Edit</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => suspend(u)}>{u.suspended ? "Restore" : "Suspend"}</button></span>] }))} empty="No users yet." />
+        <Table head={["User", "State", "Keys", "Today", "Month", ""]} rows={(d ? d.users : []).map((u) => ({ key: u.userId, cells: [<span>{u.name}{u.external ? " (API-only)" : ""}<br /><small className="aii-dim">{u.email}</small></span>, u.suspended ? <Tone v="suspended" /> : u.enabled ? <Tone v="active" /> : "disabled", u.keys, `${n(u.today.requests)} req`, `${n(u.month.requests)} req · ${n(u.month.tokens)} tok`, <span className="aii-row"><button className="btn btn--ghost btn--sm" type="button" onClick={() => setEdit(JSON.parse(JSON.stringify(u)))}>Edit</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => suspend(u)}>{u.suspended ? "Restore" : "Suspend"}</button></span>] }))} empty="No users yet." />
       </Card>
       {edit && (
         <Card title={"Limits and access: " + (edit.email || edit.name)} actions={<button className="btn btn--ghost btn--sm" type="button" onClick={() => setEdit(null)}>Close</button>}>
@@ -92,7 +92,7 @@ function ApiManager({ models }) {
   const blank = { userId: "", name: "", application: "", permissions: PERMS, allowedModels: [], limits: {}, expiresAt: "" };
   const [form, setForm] = useState(blank);
   const label = (id) => { const u = users && users.users.find((x) => x.userId === id); return u ? u.email || u.name : id; };
-  const create = async () => { try { const r = await aiAdmin.createKey({ ...form, expiresAt: form.expiresAt || undefined }); setSecret(r); setForm(blank); load(); } catch (e) { fail(e); } };
+  const create = async () => { try { const { person, ...rest } = form; const r = await aiAdmin.createKey({ ...rest, ...(form.userId === "__new" ? { userId: undefined, newUser: { name: person } } : {}), expiresAt: form.expiresAt || undefined }); setSecret(r); setForm(blank); load(); } catch (e) { fail(e); } };
   const act = async (fn, msg) => { if (msg && !window.confirm(msg)) return; try { const r = await fn(); if (r && r.key && typeof r.key === "string") setSecret(r); load(); } catch (e) { fail(e); } };
   const stats = async (k) => { try { setDetail({ key: k, ...(await aiAdmin.keyStats(k.keyId)) }); } catch (e) { fail(e); } };
   return (
@@ -100,7 +100,8 @@ function ApiManager({ models }) {
       <SecretOnce secret={secret} onDone={() => setSecret(null)} />
       <Card title="Create an API key" hint="Multiple keys per user are fine: use one per application.">
         <div className="aii-grid">
-          <Field label="User"><select value={form.userId} onChange={(e) => setForm({ ...form, userId: e.target.value })}><option value="">Choose…</option>{(users ? users.users : []).map((u) => <option key={u.userId} value={u.userId}>{u.email || u.name}</option>)}</select></Field>
+          <Field label="User"><select value={form.userId} onChange={(e) => setForm({ ...form, userId: e.target.value })}><option value="">Choose…</option><option value="__new">+ New person (no Stashr account)</option>{(users ? users.users : []).map((u) => <option key={u.userId} value={u.userId}>{u.email || u.name}</option>)}</select></Field>
+          {form.userId === "__new" && <Field label="Person name" hint="API-only user with their own quota and usage"><input value={form.person || ""} maxLength="80" onChange={(e) => setForm({ ...form, person: e.target.value })} /></Field>}
           <Field label="Key name"><input value={form.name} maxLength="80" onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
           <Field label="Application label"><input value={form.application} maxLength="60" placeholder="jarvis, deal-radar…" onChange={(e) => setForm({ ...form, application: e.target.value })} /></Field>
           <Field label="Expires"><input type="date" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} /></Field>
@@ -108,7 +109,7 @@ function ApiManager({ models }) {
         <Field label="Permissions"><PermPicker value={form.permissions} onChange={(permissions) => setForm({ ...form, permissions })} /></Field>
         <Field label="Models (empty = whatever the user may use)"><ModelPicker models={models} value={form.allowedModels} onChange={(allowedModels) => setForm({ ...form, allowedModels })} /></Field>
         <Field label="Key limits (0 = follow the user's limits; the smaller always wins)"><LimitFields value={form.limits} onChange={(limits) => setForm({ ...form, limits })} /></Field>
-        <button className="btn btn--primary btn--sm" type="button" disabled={!form.userId || !form.name} onClick={create}>Generate key</button>
+        <button className="btn btn--primary btn--sm" type="button" disabled={!form.userId || !form.name || (form.userId === "__new" && !(form.person || "").trim())} onClick={create}>Generate key</button>
       </Card>
       <Card title="Keys">
         <Table head={["Name / app", "User", "Key", "Status", "Created", "Last used", "Expires", "Month", ""]} rows={(keys ? keys.keys : []).map((k) => ({ key: k.keyId, cells: [<span>{k.name}<br /><small className="aii-dim">{k.application || "no app"}</small></span>, label(k.userId), <code>{k.prefix}</code>, <Tone v={k.status} />, when(k.createdAt), when(k.lastUsedAt), k.expiresAt ? when(k.expiresAt) : "never", `${n(k.month.requests)} req`,

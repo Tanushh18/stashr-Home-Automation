@@ -52,6 +52,7 @@ const parseModels = async (list) => {
 const parseApp = (a) => { if (a === undefined) return undefined; if (typeof a !== "string" || !APP_RE.test(a.trim())) throw httpError(400, "application may use letters, digits, space . _ - (max 60)."); return a.trim(); };
 const parseName = (n) => { if (typeof n !== "string" || !n.trim() || n.trim().length > 80) throw httpError(400, "Give the key a name (up to 80 characters)."); return n.trim(); };
 const parseExpiry = (e) => { if (e === undefined) return undefined; if (e === null || e === "") return null; const d = new Date(e); if (isNaN(d) || d <= new Date()) throw httpError(400, "expiresAt must be a future date."); return d; };
+const EXT_RE = /^ext_[a-f0-9]{12}$/;
 const idOk = (id) => /^[A-Za-z0-9_-]{1,64}$/.test(String(id));
 const publicKey = (k) => ({ keyId: k.keyId, userId: k.userId, name: k.name, application: k.application, prefix: k.prefix, permissions: k.permissions, allowedModels: k.allowedModels, limits: k.limits, expiresAt: k.expiresAt, enabled: k.enabled, revokedAt: k.revokedAt, lastUsedAt: k.lastUsedAt, createdAt: k.createdAt, createdBy: k.createdBy, rotatedFrom: k.rotatedFrom, status: statusOf(k) });
 const statusOf = (k) => (k.revokedAt ? "revoked" : !k.enabled ? "disabled" : k.expiresAt && k.expiresAt <= new Date() ? "expired" : "active");
@@ -136,7 +137,7 @@ router.put("/admin/settings", adminOnly, wrap(async (req, res) => {
 }));
 
 /* ---- users ---- */
-const userView = (u, extra = {}) => ({ userId: u.userId, email: u.email, name: u.name, enabled: u.enabled, suspended: u.suspended, suspendedReason: u.suspendedReason, allowedModels: u.allowedModels, limits: u.limits, canSelfServe: u.canSelfServe, maxKeys: u.maxKeys, allowFallback: u.allowFallback, promptProfile: u.promptProfile, policyPrompt: u.policyPrompt, createdAt: u.createdAt, ...extra });
+const userView = (u, extra = {}) => ({ external: Boolean(u.external), userId: u.userId, email: u.email, name: u.name, enabled: u.enabled, suspended: u.suspended, suspendedReason: u.suspendedReason, allowedModels: u.allowedModels, limits: u.limits, canSelfServe: u.canSelfServe, maxKeys: u.maxKeys, allowFallback: u.allowFallback, promptProfile: u.promptProfile, policyPrompt: u.policyPrompt, createdAt: u.createdAt, ...extra });
 
 router.get("/admin/stashr-users", adminOnly, wrap(async (req, res) => {
   const q = String(req.query.q || "").trim().slice(0, 80);
@@ -161,9 +162,10 @@ router.get("/admin/users", adminOnly, wrap(async (req, res) => {
 /** Create or update a user's AI access. Access is never granted implicitly: this call is the explicit grant. */
 router.put("/admin/users/:userId", adminOnly, wrap(async (req, res) => {
   const { userId } = req.params;
-  if (!mongoose.isValidObjectId(userId)) throw httpError(400, "Invalid user id.");
-  const stashr = await User.findById(userId, { name: 1, email: 1 }).lean();
-  if (!stashr) throw httpError(404, "No such Stashr user.");
+  const isExt = EXT_RE.test(userId);
+  if (!isExt && !mongoose.isValidObjectId(userId)) throw httpError(400, "Invalid user id.");
+  const stashr = isExt ? await M.AiUser.findOne({ userId, external: true }, { name: 1, email: 1 }).lean() : await User.findById(userId, { name: 1, email: 1 }).lean();
+  if (!stashr) throw httpError(404, isExt ? "No such external user." : "No such Stashr user.");
   const b = req.body || {}, set = {};
   const existing = await M.AiUser.findOne({ userId }).lean();
   if (b.enabled !== undefined) set.enabled = b.enabled === true;
@@ -200,9 +202,18 @@ router.get("/admin/keys", adminOnly, wrap(async (req, res) => {
 
 router.post("/admin/keys", adminOnly, rateLimit({ windowMs: 60000, max: 30, message: "Too many key creations." }), wrap(async (req, res) => {
   const b = req.body || {};
-  const user = await M.AiUser.findOne({ userId: String(b.userId || "") }).lean();
-  if (!user) throw httpError(404, "Enable AI access for that user first.");
   const am = await parseModels(b.allowedModels);
+  let user;
+  if (b.newUser) {                                                   // an API-only person: no Stashr account needed
+    const nm = String(b.newUser.name || "").trim();
+    if (!nm || nm.length > 80) throw httpError(400, "Give the person a name (up to 80 characters).");
+    const limits = b.limits && Object.keys(b.limits).some((k) => Number(b.limits[k]) > 0) ? parseLimits(b.limits) : undefined;
+    user = (await M.AiUser.create({ userId: "ext_" + require("node:crypto").randomBytes(6).toString("hex"), name: nm, email: String(b.newUser.email || "").slice(0, 200), external: true, enabled: true, allowedModels: am || [], ...(limits ? { limits } : {}) })).toObject();
+    await audit(req, "user.create.external", user.userId, { name: nm });
+  } else {
+    user = await M.AiUser.findOne({ userId: String(b.userId || "") }).lean();
+    if (!user) throw httpError(404, "Enable AI access for that user first.");
+  }
   const out = await createKey({ user, name: parseName(b.name), application: parseApp(b.application), permissions: parsePerms(b.permissions), allowedModels: am, limits: parseLimits(b.limits), expiresAt: parseExpiry(b.expiresAt), createdBy: actor(req) });
   await audit(req, "key.create", out.record.keyId, { userId: user.userId, name: out.record.name });
   res.status(201).json({ ...out, notice: "Copy this key now. It is shown once and cannot be recovered." });

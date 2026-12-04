@@ -21,6 +21,7 @@ const aiUserSchema = new Schema({
   userId: { type: String, required: true, unique: true },            // String(Stashr user _id)
   email: { type: String, default: "" },
   name: { type: String, default: "" },
+  external: { type: Boolean, default: false },                        // an API-only person with no Stashr login (userId ext_...)
   enabled: { type: Boolean, default: true },
   suspended: { type: Boolean, default: false },
   suspendedReason: { type: String, default: "" },
