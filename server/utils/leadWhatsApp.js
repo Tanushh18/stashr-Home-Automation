@@ -68,4 +68,55 @@ async function shareLead(leadId, { phone = "", toName = "", note = "", byName = 
     return { sendId: String(send._id), text, contact: { id: String(contact._id), name: contact.name, phone: contact.phone } };
 }
 
-module.exports = { senderOwner, leadText, contacts, removeContact, shareLead, ShareContact };
+const Batch = require("../models/leadShareBatch");
+const MAX_BATCH = 50, MAX_AHEAD_MS = 60 * 24 * 3600 * 1000;
+
+const batchOut = (b) => ({ id: String(b._id), total: b.leadIds.length, sent: b.done.length, failed: (b.failed || []).length, phone: b.phone, name: b.name, note: b.note, runAt: b.runAt, gapMin: b.gapMin, status: b.status, lastError: b.lastError || "" });
+
+/** Several leads to one person: at `at` (ISO time) or in `delayMin` minutes, or now; one lead every `gapMin` minutes. */
+async function scheduleBatch({ ids = [], phone = "", toName = "", note = "", at = null, delayMin = 0, gapMin = 1, byName = "", scope = {} } = {}, now = Date.now()) {
+    const uniq = [...new Set((Array.isArray(ids) ? ids : []).map(String).filter((x) => mongoose.isValidObjectId(x)))];
+    if (!uniq.length) throw err(400, "Pick at least one lead.");
+    if (uniq.length > MAX_BATCH) throw err(400, `Send at most ${MAX_BATCH} leads at once.`);
+    const to = wa.normalizePhone(phone);
+    if (!to) throw err(400, "Enter a valid 10-digit mobile number to send to.");
+    const found = await Lead.find({ _id: { $in: uniq }, ...scope }).select("_id").lean();
+    if (!found.length) throw err(404, "Leads not found.");
+    let runAt = now;
+    if (at) { runAt = new Date(at).getTime(); if (!Number.isFinite(runAt)) throw err(400, "That time is not valid."); }
+    else if (Number(delayMin) > 0) runAt = now + Math.min(Number(delayMin), 60 * 24 * 60) * 60000;
+    if (runAt > now + MAX_AHEAD_MS) throw err(400, "Pick a time within the next 60 days.");
+    const order = new Map(uniq.map((x, i) => [x, i]));
+    const leadIds = found.map((l) => l._id).sort((a, b) => order.get(String(a)) - order.get(String(b)));
+    const b = await Batch.create({ leadIds, phone: to, name: String(toName || "").trim().slice(0, 80), note: String(note || "").slice(0, 300), byName: String(byName || "").slice(0, 80), runAt: new Date(Math.max(runAt, now)), gapMin: Math.min(240, Math.max(1, Math.round(Number(gapMin) || 1))) });
+    if (b.runAt.getTime() <= now) await tickBatches(now).catch(() => {});
+    return batchOut(await Batch.findById(b._id).lean());
+}
+async function listBatches() { return (await Batch.find({ status: { $in: ["scheduled", "running"] } }).sort({ runAt: 1 }).limit(50).lean()).map(batchOut); }
+async function cancelBatch(id) {
+    if (!mongoose.isValidObjectId(id)) throw err(404, "Not found.");
+    const r = await Batch.updateOne({ _id: id, status: { $in: ["scheduled", "running"] } }, { $set: { status: "cancelled" } });
+    if (!r.matchedCount) throw err(404, "That schedule is already finished.");
+}
+/** Each minute: sends the next lead of every due batch (the tablet takes one message at a time; a busy or offline tablet just waits). */
+async function tickBatches(now = Date.now()) {
+    const due = await Batch.find({ status: { $in: ["scheduled", "running"] }, runAt: { $lte: new Date(now) } }).sort({ runAt: 1 }).limit(5);
+    for (const b of due) {
+        if (b.lastSentAt && now - b.lastSentAt.getTime() < b.gapMin * 60000) continue;
+        const skip = new Set([...b.done, ...(b.failed || []).map((f) => f.lead)].map(String));
+        const next = b.leadIds.find((x) => !skip.has(String(x)));
+        if (!next) { b.status = "done"; await b.save(); continue; }
+        try {
+            await shareLead(next, { phone: b.phone, toName: b.name, note: b.note, byName: b.byName }, now);
+            b.done.push(next); b.lastSentAt = new Date(now); b.lastError = ""; b.status = "running";
+        } catch (e) {
+            b.lastError = e.message || "failed";
+            if (e.status === 404) b.failed.push({ lead: next, error: b.lastError });
+            else if (++b.attempts > 60) { b.failed.push({ lead: next, error: b.lastError }); b.attempts = 0; }
+        }
+        if (b.done.length + b.failed.length >= b.leadIds.length) b.status = "done";
+        await b.save();
+    }
+}
+
+module.exports = { scheduleBatch, listBatches, cancelBatch, tickBatches, senderOwner, leadText, contacts, removeContact, shareLead, ShareContact };

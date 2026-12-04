@@ -85,4 +85,42 @@ describe("Send lead WhatsApp", () => {
         assert.equal(command.args.account, "normal");
         assert.equal(command.args.archive, false);
     });
+
+    test("several leads go out together on a timer, one every gap", async () => {
+        await request(app).post("/register").send({ name: "Admin", email: ADMIN, password: "master-pass", cpassword: "master-pass" });
+        const login = await request(app).post("/login").send({ email: ADMIN, password: "master-pass", client: "mobile" });
+        const auth = { Authorization: "Bearer " + login.body.token };
+        const code = await request(app).post("/home/pair-codes").set(auth).send({ kind: "hub", name: "Hall tablet" });
+        const paired = await request(app).post("/home/agent/pair").send({ code: code.body.code });
+        await request(app).post("/home/agent/report").set({ Authorization: "Bearer " + paired.body.token }).send({ status: { agent: "stashr-hub" } });
+        await HomeDevice.updateMany({}, { $set: { lastSeen: new Date(), online: true } });
+        const admin = await User.findOne({ email: ADMIN });
+        const a = await Lead.create({ ownerId: admin._id, name: "A", phone: "919811111111", status: "New" });
+        const b = await Lead.create({ ownerId: admin._id, name: "B", phone: "919822222222", status: "New" });
+
+        const one = await request(app).post("/api/shine/leads/share-batch").set(auth).send({ ids: [String(a._id)], phone: "9810000001" });
+        assert.equal(one.status, 200, JSON.stringify(one.body));
+        await WaSend.deleteMany({});
+        await mongoose.model("LeadShareBatch").deleteMany({});
+
+        const res = await request(app).post("/api/shine/leads/share-batch").set(auth).send({ ids: [String(a._id), String(b._id)], phone: "9810000001", delayMin: 30, gapMin: 2 });
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        assert.equal(res.body.batch.total, 2);
+        assert.equal(await WaSend.countDocuments({}), 0, "nothing goes before the timer");
+        const lw = require("../utils/leadWhatsApp");
+        const t0 = Date.now() + 31 * 60000;
+        const seen = (t) => HomeDevice.updateMany({}, { $set: { lastSeen: new Date(t), online: true } });
+        await seen(t0);
+        await lw.tickBatches(t0);
+        assert.equal(await WaSend.countDocuments({}), 1);
+        await WaSend.updateMany({}, { $set: { status: "sent", doneAt: new Date(t0) } });
+        await seen(t0 + 60000);
+        await lw.tickBatches(t0 + 60000);
+        assert.equal(await WaSend.countDocuments({}), 1, "waits for the gap");
+        await seen(t0 + 121000);
+        await lw.tickBatches(t0 + 121000);
+        assert.equal(await WaSend.countDocuments({}), 2);
+        const list = await request(app).get("/api/shine/leads/share-batch").set(auth);
+        assert.equal(list.status, 200);
+    });
 });

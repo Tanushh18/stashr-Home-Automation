@@ -43,6 +43,7 @@ function startHomeSweep() {
         sweepOnce().catch((e) => console.log("[home] sweep failed:", e.message));
         automation.tickAll().catch((e) => console.log("[home] automations failed:", e.message));
         require("./waSender").tickAll().catch((e) => console.log("[wa] sender failed:", e.message));
+        require("./leadWhatsApp").tickBatches().catch((e) => console.log("[leads] batch tick failed:", e.message));
         require("./reminders").tickAll().catch((e) => console.log("[reminders] tick failed:", e.message));
         // LinkedIn, then Naukri: one after the other, so they never both start a job on the tablet in the same minute.
         require("./linkedin").tickAll().catch((e) => console.log("[linkedin] tick failed:", e.message))

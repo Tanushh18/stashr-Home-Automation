@@ -188,6 +188,18 @@ router.get("/api/shine/share-contacts", ...admin, async (_req, res) => {
 router.delete("/api/shine/share-contacts/:id", adminLimiter, ...admin, async (req, res) => {
     try { await leadWa.removeContact(req.params.id); res.json({ ok: true }); } catch (e) { fail(res, e, "Could not remove the number."); }
 });
+router.post("/api/shine/leads/share-batch", adminLimiter, ...admin, async (req, res) => {
+    try {
+        const b = req.body || {};
+        res.json({ ok: true, batch: await leadWa.scheduleBatch({ ids: b.ids, phone: b.phone, toName: clean(b.name, 80), note: clean(b.note, 300), at: b.at || null, delayMin: b.delayMin, gapMin: b.gapMin, byName: req.rootUser.name || "Stashr" }) });
+    } catch (e) { fail(res, e, "Could not schedule the leads."); }
+});
+router.get("/api/shine/leads/share-batch", ...admin, async (_req, res) => {
+    try { res.json({ batches: await leadWa.listBatches() }); } catch (e) { fail(res, e, "Could not load the schedules."); }
+});
+router.delete("/api/shine/leads/share-batch/:id", adminLimiter, ...admin, async (req, res) => {
+    try { await leadWa.cancelBatch(req.params.id); res.json({ ok: true }); } catch (e) { fail(res, e, "Could not cancel it."); }
+});
 router.post("/api/shine/leads/:id/share", adminLimiter, ...admin, async (req, res) => {
     try {
         if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "Lead not found." });
