@@ -27,9 +27,11 @@ Do not set a new default model until the same fixed evaluation set has been run 
 The VM has 4 OCPUs, 24 GiB RAM, ARM64, and about 12 GiB free disk in the last user-provided snapshot. Ollama should be deliberately constrained:
 
 - Bind Ollama to `127.0.0.1:11434`; never expose the unauthenticated Ollama API publicly.
-- One model loaded at a time; one parallel request initially.
-- Keep idle model for 3 minutes, then unload.
-- Bound Ollama memory at 12 GiB with a 10 GiB soft threshold.
+- Up to three models loaded at once (`OLLAMA_MAX_LOADED_MODELS=3`); one parallel request. The AI gateway keeps the small
+  chat models (aliases `fast` / `tiny`, or under ~2.6 GB) loaded for good and loads the `balanced` / `quality` models in the
+  background while a small one answers (`server/aiGateway/lib/warm.js`), so Stashr Chat never waits for a cold load.
+- Keep an idle bigger model for 3 minutes, then unload.
+- Bound Ollama memory at 15 GiB with a 13 GiB soft threshold (room for the small models and one bigger one).
 - Lower Ollama CPU and I/O scheduling priority than Stashr API and Deal Radar.
 - Keep existing model files and configuration. No automatic model deletion.
 - Do not add swap or zram blindly; the root disk is only 45 GiB and currently has limited headroom.

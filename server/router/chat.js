@@ -34,7 +34,8 @@ const router = express.Router();
 router.use(express.json({ limit: "20mb" }));   // photos travel as data URLs; the rest of the API keeps its 1 MB limit
 
 const DEFAULT_GATEWAY = "https://ai.130-210-11-74.sslip.io";
-const LOCAL_WAIT_MS = 15000;                 // how long the chat waits for the local model's first words before Groq answers
+const LOCAL_WAIT_MS = 2500;                  // how long the chat waits for the local model's first words before Groq answers
+const LEARNED_SCORE = 0.6;                   // a lesson this close to the question: the local model answers it from what it was taught
 const MAX_MESSAGES = 200;
 const MAX_TEXT = 200000;
 const MAX_IMAGE_CHARS = 8 * 1024 * 1024;     // one image as a data URL (~6 MB file)
@@ -246,6 +247,7 @@ router.get("/models", maybeAuth, async (req, res) => {
         let models = [];
         try { models = await listModels(c); } catch (e) { if (e.status !== 502 && e.status !== 400) throw e; }   // a key without the "models" permission still chats
         const view = publicView(c.s);
+        if (module.exports.teacher.groqReady() && !models.includes("groq")) models.unshift("groq");   // Groq first, by hand
         if (!models.includes("auto")) models.unshift("auto");
         if (view.defaultModel && !models.includes(view.defaultModel)) models.unshift(view.defaultModel);
         return res.json({ models, defaultModel: view.defaultModel });
@@ -285,55 +287,69 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
         const question = teacher.lastUserText(text);
         const mayAsk = !teacher.sensitive(text.filter((m) => m.role !== "system"));
         const fresh = mayAsk && teacher.needsFresh(question);       // about today: news, a release, a score, a price
+        // the kind of work, from the last question only (the gateway would read these instructions and the whole chat too,
+        // and send even "hi" to its biggest, slowest model)
+        const task = routing.classify(question || "hi");
         // lessons about today go stale: for those, only ones taught in the last two days
         const lessons = (learner ? await teacher.lessonsFor(learner._id, question, fresh ? { maxAgeDays: 2 } : {}).catch(() => []) : []);
+        // who answers first: the local models (small talk, code, extraction, anything taught before) or Groq (the rest)
+        const route = teacher.plan({ model, question, mayAsk, task, lessons, groqUp: teacher.groqReady() });
+        const gatewayModel = model === "groq" ? "auto" : model;
         const sys = (view.systemPrompt.trim() ? view.systemPrompt.trim() + "\n\n" + SYSTEM : SYSTEM) + ` Today is ${teacher.today()}.` + teacher.lessonText(lessons);
         let convo = text[0].role === "system" ? text : [{ role: "system", content: sys }, ...text];
 
         const ctrl = new AbortController();
-        res.on("close", () => { if (!res.writableEnded) ctrl.abort(); });   // Stop in the browser stops the gateway too
+        res.on("close", () => { if (!res.writableEnded) ctrl.abort(); });   // Stop in the browser stops everything behind it too
+        openSse(res, model);
+        const flush = () => { if (res.flush) res.flush(); };
 
-        // 1. about today: search the web first; Groq answers from the results (or the local model gets them)
-        let hits = [], searched = false;
+        // Groq streams its answer straight to the browser; replace clears what the local model said first
+        let hits = [];
+        const fromGroq = async ({ label, note = "", replace = false }) => {
+            if (replace) { sse(res, { stashr: { replace: true, by: "groq", status: "Asking Groq…", note } }); flush(); }
+            let first = true;
+            const g = await teacher.streamGroq(text, { hits, custom: view.systemPrompt, task, signal: ctrl.signal, onText: (piece) => {
+                sse(res, { choices: [{ delta: { content: piece } }], ...(first ? { stashr: { model: "groq", label, note, status: "" } } : {}) });
+                first = false; flush();
+            } });
+            if (g && hits.length) sse(res, { choices: [{ delta: { content: teacher.sourceList(hits) } }] });
+            if (g && learner) await teacher.teach(learner, question, g.text, g.model).catch(() => false);   // the local model learns it
+            return g;
+        };
+
+        // 1. about today: search the web first
         if (fresh) {
-            openSse(res, model);
-            sse(res, { stashr: { status: "Searching the web…" } });
-            if (res.flush) res.flush();
+            sse(res, { stashr: { status: "Searching the web…" } }); flush();
             hits = await teacher.liveSearch(text).catch(() => []);
-            searched = true;
             if (ctrl.signal.aborted) return res.end();
-            if (hits.length && teacher.groqReady()) {
-                sse(res, { stashr: { status: "Reading " + hits.length + " results…" } });
-                const g = await teacher.askGroq(convo, { hits });
-                if (g) {
-                    sse(res, { choices: [{ delta: { content: g.text + teacher.sourceList(hits) } }], stashr: { model: "groq", label: "Groq · web", note: "Answered from today's web results." } });
-                    if (learner) await teacher.teach(learner, question, g.text, g.model).catch(() => false);
-                    sse(res, "[DONE]");
-                    return res.end();
-                }
-            }
-            if (hits.length) {
-                convo = [{ ...convo[0], content: convo[0].content + "\n\n" + teacher.notes(hits, teacher.today())
-                    + "\nThese results are from today: use them over what you remember for anything recent, and give the answer first." }, ...convo.slice(1)];
-                sse(res, { stashr: { status: "", label: model + " · web" } });
-            }
         }
 
-        let local = "", failed = "", slow = false;
-        // "auto": the gateway picks the model from the task. Name the task from the last question only: the gateway would
-        // otherwise read these instructions and the whole chat too, and send even "hi" to its biggest (slowest) model.
-        const task = model === "auto" ? routing.classify(question || "hi") : undefined;
-        // no answer from the local model within LOCAL_WAIT_MS (a cold or busy model on the CPU): Groq answers instead
+        // 2. Groq first, for what the local models answer slowly or poorly on this server's CPU
+        if (route === "groq") {
+            sse(res, { stashr: { status: hits.length ? "Reading " + hits.length + " results…" : "Thinking…" } }); flush();
+            const g = await fromGroq({ label: hits.length ? "Groq · web" : "Groq", note: hits.length ? "Answered from today's web results." : "" });
+            if (g) { sse(res, "[DONE]"); return res.end(); }
+            // no Groq key answered (limit reached, all busy): the local model takes it
+        }
+
+        // 3. the local models (the Stashr AI gateway)
+        if (hits.length) {
+            convo = [{ ...convo[0], content: convo[0].content + "\n\n" + teacher.notes(hits, teacher.today())
+                + "\nThese results are from today: use them over what you remember for anything recent, and give the answer first." }, ...convo.slice(1)];
+        }
+        const learned = lessons.some((l) => l.score >= LEARNED_SCORE);
+        let local = "", failed = "", slow = false, named = false;
+        // no word from the local model within the wait (a cold or busy model on the CPU): Groq answers instead
         const gw = new AbortController();
         ctrl.signal.addEventListener("abort", () => gw.abort());
-        const canSkip = mayAsk && teacher.groqReady();
+        const canSkip = mayAsk && teacher.groqReady() && route !== "groq";
         const waitMs = Math.max(1000, Number(process.env.CHAT_LOCAL_WAIT_MS) || LOCAL_WAIT_MS);
         const timer = canSkip ? setTimeout(() => { if (!local) { slow = true; gw.abort(); } }, waitMs) : null;
-        openSse(res, model);
-        if (!fresh) { sse(res, { stashr: { status: "Thinking…" } }); if (res.flush) res.flush(); }
+        sse(res, { stashr: { status: "Thinking…" } }); flush();
         let r = null;
         try {
-            try { r = await fetchImpl(c.base + "/chat/completions", { method: "POST", headers: headersFor(c), body: JSON.stringify({ model, stream: true, messages: convo, ...(task ? { task } : {}) }), signal: gw.signal }); }
+            const body = { model: gatewayModel, stream: true, messages: convo, ...(gatewayModel === "auto" ? { task } : {}) };
+            try { r = await fetchImpl(c.base + "/chat/completions", { method: "POST", headers: headersFor(c), body: JSON.stringify(body), signal: gw.signal }); }
             catch (e) { if (e.name !== "AbortError") failed = "The Stashr AI gateway could not be reached."; else if (!slow) throw e; }
             if (r && !r.ok) {
                 const err = await upstreamError(r, c);
@@ -357,8 +373,12 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
                         if (j.error) { failed = (j.error && j.error.message) || "The local model stopped."; continue; }
                         const piece = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
                         if (piece) local += piece;
+                        if (!named && j.model) {   // say which local model answers, and when it answers from what it was taught
+                            named = true;
+                            sse(res, { stashr: { status: "", label: String(j.model).slice(0, 60) + (learned ? " · learned" : hits.length ? " · web" : "") } });
+                        }
                         sse(res, data);
-                        if (res.flush) res.flush();
+                        flush();
                     }
                 }
             }
@@ -367,16 +387,12 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
         } finally { clearTimeout(timer); }
         if (slow && !local) failed = "The local model was slow, so Groq answered.";
 
-        if ((failed || teacher.dontKnow(local)) && mayAsk && teacher.groqReady()) {
-            sse(res, { stashr: { replace: true, by: "groq", status: "Asking Groq…", note: slow ? "The local model was slow, so Groq answered." : failed ? "The local model failed, so Groq answered." : "The local model did not know, so Groq answered and taught it." } });
-            if (res.flush) res.flush();
-            if (!searched && !failed) hits = await teacher.liveSearch(text).catch(() => []);   // it did not know: today's web may
-            const g = await teacher.askGroq(convo, { hits });
-            if (g) {
-                sse(res, { choices: [{ delta: { content: g.text + teacher.sourceList(hits) } }], stashr: { model: "groq", label: slow ? "Groq · local was slow" : failed ? "Groq" : "Groq · taught the local model" } });
-                // teach: only answers to a real question, not to a failure of the local model with nothing to learn
-                if (learner) await teacher.teach(learner, question, g.text, g.model).catch(() => false);
-            } else sse(res, { error: { message: failed || "The local model did not know, and Groq could not answer right now." } });
+        if ((failed || teacher.dontKnow(local)) && mayAsk && teacher.groqReady() && route !== "groq") {
+            if (!fresh && !failed) hits = await teacher.liveSearch(text).catch(() => []);   // it did not know: today's web may
+            const g = await fromGroq({ replace: true,
+                label: slow ? "Groq · local was slow" : failed ? "Groq" : "Groq · taught the local model",
+                note: slow ? "The local model was slow, so Groq answered." : failed ? "The local model failed, so Groq answered." : "The local model did not know, so Groq answered and taught it." });
+            if (!g) sse(res, { error: { message: failed || "The local model did not know, and Groq could not answer right now." } });
         } else if (failed) sse(res, { error: { message: failed } });
         sse(res, "[DONE]");
         return res.end();

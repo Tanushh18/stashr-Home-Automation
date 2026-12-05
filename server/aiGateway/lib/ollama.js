@@ -91,4 +91,15 @@ function summarize(j, text) {
     timings: { totalMs: Math.round((Number(j.total_duration) || 0) / 1e6), loadMs: Math.round((Number(j.load_duration) || 0) / 1e6), evalMs: Math.round((Number(j.eval_duration) || 0) / 1e6) } };
 }
 
-module.exports = { baseUrl, listModels, loadedModels, version, chat, chatStream };
+/** Loads a model into memory without answering anything (an empty request), kept for keepAlive ("-1" = until unloaded). */
+async function load(model, keepAlive = "-1", timeoutMs = 120000) {
+  const base = baseUrl();
+  if (!base) throw unavailable("Ollama URL must be loopback.");
+  const keep = /^-?\d+$/.test(String(keepAlive)) ? Number(keepAlive) : keepAlive;
+  const r = await fetch(base + "/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, keep_alive: keep }), signal: AbortSignal.timeout(timeoutMs) });
+  if (!r.ok) throw unavailable("Ollama HTTP " + r.status);
+  await r.text();
+  return true;
+}
+
+module.exports = { baseUrl, listModels, loadedModels, version, chat, chatStream, load };

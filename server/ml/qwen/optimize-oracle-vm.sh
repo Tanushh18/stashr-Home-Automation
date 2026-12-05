@@ -58,13 +58,15 @@ cat > "$DROPIN" <<'UNIT'
 Environment="OLLAMA_HOST=127.0.0.1:11434"
 Environment="OLLAMA_KEEP_ALIVE=3m"
 Environment="OLLAMA_NUM_PARALLEL=1"
-Environment="OLLAMA_MAX_LOADED_MODELS=1"
+# 3 loaded at once: the small chat models stay in memory (the AI gateway keeps them loaded) next to one bigger model,
+# so a switch between them is not a 10-70 s reload. The memory limits leave room for the three.
+Environment="OLLAMA_MAX_LOADED_MODELS=3"
 Environment="OLLAMA_MAX_QUEUE=8"
 CPUWeight=40
 IOWeight=40
 Nice=5
-MemoryHigh=10G
-MemoryMax=12G
+MemoryHigh=13G
+MemoryMax=15G
 UNIT
 cat > "$STASHR_DROPIN" <<'UNIT'
 [Service]

@@ -15,6 +15,7 @@ const acct = require("./lib/accounting");
 const InferenceQueue = require("./lib/queue");
 const routing = require("./lib/routing");
 const { isProtected } = require("./lib/protected");
+const warm = require("./lib/warm");
 
 const queue = new InferenceQueue();
 const VERSION = "1.0.0";
@@ -187,7 +188,11 @@ async function chatHandler(req, res) {
 
   try {
     try {
-      const args = { model: wanted, messages, params, settings: registered.keepAlive ? { ...settings, keepAlive: registered.keepAlive } : settings };
+      // a small model stays loaded for good; while it answers, the bigger ones are loaded for the next question
+      const small = await warm.isSmall(registered);
+      if (small) warm.prewarmBigger({ allowed, settings });
+      const keepAlive = registered.keepAlive || (small ? "-1" : "");
+      const args = { model: wanted, messages, params, settings: keepAlive ? { ...settings, keepAlive } : settings };
       result = v.stream ? await ollama.chatStream(args, (t) => { openStream(); send(chunk(id, created, wanted, { content: t })); }, abort.signal) : await ollama.chat(args, abort.signal);
     } catch (e) {
       if (e && e.name === "AbortError") throw e;

@@ -13,6 +13,7 @@
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 const BOT_UA = "StashrChat/1.0 (self-hosted chat assistant; live answers)";   // Wikipedia wants an honest name, not a browser's
 const TIMEOUT = 6000;
+const SEARCH_DEADLINE_MS = 2500;   // the chat answers with what came in by then
 
 /* ---------- does this question need today's information? ---------- */
 const FRESH = new RegExp([
@@ -125,12 +126,17 @@ function sources() {
 const cache = new Map();   // query -> { at, hits }
 
 /** Today's results for a query: [{ source, title, url, host, snippet, date }], at most `max`. Never throws: [] when nothing answered. */
-async function search(query, { fetchImpl = fetch, max = 10, now = Date.now() } = {}) {
+async function search(query, { fetchImpl = fetch, max = 10, now = Date.now(), deadlineMs = SEARCH_DEADLINE_MS } = {}) {
     const q = String(query || "").replace(/\s+/g, " ").trim().slice(0, 200);
     if (!q) return [];
     const hit = cache.get(q.toLowerCase());
     if (hit && now - hit.at < 10 * 60000) return hit.hits;
-    const lists = await Promise.all(sources().map(([, fn]) => fn(q, fetchImpl).catch(() => [])));
+    // all sources at once; whatever has answered by the deadline is used (an answer in 3-4 seconds matters more than a slow source)
+    const lists = sources().map(() => []);
+    await Promise.race([
+        Promise.all(sources().map(([, fn], i) => fn(q, fetchImpl).then((l) => { lists[i] = l; }, () => {}))),
+        new Promise((resolve) => setTimeout(resolve, deadlineMs).unref())
+    ]);
     // take turns between the sources so each is heard, and drop repeats (the same page, or the same headline)
     const seen = new Set(), hits = [];
     for (let i = 0; hits.length < max && lists.some((l) => l[i]); i++) {

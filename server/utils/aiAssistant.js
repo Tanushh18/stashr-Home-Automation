@@ -198,4 +198,4 @@ async function completeVision(system, prompt, { imageBase64, mimeType = "image/j
     }
     return null;
 }
-module.exports = { ask, web, available, webReady, clean, complete, completeVision, visionProviders, localChat, keysOf };
+module.exports = { ask, web, available, webReady, clean, complete, completeVision, visionProviders, localChat, keysOf, keyOrder };

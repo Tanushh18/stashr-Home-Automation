@@ -26,11 +26,12 @@ const HOST = process.env.AI_GATEWAY_HOST || "127.0.0.1";       // Caddy proxies 
   const app = createGatewayApp();
   const server = app.listen(PORT, HOST, () => console.log(JSON.stringify({ level: "info", msg: "ai-gateway listening", host: HOST, port: PORT })));
   const stopBeat = startHeartbeat();
+  const stopWarm = require("./lib/warm").start(require("./models").AiModel);   // small models stay loaded
   let closing = false;
   const shutdown = async (sig) => {
     if (closing) return; closing = true;
     console.log(JSON.stringify({ level: "info", msg: "shutting down", signal: sig }));
-    stopBeat(); queue.drain(); server.close();
+    stopBeat(); stopWarm(); queue.drain(); server.close();
     await queue.idle(15000);
     await mongoose.disconnect().catch(() => {});
     process.exit(0);

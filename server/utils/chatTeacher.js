@@ -68,7 +68,9 @@ const transcript = (messages, n = 8, cut = 2000) => messages.filter((m) => m.rol
 /** An English web search query for the user's last message (follow-ups made whole: "aur season 6?" -> "Panchayat season 6 release"). */
 async function searchQuery(messages) {
     const question = lastUserText(messages);
-    if (groqReady()) {
+    // a first question searches as it is (no extra model call); only a follow-up ("aur season 6?") needs the chat to make sense
+    const followUp = messages.filter((m) => m.role === "user").length > 1;
+    if (followUp && groqReady()) {
         const r = await require("./aiAssistant").complete(
             "You write web search queries. Reply with ONE short English search query (at most 10 words) that finds today's answer to the user's last message, using the conversation for context. No quotes, no explanation.",
             `Today is ${today()}.\n\n${transcript(messages, 6, 600)}`, { only: "groq", consumer: "chat", maxTokens: 400 }).catch(() => null);
@@ -100,6 +102,93 @@ async function askGroq(messages, { hits = [] } = {}) {
     return r && r.text ? { text: r.text, model: process.env.GROQ_MODEL || "groq" } : null;
 }
 
+/* ---------- Groq as the main answerer (streamed, ChatGPT-style) ---------- */
+const CHAT_MODEL = () => process.env.GROQ_CHAT_MODEL || process.env.GROQ_MODEL || "openai/gpt-oss-120b";
+
+const chatSystem = ({ hits = [], custom = "" } = {}) => [
+    custom ? custom.trim() : "",
+    `You are Stashr Chat, a knowledgeable and friendly assistant, as good as ChatGPT. Today is ${today()}.`,
+    "Give complete, correct and well-organised answers: lead with the direct answer, then what is useful to know (key facts, steps, examples, numbers, options, caveats). "
+        + "Use Markdown: short headings for longer answers, bullet or numbered lists, tables for comparisons, code blocks for code. "
+        + "Fit the length to the question: one or two lines for small talk and simple facts; thorough for explanations, how-tos, comparisons, plans and advice. No filler, no repeating the question.",
+    "Reply in the SAME language and script as the user's last message: English gets English; Hinglish written in English letters (like 'kya haal hai') gets Hinglish in English letters, never Devanagari; Hindi in Devanagari gets Hindi.",
+    "A message with [Photo …: description] means the user sent a photo that shows that: answer as if you saw it.",
+    hits.length ? live.notes(hits, today()) + "\nThese results are from today: use them over what you remember for anything recent, give the answer first (dates, names, numbers), and say what is confirmed and what is only expected. Do not list the sources yourself; they are shown under the answer." : "",
+    "Never invent facts, dates or links. If something is unknown, say so in one line and give what is known."
+].filter(Boolean).join("\n\n");
+
+/** Effort for gpt-oss: "low" (first words in about a second); GROQ_CHAT_EFFORT=medium thinks longer before it answers. */
+const effortFor = () => (/^(low|medium|high)$/.test(process.env.GROQ_CHAT_EFFORT || "") ? process.env.GROQ_CHAT_EFFORT : "low");
+
+/**
+ * Groq answers the conversation itself (all its turns), streaming: onText(piece) for each piece. Tries each Groq key the
+ * "chat" service may use (a limited key -> the next). -> { text, model } or null when no key answered.
+ */
+async function streamGroq(messages, { hits = [], custom = "", task = "general", onText = () => {}, signal, fetchImpl = fetch } = {}) {
+    const ai = require("./aiAssistant"), pool = require("./groqPool");
+    const keys = ai.keyOrder({ id: "groq" }, "chat");
+    if (!keys.length) { pool.noteBlocked("chat"); return null; }
+    const model = CHAT_MODEL();
+    const turns = messages.filter((m) => m.role !== "system" && typeof m.content === "string" && m.content.trim()).slice(-24)
+        .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content.slice(0, 24000) }));
+    const base = { model, stream: true, max_completion_tokens: 4096, temperature: 0.6, messages: [{ role: "system", content: chatSystem({ hits, custom }) }, ...turns] };
+    const tuned = /gpt-oss/.test(model) ? { ...base, reasoning_effort: effortFor(task) } : base;
+    for (const key of keys) {
+        for (const body of tuned === base ? [base] : [tuned, base]) {   // an older model may not know reasoning_effort: ask again without it
+            let r;
+            try {
+                pool.record("chat", { requests: 1 });
+                r = await fetchImpl("https://api.groq.com/openai/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + key }, body: JSON.stringify(body), signal });
+            } catch (e) { if (e.name === "AbortError" && signal && signal.aborted) throw e; break; }
+            if (r.status === 400 && body !== base) continue;
+            if (!r.ok || !r.body) break;                                   // limited or failing: the next key
+            const dec = new TextDecoder();
+            let buf = "", text = "", tokens = 0;
+            for await (const chunk of r.body) {
+                buf += dec.decode(chunk, { stream: true });
+                let i;
+                while ((i = buf.indexOf("\n")) >= 0) {
+                    const line = buf.slice(0, i).trim();
+                    buf = buf.slice(i + 1);
+                    if (!line.startsWith("data:") || line === "data: [DONE]") continue;
+                    let j; try { j = JSON.parse(line.slice(5)); } catch (e) { continue; }
+                    const piece = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
+                    if (piece) { text += piece; onText(piece); }
+                    const u = (j.x_groq && j.x_groq.usage) || j.usage;
+                    if (u && u.total_tokens) tokens = u.total_tokens;
+                }
+            }
+            if (tokens) pool.record("chat", { requests: 0, tokens });
+            if (text.trim()) return { text, model };
+            break;
+        }
+    }
+    return null;
+}
+
+/* ---------- who answers ---------- */
+/* Small talk and plain sums: the local fast model answers these in under a second. Everything else is worth the better model. */
+const TRIVIAL = /^\s*(?:(?:hi+|hello+|hey+|hii+|yo|hola|namaste|namaskar|thanks?|thank you|thanku|thx|ty|ok(?:ay)?|cool|nice|great|bye|good ?(?:morning|night|evening|afternoon)|gm|gn|kaise ho|kaisa hai|kya haal(?: hai)?|sab badhiya|theek hai|accha|achha|shukriya|dhanyavaad)(?:\s+(?:bro|bhai|yaar|dost|there|buddy|ji|sir))?[\s!.?🙂😊👍]*|[\d\s.+\-*/×÷^%()=]+(?:\?|kitna(?: hota)?(?: hai)?\??|=\s*\?)?)\s*$/i;
+const trivial = (question) => TRIVIAL.test(String(question || "")) && String(question || "").length <= 60;
+
+/**
+ * Who answers first. The local models (the Stashr AI gateway) take what they do well and fast:
+ *   - small talk and plain sums (the fast model, under a second),
+ *   - code, server questions and extraction (their own models),
+ *   - anything Groq taught them before (a close lesson is in their instructions: they answer it themselves now),
+ * and still get a few seconds before Groq steps in. Groq streams the rest (explanations, Hinglish chat, plans, today's news).
+ * Secrets never go to Groq. A model picked by hand goes local first; "groq" picks Groq. CHAT_ROUTE=local-first: local always first.
+ */
+const LOCAL_TASKS = new Set(["code", "infra", "extract"]);
+function plan({ model = "auto", question = "", mayAsk = true, task = "general", lessons = [], groqUp = groqReady() } = {}) {
+    if (!mayAsk || !groqUp) return "local";
+    if (model === "groq") return "groq";
+    if (model !== "auto" || /^local/i.test(process.env.CHAT_ROUTE || "")) return "local";
+    if (trivial(question) || LOCAL_TASKS.has(task)) return "local";
+    if (lessons.some((l) => l.score >= 0.6) && !live.needsFresh(question)) return "local";
+    return "groq";
+}
+
 /** Keeps the question and the teacher's answer as a training example (once per account and question). Returns whether it was saved. */
 async function teach(user, question, answer, model) {
     const prompt = String(question || "").trim().slice(0, 4000), target = String(answer || "").trim().slice(0, 6000);
@@ -111,4 +200,5 @@ async function teach(user, question, answer, model) {
 }
 
 module.exports = { dontKnow, lessonsFor, lessonText, similarity, askGroq, teach, groqReady, lastUserText, sensitive, TEACHER_SYSTEM, teacherSystem,
-    today, searchQuery, liveSearch, needsFresh: live.needsFresh, notes: live.notes, sourceList: live.sourceList };
+    today, searchQuery, liveSearch, needsFresh: live.needsFresh, notes: live.notes, sourceList: live.sourceList,
+    streamGroq, chatSystem, plan, trivial, effortFor, CHAT_MODEL };
