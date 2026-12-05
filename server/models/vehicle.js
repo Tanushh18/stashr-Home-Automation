@@ -9,7 +9,8 @@ const docSchema = new mongoose.Schema({
     issuedOn: { type: String, default: "" },                              // YYYY-MM-DD
     expiresOn: { type: String, default: "" },                             // YYYY-MM-DD, "" when it never expires
     enc: { type: String, default: "" },                                   // "gcm:..." of { number, provider, notes }
-    notified: { type: [String], default: [] }                             // reminder steps already sent for this expiry ("30", "7", "0", "over")
+    notified: { type: [String], default: [] },                            // Telegram reminder steps already sent for this expiry ("30", "7", "0", "over")
+    waSent: { type: [String], default: [] }                               // WhatsApp group reminders already sent for this expiry
 }, { timestamps: true });
 
 const vehicleSchema = new mongoose.Schema({
@@ -23,4 +24,14 @@ const vehicleSchema = new mongoose.Schema({
 }, { timestamps: true });
 vehicleSchema.index({ owner: 1, "docs.expiresOn": 1 });
 
-module.exports = mongoose.models.Vehicle || mongoose.model("Vehicle", vehicleSchema);
+// Where vehicle reminders go besides Telegram: a WhatsApp group (the tablet sends it with normal WhatsApp) and the days before expiry.
+const vehicleSettingsSchema = new mongoose.Schema({
+    owner: { type: mongoose.Schema.Types.ObjectId, required: true, unique: true },
+    group: { type: String, default: "", maxlength: 80 },
+    days: { type: [Number], default: [15, 7, 3, 1, 0] }
+}, { timestamps: true });
+const VehicleSettings = mongoose.models.VehicleSettings || mongoose.model("VehicleSettings", vehicleSettingsSchema);
+
+const Vehicle = mongoose.models.Vehicle || mongoose.model("Vehicle", vehicleSchema);
+Vehicle.Settings = VehicleSettings;
+module.exports = Vehicle;

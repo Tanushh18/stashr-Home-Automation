@@ -51,6 +51,16 @@ router.get("/vehicles", authenticate, async (req, res) => {
     } catch (e) { return fail(res, e, "Could not load your vehicles."); }
 });
 
+// The WhatsApp group for vehicle reminders. Until it is set here, the group of the bill reminders is used.
+router.get("/vehicles/settings", authenticate, async (req, res) => {
+    try { res.set("Cache-Control", "no-store"); return res.json(await require("../utils/vehiclesWhatsapp").settingsOf(req.rootUser._id)); }
+    catch (e) { return fail(res, e, "Could not load the reminder settings."); }
+});
+router.put("/vehicles/settings", authenticate, writeLimiter, async (req, res) => {
+    try { return res.json(await require("../utils/vehiclesWhatsapp").saveSettings(req.rootUser._id, req.body)); }
+    catch (e) { return fail(res, e, "Could not save the reminder settings."); }
+});
+
 router.post("/vehicles", authenticate, writeLimiter, async (req, res) => {
     try {
         const { out, secret } = vh.cleanVehicle(req.body);
@@ -92,7 +102,7 @@ router.patch("/vehicles/:id/docs/:docId", authenticate, writeLimiter, async (req
     try {
         const v = await mine(req), d = paperOf(v, req);
         const { out, secret } = vh.cleanDoc({ issuedOn: d.issuedOn, expiresOn: d.expiresOn, ...req.body }, { partial: true });
-        if (out.expiresOn !== undefined && out.expiresOn !== d.expiresOn) d.notified = [];      // renewed: remind again for the new date
+        if (out.expiresOn !== undefined && out.expiresOn !== d.expiresOn) { d.notified = []; d.waSent = []; }      // renewed: remind again for the new date
         Object.assign(d, out);
         if (Object.keys(secret).length) d.enc = vh.reseal(await req.rootUser.getDataKey(), d.enc, secret);
         await v.save();

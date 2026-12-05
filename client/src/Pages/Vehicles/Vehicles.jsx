@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { getVehicles, addVehicle, saveVehicle, deleteVehicle, addVehicleDoc, saveVehicleDoc, deleteVehicleDoc } from "../../api/client";
+import { getVehicles, getVehicleSettings, saveVehicleSettings, addVehicle, saveVehicle, deleteVehicle, addVehicleDoc, saveVehicleDoc, deleteVehicleDoc } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
 import "../Render/RenderDashboard.css";
@@ -32,6 +32,30 @@ export function expiryWord(d) {
   if (n <= 60) return `${n} days left`;
   const months = Math.round(n / 30.4);
   return months < 24 ? `${months} months left` : `${Math.round(n / 365)} years left`;
+}
+
+/** Reminders to a WhatsApp group (the home tablet sends them with normal WhatsApp). Uses the bill reminders' group until one is saved. */
+function WhatsAppReminders() {
+  const [cfg, setCfg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { getVehicleSettings().then(setCfg).catch(() => setCfg({ group: "", days: [15, 7, 3, 1, 0] })); }, []);
+  if (!cfg) return null;
+  const save = async (e) => {
+    e.preventDefault(); setBusy(true);
+    try {
+      const days = String(cfg.daysText ?? cfg.days.join(",")).split(/[ ,]+/).filter(Boolean).map(Number);
+      setCfg(await saveVehicleSettings({ group: cfg.group, days })); toast.success(cfg.group ? "Saved. Reminders will go to the group." : "Saved. No group reminders.");
+    } catch (err) { toast.error(errorMessage(err, "Could not save.")); } finally { setBusy(false); }
+  };
+  return (
+    <Section title="WhatsApp group reminders" subtitle={"Before a paper runs out, Stashr sends the vehicle, the paper and its date to your WhatsApp group (from 9 am, once per step, never the numbers). Needs your home tablet online." + (cfg.fromBills ? " Using your bills' group until you save one here." : "")}>
+      <form className="bl-form" onSubmit={save}>
+        <label>Group name (exactly as in WhatsApp)<input value={cfg.group} maxLength={80} onChange={(e) => setCfg({ ...cfg, group: e.target.value })} placeholder="We three" /></label>
+        <label>Days before expiry (0 = the day itself)<input value={cfg.daysText ?? cfg.days.join(", ")} onChange={(e) => setCfg({ ...cfg, daysText: e.target.value })} placeholder="15, 7, 3, 1, 0" /></label>
+        <button type="submit" className="rd-btn" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+      </form>
+    </Section>
+  );
 }
 
 function VehicleForm({ initial, onDone, onCancel }) {
@@ -171,10 +195,11 @@ export default function Vehicles() {
   return (
     <main className="bl-page">
       <header className="bl-head">
-        <div><h1>My vehicles</h1><p className="bl-dim">Every vehicle's papers in one place: insurance, PUC, RC, fitness, road tax, next service. Telegram reminds you 30, 15, 7, 3 and 1 day before something runs out (from 9 am), and on the day.</p></div>
+        <div><h1>My vehicles</h1><p className="bl-dim">Every vehicle's papers in one place: insurance, PUC, RC, fitness, road tax, next service. Telegram (and your WhatsApp group) remind you before something runs out, from 9 am, and on the day.</p></div>
         {!editing && <button className="rd-btn rd-btn--primary" onClick={() => setEditing({})}>Add a vehicle</button>}
       </header>
       {error && <p className="bl-bad" role="alert">{error}</p>}
+      <WhatsAppReminders />
       {editing && <VehicleForm initial={editing} onCancel={() => setEditing(null)} onDone={() => { setEditing(null); load(); }} />}
       {!data ? <Skeleton lines={4} /> : (
         <>

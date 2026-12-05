@@ -14,6 +14,8 @@ const app = require("../app");
 const User = require("../models/schema");
 const Vehicle = require("../models/vehicle");
 const vh = require("../utils/vehicles");
+const vwa = require("../utils/vehiclesWhatsapp");
+const BillSettings = require("../models/billSettings");
 
 const TODAY = "2026-06-10";
 const NOON = Date.parse(`${TODAY}T06:30:00Z`);
@@ -21,7 +23,7 @@ const NOON = Date.parse(`${TODAY}T06:30:00Z`);
 let mongo;
 beforeAll(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
 afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
-beforeEach(async () => { app.set("vehiclesNow", () => NOON); for (const M of [User, Vehicle]) await M.deleteMany({}); });
+beforeEach(async () => { app.set("vehiclesNow", () => NOON); for (const M of [User, Vehicle, Vehicle.Settings, BillSettings]) await M.deleteMany({}); });
 
 const signUp = async (email = "ana@example.com") => {
     await request(app).post("/register").send({ name: "Ana", email, password: "master-pass", cpassword: "master-pass" });
@@ -115,5 +117,43 @@ describe("daily Telegram note", () => {
         expect(sent[0]).not.toContain("Insurance");
         expect(await vh.dailyNote({ now: NOON, send: async () => true })).toBe(0);
         expect(await vh.dailyNote({ now: Date.parse(`${TODAY}T02:00:00Z`), send: async () => true })).toBe(0);   // before 9 am IST
+    });
+});
+
+describe("WhatsApp group reminders", () => {
+    test("use the bill reminders' group until one is saved for vehicles", async () => {
+        const auth = await signUp();
+        expect((await request(app).get("/vehicles/settings").set(auth)).body).toMatchObject({ group: "", fromBills: false });
+        await request(app).put("/bills/settings").set(auth).send({ group: "We three", days: [3, 1, 0] });
+        expect((await request(app).get("/vehicles/settings").set(auth)).body).toMatchObject({ group: "We three", days: [15, 7, 3, 1, 0], fromBills: true });
+        const saved = await request(app).put("/vehicles/settings").set(auth).send({ group: "Car group", days: [7, 0] });
+        expect(saved.body).toMatchObject({ group: "Car group", days: [7, 0], fromBills: false });
+    });
+
+    test("each step goes once to the group, without numbers; offline tablet means retried later; renewal restarts", async () => {
+        const auth = await signUp();
+        await request(app).put("/vehicles/settings").set(auth).send({ group: "We three" });
+        const id = (await request(app).post("/vehicles").set(auth).send({ name: "Creta", regNo: "HR26AB1234" })).body.id;
+        const docId = (await request(app).post(`/vehicles/${id}/docs`).set(auth).send({ type: "puc", expiresOn: "2026-06-13", number: "PUC-778" })).body.docs[0].id;
+        await request(app).post(`/vehicles/${id}/docs`).set(auth).send({ type: "insurance", expiresOn: "2027-01-01" });
+        const sent = [];
+        const ok = async (o, group, text) => { sent.push([group, text]); return true; };
+        expect(await vwa.groupTick({ now: NOON, send: async () => false })).toBe(0);
+        expect(await vwa.groupTick({ now: NOON, send: ok })).toBe(1);
+        expect(sent[0][0]).toBe("We three");
+        expect(sent[0][1]).toContain("Creta - PUC (pollution) expires in 3 days");
+        expect(sent[0][1]).not.toContain("HR26");
+        expect(sent[0][1]).not.toContain("PUC-778");
+        expect(await vwa.groupTick({ now: NOON, send: ok })).toBe(0);
+        await request(app).patch(`/vehicles/${id}/docs/${docId}`).set(auth).send({ expiresOn: "2026-06-11" });
+        expect(await vwa.groupTick({ now: NOON, send: ok })).toBe(1);
+        expect(sent[1][1]).toContain("expires tomorrow");
+    });
+
+    test("no group, no message", async () => {
+        const auth = await signUp();
+        const id = (await request(app).post("/vehicles").set(auth).send({ name: "Activa" })).body.id;
+        await request(app).post(`/vehicles/${id}/docs`).set(auth).send({ type: "puc", expiresOn: TODAY });
+        expect(await vwa.groupTick({ now: NOON, send: async () => true })).toBe(0);
     });
 });

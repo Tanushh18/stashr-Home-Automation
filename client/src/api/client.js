@@ -808,6 +808,8 @@ export const deleteBill = (id) => instance.delete(`/bills/${id}`).then((r) => r.
 export const payBill = (id, body = {}) => instance.post(`/bills/${id}/pay`, body).then((r) => r.data);
 export const unpayBill = (id) => instance.post(`/bills/${id}/unpay`).then((r) => r.data);
 /* My vehicles: each vehicle and its papers (insurance, PUC, RC…) with expiry dates and reminders. */
+export const getVehicleSettings = () => instance.get("/vehicles/settings").then((r) => r.data);
+export const saveVehicleSettings = (body) => instance.put("/vehicles/settings", body).then((r) => r.data);
 export const getVehicles = () => instance.get("/vehicles").then((r) => r.data);
 export const addVehicle = (body) => instance.post("/vehicles", body).then((r) => r.data);
 export const saveVehicle = (id, body) => instance.patch(`/vehicles/${id}`, body).then((r) => r.data);
