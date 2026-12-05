@@ -130,6 +130,31 @@ describe("Reminders: repeat, tasks, leads, the board and the live queue", () => 
         assert.equal((await reminders.createScheduled(owner, { contact: "custom", phone: "98100 00000", name: "Ramu", text: "x", when: "+5m" }, "", "web", NOW)).reminder.phone, "919810000000");
     });
 
+    test("two or more leads on one reminder: every lead goes under the message, and each lead's page lists it", async () => {
+        const owner = new mongoose.Types.ObjectId();
+        await tabletOn(owner);
+        const a = await Lead.create({ ownerId: owner, phone: "+919811111111", name: "Ravi", origin: "Calling data" });
+        const b = await Lead.create({ ownerId: owner, phone: "+919822222222", name: "Sita", origin: "OLF Data" });
+        const c = await Lead.create({ ownerId: owner, phone: "+919833333333", name: "Mohan", origin: "Calling data" });
+        const r = await reminders.createScheduled(owner, { contact: "dad", text: "call these", when: "+1m", leadIds: [String(a._id), String(b._id)] }, "", "web", NOW);
+        assert.deepEqual(r.reminder.leads.map((l) => l.name), ["Ravi", "Sita"]);
+        assert.equal(r.reminder.leadName, "Ravi");
+        await reminders.tickAll(NOW + 61000);
+        const s = await WaSend.findOne({ owner }).lean();
+        assert.match(s.text, /\*Lead 1 of 2\*[\s\S]*Ravi[\s\S]*\*Lead 2 of 2\*[\s\S]*Sita/);
+        await answer("sent", NOW + 62000);
+
+        assert.match((await reminders.createScheduled(owner, { contact: "lead", text: "x", when: "+5m", leadIds: [String(a._id), String(b._id)] }, "", "web", NOW)).error, /one lead/);
+        assert.ok((await reminders.createScheduled(owner, { contact: "dad", text: "x", when: "+5m", leadIds: [String(a._id), String(new mongoose.Types.ObjectId())] }, "", "web", NOW)).error);
+
+        const w = await reminders.createScheduled(owner, { contact: "dad", text: "later", when: "+1h", leadIds: `${a._id},${b._id}` }, "", "web", NOW);
+        const u = await reminders.updateScheduled(owner, w.reminder._id, { leadIds: [String(c._id), String(b._id), String(a._id)] }, NOW);
+        assert.deepEqual(u.reminder.leads.map((l) => l.name), ["Mohan", "Sita", "Ravi"]);
+        const kept = await reminders.updateScheduled(owner, w.reminder._id, { text: "later today" }, NOW);
+        assert.equal(kept.reminder.leads.length, 3);
+        assert.equal((await Reminder.find({ "leads.id": b._id })).length, 2);
+    });
+
     test("the board: own reminders, bills, vehicles and place automations with how often each went and what is still to go", async () => {
         const owner = new mongoose.Types.ObjectId();
         await require("../models/billSettings").create({ owner, group: "We Three", days: [3, 1, 0] });

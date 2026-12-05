@@ -29,9 +29,11 @@ const reminderSchema = new mongoose.Schema({
     leadId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
     leadName: { type: String, default: "" },
     leadPhone: { type: String, default: "" },
+    leads: { type: [{ _id: false, id: { type: mongoose.Schema.Types.ObjectId }, name: { type: String, default: "" }, phone: { type: String, default: "" } }], default: [] },  // every linked lead (leadId = the first)
     withLead: { type: Boolean, default: true },                    // add the lead's details under the message
     doneAt: { type: Date, default: null }
 }, { timestamps: true });
 reminderSchema.index({ owner: 1, status: 1, dueAt: 1 });
+reminderSchema.index({ "leads.id": 1 });
 
 module.exports = mongoose.models.Reminder || mongoose.model("Reminder", reminderSchema);

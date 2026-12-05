@@ -197,7 +197,7 @@ router.get("/leads-app/leads/:id/reminders", appLimiter, appAuth, async (req, re
         const lead = await leadInScope(req);
         if (!lead) return res.status(404).json({ error: "Lead not found." });
         const Reminder = require("../models/reminder");
-        const rows = await Reminder.find({ leadId: lead._id, status: { $ne: "draft" } }).sort({ dueAt: -1 }).limit(50).lean();
+        const rows = await Reminder.find({ $or: [{ leadId: lead._id }, { "leads.id": lead._id }], status: { $ne: "draft" } }).sort({ dueAt: -1 }).limit(50).lean();
         res.json({ reminders: rows.map(reminderOut) });
     } catch (e) { fail(res, e, "Could not load the reminders."); }
 });
@@ -223,7 +223,8 @@ router.delete("/leads-app/reminders/:rid", adminLimiter, appAuth, async (req, re
         if (!mongoose.isValidObjectId(req.params.rid)) return res.status(404).json({ error: "Reminder not found." });
         const Reminder = require("../models/reminder");
         const r = await Reminder.findById(req.params.rid).lean();
-        const lead = r && r.leadId ? await Lead.findOne({ _id: r.leadId, ...scope(req.appUser) }).select("_id").lean() : null;
+        const ids = r ? remindersUtil.storedLeads(r).map((l) => l._id) : [];
+        const lead = ids.length ? await Lead.findOne({ _id: { $in: ids }, ...scope(req.appUser) }).select("_id").lean() : null;
         if (!r || !lead) return res.status(404).json({ error: "Reminder not found." });
         const done = await remindersUtil.cancelReminder(r.owner, r._id);
         if (done.error) return res.status(done.status || 400).json({ error: done.error });

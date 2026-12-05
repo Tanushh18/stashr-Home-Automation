@@ -386,15 +386,41 @@ async function leadOf(id) {
     if (!id || !/^[a-f0-9]{24}$/.test(String(id))) return null;
     try { return await require("../models/Lead").findById(id).lean(); } catch { return null; }
 }
-const leadFields = (lead) => (lead ? { leadId: lead._id, leadName: lead.name || "", leadPhone: lead.phone || "" } : { leadId: null, leadName: "", leadPhone: "" });
+const MAX_LEADS = 10;
+/** Leads to link from fields: leadIds (a list or "a,b") or, as before, leadId. undefined = not given. */
+function leadIdsOf(f) {
+    if (f.leadIds !== undefined) return (Array.isArray(f.leadIds) ? f.leadIds : String(f.leadIds || "").split(",")).map((x) => String(x || "").trim()).filter(Boolean);
+    if (f.leadId !== undefined) return f.leadId ? [String(f.leadId)] : [];
+    return undefined;
+}
+async function leadsOf(ids) {
+    const uniq = [...new Set(ids)];
+    if (uniq.length > MAX_LEADS) return { error: `Link at most ${MAX_LEADS} leads.` };
+    const found = [];
+    for (const id of uniq) { const l = await leadOf(id); if (!l) return { error: "That lead was not found." }; found.push(l); }
+    return { leads: found };
+}
+/** The leads stored on a reminder (older ones have only leadId). */
+const storedLeads = (r) => (r.leads && r.leads.length ? r.leads.map((l) => ({ _id: l.id, name: l.name, phone: l.phone }))
+    : r.leadId ? [{ _id: r.leadId, name: r.leadName, phone: r.leadPhone }] : []);
+const leadFields = (leads) => {
+    const first = leads[0];
+    return {
+        leadId: first ? first._id : null, leadName: first ? first.name || "" : "", leadPhone: first ? first.phone || "" : "",
+        leads: leads.map((l) => ({ id: l._id, name: l.name || "", phone: l.phone || "" }))
+    };
+};
+const oneLeadForContact = (f, leads) => (f.contact === "lead" && leads.length > 1 ? { error: "To send it to the lead, link just one lead." } : null);
 
 async function createScheduled(owner, fields, who = "", via = "web", now = Date.now()) {
     const tz = await tzOf(owner);
-    const lead = fields.leadId ? await leadOf(fields.leadId) : null;
-    if (fields.leadId && !lead) return { error: "That lead was not found." };
-    const ok = checkFields(fields, now, tz, lead);
+    const got = await leadsOf(leadIdsOf(fields) || []);
+    if (got.error) return got;
+    const bad = oneLeadForContact(fields, got.leads);
+    if (bad) return bad;
+    const ok = checkFields(fields, now, tz, got.leads[0] || null);
     if (ok.error) return ok;
-    const doc = await Reminder.create({ owner, status: "scheduled", step: "ready", ...ok, ...leadFields(lead), createdBy: String(who).slice(0, 80), via });
+    const doc = await Reminder.create({ owner, status: "scheduled", step: "ready", ...ok, ...leadFields(got.leads), createdBy: String(who).slice(0, 80), via });
     return { reminder: doc };
 }
 
@@ -405,18 +431,21 @@ async function updateScheduled(owner, id, fields, now = Date.now()) {
     if (doc.status !== "scheduled" && doc.status !== "failed") return { error: "Only a reminder that is waiting (or failed) can be changed.", status: 409 };
     const tz = await tzOf(owner);
     const pick = (k) => (fields[k] !== undefined ? fields[k] : doc[k]);
-    let lead = null;
-    if (fields.leadId !== undefined) { lead = fields.leadId ? await leadOf(fields.leadId) : null; if (fields.leadId && !lead) return { error: "That lead was not found." }; }
-    else if (doc.leadId) lead = (await leadOf(doc.leadId)) || { _id: doc.leadId, name: doc.leadName, phone: doc.leadPhone };
+    const ids = leadIdsOf(fields);
+    let leads;
+    if (ids !== undefined) { const got = await leadsOf(ids); if (got.error) return got; leads = got.leads; }
+    else leads = await Promise.all(storedLeads(doc).map(async (l) => (await leadOf(l._id)) || l));
     const merged = {
         contact: pick("contact"), phone: fields.phone !== undefined ? fields.phone : doc.phone, name: fields.name !== undefined ? fields.name : doc.name,
         title: pick("title"), text: pick("text"), kind: pick("kind"), repeatDays: pick("repeatDays"), withLead: pick("withLead"),
         when: fields.when !== undefined ? fields.when : "+1m"
     };
-    const ok = checkFields(merged, now, tz, lead);
+    const bad = oneLeadForContact(merged, leads);
+    if (bad) return bad;
+    const ok = checkFields(merged, now, tz, leads[0] || null);
     if (ok.error) return ok;
     if (fields.when === undefined) ok.dueAt = doc.status === "failed" && doc.dueAt < new Date(now) ? new Date(now) : doc.dueAt;
-    Object.assign(doc, ok, leadFields(lead), { status: "scheduled", error: doc.status === "failed" ? "" : doc.error, sendId: null });
+    Object.assign(doc, ok, leadFields(leads), { status: "scheduled", error: doc.status === "failed" ? "" : doc.error, sendId: null });
     await doc.save();
     return { reminder: doc };
 }
@@ -481,11 +510,15 @@ async function settle(r, ok, error, now) {
 async function messageOf(r) {
     const head = r.title && r.title !== r.text ? `*${r.title}*\n` : "";
     let out = (r.kind === "task" ? "✅ Task: " : "") + head + r.text;
-    if (r.leadId && r.withLead !== false && r.contact !== "lead") {
-        const lead = (await leadOf(r.leadId)) || { name: r.leadName, phone: r.leadPhone };
-        out += "\n\n" + require("./leadWhatsApp").leadText(lead);
+    const linked = storedLeads(r);
+    if (linked.length && r.withLead !== false && r.contact !== "lead") {
+        const { leadText } = require("./leadWhatsApp");
+        for (const [i, l] of linked.entries()) {
+            const lead = (await leadOf(l._id)) || l;
+            out += "\n\n" + (linked.length > 1 ? `*Lead ${i + 1} of ${linked.length}*\n` : "") + leadText(lead);
+        }
     }
-    return out.slice(0, 1800);
+    return out.slice(0, linked.length > 1 ? 3500 : 1800);
 }
 
 /* ---------- the sending side (run every minute by the home sweep) ---------- */
@@ -523,7 +556,7 @@ async function dispatchDue(owner, now = Date.now()) {
 function reminderCard(r, tz) {
     return ["🔔 <b>REMINDER</b>", "━━━━━━━━━━━━━━", `<i>For:</i> <b>${esc(r.name)}</b>`, `<i>When:</i> ${esc(fmtWhen(r.dueAt, tz))}`,
         ...(r.title && r.title !== r.text ? [`<b>${esc(r.title)}</b>`] : []), "", `<blockquote>${esc(r.text)}</blockquote>`,
-        ...(r.leadId ? [`<i>Lead:</i> ${esc(r.leadName || "")} ${esc(r.leadPhone || "")}`] : []), "━━━━━━━━━━━━━━", "<i>Stashr · Telegram reminder</i>"].join("\n");
+        ...storedLeads(r).map((l, i, all) => `<i>Lead${all.length > 1 ? " " + (i + 1) : ""}:</i> ${esc(l.name || "")} ${esc(l.phone || "")}`), "━━━━━━━━━━━━━━", "<i>Stashr · Telegram reminder</i>"].join("\n");
 }
 
 /** Sends the next due Telegram reminder of one account to its linked chat. No tablet or WhatsApp queue involved. */
@@ -552,6 +585,7 @@ async function tickAll(now = Date.now()) {
 }
 
 module.exports = {
+    storedLeads, MAX_LEADS,
     CONTACTS, DEFAULT_TZ, zonedParts, zonedToUtc, parseWhen, presetDue, nextStep, missing, fmtWhen, checkFields,
     start, list, textInput, callback, createScheduled, updateScheduled, cancelReminder, listFor, markDone, sendNow,
     reconcile, dispatchDue, tickAll, viewOf, nextDue, messageOf, tzOf, contactOf, MAX_REPEAT

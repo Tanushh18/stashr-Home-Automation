@@ -42,7 +42,8 @@ async function own(owner) {
         sentCount: r.sentCount || (r.status === "sent" ? 1 : 0), lastSentAt: r.lastSentAt || r.sentAt || null,
         next: ["scheduled", "sending"].includes(r.status) ? r.dueAt : null, repeatDays: r.repeatDays || 0,
         toGo: ["scheduled", "sending"].includes(r.status) ? [r.repeatDays ? `every ${r.repeatDays} day${r.repeatDays === 1 ? "" : "s"}` : "once"] : [],
-        status: r.status, lead: r.leadId ? { id: String(r.leadId), name: r.leadName, phone: r.leadPhone } : null, error: r.error || ""
+        status: r.status, lead: r.leadId ? { id: String(r.leadId), name: r.leadName, phone: r.leadPhone } : null,
+        leads: require("./reminders").storedLeads(r).map((l) => ({ id: String(l._id), name: l.name, phone: l.phone })), error: r.error || ""
     }));
 }
 

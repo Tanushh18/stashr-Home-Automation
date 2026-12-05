@@ -27,12 +27,12 @@ const ago = (d) => {
 };
 const tomorrowNine = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); };
 const STATUS_TONE = { scheduled: "is-warn", sending: "is-warn", sent: "is-ok", done: "is-ok", failed: "is-bad", cancelled: "is-dim", overdue: "is-bad", expired: "is-bad", unpaid: "is-warn", paid: "is-ok", active: "is-ok", on: "is-ok", off: "is-dim", running: "is-warn" };
-const EMPTY = () => ({ kind: "reminder", title: "", text: "", contact: "", phone: "", name: "", at: localInput(Date.now() + 3600000), repeatDays: 0, lead: null, withLead: true });
+const EMPTY = () => ({ kind: "reminder", title: "", text: "", contact: "", phone: "", name: "", at: localInput(Date.now() + 3600000), repeatDays: 0, leads: [], withLead: true });
 
 const nice = (st) => ({ scheduled: "Waiting", sending: "Sending", sent: "Sent", done: "Done", failed: "Failed", cancelled: "Cancelled", overdue: "Overdue", expired: "Expired", unpaid: "Unpaid", paid: "Paid", active: "Active", on: "On", off: "Off", running: "Sending" }[st] || st);
 
 /* ---------- link a lead ---------- */
-function LeadPicker({ lead, onPick }) {
+function LeadPicker({ leads, onChange }) {
   const [q, setQ] = useState("");
   const [rows, setRows] = useState([]);
   useEffect(() => {
@@ -40,21 +40,23 @@ function LeadPicker({ lead, onPick }) {
     const t = setTimeout(() => findReminderLeads(q).then((d) => setRows(d.leads)).catch(() => setRows([])), 250);
     return () => clearTimeout(t);
   }, [q]);
-  if (lead) return (
-    <div className="rm-lead">
-      <span>Lead: <b>{lead.name || lead.phone || "linked"}</b>{lead.phone ? ` · ${lead.phone}` : ""}</span>
-      <button type="button" className="rd-btn" onClick={() => onPick(null)}>Unlink</button>
-    </div>
-  );
+  const have = new Set(leads.map((l) => l.id));
+  const full = leads.length >= 10;
   return (
-    <label className="rm-full"><span>Link a lead <small className="bl-dim">optional · Stashr Leads or the Leads app</small></span>
-      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name, number or list" />
+    <div className="rm-full rm-leads">
+      <span>Link leads <small className="bl-dim">optional · one or more (up to 10) · Stashr Leads or the Leads app</small></span>
+      {leads.length > 0 && (
+        <div className="rm-lead-chips">
+          {leads.map((l) => <span key={l.id} className="rm-lead-chip">🏠 {l.name || l.phone || "Lead"}{l.phone ? ` · ${l.phone}` : ""}<button type="button" aria-label="Remove lead" onClick={() => onChange(leads.filter((x) => x.id !== l.id))}>×</button></span>)}
+        </div>
+      )}
+      {!full && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={leads.length ? "Add another lead…" : "Search by name, number or list"} />}
       {rows.length > 0 && (
         <ul className="rm-suggest">
-          {rows.map((l) => <li key={l.id}><button type="button" onClick={() => { onPick(l); setQ(""); }}>{l.name || "No name"} · {l.phone}{l.list ? ` · ${l.list}` : ""}</button></li>)}
+          {rows.filter((l) => !have.has(l.id)).map((l) => <li key={l.id}><button type="button" onClick={() => { onChange([...leads, l]); setQ(""); setRows([]); }}>{l.name || "No name"} · {l.phone}{l.list ? ` · ${l.list}` : ""}</button></li>)}
         </ul>
       )}
-    </label>
+    </div>
   );
 }
 
@@ -69,7 +71,7 @@ function ReminderForm({ contacts, canLinkLeads, initial, onSaved, onCancel }) {
     try {
       const body = { kind: f.kind, title: f.title, text: f.text, contact: f.contact, when: whenOf(f.at), repeatDays: Number(f.repeatDays) || 0, withLead: f.withLead };
       if (f.contact === "custom") Object.assign(body, { phone: f.phone, name: f.name });
-      if (canLinkLeads) body.leadId = f.lead ? f.lead.id : "";
+      if (canLinkLeads) body.leadIds = (f.leads || []).map((l) => l.id);
       if (f.id) await saveReminder(f.id, body); else await addReminder(body);
       toast.success(f.id ? "Saved." : "Saved. It will go from normal WhatsApp (the chat is not archived).");
       onSaved();
@@ -88,7 +90,7 @@ function ReminderForm({ contacts, canLinkLeads, initial, onSaved, onCancel }) {
             <option value="" disabled>Pick…</option>
             {contacts.map((c) => <option key={c.key} value={c.key}>{c.name}{c.channel === "telegram" ? " (Telegram)" : c.channel === "group" ? " (WhatsApp group)" : ""}</option>)}
             <option value="custom">Another number…</option>
-            {f.lead && <option value="lead">The lead ({f.lead.name || f.lead.phone})</option>}
+            {(f.leads || []).length === 1 && <option value="lead">The lead ({f.leads[0].name || f.leads[0].phone})</option>}
           </select>
         </label>
         {f.contact === "custom" && <>
@@ -107,8 +109,8 @@ function ReminderForm({ contacts, canLinkLeads, initial, onSaved, onCancel }) {
             {[["Once", 0], ["Daily", 1], ["Weekly", 7], ["Monthly", 30]].map(([t, n]) => <button key={t} type="button" className={"rm-chip " + (Number(f.repeatDays) === n ? "on" : "")} onClick={() => setF({ ...f, repeatDays: n })}>{t}</button>)}
           </div>
         </div>
-        {canLinkLeads && <LeadPicker lead={f.lead} onPick={(l) => setF({ ...f, lead: l, contact: !l && f.contact === "lead" ? "" : f.contact })} />}
-        {f.lead && f.contact !== "lead" && <label className="rm-check rm-full"><input type="checkbox" checked={f.withLead} onChange={set("withLead")} /> Add the lead's details under the message</label>}
+        {canLinkLeads && <LeadPicker leads={f.leads || []} onChange={(ls) => setF({ ...f, leads: ls, contact: ls.length !== 1 && f.contact === "lead" ? "" : f.contact })} />}
+        {(f.leads || []).length > 0 && f.contact !== "lead" && <label className="rm-check rm-full"><input type="checkbox" checked={f.withLead} onChange={set("withLead")} /> Add {f.leads.length > 1 ? `all ${f.leads.length} leads' details` : "the lead's details"} under the message</label>}
         <div className="rm-formbtns rm-full">
           {onCancel && <button type="button" className="rd-btn" onClick={onCancel}>Cancel</button>}
           <button type="submit" className="rd-btn rd-btn--primary" disabled={busy}>{busy ? "Saving…" : f.id ? "Save changes" : "Add reminder"}</button>
@@ -145,7 +147,7 @@ function ReminderCard({ r, onEdit, onChanged }) {
           {r.status === "scheduled" && <span>🕒 {fmt(r.dueAt)}</span>}
           <span>🔁 {r.repeatDays ? `Every ${r.repeatDays} day${r.repeatDays === 1 ? "" : "s"}` : "Once"}</span>
           <span>📤 Sent {r.sentCount}×{r.lastSentAt ? ` · ${ago(r.lastSentAt)}` : ""}</span>
-          {r.lead && <span className="rm-lead-chip">🏠 {r.lead.name || r.lead.phone || "Lead"}</span>}
+          {(r.leads || (r.lead ? [r.lead] : [])).map((l) => <span key={l.id} className="rm-lead-chip">🏠 {l.name || l.phone || "Lead"}</span>)}
         </div>
         {r.error && <p className="rm-err">{r.error}</p>}
       </div>
@@ -162,7 +164,10 @@ function ReminderCard({ r, onEdit, onChanged }) {
 function Mine({ data, reload, prefillLead, editing, setEditing }) {
   const [filter, setFilter] = useState("open");
   useEffect(() => {
-    if (prefillLead) setEditing({ ...EMPTY(), lead: prefillLead, title: `Follow up: ${prefillLead.name || "lead"}`, text: `Call ${prefillLead.name || "the lead"} back` });
+    if (prefillLead) {
+      const one = prefillLead.length === 1 ? prefillLead[0].name || "the lead" : `${prefillLead.length} leads`;
+      setEditing({ ...EMPTY(), leads: prefillLead, title: `Follow up: ${one}`, text: prefillLead.length === 1 ? `Call ${one} back` : `Call these ${one} back` });
+    }
   }, [prefillLead, setEditing]);
   const list = useMemo(() => {
     const rows = data.reminders || [];
@@ -175,7 +180,7 @@ function Mine({ data, reload, prefillLead, editing, setEditing }) {
     const rows = data.reminders || [];
     return { open: rows.filter((r) => ["scheduled", "sending", "failed"].includes(r.status)).length, tasks: rows.filter((r) => r.kind === "task").length, leads: rows.filter((r) => r.lead).length, all: rows.length };
   }, [data]);
-  const toForm = (r) => ({ ...EMPTY(), id: r.id, kind: r.kind, title: r.title, text: r.text, contact: r.contact, phone: r.phone || "", name: r.name, at: localInput(new Date(r.dueAt).getTime()), repeatDays: r.repeatDays, lead: r.lead, withLead: r.withLead });
+  const toForm = (r) => ({ ...EMPTY(), id: r.id, kind: r.kind, title: r.title, text: r.text, contact: r.contact, phone: r.phone || "", name: r.name, at: localInput(new Date(r.dueAt).getTime()), repeatDays: r.repeatDays, leads: r.leads || (r.lead ? [r.lead] : []), withLead: r.withLead });
   return (
     <>
       {editing && <ReminderForm contacts={data.contacts} canLinkLeads={data.canLinkLeads} initial={editing} onSaved={() => { setEditing(null); reload(); }} onCancel={() => setEditing(null)} />}
@@ -235,7 +240,7 @@ function BoardTable({ rows, dateLabel = "Next", dayOnly }) {
         <thead><tr><th>What</th><th>To</th><th>Sent</th><th>Last sent</th><th>{dateLabel}</th><th>Still to go</th><th>Status</th></tr></thead>
         <tbody>{rows.map((r) => (
           <tr key={r.source + r.id}>
-            <td><b>{r.title}</b>{r.detail && <small>{r.detail}</small>}{r.lead && <small>Lead: {r.lead.name}</small>}</td>
+            <td><b>{r.title}</b>{r.detail && <small>{r.detail}</small>}{(r.leads || []).length > 1 ? <small>Leads: {r.leads.map((l) => l.name).join(", ")}</small> : r.lead && <small>Lead: {r.lead.name}</small>}</td>
             <td>{r.to}<small>{r.channel}</small></td>
             <td>{r.sentCount}×{r.sent && r.sent.length ? <small>{r.sent.join(", ")}</small> : null}</td>
             <td>{r.lastSentAt ? ago(r.lastSentAt) : "—"}</td>
@@ -289,7 +294,12 @@ export default function Reminders() {
   const [editing, setEditing] = useState(null);
   const reload = useCallback(() => getReminders().then((d) => { setData(d); setError(""); }).catch((e) => setError(errorMessage(e, "Could not load the reminders."))), []);
   useEffect(() => { reload(); }, [reload]);
-  const prefillLead = useMemo(() => (params.get("lead") ? { id: params.get("lead"), name: params.get("leadName") || "", phone: "" } : null), [params]);
+  const prefillLead = useMemo(() => {
+    const ids = (params.get("lead") || "").split(",").filter(Boolean);
+    if (!ids.length) return null;
+    const names = (params.get("leadName") || "").split("|");
+    return ids.slice(0, 10).map((id, i) => ({ id, name: names[i] || "", phone: "" }));
+  }, [params]);
   const go = (t) => { setTab(t); const p = new URLSearchParams(params); p.set("tab", t); setParams(p, { replace: true }); };
   return (
     <main className="bl-page rm-page">

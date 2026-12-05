@@ -1,7 +1,7 @@
 import SendLeadWhatsApp from "../../Components/LeadWhatsApp/SendLeadWhatsApp";
 import SendLeadsBatch from "../../Components/LeadWhatsApp/SendLeadsBatch";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import * as api from "../../api/client";
 import "./ShineCrm.css";
@@ -88,6 +88,7 @@ export default function ShineCrm() {
   const [origins, setOrigins] = useState([]);
   const [leads, setLeads] = useState([]);
   const [picked, setPicked] = useState({});
+  const navigate = useNavigate();
   const [batchOpen, setBatchOpen] = useState(false);
   const [leadPage, setLeadPage] = useState({ page: 1, totalPages: 1, total: 0, whatsappSent: 0, stageCounts: [] });
   const [search, setSearch] = useState("");
@@ -405,7 +406,7 @@ export default function ShineCrm() {
               <section className="shine-crm__lead-list">
                 <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                   <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={leads.length > 0 && leads.every((l) => picked[l.id])} onChange={(e) => setPicked((p) => { const n = { ...p }; for (const l of leads) { if (e.target.checked) n[l.id] = l; else delete n[l.id]; } return n; })} />Select this page</label>
-                  {Object.keys(picked).length > 0 && <><span>{Object.keys(picked).length} selected</span><button className="btn btn--primary btn--sm" type="button" disabled={Object.keys(picked).length < 2} onClick={() => setBatchOpen(true)} title={Object.keys(picked).length < 2 ? "Pick two or more leads to send together" : ""}>Send / schedule selected</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => setPicked({})}>Clear</button></>}
+                  {Object.keys(picked).length > 0 && <><span>{Object.keys(picked).length} selected</span><button className="btn btn--primary btn--sm" type="button" disabled={Object.keys(picked).length < 2} onClick={() => setBatchOpen(true)} title={Object.keys(picked).length < 2 ? "Pick two or more leads to send together" : ""}>Send / schedule selected</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => { const ls = Object.values(picked).slice(0, 10); navigate(`/reminders?lead=${ls.map((l) => l.id || l._id).join(",")}&leadName=${encodeURIComponent(ls.map((l) => (l.name || "").replace(/\|/g, " ")).join("|"))}`); }}>Remind selected</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => setPicked({})}>Clear</button></>}
                 </div>
                 {leads.map((lead, i) => (
                   <article className={"card card--hover shine-crm__lead" + (isFreshNew(lead) ? " shine-crm__lead--new" : "")} key={lead.id} style={{ "--i": Math.min(i, 12) }}>

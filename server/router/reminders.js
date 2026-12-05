@@ -30,15 +30,16 @@ const out = (r) => ({
     kind: r.kind || "reminder", repeatDays: r.repeatDays || 0, dueAt: r.dueAt, status: r.status,
     error: r.error || "", sentAt: r.sentAt || null, lastSentAt: r.lastSentAt || r.sentAt || null, sentCount: r.sentCount || (r.status === "sent" ? 1 : 0),
     history: (r.history || []).slice(-10), lead: r.leadId ? { id: String(r.leadId), name: r.leadName || "", phone: r.leadPhone || "" } : null,
+    leads: reminders.storedLeads(r).map((l) => ({ id: String(l._id), name: l.name || "", phone: l.phone || "" })),
     withLead: r.withLead !== false, doneAt: r.doneAt || null, createdBy: r.createdBy || "", via: r.via || "telegram"
 });
-const FIELDS = ["contact", "text", "when", "title", "kind", "repeatDays", "leadId", "withLead", "phone", "name"];
+const FIELDS = ["contact", "text", "when", "title", "kind", "repeatDays", "leadId", "leadIds", "withLead", "phone", "name"];
 const isAdmin = (req) => registry.isAdminUser(req.rootUser);
 /** Only an admin may link a lead (leads belong to Stashr Leads). */
 function fieldsOf(req) {
     const b = req.body || {}, f = {};
     for (const k of FIELDS) if (b[k] !== undefined) f[k] = b[k];
-    if ((f.leadId || f.contact === "lead") && !isAdmin(req)) return { error: "Only an admin can link a lead." };
+    if ((f.leadId || (f.leadIds && f.leadIds.length) || f.contact === "lead") && !isAdmin(req)) return { error: "Only an admin can link a lead." };
     return f;
 }
 
