@@ -447,7 +447,7 @@ export default function ShineCrm() {
                     <article className="card shine-crm__id-row" key={file.id}>
                       <div className="shine-crm__id-file">
                         <strong>{file.name}</strong>
-                        <small>{file.isFolder ? "Folder" : (file.mimeType || "File")} {file.modifiedTime ? "· Modified " + when(file.modifiedTime) : ""} {fileSize(file.size) ? "· " + fileSize(file.size) : ""}</small>
+                        <small>{file.isFolder ? "Folder" : (file.mimeType || "File")} {file.modifiedTime ? "· Modified " + when(file.modifiedTime) : file.modifiedText ? "· Modified " + file.modifiedText : ""} {fileSize(file.size) ? "· " + fileSize(file.size) : ""}</small>
                       </div>
                       <code className="shine-crm__id-value">{file.id}</code>
                       <div className="shine-crm__id-actions">

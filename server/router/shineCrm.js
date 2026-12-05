@@ -4,6 +4,7 @@
  * Existing Tasks behavior is a global/shared lead pool, so this admin-only surface uses that same pool.
  */
 const express = require("express");
+const { listPublicFolder } = require("../utils/driveFolder");
 const mongoose = require("mongoose");
 const authenticate = require("../middlewares/authenticate");
 const rateLimit = require("../middlewares/rateLimit");
@@ -98,7 +99,22 @@ router.get("/shine/crm/ids", async (req, res) => {
     const config = await ShineIdConfig.findOne({ key: "shineone-ids" }).lean();
     if (!config || !config.folderId) return res.json({ configured: false, folderUrl: "", files: [], nextPageToken: null });
     const apiKey = String(process.env.GOOGLE_DRIVE_API_KEY || "").trim();
-    if (!apiKey) return res.status(503).json({ error: "Google Drive public listing is not configured. Add GOOGLE_DRIVE_API_KEY to the Stashr server environment." });
+    // Without an API key (or when the Drive API refuses it) the list comes from Drive's own embedded view of the public folder.
+    const withoutKey = async (why) => {
+        try {
+            const items = await listPublicFolder(config.folderId, config.resourceKey);
+            const rows = items.map((f) => ({
+                id: f.id, name: f.name, mimeType: f.isFolder ? "application/vnd.google-apps.folder" : (f.typeLabel || ""),
+                modifiedTime: null, modifiedText: f.modifiedText || "", size: null, webViewLink: f.webViewLink, isFolder: f.isFolder
+            }));
+            res.set("Cache-Control", "private, no-store");
+            return res.json({ configured: true, folderUrl: config.folderUrl, files: rows, nextPageToken: null, source: "embedded" });
+        } catch (error) {
+            const status = error.status === 404 || error.status === 403 ? 404 : 502;
+            return res.status(status).json({ error: error.message || why || "Could not read the public Google Drive folder." });
+        }
+    };
+    if (!apiKey) return withoutKey();
 
     const query = new URLSearchParams({
         key: apiKey,
@@ -124,6 +140,7 @@ router.get("/shine/crm/ids", async (req, res) => {
                 : response.status === 404
                     ? "The public Drive folder could not be found."
                     : "Google Drive returned an error" + (reason ? ": " + reason : ".");
+            if (!pageToken) return withoutKey(message);
             return res.status(502).json({ error: message });
         }
         const rows = (payload.files || []).map((file) => ({
@@ -135,6 +152,7 @@ router.get("/shine/crm/ids", async (req, res) => {
         res.set("Cache-Control", "private, no-store");
         return res.json({ configured: true, folderUrl: config.folderUrl, files: rows, nextPageToken: payload.nextPageToken || null });
     } catch (error) {
+        if (!pageToken) return withoutKey("Could not read the public Google Drive folder. Please refresh and try again.");
         return res.status(502).json({ error: "Could not read the public Google Drive folder. Please refresh and try again." });
     }
 });
