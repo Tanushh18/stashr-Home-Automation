@@ -33,6 +33,7 @@ const homeDeviceSchema = new mongoose.Schema({
     // Tablet mode, switched on the tablet itself: it is used as a plain tablet, nothing of Stashr runs on it, and every command waits for it.
     standby: { type: Boolean, default: false },
     onlineSince: { type: Date },
+    warmUntil: { type: Date },          // safe mode: no screen jobs until then (it just came back after being away)
     // Hub only: every device the tablet has seen on the Wi-Fi, keyed by address, with first/last seen.
     lanBook: { type: mongoose.Schema.Types.Mixed, default: {} },
     // Hub only: names and rooms you gave to devices, keyed the same way.

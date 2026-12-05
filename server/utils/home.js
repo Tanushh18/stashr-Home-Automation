@@ -12,6 +12,26 @@ const MAX_STATUS_BYTES = 150 * 1024;
 const MAX_COMMANDS = 20;
 // Commands that must not be lost when the device is off: they wait on the server (up to DURABLE_MAX_MS) until the device comes online and does them.
 const DURABLE = new Set(["remove_movie"]);
+/*
+ * Safe mode for the tablet's screen jobs (WhatsApp, LinkedIn, Naukri, the form test): they each take over the screen, so the
+ * tablet is handed ONE at a time, the next only when the last one answered (or after HEAVY_STUCK_MS), and none in the first
+ * WARMUP_MS after it comes back online. While it is offline they wait in its queue; when it is back they go one by one, never
+ * all at once. Light commands (lights, announcements, volume...) are not held.
+ */
+const HEAVY = new Set(["send_wa", "send_whatsapp", "li_search", "li_apply", "nk_search", "nk_apply", "visual_form_test"]);
+const WARMUP_MS = 60 * 1000;
+const AWAY_MS = 3 * 60 * 1000;                  // offline this long (or more) = "came back": WARMUP_MS before screen jobs
+const HEAVY_STUCK_MS = 10 * 60 * 1000;
+/** Which pending commands to hand out now. Pure: the device's commands, until when it is warming up (warmUntil), now. */
+function handOut(commands, { warmUntil = null, now = Date.now(), skip = new Set() } = {}) {
+    const pending = (commands || []).filter((c) => c.status === "pending" && !skip.has(c.id));
+    const light = pending.filter((c) => !HEAVY.has(c.type));
+    const busy = (commands || []).some((c) => HEAVY.has(c.type) && c.status === "sent" && c.sentAt && now - new Date(c.sentAt).getTime() < HEAVY_STUCK_MS);
+    const warming = Boolean(warmUntil && new Date(warmUntil).getTime() > now);
+    if (busy || warming) return light;
+    const next = pending.filter((c) => HEAVY.has(c.type)).sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))[0];
+    return next ? [...light, next].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)) : light;
+}
 const DURABLE_MAX_MS = 90 * 24 * 3600 * 1000;
 
 const COMMANDS = {
@@ -431,6 +451,6 @@ function inWindow(minutes, from, to) {
 }
 
 module.exports = {
-    ONLINE_MS, LAN_GONE_MS, MAX_COMMANDS, DURABLE, PUSH_ONLY, okHttps, DURABLE_MAX_MS, COMMANDS, KINDS, TAGS, RISKY_PORTS, hashToken, newToken, cleanCommand, cleanStatus,
+    ONLINE_MS, LAN_GONE_MS, MAX_COMMANDS, DURABLE, HEAVY, WARMUP_MS, AWAY_MS, handOut, PUSH_ONLY, okHttps, DURABLE_MAX_MS, COMMANDS, KINDS, TAGS, RISKY_PORTS, hashToken, newToken, cleanCommand, cleanStatus,
     cleanHealth, batteryOf, isOnline, onlineWindowMs, ONLINE_ON_BATTERY_MS, lanKey, mergeLan, diffMovies, risksOf, presence, distM, FIX_FRESH_MS, PHONE_WIFI_MS, inWindow, okMac, normMac, slug
 };

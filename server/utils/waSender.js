@@ -16,6 +16,7 @@ const home = require("./home");
 const steps = require("./waSteps");
 
 const QUEUED_GIVE_UP_MS = 6 * 60 * 1000;     // a message the tablet never answered is marked failed after this
+const HELD_MAX_MS = 12 * 60 * 60 * 1000;     // a message still waiting in the tablet's queue (never picked up) keeps its place this long
 const MAX_ATTEMPTS = 2;                      // tries per person for a failure that is not "not on WhatsApp"
 
 /** "9810012345", "+91 98100 12345" or "09810012345" -> "919810012345". null when it cannot be a mobile number. */
@@ -141,6 +142,10 @@ async function expireQueued(owner, now = Date.now()) {
         if (s.device && s.commandId) {
             const d = await HomeDevice.findOne({ _id: s.device, "commands.id": s.commandId }, { "commands.$": 1 }).lean();
             picked = Boolean(d && d.commands && d.commands[0] && d.commands[0].status !== "pending");
+            // Still waiting in the tablet's queue while the tablet is offline: it keeps its place (up to HELD_MAX_MS) and goes when the
+            // tablet is back. Otherwise it is taken off the tablet's queue, so it can never go out after being marked failed.
+            if (!picked && now - new Date(s.queuedAt).getTime() < HELD_MAX_MS && !(await tabletOf(owner, now))) continue;
+            if (!picked) await HomeDevice.updateOne({ _id: s.device }, { $set: { "commands.$[c].status": "failed", "commands.$[c].result": "Waited too long in the queue" } }, { arrayFilters: [{ "c.id": s.commandId, "c.status": "pending" }] });
         }
         await finishSend(s._id, false, picked ? "No answer from the tablet after it took the message (it may have been sent: check WhatsApp)" : "The tablet never picked the message up. Before pressing Send", now, picked ? null : "never");
     }

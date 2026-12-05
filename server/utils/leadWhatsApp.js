@@ -46,22 +46,29 @@ async function contacts() {
 async function removeContact(id) { if (mongoose.isValidObjectId(id)) await ShareContact.deleteOne({ _id: id }); }
 
 /** Queues the lead's details to `phone` on the tablet, saves the person, notes it on the lead. -> { sendId, text, contact } */
-async function shareLead(leadId, { phone = "", toName = "", note = "", byName = "", scope = {} } = {}, now = Date.now()) {
+async function shareLead(leadId, { phone = "", toName = "", note = "", byName = "", scope = {}, hold = true } = {}, now = Date.now()) {
     const lead = await Lead.findOne({ _id: leadId, ...scope });
     if (!lead) throw err(404, "Lead not found.");
     const to = wa.normalizePhone(phone);
     if (!to) throw err(400, "Enter a valid 10-digit mobile number to send to.");
     const owner = await senderOwner();
     const tablet = await wa.tabletOf(owner, now);
-    if (!tablet) throw err(409, "The home tablet is offline, so WhatsApp cannot be sent now.");
-    if (await WaSend.exists({ owner, phone: to, status: "queued" })) throw err(409, "A message to this number is already on its way. Try again in a minute.");
+    // Tablet offline or busy: the lead waits in the queue (a batch of one) and goes when the tablet is free, one message at a time.
+    const holdIt = async (why) => {
+        if (!hold) throw err(409, why);
+        const name = String(toName || "").trim().slice(0, 80);
+        const b = await Batch.create({ leadIds: [lead._id], phone: to, name, note: String(note || "").slice(0, 300), byName: String(byName || "").slice(0, 80), runAt: new Date(now), gapMin: 1 });
+        return { held: true, why, batchId: String(b._id), text: leadText(lead, String(note || "").slice(0, 300)), contact: { id: "", name, phone: to } };
+    };
+    if (!tablet) return holdIt("The home tablet is offline");
+    if (await WaSend.exists({ owner, status: "queued" })) return holdIt("The tablet is sending another message");
     const s = await wa.settingsOf(owner);
     const text = leadText(lead, String(note || "").slice(0, 300));
     const local = automation.localParts(now, s.timezone);
     const name = String(toName || "").trim().slice(0, 80);
     const send = await wa.dispatch({ owner, tablet, sheet: null, recipient: null, phone: to, name, text, kind: "lead", day: local.date, now,
         account: "normal", archiveAfter: false });
-    if (!send) throw err(409, "The tablet's queue is full. Try again in a few minutes.");
+    if (!send) return holdIt("The tablet's queue is full");
     const contact = await ShareContact.findOneAndUpdate({ phone: to }, { $set: { lastUsedAt: new Date(now), ...(name ? { name } : {}) }, $inc: { uses: 1 } }, { upsert: true, returnDocument: "after" });
     lead.whatsappHistory.push({ at: new Date(now), templateName: `Shared with ${contact.name || to}`, byName: String(byName || "").slice(0, 80) });
     await lead.save();
@@ -101,21 +108,27 @@ async function cancelBatch(id) {
 /** Each minute: sends the next lead of every due batch (the tablet takes one message at a time; a busy or offline tablet just waits). */
 async function tickBatches(now = Date.now()) {
     const due = await Batch.find({ status: { $in: ["scheduled", "running"] }, runAt: { $lte: new Date(now) } }).sort({ runAt: 1 }).limit(5);
+    // Safe mode: nothing while the tablet is offline or a message is on its way, and one lead a minute across every batch.
+    if (!due.length) return;
+    const owner = await senderOwner().catch(() => null);
+    if (!owner || !(await wa.tabletOf(owner, now)) || (await WaSend.exists({ owner, status: "queued" }))) return;
     for (const b of due) {
         if (b.lastSentAt && now - b.lastSentAt.getTime() < b.gapMin * 60000) continue;
         const skip = new Set([...b.done, ...(b.failed || []).map((f) => f.lead)].map(String));
         const next = b.leadIds.find((x) => !skip.has(String(x)));
         if (!next) { b.status = "done"; await b.save(); continue; }
         try {
-            await shareLead(next, { phone: b.phone, toName: b.name, note: b.note, byName: b.byName }, now);
-            b.done.push(next); b.lastSentAt = new Date(now); b.lastError = ""; b.status = "running";
+            await shareLead(next, { phone: b.phone, toName: b.name, note: b.note, byName: b.byName, hold: false }, now);
+            b.done.push(next); b.lastSentAt = new Date(now); b.lastError = ""; b.status = "running"; b.attempts = 0;
         } catch (e) {
             b.lastError = e.message || "failed";
             if (e.status === 404) b.failed.push({ lead: next, error: b.lastError });
-            else if (++b.attempts > 60) { b.failed.push({ lead: next, error: b.lastError }); b.attempts = 0; }
+            // 409 = the tablet is offline or busy: the lead keeps waiting, it is not a failed try.
+            else if (e.status !== 409 && ++b.attempts > 60) { b.failed.push({ lead: next, error: b.lastError }); b.attempts = 0; }
         }
         if (b.done.length + b.failed.length >= b.leadIds.length) b.status = "done";
         await b.save();
+        if (b.lastSentAt && b.lastSentAt.getTime() === now) break;
     }
 }
 

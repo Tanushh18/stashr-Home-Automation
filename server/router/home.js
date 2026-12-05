@@ -591,6 +591,8 @@ async function ingest(d, body, seenAt = new Date()) {
 
     const set = { lastSeen: now, online: true };
     if (!wasOnline) set.onlineSince = now;
+    // Back after being away a while: a minute's warm-up before any screen job (safe mode, utils/home.js handOut).
+    if (!wasOnline && d.kind === "hub" && d.lastSeen && now.getTime() - new Date(d.lastSeen).getTime() >= home.AWAY_MS) set.warmUntil = new Date(now.getTime() + home.WARMUP_MS);
     const events = [];
     if (d.kind === "hub" && status.wifi && status.wifi.bssid) void require("../utils/homeMap").noteAp(d, status.wifi.bssid, now.getTime());
 
@@ -696,7 +698,10 @@ async function ingest(d, body, seenAt = new Date()) {
 
     // New commands go out once: pending becomes sent.
     const fresh = await HomeDevice.findById(d._id).select("commands").lean();
-    const out = (fresh.commands || []).filter((c) => c.status === "pending" && !retried.has(c.id)).map((c) => ({ id: c.id, type: c.type, args: c.args }));
+    // Safe mode (utils/home.js handOut): screen jobs one at a time, none in the first minute after the tablet is back online.
+    const out = (d.kind === "hub"
+        ? home.handOut(fresh.commands, { warmUntil: set.warmUntil || d.warmUntil, now: now.getTime(), skip: retried })
+        : (fresh.commands || []).filter((c) => c.status === "pending" && !retried.has(c.id))).map((c) => ({ id: c.id, type: c.type, args: c.args }));
     if (out.length) await HomeDevice.updateOne({ _id: d._id }, { $set: { "commands.$[c].status": "sent", "commands.$[c].sentAt": new Date() } }, { arrayFilters: [{ "c.status": "pending", "c.id": { $in: out.map((c) => c.id) } }] });
     // The WhatsApp messages among them now count as "received by the tablet" on the sender's timeline.
     if (d.kind === "hub") await waSender.onDelivered(out.filter((c) => c.type === "send_wa").map((c) => c.id)).catch(() => {});

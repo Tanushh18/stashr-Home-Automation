@@ -299,7 +299,7 @@ export default function ShineCrm() {
     <main className="shine-crm page">
       {batchOpen ? <SendLeadsBatch leads={Object.values(picked)} onClose={() => setBatchOpen(false)} onDone={(b, w) => { setPicked({}); toast.success(w === "now" ? `Sending ${b.total} leads from the tablet.` : `${b.total} leads scheduled.`); }} /> : null}
       {followUp ? <LeadFollowUp leads={followUp} onClose={() => setFollowUp(null)} onDone={(r, clear) => { if (followUp.length > 1) setPicked({}); void loadLeads(); toast.success(clear ? "Follow-up removed." : `Follow-up set for ${r.done.length} lead${r.done.length === 1 ? "" : "s"}. ShineOne Estate's WhatsApp gets the reminder.${r.failed.length ? ` ${r.failed.length} failed: ${r.failed[0].error}` : ""}`); }} /> : null}
-      {shareLead ? <SendLeadWhatsApp lead={shareLead} onClose={() => setShareLead(null)} onSent={(r) => toast.success(`Sent to ${r.contact?.name || r.contact?.phone} from the tablet.`)} /> : null}
+      {shareLead ? <SendLeadWhatsApp lead={shareLead} onClose={() => setShareLead(null)} onSent={(r) => (r.held ? toast.info(`${r.why}: the lead is in the queue and goes to ${r.contact?.name || r.contact?.phone} as soon as the tablet is free.`) : toast.success(`Sent to ${r.contact?.name || r.contact?.phone} from the tablet.`))} /> : null}
       <div className="shell shine-crm__shell">
         <header className="shine-crm__head">
           <div className="shine-crm__heading">
