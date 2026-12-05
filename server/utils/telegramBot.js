@@ -428,6 +428,8 @@ async function handleUpdate(hookId, secret, update) {
     }
     if (cmd === "family") { const view = await menu.familyView(light._id, { userName: light.name || "" }); return void (await send(token, chatId, view.text, { reply_markup: view.reply_markup })); }
     if (cmd === "myplaces") { const r = await overviews.placesByPhone(light._id); return void (await send(token, chatId, overviews.placesText(r.phones, { pending: r.pending }))); }
+    // "/queue" or "/pending": everything still waiting (the tablet's queue, WhatsApp and Telegram reminders not sent yet)
+    if (cmd === "queue" || cmd === "pending") { const pq = require("./pendingQueue"); return void (await send(token, chatId, pq.queueText(await pq.pendingOf(light._id)))); }
     if (cmd === "insights") return void (await send(token, chatId, await overviews.insightsText(light._id)));
     // "/yaad Mukta Home dudh lana": a reminder that waits for a place. With no text it lists the waiting ones.
     if (cmd === "yaad") return void (await send(token, chatId, await placeReminderCommand(light._id, args.join(" "), who)));
