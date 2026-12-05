@@ -10,6 +10,7 @@
  *   GET    /api/chat/models          the models this key may use
  *   POST   /api/chat/completions     { model?, messages } -> the gateway's SSE stream, passed through as it comes
  *
+ * When the local model does not know (or fails), Groq answers and the local model is taught (utils/chatTeacher.js).
  * The gateway's model reads text only. A photo in the chat is first described by Stashr's vision helper (utils/aiAssistant
  * completeVision) and the description goes to the gateway with the question. Voice runs in the browser (speech recognition
  * and speech synthesis). Conversations stay in the browser (IndexedDB): the server keeps only the settings.
@@ -191,30 +192,90 @@ router.get("/models", authenticate, async (req, res) => {
 });
 
 /* ---------- chat ---------- */
+const SYSTEM = "You are Stashr Chat, a helpful assistant inside Stashr. Answer clearly; use Markdown for lists, tables and code. "
+    + "Reply in the SAME language and script as the user's last message: English gets English; Hinglish written in English letters (like 'kya haal hai') gets Hinglish in English letters, never Devanagari; Hindi in Devanagari gets Hindi. "
+    + "When a message has [Photo …: description], that is what the user's photo shows: answer as if you saw it. "
+    + "If you do not know something (for example recent news or release dates), say plainly that you do not know.";
+
+const sse = (res, obj) => res.write(`data: ${typeof obj === "string" ? obj : JSON.stringify(obj)}\n\n`);
+const openSse = (res, model) => {
+    if (res.headersSent) return;
+    res.status(200);
+    res.set({ "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "X-Chat-Model": model, "Access-Control-Expose-Headers": "X-Chat-Model" });
+    res.flushHeaders();
+};
+
+/*
+ * The local model answers first and streams. If it said it does not know, or the gateway failed, the browser is told to clear
+ * that answer ({ stashr: { replace: true } }) and Groq's answer follows; the question and Groq's answer are kept so the local
+ * model is taught (utils/chatTeacher.js). A message with a secret or personal data never leaves the server.
+ */
 router.post("/completions", authenticate, chatLimiter, async (req, res) => {
     let c;
+    const teacher = module.exports.teacher;
     try {
         c = await connection(req.rootUser._id);
         const view = publicView(c.s);
         const { messages, images } = cleanMessages((req.body || {}).messages);
         const model = modelId((req.body || {}).model) || view.defaultModel || "auto";
-        const sys = view.systemPrompt.trim() || "You are a helpful assistant inside Stashr. Answer clearly; use Markdown for lists, tables and code. Reply in the user's language (Hindi, Hinglish or English). When a message has [Photo …: description], that is what the user's photo shows: answer as if you saw it.";
         const text = images ? await textOnly(messages) : messages;
-        const body = { model, stream: true, messages: text[0].role === "system" ? text : [{ role: "system", content: sys }, ...text] };
+        const question = teacher.lastUserText(text);
+        const lessons = await teacher.lessonsFor(req.rootUser._id, question).catch(() => []);
+        const sys = (view.systemPrompt.trim() ? view.systemPrompt.trim() + "\n\n" + SYSTEM : SYSTEM) + teacher.lessonText(lessons);
+        const convo = text[0].role === "system" ? text : [{ role: "system", content: sys }, ...text];
+        const mayAsk = !teacher.sensitive(text.filter((m) => m.role !== "system"));
 
         const ctrl = new AbortController();
         res.on("close", () => { if (!res.writableEnded) ctrl.abort(); });   // Stop in the browser stops the gateway too
-        const r = await fetchImpl(c.base + "/chat/completions", { method: "POST", headers: headersFor(c), body: JSON.stringify(body), signal: ctrl.signal });
-        if (!r.ok) throw await upstreamError(r, c);
-        res.status(200);
-        res.set({ "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "X-Chat-Model": model, "Access-Control-Expose-Headers": "X-Chat-Model" });
-        res.flushHeaders();
-        if (!r.body) { res.write("data: [DONE]\n\n"); return res.end(); }
-        for await (const chunk of r.body) { res.write(chunk); if (res.flush) res.flush(); }
+
+        let local = "", failed = "";
+        let r = null;
+        try { r = await fetchImpl(c.base + "/chat/completions", { method: "POST", headers: headersFor(c), body: JSON.stringify({ model, stream: true, messages: convo }), signal: ctrl.signal }); }
+        catch (e) { if (e.name === "AbortError") throw e; failed = "The Stashr AI gateway could not be reached."; }
+        if (r && !r.ok) {
+            const err = await upstreamError(r, c);
+            if (err.status !== 502 || !mayAsk) throw err;   // a refused key or a quota is the user's to fix, not Groq's
+            failed = err.message;
+        }
+        openSse(res, model);
+        if (r && r.ok && r.body) {
+            // pass the stream through, keep its text, and hold back its [DONE] until we know whether Groq must answer
+            const dec = new TextDecoder();
+            let buf = "";
+            for await (const chunk of r.body) {
+                buf += dec.decode(chunk, { stream: true });
+                let i;
+                while ((i = buf.indexOf("\n")) >= 0) {
+                    const line = buf.slice(0, i).trim();
+                    buf = buf.slice(i + 1);
+                    if (!line.startsWith("data:")) continue;
+                    const data = line.slice(5).trim();
+                    if (data === "[DONE]") continue;
+                    let j; try { j = JSON.parse(data); } catch (e) { continue; }
+                    if (j.error) { failed = (j.error && j.error.message) || "The local model stopped."; continue; }
+                    const piece = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
+                    if (piece) local += piece;
+                    sse(res, data);
+                    if (res.flush) res.flush();
+                }
+            }
+        }
+
+        if ((failed || teacher.dontKnow(local)) && mayAsk && teacher.groqReady()) {
+            sse(res, { stashr: { replace: true, by: "groq", note: failed ? "The local model failed, so Groq answered." : "The local model did not know, so Groq answered and taught it." } });
+            if (res.flush) res.flush();
+            const g = await teacher.askGroq(convo);
+            if (g) {
+                sse(res, { choices: [{ delta: { content: g.text } }], stashr: { model: "groq" } });
+                // teach: only answers to a real question, not to a failure of the local model with nothing to learn
+                await teacher.teach(req.rootUser, question, g.text, g.model).catch(() => false);
+            } else sse(res, { error: { message: failed || "The local model did not know, and Groq could not answer right now." } });
+        } else if (failed) sse(res, { error: { message: failed } });
+        sse(res, "[DONE]");
         return res.end();
     } catch (e) {
         if (e.name === "AbortError") return res.end();
-        if (res.headersSent) { try { res.write(`data: ${JSON.stringify({ error: { message: e.message || "The answer stopped." } })}\n\n`); } catch (x) { /* gone */ } return res.end(); }
+        if (res.headersSent) { try { sse(res, { error: { message: e.message || "The answer stopped." } }); sse(res, "[DONE]"); } catch (x) { /* gone */ } return res.end(); }
         return fail(res, e, "Could not reach the Stashr AI gateway.");
     }
 });
@@ -224,3 +285,4 @@ module.exports.fetch = (...a) => fetch(...a);
 module.exports.describePhoto = describePhoto;
 module.exports.gatewayUrl = gatewayUrl;
 module.exports.cleanMessages = cleanMessages;
+module.exports.teacher = require("../utils/chatTeacher");   // tests replace parts of it

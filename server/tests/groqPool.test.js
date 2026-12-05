@@ -188,7 +188,7 @@ describe("the Groq pool API", () =>
         expect(res.status).toBe(200);
         expect(res.body.envKeyCount).toBe(4);
         expect(res.body.keys.map((k) => k.id)).toEqual(["…1111", "…2222", "…3333", "…4444"]);
-        expect(res.body.services.map((s) => s.id)).toEqual(["dealradar", "linkedin", "jarvis", "assistant", "diagnosis"]);
+        expect(res.body.services.map((s) => s.id)).toEqual(["dealradar", "linkedin", "jarvis", "assistant", "chat", "diagnosis"]);
         expect(res.body.options.some((o) => o.value === "stashr")).toBe(true);
         expect(res.body.history.jarvis.length).toBe(7);
     });

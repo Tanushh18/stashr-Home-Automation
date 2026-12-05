@@ -158,6 +158,13 @@ export class Speaker {
     this.spoken += cut;
     if (piece && /[\p{L}\p{N}]/u.test(piece)) this.say(piece);
   }
+  /* The answer was replaced (the local model did not know): stop what was being read and read the new one from the start. */
+  restart() {
+    if (canSynth) window.speechSynthesis.cancel();
+    if (this.audio) { try { this.audio.pause(); } catch (e) { /* gone */ } }
+    this.spoken = 0;
+    this.pending = 0;
+  }
   end(full) { this.feed(full, true); this.ended = true; this.checkIdle(); }
   checkIdle() { if (this.ended && this.pending === 0 && !this.stopped) { this.stopped = true; this.onIdle?.(); } }
   say(text) {

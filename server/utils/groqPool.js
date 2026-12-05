@@ -4,7 +4,7 @@
  *
  *   keys     every GROQ_API_KEY, GROQ_API_KEY_2 … GROQ_API_KEY_<n> and every key of GROQ_API_KEYS=a,b,c, read from the environment at
  *            the moment they are needed: a key added to the environment shows up (restart) as "shared" and is used at once
- *   services dealradar (Deal Radar labelling and live corrections), linkedin (form answers), jarvis, assistant (Ask AI), diagnosis (Render logs)
+ *   services dealradar (Deal Radar labelling and live corrections), linkedin (form answers), jarvis, assistant (Ask AI), chat (Stashr Chat fallback), diagnosis (Render logs)
  *   assign   per key: "shared" (anyone, the default) | "dealradar" | "stashr" (any Stashr task: LinkedIn, Jarvis, Assistant, diagnosis) | one service
  *   limits   per service: on/off, requests per day, tokens per day (0 = no cap); counted by this server, per UTC day
  *
@@ -17,6 +17,7 @@ const SERVICES = [
     { id: "linkedin", group: "stashr", label: "LinkedIn", hint: "auto-apply form answers" },
     { id: "jarvis", group: "stashr", label: "Jarvis", hint: "voice and chat brain" },
     { id: "assistant", group: "stashr", label: "Assistant", hint: "Ask AI in the launcher" },
+    { id: "chat", group: "stashr", label: "Stashr Chat", hint: "answers the local model could not give, and teaches it" },
     { id: "diagnosis", group: "stashr", label: "AI diagnosis", hint: "Render log diagnosis" }
 ];
 const GROUPS = new Set(["shared", "dealradar", "stashr"]);

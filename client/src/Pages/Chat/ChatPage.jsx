@@ -68,8 +68,8 @@ function toApi(messages) {
   });
 }
 
-/* Reads the server-sent-event stream; onText gets the whole answer so far. */
-async function readStream(res, onText) {
+/* Reads the server-sent-event stream; onText gets the whole answer so far. onMeta gets Stashr's notes: { replace, by, note, model }. */
+async function readStream(res, onText, onMeta) {
   if (!res.ok) {
     let msg = "The answer failed (" + res.status + ").";
     try { const j = await res.json(); msg = j.error?.message || j.error || msg; } catch (e) { /* not JSON */ }
@@ -93,6 +93,8 @@ async function readStream(res, onText) {
       let j;
       try { j = JSON.parse(data); } catch (e) { continue; }
       if (j.error) throw new Error(j.error.message || String(j.error));
+      // the local model did not know: its answer is cleared and Groq's follows
+      if (j.stashr) { if (j.stashr.replace) { text = ""; onText(text); } onMeta?.(j.stashr); }
       const piece = j.choices?.[0]?.delta?.content;
       if (piece) { text += piece; onText(text); }
     }
@@ -178,7 +180,7 @@ function Message({ m, last, busy, onRegenerate, onEdit, onSpeak, speaking }) {
             {m.text && <button type="button" className="sc-act" onClick={copy} title="Copy"><Icon d={copied ? I.check : I.copy} size={15} /></button>}
             {m.text && <button type="button" className={"sc-act" + (speaking ? " is-on" : "")} onClick={() => onSpeak(m)} title={speaking ? "Stop reading" : "Read aloud"}><Icon d={speaking ? I.stop : I.speaker} size={15} /></button>}
             {last && !busy && <button type="button" className="sc-act" onClick={onRegenerate} title="Regenerate"><Icon d={I.redo} size={15} /></button>}
-            {m.model && <span className="sc-model-tag">{m.model}</span>}
+            {m.model && <span className="sc-model-tag" title={m.note || ""}>{m.model}{m.note ? " · taught the local model" : ""}</span>}
           </div>
         )}
       </div>
@@ -316,7 +318,10 @@ export default function ChatPage({ standalone = false }) {
       const res = await chatApi.stream({ model: currentModel || undefined, messages: toApi(history) }, ctrl.signal);
       const used = res.headers.get("X-Chat-Model") || currentModel;
       updateChat(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === botId ? { ...m, model: used } : m)) }));
-      text = await readStream(res, (t) => { text = t; speaker?.feed(t); if (!raf) raf = requestAnimationFrame(flush); });
+      text = await readStream(res, (t) => { text = t; if (t) speaker?.feed(t); if (!raf) raf = requestAnimationFrame(flush); }, (meta) => {
+        if (meta.replace && speaker) speaker.restart();
+        updateChat(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === botId ? { ...m, ...(meta.note ? { note: meta.note } : {}), ...(meta.by || meta.model ? { model: "Groq" } : {}) } : m)) }));
+      });
       cancelAnimationFrame(raf);
       updateChat(chatId, (c) => ({ ...c, updatedAt: Date.now(), messages: c.messages.map((m) => (m.id === botId ? { ...m, text, pending: false } : m)) }), true);
       speaker?.end(text);

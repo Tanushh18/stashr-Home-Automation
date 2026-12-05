@@ -10,6 +10,7 @@ const app = require("../app");
 const User = require("../models/schema");
 const ChatSettings = require("../models/chatSettings");
 const chat = require("../router/chat");
+const AiLearningExample = require("../models/aiLearningExample");
 const { unseal } = require("../models/EncDecManager");
 
 const KEY = "sk-stashr_" + "a".repeat(39) + "WXYZ";       // the gateway's format: sk-stashr_ + 43 characters
@@ -19,10 +20,15 @@ describe("Stashr Chat (own Stashr AI key)", () => {
     let mongo, calls, described;
     const realFetch = chat.fetch, realDescribe = chat.describePhoto;
     beforeAll(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
-    afterAll(async () => { chat.fetch = realFetch; chat.describePhoto = realDescribe; await mongoose.disconnect(); await mongo.stop(); });
+    const realTeacher = chat.teacher;
+    let groqAsked;
+    afterAll(async () => { chat.fetch = realFetch; chat.describePhoto = realDescribe; chat.teacher = realTeacher; await mongoose.disconnect(); await mongo.stop(); });
     beforeEach(async () => {
         for (const M of [User, ChatSettings]) await M.deleteMany({});
-        calls = []; described = [];
+        calls = []; described = []; groqAsked = [];
+        await AiLearningExample.deleteMany({});
+        // Groq is "set up" and answers in the user's own style; everything else is the real teacher
+        chat.teacher = { ...realTeacher, groqReady: () => true, askGroq: async (convo) => { groqAsked.push(convo); return { text: "Panchayat Season 5 is out; Season 6 is not announced yet.", model: "openai/gpt-oss-120b" }; } };
         chat.describePhoto = async (url, question) => { described.push(question); return "a teal card with the word TEST"; };
         // a fake gateway: models and a two-chunk streamed answer
         chat.fetch = async (url, opts = {}) => {
@@ -31,6 +37,9 @@ describe("Stashr Chat (own Stashr AI key)", () => {
             if (auth !== "Bearer " + KEY) return new Response(JSON.stringify({ error: { message: "Invalid or missing API key." } }), { status: 401 });
             if (url.endsWith("/models")) return Response.json({ data: [{ id: "qwen3.5:9b" }, { id: "llama3.2:3b" }] });
             if (url.endsWith("/chat/completions")) {
+                const asked = JSON.parse(opts.body).messages.at(-1).content;
+                if (String(asked).includes("boom")) return new Response(JSON.stringify({ error: { message: "Ollama is down" } }), { status: 503 });
+                if (String(asked).includes("season")) return new Response('data: {"choices":[{"delta":{"content":"I don\'t have real-time information on TV shows."}}]}\n\ndata: [DONE]\n\n', { status: 200 });
                 const sse = 'data: {"choices":[{"delta":{"content":"Na"}}]}\n\ndata: {"choices":[{"delta":{"content":"maste"}}]}\n\ndata: [DONE]\n\n';
                 return new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } });
             }
@@ -175,5 +184,61 @@ describe("Stashr Chat (own Stashr AI key)", () => {
         const big = "data:image/jpeg;base64," + "A".repeat(3 * 1024 * 1024);
         const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: big } }] }] });
         expect(r.status).toBe(200);
+    });
+
+    test("when the local model does not know, Groq answers, the browser is told to replace it, and the local model is taught", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "kya panchayat ka agla season aaega" }] });
+        expect(r.status).toBe(200);
+        const events = r.text.split("\n\n").filter(Boolean).map((e) => e.replace(/^data: /, ""));
+        expect(events[0]).toContain("real-time");                              // the local answer streamed first
+        expect(JSON.parse(events[1]).stashr.replace).toBe(true);              // then: clear it
+        expect(JSON.parse(events[2]).choices[0].delta.content).toContain("Season 6 is not announced");
+        expect(events.at(-1)).toBe("[DONE]");
+        expect(events.filter((e) => e === "[DONE]").length).toBe(1);          // the gateway's own [DONE] was held back
+        const taught = await AiLearningExample.find({}).lean();
+        expect(taught.length).toBe(1);
+        expect(taught[0]).toMatchObject({ scope: "general", source: "groq-teacher", provider: "groq", status: "pending", prompt: "kya panchayat ka agla season aaega" });
+        // the same question again: taught once only, and the local model is given the lesson in its instructions
+        calls = [];
+        await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "kya panchayat ka agla season aaega" }] });
+        expect(JSON.parse(calls[0].opts.body).messages[0].content).toContain("Season 6 is not announced yet");
+        expect(await AiLearningExample.countDocuments({})).toBe(1);
+    });
+
+    test("a normal answer is left alone: no Groq, nothing taught", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "hi" }] });
+        expect(r.text).not.toContain("replace");
+        expect(groqAsked.length).toBe(0);
+        expect(await AiLearningExample.countDocuments({})).toBe(0);
+    });
+
+    test("the gateway down: Groq answers instead", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "boom what is a CPU" }] });
+        expect(r.status).toBe(200);
+        expect(r.text).toContain("Season 6");
+        expect(groqAsked.length).toBe(1);
+    });
+
+    test("a message with a secret or personal data never goes to Groq and is never kept", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "season help, my password: hunter2hunter2 and mail me at ana@example.com" }] });
+        expect(r.status).toBe(200);
+        expect(r.text).not.toContain("replace");
+        expect(groqAsked.length).toBe(0);
+        expect(await AiLearningExample.countDocuments({})).toBe(0);
+    });
+
+    test("Hinglish gets Hinglish: the instructions say so", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "hi" }] });
+        expect(JSON.parse(calls[0].opts.body).messages[0].content).toContain("Hinglish in English letters, never Devanagari");
     });
 });
