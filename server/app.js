@@ -76,6 +76,8 @@ app.use(leader.middleware);
 
 const STARTED_AT = new Date();
 
+// Stashr Chat carries photos and voice recordings, so it parses its own (larger) bodies before the 1 MB default below.
+app.use("/api/chat", require("./router/chat"));
 app.use(express.json({ limit: "1mb" }));
 
 // Request log for diagnosis: only failures (4xx/5xx) and slow requests, never bodies, cookies or query strings.

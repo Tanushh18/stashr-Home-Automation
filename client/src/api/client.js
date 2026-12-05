@@ -261,6 +261,23 @@ export const aiMine = {
   usage: (days) => ai("/me/usage", { params: { days } }), requests: (params) => ai("/me/requests", { params }), models: () => ai("/me/models"),
   test: (inference) => ai("/me/test", { method: "POST", data: { inference }, timeout: 120000 })
 };
+/* ── Stashr Chat: the account's own provider API key (sealed on the server; only its last 4 characters come back) ── */
+export const chatApi = {
+    settings: () => instance.get("/api/chat/settings").then((r) => r.data),
+    save: (body) => instance.put("/api/chat/settings", body, { timeout: 20000 }).then((r) => r.data),
+    removeKey: () => instance.delete("/api/chat/settings/key").then((r) => r.data),
+    test: () => instance.post("/api/chat/settings/test", {}, { timeout: 30000 }).then((r) => r.data),
+    models: () => instance.get("/api/chat/models", { timeout: 30000 }).then((r) => r.data),
+    transcribe: (audio, mime) => instance.post("/api/chat/transcribe", { audio, mime }, { timeout: 70000 }).then((r) => r.data),
+    speech: (text) => instance.post("/api/chat/speech", { text }, { responseType: "blob", timeout: 70000 }).then((r) => r.data),
+    /* The answer is a server-sent-event stream, read with fetch so it can be stopped (signal) and shown as it comes. */
+    stream: (body, signal) => {
+        const headers = { "Content-Type": "application/json", Accept: "text/event-stream", "X-Client-Id": CLIENT_ID };
+        const bearer = getBearer();
+        if (bearer) headers.Authorization = "Bearer " + bearer;
+        return fetch(SERVERS[active] + "/api/chat/completions", { method: "POST", headers, body: JSON.stringify(body), credentials: "include", signal, cache: "no-store" });
+    },
+};
 export const getServerBuilds = () => instance.get("/api/server-manager/builds", { timeout: 20000 }).then((r) => r.data);
 export const saveRegistry = (app, urls, { force = false } = {}) => instance.put(`/registry/${app}`, { urls, force });
 /* ── ShineOne website photos, per sector / area (admin) ── */

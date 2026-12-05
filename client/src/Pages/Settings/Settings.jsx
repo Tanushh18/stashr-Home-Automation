@@ -19,6 +19,8 @@ import MascotBanner from "../../Components/Robot/MascotBanner";
 import { accountMood } from "../../lib/pageMoods";
 import { useDialogs } from "../../Components/UI/Dialogs";
 import MpinSettings from "./MpinSettings";
+import ChatSettingsPanel from "../Chat/ChatSettingsPanel";
+import "../Chat/Chat.css";
 import { PageHeader, Badge } from "../../Components/UI/ui";
 const download = (name, text, type) => {
   const url = URL.createObjectURL(new Blob([text], { type }));
@@ -39,6 +41,7 @@ const SECTIONS = [
   ["devices", "D3", "Devices & activity"],
   ["appearance", "V4", "Appearance"],
   ["integrations", "I5", "Integrations"],
+  ["chat", "C5", "Chat & AI key"],
   ["data", "B6", "Your data"],
   ["danger", "X7", "Danger zone"],
 ];
@@ -753,6 +756,15 @@ export default function Settings() {
               </Group>
               <ServiceMapCard />
               {(profile?.isAdmin || String(profile?.email || "").trim().toLowerCase() === ADMIN_EMAIL) && <AdminNeedsPanel />}
+            </Section>
+
+            <Section id="chat" code="C5" title="Chat & AI key" lede="Your own API key for Stashr Chat (OpenAI, Groq, OpenRouter, Gemini or your Stashr AI gateway). Stored encrypted; never shown again.">
+              <Group title="Stashr Chat">
+                <div style={{ padding: "0.25rem 1rem 1rem" }}>
+                  <ChatSettingsPanel />
+                  <p className="sc-set__muted" style={{ marginTop: "0.75rem" }}><Link to="/chat">Open Chat</Link> · <a href="/chat-app?install=1">Install Chat as an app</a></p>
+                </div>
+              </Group>
             </Section>
 
             <Section id="data" code="B6" title="Your data" lede="Export, import and privacy.">

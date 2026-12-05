@@ -23,6 +23,8 @@ export function navGroups(profile) {
       label: "Workspace",
       items: [
         ...(f.photos !== false ? [{ to: "/photos", label: "Photos", icon: "image" }] : []),
+        // Stashr Chat: a ChatGPT-style chat on the account's own API key (also installable on its own at /chat-app)
+        ...(on(f, "chat") ? [{ to: "/chat", label: "Chat", icon: "chat" }] : []),
         ...(on(f, "projects") ? [{ to: "/projects", label: "Projects", icon: "folder" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/jarvis", label: "Jarvis", icon: "jarvis" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/smart-home", label: "Smart home", icon: "tv" }, { to: "/places", label: "Places by phone", icon: "pin" }] : []),

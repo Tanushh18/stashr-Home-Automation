@@ -29,6 +29,7 @@ const ServiceMap = lazy(() => import("./Pages/Services/ServiceMap"));
 const Cron = lazy(() => import("./Pages/Cron/Cron"));
 const SmartHome = lazy(() => import("./Pages/SmartHome/SmartHome"));
 const JarvisPage = lazy(() => import("./Pages/Jarvis/JarvisPage"));
+const ChatPage = lazy(() => import("./Pages/Chat/ChatPage"));
 const DealModel = lazy(() => import("./Pages/DealModel/DealModel"));
 const AIInfra = lazy(() => import("./Pages/AIInfra/AIInfra"));
 const GroqPool = lazy(() => import("./Pages/GroqPool/GroqPool"));
@@ -129,6 +130,14 @@ function usePointerSpotlight() {
 export default function App() {
   usePointerSpotlight();
   // The Leads app (/leads-app) is its own installable app: none of Stashr's navbar, sidebar, scenes or vault around it.
+  // Stashr Chat installed as its own app (/chat-app): the chat alone, full window, its own manifest.
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/chat-app")) {
+    return (
+      <BrowserRouter>
+        <Routes><Route path="/chat-app/*" element={<Suspense fallback={<Splash />}><ChatPage standalone /></Suspense>} /></Routes>
+      </BrowserRouter>
+    );
+  }
   if (typeof window !== "undefined" && window.location.pathname.startsWith("/leads-app")) {
     return (
       <BrowserRouter>
@@ -183,6 +192,7 @@ export default function App() {
           <Route path="/deal-model/groq" element={<Navigate to="/groq" replace />} />
           <Route path="/deal-model" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><DealModel /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/project-servers" element={<RequireVault><Suspense fallback={<Splash />}><ProjectServers /></Suspense></RequireVault>} />
+          <Route path="/chat" element={<RequireVault><Suspense fallback={<Splash />}><ChatPage /></Suspense></RequireVault>} />
           <Route path="/jarvis" element={<RequireVault><Suspense fallback={<Splash />}><JarvisPage /></Suspense></RequireVault>} />
           <Route path="/linkedin" element={<RequireVault><Suspense fallback={<Splash />}><LinkedInApply /></Suspense></RequireVault>} />
           <Route path="/linkedin/company-sites" element={<RequireVault><Suspense fallback={<Splash />}><CompanySiteJobs /></Suspense></RequireVault>} />

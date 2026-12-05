@@ -94,3 +94,9 @@ test("the Groq pool entry is for the admin only", () => {
   assert.ok(!labels(navGroups({ features: {} })).includes("Groq pool"));
   assert.ok(labels(navGroups({ isAdmin: true, features: {} })).includes("Groq pool"));
 });
+
+test("Stashr Chat is in Workspace right after Photos and follows its feature flag", () => {
+  const ws = navGroups({ features: { photos: true } }).find((g) => g.id === "workspace");
+  assert.equal(ws.items[1].to, "/chat");
+  assert.ok(!labels(navGroups({ features: { chat: false } })).includes("Chat"));
+});
