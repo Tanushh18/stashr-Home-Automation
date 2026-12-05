@@ -124,3 +124,10 @@
 @media (prefers-reduced-motion: reduce) {
   .shine-crm__lead, .shine-crm__new-badge { animation: none !important; }
 }
+
+.shine-crm__pick-all { display:inline-flex; align-items:center; gap:.35rem; font-size:.8rem; color:var(--text-muted); cursor:pointer; }
+.shine-crm__pick { position:absolute; top:.8rem; left:.8rem; }
+.shine-crm__pick input, .shine-crm__pick-all input { width:1.05rem; height:1.05rem; accent-color:var(--accent); cursor:pointer; }
+.shine-crm__id-row { position:relative; }
+.shine-crm__id-row .shine-crm__id-file { padding-left:1.8rem; }
+.shine-crm__id-row.is-picked { outline:2px solid var(--accent); outline-offset:-1px; }

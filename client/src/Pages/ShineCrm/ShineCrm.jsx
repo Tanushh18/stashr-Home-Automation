@@ -110,6 +110,8 @@ export default function ShineCrm() {
   const [idsLoading, setIdsLoading] = useState(false);
   const [idsSaving, setIdsSaving] = useState(false);
   const [idsError, setIdsError] = useState("");
+  const [pickedIds, setPickedIds] = useState(() => new Set());
+  const [zipping, setZipping] = useState(false);
   const nextPageTokenRef = useRef("");
 
   const loadOverview = useCallback(async () => {
@@ -258,6 +260,30 @@ export default function ShineCrm() {
       await loadIds(false);
     } catch (e) { setIdsError(api.errorMessage(e, "Could not save the Drive folder URL.")); }
     finally { setIdsSaving(false); }
+  };
+  const togglePick = (id) => setPickedIds((old) => { const next = new Set(old); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const downloadable = visibleIds.filter((f) => !f.isFolder);
+  const allPicked = downloadable.length > 0 && downloadable.every((f) => pickedIds.has(f.id));
+  const pickAll = () => setPickedIds((old) => {
+    const next = new Set(old);
+    if (allPicked) downloadable.forEach((f) => next.delete(f.id)); else downloadable.forEach((f) => next.add(f.id));
+    return next;
+  });
+  const downloadPicked = async () => {
+    const ids = [...pickedIds];
+    if (!ids.length) return;
+    if (ids.length > 100) { toast.error("Select at most 100 files at a time."); return; }
+    setZipping(true);
+    const t = toast.info(`Preparing ${ids.length} file${ids.length === 1 ? "" : "s"}… big files take a moment.`, { autoClose: false });
+    try {
+      const { blob, name } = await api.downloadShineCrmIds(ids);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast.success("Downloaded " + name);
+      setPickedIds(new Set());
+    } catch (e) { toast.error(api.errorMessage(e, "Could not download the selected files.")); }
+    finally { toast.dismiss(t); setZipping(false); }
   };
   const copyId = async (id) => {
     try {
@@ -441,11 +467,19 @@ export default function ShineCrm() {
                 <div className="shine-crm__toolbar card">
                   <input className="input" value={idsSearch} onChange={(e) => setIdsSearch(e.target.value)} placeholder="Search file name or ID…" />
                   <span>{visibleIds.length} of {idsData.files.length} visible</span>
+                  <label className="shine-crm__pick-all"><input type="checkbox" checked={allPicked} onChange={pickAll} disabled={!downloadable.length} /> Select all</label>
+                  <button className="btn btn--primary btn--sm" type="button" onClick={() => void downloadPicked()} disabled={!pickedIds.size || zipping}>
+                    {zipping ? "Downloading…" : pickedIds.size ? `Download selected (${pickedIds.size})` : "Download selected"}
+                  </button>
+                  {pickedIds.size > 0 && !zipping && <button className="btn btn--ghost btn--sm" type="button" onClick={() => setPickedIds(new Set())}>Clear</button>}
                 </div>
                 <div className="shine-crm__ids-list">
                   {visibleIds.map((file) => (
-                    <article className="card shine-crm__id-row" key={file.id}>
+                    <article className={"card shine-crm__id-row" + (pickedIds.has(file.id) ? " is-picked" : "")} key={file.id}>
                       <div className="shine-crm__id-file">
+                        <label className="shine-crm__pick" title={file.isFolder ? "Folders cannot be downloaded here" : "Select"}>
+                          <input type="checkbox" checked={pickedIds.has(file.id)} onChange={() => togglePick(file.id)} disabled={file.isFolder} aria-label={"Select " + file.name} />
+                        </label>
                         <strong>{file.name}</strong>
                         <small>{file.isFolder ? "Folder" : (file.mimeType || "File")} {file.modifiedTime ? "· Modified " + when(file.modifiedTime) : file.modifiedText ? "· Modified " + file.modifiedText : ""} {fileSize(file.size) ? "· " + fileSize(file.size) : ""}</small>
                       </div>

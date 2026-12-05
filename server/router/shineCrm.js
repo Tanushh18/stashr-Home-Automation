@@ -5,6 +5,7 @@
  */
 const express = require("express");
 const { listPublicFolder } = require("../utils/driveFolder");
+const { ZipWriter } = require("../utils/zipStream");
 const mongoose = require("mongoose");
 const authenticate = require("../middlewares/authenticate");
 const rateLimit = require("../middlewares/rateLimit");
@@ -154,6 +155,56 @@ router.get("/shine/crm/ids", async (req, res) => {
     } catch (error) {
         if (!pageToken) return withoutKey("Could not read the public Google Drive folder. Please refresh and try again.");
         return res.status(502).json({ error: "Could not read the public Google Drive folder. Please refresh and try again." });
+    }
+});
+
+/**
+ * POST /shine/crm/ids/download { ids: [...] }: the chosen files of the configured public folder as one ZIP, streamed from Drive.
+ * Only files of that folder are fetched (the server is never a general Drive downloader). Folders and Google Docs/Sheets (which
+ * have no file to download) are listed in "_not-downloaded.txt" inside the ZIP instead.
+ */
+const MAX_ZIP_FILES = 100, MAX_ZIP_BYTES = 1024 * 1024 * 1024;
+router.post("/shine/crm/ids/download", limiter, async (req, res) => {
+    const ids = [...new Set((Array.isArray(req.body && req.body.ids) ? req.body.ids : []).map((x) => String(x)).filter((x) => /^[a-zA-Z0-9_-]{10,100}$/.test(x)))];
+    if (!ids.length) return res.status(400).json({ error: "Select at least one file." });
+    if (ids.length > MAX_ZIP_FILES) return res.status(400).json({ error: `Select at most ${MAX_ZIP_FILES} files at a time.` });
+    const config = await ShineIdConfig.findOne({ key: "shineone-ids" }).lean();
+    if (!config || !config.folderId) return res.status(400).json({ error: "Set the Drive folder first." });
+    let items;
+    try { items = await listPublicFolder(config.folderId, config.resourceKey); }
+    catch (e) { return res.status(502).json({ error: e.message || "Could not read the Drive folder." }); }
+    const inFolder = new Map(items.map((f) => [f.id, f]));
+    const chosen = ids.map((id) => inFolder.get(id)).filter(Boolean);
+    if (!chosen.length) return res.status(404).json({ error: "Those files are not in the Drive folder any more. Refresh the list." });
+
+    const stamp = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 16).replace(/[-:T]/g, "");
+    res.status(200).set({ "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="shineone-ids-${stamp}.zip"`, "Cache-Control": "private, no-store", "X-Accel-Buffering": "no" });
+    let closed = false;
+    req.on("close", () => { closed = true; });
+    const zip = new ZipWriter((b) => new Promise((resolve, reject) => {
+        if (closed) return reject(new Error("client went away"));
+        if (res.write(b)) resolve(); else res.once("drain", resolve);
+    }));
+    const skipped = [];
+    let total = 0;
+    try {
+        for (const f of chosen) {
+            if (f.isFolder) { skipped.push(`${f.name}: a folder (open it in Drive)`); continue; }
+            if (total >= MAX_ZIP_BYTES) { skipped.push(`${f.name}: the ZIP reached 1 GB; download it separately`); continue; }
+            const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 180000);
+            try {
+                const r = await fetch("https://drive.usercontent.google.com/download?" + new URLSearchParams({ id: f.id, export: "download", confirm: "t" }), { signal: ctl.signal, redirect: "follow" });
+                const type = r.headers.get("content-type") || "";
+                if (!r.ok || !r.body || /text\/html/i.test(type)) { skipped.push(`${f.name}: Drive did not give a file (Google Docs/Sheets, or not public)`); try { await r.body?.cancel(); } catch { /* ignore */ } continue; }
+                total += await zip.add(f.name, r.body);
+            } finally { clearTimeout(timer); }
+        }
+        if (skipped.length) await zip.add("_not-downloaded.txt", [Buffer.from("These were not downloaded:\r\n" + skipped.join("\r\n") + "\r\n")]);
+        await zip.finish();
+        res.end();
+    } catch (e) {
+        if (!closed) console.log("[shine] ids zip failed:", e && e.message);
+        res.destroy();
     }
 });
 

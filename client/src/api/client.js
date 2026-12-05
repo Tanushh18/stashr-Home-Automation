@@ -880,6 +880,18 @@ export const addShineCrmDocument = (body) => instance.post("/shine/crm/documents
 export const deleteShineCrmDocument = (id) => instance.delete("/shine/crm/documents/" + encodeURIComponent(id));
 export const getShineCrmSmsSummary = () => instance.get("/shine/crm/sms-summary").then((r) => r.data);
 export const getShineCrmIds = (params = {}) => instance.get("/shine/crm/ids", { params, timeout: 60000 }).then((r) => r.data);
+/** The chosen Drive files as one ZIP (a Blob) and its file name. An error's JSON message is read out of the Blob. */
+export const downloadShineCrmIds = async (ids) => {
+  try {
+    const r = await instance.post("/shine/crm/ids/download", { ids }, { responseType: "blob", timeout: 0 });
+    const name = /filename="([^"]+)"/.exec(r.headers?.["content-disposition"] || "")?.[1] || "ids.zip";
+    return { blob: r.data, name };
+  } catch (e) {
+    const data = e?.response?.data;
+    if (data instanceof Blob) { try { e.response.data = JSON.parse(await data.text()); } catch { /* not JSON */ } }
+    throw e;
+  }
+};
 export const saveShineCrmIdsFolder = (folderUrl) => instance.put("/shine/crm/ids/config", { folderUrl }).then((r) => r.data);
 
 /* ── Leads app users (admin) ── */
