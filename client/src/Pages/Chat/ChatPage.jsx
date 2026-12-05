@@ -68,7 +68,7 @@ function toApi(messages) {
   });
 }
 
-/* Reads the server-sent-event stream; onText gets the whole answer so far. onMeta gets Stashr's notes: { replace, by, note, model }. */
+/* Reads the server-sent-event stream; onText gets the whole answer so far. onMeta gets Stashr's notes: { status, replace, by, label, note, model }. */
 async function readStream(res, onText, onMeta) {
   if (!res.ok) {
     let msg = "The answer failed (" + res.status + ").";
@@ -173,14 +173,14 @@ function Message({ m, last, busy, onRegenerate, onEdit, onSpeak, speaking }) {
       <div className="sc-msg__body">
         {m.error ? <div className="sc-error">{m.error}</div>
           : m.text ? <Markdown text={m.text} />
-            : <div className="sc-typing" aria-label="Thinking"><span /><span /><span /></div>}
+            : <div className="sc-typing" aria-label={m.status || "Thinking"}><span /><span /><span />{m.status && <em className="sc-typing__status">{m.status}</em>}</div>}
         {m.pending && m.text && <span className="sc-cursor" aria-hidden="true" />}
         {!m.pending && (
           <div className="sc-actions">
             {m.text && <button type="button" className="sc-act" onClick={copy} title="Copy"><Icon d={copied ? I.check : I.copy} size={15} /></button>}
             {m.text && <button type="button" className={"sc-act" + (speaking ? " is-on" : "")} onClick={() => onSpeak(m)} title={speaking ? "Stop reading" : "Read aloud"}><Icon d={speaking ? I.stop : I.speaker} size={15} /></button>}
             {last && !busy && <button type="button" className="sc-act" onClick={onRegenerate} title="Regenerate"><Icon d={I.redo} size={15} /></button>}
-            {m.model && <span className="sc-model-tag" title={m.note || ""}>{m.model}{m.note ? " · taught the local model" : ""}</span>}
+            {m.model && <span className="sc-model-tag" title={m.note || ""}>{m.model}</span>}
           </div>
         )}
       </div>
@@ -320,15 +320,18 @@ export default function ChatPage({ standalone = false }) {
       updateChat(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === botId ? { ...m, model: used } : m)) }));
       text = await readStream(res, (t) => { text = t; if (t) speaker?.feed(t); if (!raf) raf = requestAnimationFrame(flush); }, (meta) => {
         if (meta.replace && speaker) speaker.restart();
-        updateChat(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === botId ? { ...m, ...(meta.note ? { note: meta.note } : {}), ...(meta.by || meta.model ? { model: "Groq" } : {}) } : m)) }));
+        updateChat(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === botId ? { ...m,
+          ...(meta.note ? { note: meta.note } : {}),
+          ...(meta.label ? { model: meta.label } : meta.by || meta.model ? { model: "Groq" } : {}),
+          ...("status" in meta ? { status: meta.status } : {}) } : m)) }));
       });
       cancelAnimationFrame(raf);
-      updateChat(chatId, (c) => ({ ...c, updatedAt: Date.now(), messages: c.messages.map((m) => (m.id === botId ? { ...m, text, pending: false } : m)) }), true);
+      updateChat(chatId, (c) => ({ ...c, updatedAt: Date.now(), messages: c.messages.map((m) => (m.id === botId ? { ...m, text, pending: false, status: "" } : m)) }), true);
       speaker?.end(text);
     } catch (e) {
       cancelAnimationFrame(raf);
       const stopped = e.name === "AbortError";
-      updateChat(chatId, (c) => ({ ...c, updatedAt: Date.now(), messages: c.messages.map((m) => (m.id === botId ? { ...m, text, pending: false, error: stopped ? (text ? "" : "Stopped.") : errText(e) } : m)) }), true);
+      updateChat(chatId, (c) => ({ ...c, updatedAt: Date.now(), messages: c.messages.map((m) => (m.id === botId ? { ...m, text, pending: false, status: "", error: stopped ? (text ? "" : "Stopped.") : errText(e) } : m)) }), true);
       speaker?.stop(); speakerRef.current?.stop?.();
       if (!stopped && /sign-in expired/.test(e.message || "")) setAuthError("signin");
     } finally {

@@ -1,13 +1,19 @@
 /*
  * Stashr Chat's teacher. The chat answers with the local model (the Stashr AI gateway). When that answer is "I don't know" (no
- * real-time information, not sure, nothing at all) or the gateway fails, Groq answers instead (with Google results when search is
- * set up), and the question and Groq's answer are kept as a training example (AiLearningExample, source "groq-teacher"):
+ * real-time information, not sure, nothing at all) or the gateway fails, Groq answers instead (with today's web results, see
+ * liveSearch), and the question and Groq's answer are kept as a training example (AiLearningExample, source "groq-teacher"):
  *   - at once, as a "lesson" the local model is given the next time a similar question comes (lessonsFor);
  *   - for good, after the admin approves it on the AI Manager page (it is then in the fine-tuning export).
  * Never for a message that looks like it has a secret or personal data (the gateway's own check): those stay on the server.
+ * Questions about today (news, releases, scores, prices: liveSearch.needsFresh) are searched on the web first and answered from
+ * the results; lessons for them are used for two days only, as such answers go stale.
  */
 const AiLearningExample = require("../models/aiLearningExample");
 const { sensitive } = require("../aiGateway/lib/groq");
+const live = require("./liveSearch");
+
+/** Today's date in India, for the models ("5 December 2026"). */
+const today = (now = new Date()) => now.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" });
 
 /* The local model's ways of saying it does not know (English, Hindi, Hinglish). */
 const DONT_KNOW = new RegExp([
@@ -38,9 +44,11 @@ function similarity(a, b) {
 }
 
 /** Up to `max` earlier lessons close to this question: approved examples, and this account's own Groq-taught ones not rejected. */
-async function lessonsFor(owner, question, { max = 2, min = 0.45 } = {}) {
+async function lessonsFor(owner, question, { max = 2, min = 0.45, maxAgeDays = 0 } = {}) {
     if (!String(question || "").trim()) return [];
-    const rows = await AiLearningExample.find({ $or: [{ status: "approved" }, { submittedBy: owner, source: "groq-teacher", status: "pending" }] })
+    const q = { $or: [{ status: "approved" }, { submittedBy: owner, source: "groq-teacher", status: "pending" }] };
+    if (maxAgeDays) q.createdAt = { $gte: new Date(Date.now() - maxAgeDays * 86400000) };
+    const rows = await AiLearningExample.find(q)
         .sort({ createdAt: -1 }).limit(400).select("prompt target").lean();
     return rows.map((r) => ({ prompt: r.prompt, target: r.target, score: similarity(question, r.prompt) }))
         .filter((r) => r.score >= min).sort((a, b) => b.score - a.score).slice(0, max);
@@ -53,25 +61,42 @@ const lessonText = (lessons) => lessons.length
 /* ---------- Groq ---------- */
 const groqReady = () => require("./aiAssistant").available("chat").some((p) => p.id === "groq");
 
-async function webNotes(question) {
-    const ai = require("./aiAssistant");
-    if (!ai.webReady()) return "";
-    const hits = await ai.web(question, { count: 5 }).catch(() => []);
-    return hits.length ? "\n\nGoogle results (today):\n" + hits.map((h) => `- ${h.title} (${h.host}): ${h.snippet}`).join("\n") : "";
+const transcript = (messages, n = 8, cut = 2000) => messages.filter((m) => m.role !== "system" && typeof m.content === "string").slice(-n)
+    .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, cut)}`).join("\n\n");
+
+/* ---------- the web ---------- */
+/** An English web search query for the user's last message (follow-ups made whole: "aur season 6?" -> "Panchayat season 6 release"). */
+async function searchQuery(messages) {
+    const question = lastUserText(messages);
+    if (groqReady()) {
+        const r = await require("./aiAssistant").complete(
+            "You write web search queries. Reply with ONE short English search query (at most 10 words) that finds today's answer to the user's last message, using the conversation for context. No quotes, no explanation.",
+            `Today is ${today()}.\n\n${transcript(messages, 6, 600)}`, { only: "groq", consumer: "chat", maxTokens: 400 }).catch(() => null);
+        const line = r && String(r.text || "").split("\n").map((l) => l.replace(/^["'`*\s-]+|["'`*\s]+$/g, "")).find(Boolean);
+        if (line && line.length <= 160) return line;
+    }
+    return live.plainQuery(question);
 }
 
-const TEACHER_SYSTEM = "You are the expert behind Stashr Chat. Answer the user's last message directly, correctly and helpfully; use Markdown for lists and code. "
-    + "Reply in the SAME language and script as the user's last message: Hinglish written in English letters gets Hinglish in English letters (never Devanagari); Hindi in Devanagari gets Hindi; English gets English. "
-    + "When Google results are given, use them for anything recent and say what is confirmed and what is not. Never invent dates or facts; if it is unknown, say so in one line and give what is known.";
+/** Today's web results for the conversation: [{ title, url, host, snippet, date }] ([] when nothing answered). */
+async function liveSearch(messages) {
+    const q = await searchQuery(messages).catch(() => live.plainQuery(lastUserText(messages)));
+    return live.search(q).catch(() => []);
+}
 
-/** Groq's answer to the conversation: { text, model } or null. */
-async function askGroq(messages) {
+const teacherSystem = () => `You are the expert behind Stashr Chat. Today is ${today()}. Answer the user's last message directly, correctly and helpfully; use Markdown for lists and code. `
+    + "Reply in the SAME language and script as the user's last message: Hinglish written in English letters gets Hinglish in English letters (never Devanagari); Hindi in Devanagari gets Hindi; English gets English. "
+    + "When web search results are given, they are from today: trust them over what you remember for anything recent, give the answer first (dates, names, numbers), and say what is confirmed and what is only expected. "
+    + "Never invent dates or facts; if it is still unknown, say so in one line and give what is known.";
+const TEACHER_SYSTEM = teacherSystem();
+
+/** Groq's answer to the conversation, with today's web results when given: { text, model } or null. */
+async function askGroq(messages, { hits = [] } = {}) {
     if (!groqReady()) return null;
     const question = lastUserText(messages);
-    const recent = messages.filter((m) => m.role !== "system" && typeof m.content === "string").slice(-8)
-        .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, 2000)}`).join("\n\n");
-    const prompt = `Conversation so far:\n${recent}${await webNotes(question)}\n\nAnswer the user's last message: ${question}`;
-    const r = await require("./aiAssistant").complete(TEACHER_SYSTEM, prompt, { only: "groq", consumer: "chat", maxTokens: 1500 }).catch(() => null);
+    const web = hits.length ? "\n\n" + live.notes(hits, today()) : "";
+    const prompt = `Conversation so far:\n${transcript(messages)}${web}\n\nAnswer the user's last message: ${question}`;
+    const r = await require("./aiAssistant").complete(teacherSystem(), prompt, { only: "groq", consumer: "chat", maxTokens: 1500 }).catch(() => null);
     return r && r.text ? { text: r.text, model: process.env.GROQ_MODEL || "groq" } : null;
 }
 
@@ -85,4 +110,5 @@ async function teach(user, question, answer, model) {
     return true;
 }
 
-module.exports = { dontKnow, lessonsFor, lessonText, similarity, askGroq, teach, groqReady, lastUserText, sensitive, TEACHER_SYSTEM };
+module.exports = { dontKnow, lessonsFor, lessonText, similarity, askGroq, teach, groqReady, lastUserText, sensitive, TEACHER_SYSTEM, teacherSystem,
+    today, searchQuery, liveSearch, needsFresh: live.needsFresh, notes: live.notes, sourceList: live.sourceList };

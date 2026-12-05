@@ -8,7 +8,10 @@
  *   DELETE /api/chat/settings/key    forget the key
  *   POST   /api/chat/settings/test   check the saved key against the gateway (lists its models)
  *   GET    /api/chat/models          the models this key may use
- *   POST   /api/chat/completions     { model?, messages } -> the gateway's SSE stream, passed through as it comes
+ *   POST   /api/chat/completions     { model?, messages } -> the gateway's SSE stream, passed through as it comes. Questions about
+ *                                     today are searched on the web first (utils/liveSearch) and answered from the results; when
+ *                                     the local model does not know, Groq answers and teaches it (utils/chatTeacher). Stashr's own
+ *                                     notes ride along as { stashr: { status, replace, label, note } }.
  *
  * When the local model does not know (or fails), Groq answers and the local model is taught (utils/chatTeacher.js).
  * The gateway's model reads text only. A photo in the chat is first described by Stashr's vision helper (utils/aiAssistant
@@ -220,13 +223,41 @@ router.post("/completions", authenticate, chatLimiter, async (req, res) => {
         const model = modelId((req.body || {}).model) || view.defaultModel || "auto";
         const text = images ? await textOnly(messages) : messages;
         const question = teacher.lastUserText(text);
-        const lessons = await teacher.lessonsFor(req.rootUser._id, question).catch(() => []);
-        const sys = (view.systemPrompt.trim() ? view.systemPrompt.trim() + "\n\n" + SYSTEM : SYSTEM) + teacher.lessonText(lessons);
-        const convo = text[0].role === "system" ? text : [{ role: "system", content: sys }, ...text];
         const mayAsk = !teacher.sensitive(text.filter((m) => m.role !== "system"));
+        const fresh = mayAsk && teacher.needsFresh(question);       // about today: news, a release, a score, a price
+        // lessons about today go stale: for those, only ones taught in the last two days
+        const lessons = await teacher.lessonsFor(req.rootUser._id, question, fresh ? { maxAgeDays: 2 } : {}).catch(() => []);
+        const sys = (view.systemPrompt.trim() ? view.systemPrompt.trim() + "\n\n" + SYSTEM : SYSTEM) + ` Today is ${teacher.today()}.` + teacher.lessonText(lessons);
+        let convo = text[0].role === "system" ? text : [{ role: "system", content: sys }, ...text];
 
         const ctrl = new AbortController();
         res.on("close", () => { if (!res.writableEnded) ctrl.abort(); });   // Stop in the browser stops the gateway too
+
+        // 1. about today: search the web first; Groq answers from the results (or the local model gets them)
+        let hits = [], searched = false;
+        if (fresh) {
+            openSse(res, model);
+            sse(res, { stashr: { status: "Searching the web…" } });
+            if (res.flush) res.flush();
+            hits = await teacher.liveSearch(text).catch(() => []);
+            searched = true;
+            if (ctrl.signal.aborted) return res.end();
+            if (hits.length && teacher.groqReady()) {
+                sse(res, { stashr: { status: "Reading " + hits.length + " results…" } });
+                const g = await teacher.askGroq(convo, { hits });
+                if (g) {
+                    sse(res, { choices: [{ delta: { content: g.text + teacher.sourceList(hits) } }], stashr: { model: "groq", label: "Groq · web", note: "Answered from today's web results." } });
+                    await teacher.teach(req.rootUser, question, g.text, g.model).catch(() => false);
+                    sse(res, "[DONE]");
+                    return res.end();
+                }
+            }
+            if (hits.length) {
+                convo = [{ ...convo[0], content: convo[0].content + "\n\n" + teacher.notes(hits, teacher.today())
+                    + "\nThese results are from today: use them over what you remember for anything recent, and give the answer first." }, ...convo.slice(1)];
+                sse(res, { stashr: { status: "", label: model + " · web" } });
+            }
+        }
 
         let local = "", failed = "";
         let r = null;
@@ -262,11 +293,12 @@ router.post("/completions", authenticate, chatLimiter, async (req, res) => {
         }
 
         if ((failed || teacher.dontKnow(local)) && mayAsk && teacher.groqReady()) {
-            sse(res, { stashr: { replace: true, by: "groq", note: failed ? "The local model failed, so Groq answered." : "The local model did not know, so Groq answered and taught it." } });
+            sse(res, { stashr: { replace: true, by: "groq", status: "Asking Groq…", note: failed ? "The local model failed, so Groq answered." : "The local model did not know, so Groq answered and taught it." } });
             if (res.flush) res.flush();
-            const g = await teacher.askGroq(convo);
+            if (!searched && !failed) hits = await teacher.liveSearch(text).catch(() => []);   // it did not know: today's web may
+            const g = await teacher.askGroq(convo, { hits });
             if (g) {
-                sse(res, { choices: [{ delta: { content: g.text } }], stashr: { model: "groq" } });
+                sse(res, { choices: [{ delta: { content: g.text + teacher.sourceList(hits) } }], stashr: { model: "groq", label: failed ? "Groq" : "Groq · taught the local model" } });
                 // teach: only answers to a real question, not to a failure of the local model with nothing to learn
                 await teacher.teach(req.rootUser, question, g.text, g.model).catch(() => false);
             } else sse(res, { error: { message: failed || "The local model did not know, and Groq could not answer right now." } });

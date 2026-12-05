@@ -21,14 +21,18 @@ describe("Stashr Chat (own Stashr AI key)", () => {
     const realFetch = chat.fetch, realDescribe = chat.describePhoto;
     beforeAll(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
     const realTeacher = chat.teacher;
-    let groqAsked;
+    let groqAsked, searched, webHits, groqUp;
+    const HITS = [{ source: "news", title: "Panchayat Season 5 streaming now", url: "https://example.com/p5", host: "GQ India", snippet: "Season 5 arrived on 2 December", date: "2026-12-02" }];
     afterAll(async () => { chat.fetch = realFetch; chat.describePhoto = realDescribe; chat.teacher = realTeacher; await mongoose.disconnect(); await mongo.stop(); });
     beforeEach(async () => {
         for (const M of [User, ChatSettings]) await M.deleteMany({});
-        calls = []; described = []; groqAsked = [];
+        calls = []; described = []; groqAsked = []; searched = []; webHits = []; groqUp = true;
         await AiLearningExample.deleteMany({});
         // Groq is "set up" and answers in the user's own style; everything else is the real teacher
-        chat.teacher = { ...realTeacher, groqReady: () => true, askGroq: async (convo) => { groqAsked.push(convo); return { text: "Panchayat Season 5 is out; Season 6 is not announced yet.", model: "openai/gpt-oss-120b" }; } };
+        // the web answers with webHits (none unless a test sets them)
+        chat.teacher = { ...realTeacher, groqReady: () => groqUp,
+            askGroq: async (convo, opts = {}) => { groqAsked.push({ convo, hits: opts.hits || [] }); return { text: "Panchayat Season 5 is out; Season 6 is not announced yet.", model: "openai/gpt-oss-120b" }; },
+            liveSearch: async (messages) => { searched.push(messages); return webHits; } };
         chat.describePhoto = async (url, question) => { described.push(question); return "a teal card with the word TEST"; };
         // a fake gateway: models and a two-chunk streamed answer
         chat.fetch = async (url, opts = {}) => {
@@ -39,7 +43,7 @@ describe("Stashr Chat (own Stashr AI key)", () => {
             if (url.endsWith("/chat/completions")) {
                 const asked = JSON.parse(opts.body).messages.at(-1).content;
                 if (String(asked).includes("boom")) return new Response(JSON.stringify({ error: { message: "Ollama is down" } }), { status: 503 });
-                if (String(asked).includes("season")) return new Response('data: {"choices":[{"delta":{"content":"I don\'t have real-time information on TV shows."}}]}\n\ndata: [DONE]\n\n', { status: 200 });
+                if (/season|mural/.test(String(asked))) return new Response('data: {"choices":[{"delta":{"content":"I don\'t have real-time information on TV shows."}}]}\n\ndata: [DONE]\n\n', { status: 200 });
                 const sse = 'data: {"choices":[{"delta":{"content":"Na"}}]}\n\ndata: {"choices":[{"delta":{"content":"maste"}}]}\n\ndata: [DONE]\n\n';
                 return new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } });
             }
@@ -191,7 +195,7 @@ describe("Stashr Chat (own Stashr AI key)", () => {
         await saveKey(auth);
         const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "kya panchayat ka agla season aaega" }] });
         expect(r.status).toBe(200);
-        const events = r.text.split("\n\n").filter(Boolean).map((e) => e.replace(/^data: /, ""));
+        const events = r.text.split("\n\n").filter(Boolean).map((e) => e.replace(/^data: /, "")).filter((e) => !e.includes('"status"') || e.includes("replace"));
         expect(events[0]).toContain("real-time");                              // the local answer streamed first
         expect(JSON.parse(events[1]).stashr.replace).toBe(true);              // then: clear it
         expect(JSON.parse(events[2]).choices[0].delta.content).toContain("Season 6 is not announced");
@@ -240,5 +244,68 @@ describe("Stashr Chat (own Stashr AI key)", () => {
         await saveKey(auth);
         await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "hi" }] });
         expect(JSON.parse(calls[0].opts.body).messages[0].content).toContain("Hinglish in English letters, never Devanagari");
+    });
+
+    const events = (r) => r.text.split("\n\n").filter(Boolean).map((e) => e.replace(/^data: /, ""));
+
+    test("a question about today is searched on the web first, and Groq answers from the results with sources", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        webHits = HITS;
+        const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "panchayat ka naya season aa gaya kya" }] });
+        expect(r.status).toBe(200);
+        const ev = events(r);
+        expect(JSON.parse(ev[0]).stashr.status).toBe("Searching the web…");
+        expect(searched.length).toBe(1);
+        expect(groqAsked[0].hits).toEqual(HITS);                                 // Groq read today's results
+        const answer = ev.map((e) => { try { return JSON.parse(e); } catch (x) { return {}; } }).find((j) => j.choices);
+        expect(answer.choices[0].delta.content).toContain("Season 6 is not announced");
+        expect(answer.choices[0].delta.content).toContain("**Sources:** [GQ India](https://example.com/p5)");
+        expect(answer.stashr.label).toBe("Groq · web");
+        expect(calls.filter((c) => c.url.endsWith("/chat/completions")).length).toBe(0);   // the local model was not needed
+        expect(ev.at(-1)).toBe("[DONE]");
+        expect(await AiLearningExample.countDocuments({})).toBe(1);
+    });
+
+    test("without Groq, the local model gets today's results in its instructions", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        webHits = HITS; groqUp = false;
+        const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "what is the latest news on panchayat" }] });
+        expect(r.status).toBe(200);
+        const sys = JSON.parse(calls.find((c) => c.url.endsWith("/chat/completions")).opts.body).messages[0].content;
+        expect(sys).toContain("Web search results (fetched");
+        expect(sys).toContain("Panchayat Season 5 streaming now (GQ India, 2026-12-02)");
+        expect(r.text).toContain(" · web");
+        expect(groqAsked.length).toBe(0);
+    });
+
+    test("ordinary questions are not searched; secrets are never searched", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        webHits = HITS;
+        await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "write a haiku about rain" }] });
+        expect(searched.length).toBe(0);
+        await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "latest news? my password: hunter2hunter2" }] });
+        expect(searched.length).toBe(0);
+        expect(groqAsked.length).toBe(0);
+    });
+
+    test("when the local model did not know an ordinary question, the web is searched for Groq too", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        webHits = HITS;
+        // "mural" makes the fake local model say it does not know; the question is not about today
+        expect(realTeacher.needsFresh("who painted the mural in the old fort")).toBe(false);
+        await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "who painted the mural in the old fort" }] });
+        expect(searched.length).toBe(1);
+        expect(groqAsked[0].hits).toEqual(HITS);
+    });
+
+    test("the local model is told today's date", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "hi" }] });
+        expect(JSON.parse(calls[0].opts.body).messages[0].content).toMatch(/Today is \d{1,2} \w+ 20\d\d\./);
     });
 });
