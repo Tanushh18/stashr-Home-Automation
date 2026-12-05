@@ -24,7 +24,7 @@ const FRESH = new RegExp([
     "\\b(?:who is the (?:ceo|president|prime minister|pm|cm|chief minister|captain)|is .{2,40} (?:dead|alive|married))\\b",
     "\\b20(?:2[4-9]|3\\d)\\b",
     // Hinglish
-    "\\b(?:kab (?:aa|aay|aaye|aayega|aaega|aaegi|aayegi|aaenge|release|hoga|hogi|hai|tha|thi)|aaj|abhi|kal|naya|nayi|naye|agla|agli|agle|taaza|taza|khabar|kitne ka|kitne ki|kitna hai|bhav|daam|kaun jeeta|jeeta|haara)\\b",
+    "\\b(?:kab (?:aa|aay|aaye|aayega|aaega|aaegi|aayegi|aaenge|release|hoga|hogi|hai|tha|thi)|aaj|abhi|kal|naya|nayi|naye|agla|agli|agle|taaza|taza|khabar|kitne ka|kitne ki|kitne mein|bhav|daam|kaun jeeta|jeeta|haara)\\b",
     "\\b(?:search|google|internet|web) (?:karo|kar|kr|kro|pe|par|se)\\b", "\\b(?:search|look (?:it )?up|google it|check online|on the web)\\b",
     // Hindi
     "ताज़ा|ताजा|आज|अभी|नया|नई|नए|अगला|अगली|खबर|ख़बर|समाचार|रिलीज़|रिलीज|कब आएगा|कब आएगी|कीमत|भाव|स्कोर|चुनाव"

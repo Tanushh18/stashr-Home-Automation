@@ -27,7 +27,7 @@ describe("Stashr Chat (own Stashr AI key)", () => {
     afterAll(async () => { chat.fetch = realFetch; chat.describePhoto = realDescribe; chat.teacher = realTeacher; await mongoose.disconnect(); await mongo.stop(); });
     beforeEach(async () => {
         for (const M of [User, ChatSettings]) await M.deleteMany({});
-        calls = []; described = []; groqAsked = []; searched = []; webHits = []; groqUp = true;
+        calls = []; described = []; groqAsked = []; searched = []; webHits = []; groqUp = false;   // Groq on only where a test says so
         await AiLearningExample.deleteMany({});
         // Groq is "set up" and answers in the user's own style; everything else is the real teacher
         // the web answers with webHits (none unless a test sets them)
@@ -93,6 +93,7 @@ describe("Stashr Chat (own Stashr AI key)", () => {
         // a stale token is not an error: it chats as a visitor too
         expect((await request(app).post("/api/chat/completions").set({ Authorization: "Bearer stale.token.here" }).send({ messages: [{ role: "user", content: "hi" }] })).status).toBe(200);
         // Groq's answer to a visitor is a lesson for the admin's account
+        groqUp = true;
         await request(app).post("/api/chat/completions").send({ messages: [{ role: "user", content: "kya panchayat ka agla season aaega" }] });
         const taught = await AiLearningExample.find({}).lean();
         expect(taught.length).toBe(1);
@@ -243,6 +244,7 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
     });
 
     test("a local model that says nothing for too long: Groq answers instead", async () => {
+        groqUp = true;
         const auth = await signUp();
         await saveKey(auth);
         process.env.CHAT_LOCAL_WAIT_MS = "1000";
@@ -266,6 +268,7 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
     });
 
     test("models list (with auto) and the key test use the gateway", async () => {
+        groqUp = true;
         const auth = await signUp();
         await saveKey(auth);
         expect((await request(app).get("/api/chat/models").set(auth)).body.models).toEqual(["auto", "groq", "qwen3.5:9b", "llama3.2:3b"]);
@@ -288,6 +291,7 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
     });
 
     test("when the local model does not know, Groq answers, the browser is told to replace it, and the local model is taught", async () => {
+        groqUp = true;
         const auth = await signUp();
         await saveKey(auth);
         // a model picked by hand: the local model answers first
@@ -302,11 +306,19 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
         const taught = await AiLearningExample.find({}).lean();
         expect(taught.length).toBe(1);
         expect(taught[0]).toMatchObject({ scope: "general", source: "groq-teacher", provider: "groq", status: "pending", prompt: "who painted the mural in the old fort" });
-        // the same question again, on auto: it was taught, so the LOCAL model answers it now (with the lesson), not Groq first
+        // the same question again, on auto: answered from Stashr memory at once, with no model at all
         calls = []; groqAsked = [];
         const again = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "who painted the mural in the old fort" }] });
+        expect(again.text).toContain("Season 6 is not announced yet");
+        expect(again.text).toContain('"label":"Stashr memory"');
+        expect(calls.length + groqAsked.length).toBe(0);
+        // a picked local model gets the lesson in its instructions instead ("learned")
+        await request(app).post("/api/chat/completions").set(auth).send({ model: "qwen3.5:9b", messages: [{ role: "user", content: "who painted the mural in the old fort" }] });
         expect(JSON.parse(calls[0].opts.body).messages[0].content).toContain("Season 6 is not announced yet");
-        expect(again.text).toContain(" · learned");
+        // a follow-up is never from memory (it depends on the chat before it)
+        calls = []; groqAsked = [];
+        await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }, { role: "user", content: "who painted the mural in the old fort" }] });
+        expect(groqAsked.length).toBe(1);
         expect(await AiLearningExample.countDocuments({})).toBe(1);             // taught once only
     });
 
@@ -320,6 +332,7 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
     });
 
     test("the gateway down: Groq answers instead", async () => {
+        groqUp = true;
         const auth = await signUp();
         await saveKey(auth);
         const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "boom what is a CPU" }] });
@@ -329,6 +342,7 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
     });
 
     test("a message with a secret or personal data never goes to Groq and is never kept", async () => {
+        groqUp = true;
         const auth = await signUp();
         await saveKey(auth);
         const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "season help, my password: hunter2hunter2 and mail me at ana@example.com" }] });
@@ -350,6 +364,7 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
     const events = (r) => r.text.split("\n\n").filter(Boolean).map((e) => e.replace(/^data: /, ""));
 
     test("a question about today is searched on the web first, and Groq answers from the results with sources", async () => {
+        groqUp = true;
         const auth = await signUp();
         await saveKey(auth);
         webHits = HITS;
@@ -383,6 +398,7 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
     });
 
     test("ordinary questions are not searched; secrets are never searched", async () => {
+        groqUp = true;
         const auth = await signUp();
         await saveKey(auth);
         webHits = HITS;
@@ -395,6 +411,7 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
     });
 
     test("when the local model did not know an ordinary question, the web is searched for Groq too", async () => {
+        groqUp = true;
         const auth = await signUp();
         await saveKey(auth);
         webHits = HITS;
@@ -412,25 +429,26 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
         expect(JSON.parse(calls[0].opts.body).messages[0].content).toMatch(/Today is \d{1,2} \w+ 20\d\d\./);
     });
 
-    test("who answers first: local for small talk, code and what it was taught; Groq streams the rest", async () => {
+    test("who answers first: Groq streams; local for secrets, extraction, a picked model, or no Groq", async () => {
+        groqUp = true;
         const auth = await signUp();
         await saveKey(auth);
         const ask = async (content, extra = {}) => { calls = []; groqAsked = []; const r = await request(app).post("/api/chat/completions").set(auth).send({ ...extra, messages: [{ role: "user", content }] }); return { r, local: calls.some((c) => c.url.endsWith("/chat/completions")), groq: groqAsked.length > 0 }; };
-        for (const q of ["hi", "thanks bhai", "2+2 kitna hota hai?", "extract the dates as json: met on 3 May"]) {
-            const a = await ask(q);
-            expect([q, a.local, a.groq]).toEqual([q, true, false]);
-        }
-        for (const q of ["explain how a mutual fund works", "mujhe ek trip plan karna hai goa ka, batao kaise karu", "refactor this javascript function to use async await"]) {
+        for (const q of ["hi", "thanks bhai", "explain how a mutual fund works", "refactor this javascript function to use async await"]) {
             const a = await ask(q);
             expect([q, a.local, a.groq]).toEqual([q, false, true]);
             expect(a.r.text).toContain('"label":"Groq"');
         }
-        expect((await ask("hi", { model: "groq" })).groq).toBe(true);           // Groq picked by hand
-        const own = await ask("explain how a mutual fund works", { model: "llama3.2:3b" });
+        for (const q of ["extract the dates as json: met on 3 May", "my password: hunter2hunter2, keep it safe"]) {
+            const a = await ask(q);
+            expect([q, a.local, a.groq]).toEqual([q, true, false]);
+        }
+        const own = await ask("write a poem about the sea", { model: "llama3.2:3b" });
         expect([own.local, own.groq]).toEqual([true, false]);                     // a local model picked by hand
-        // the browser is told which model answered, and that it answered from what Groq taught it a moment ago
-        expect(own.r.text).toContain('"label":"llama3.2:1b · learned"');
+        expect(own.r.text).toContain('"label":"llama3.2:1b"');                    // the browser is told which model answered
+        process.env.CHAT_LOCAL_SMALLTALK = "on";
+        try { expect((await ask("hi")).local).toBe(true); } finally { delete process.env.CHAT_LOCAL_SMALLTALK; }
         groqUp = false;
-        expect((await ask("explain how a mutual fund works")).local).toBe(true); // no Groq: all local
+        expect((await ask("write a poem about the moon")).local).toBe(true);     // no Groq: all local
     });
 });

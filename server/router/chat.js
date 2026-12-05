@@ -294,7 +294,7 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
         // lessons about today go stale: for those, only ones taught in the last two days
         const lessons = (learner ? await teacher.lessonsFor(learner._id, question, fresh ? { maxAgeDays: 2 } : {}).catch(() => []) : []);
         // who answers first: the local models (small talk, code, extraction, anything taught before) or Groq (the rest)
-        const route = teacher.plan({ model, question, mayAsk, task, lessons, groqUp: teacher.groqReady() });
+        const route = teacher.plan({ model, question, mayAsk, task, groqUp: teacher.groqReady() });
         const gatewayModel = model === "groq" ? "auto" : model;
         const sys = (view.systemPrompt.trim() ? view.systemPrompt.trim() + "\n\n" + SYSTEM : SYSTEM) + ` Today is ${teacher.today()}. ` + teacher.langRule(question) + teacher.lessonText(lessons);
         let convo = text[0].role === "system" ? text : [{ role: "system", content: sys }, ...text];
@@ -318,6 +318,14 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
             return g;
         };
 
+        // 0. asked before, word for word: the answer Groq gave then, at once, with no model at all
+        const remembered = teacher.memoryFor({ lessons, messages: text, question, fresh, model });
+        if (remembered) {
+            sse(res, { choices: [{ delta: { content: remembered.target } }], stashr: { status: "", label: "Stashr memory", note: "Answered from what Groq taught before." } });
+            sse(res, "[DONE]");
+            return res.end();
+        }
+
         // 1. about today: search the web first
         if (fresh) {
             sse(res, { stashr: { status: "Searching the web…" } }); flush();
@@ -338,7 +346,7 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
             convo = [{ ...convo[0], content: convo[0].content + "\n\n" + teacher.notes(hits, teacher.today())
                 + "\nThese results are from today: use them over what you remember for anything recent, and give the answer first." }, ...convo.slice(1)];
         }
-        const learned = lessons.some((l) => l.score >= LEARNED_SCORE);
+        const learned = lessons.some((l) => l.score >= LEARNED_SCORE);   // the local model was given a lesson close to this question
         let local = "", failed = "", slow = false, named = false;
         // no word from the local model within the wait (a cold or busy model on the CPU): Groq answers instead
         const gw = new AbortController();

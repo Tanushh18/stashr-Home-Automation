@@ -61,22 +61,32 @@ describe("Stashr Chat: Groq streams its answer, and who answers first", () => {
         expect(await t.streamGroq([{ role: "user", content: "x" }], { fetchImpl: async () => new Response("down", { status: 503 }) })).toBe(null);
     });
 
-    test("the plan: local for small talk, sums, code and what it was taught; Groq for the rest; secrets local", () => {
+    test("the plan: Groq streams; local for secrets, extraction, a picked model, no Groq; small talk local only when switched on", () => {
         const p = (question, extra = {}) => t.plan({ question, task: require("../aiGateway/lib/routing").classify(question), groqUp: true, ...extra });
-        expect(p("hi")).toBe("local");
-        expect(p("kya haal hai bhai")).toBe("local");
-        expect(p("12*7=?")).toBe("local");
-        expect(p("fix this python function, it throws a syntax error")).toBe("groq");             // code: Groq writes it better and faster
-        expect(p("extract the dates from this text as json: met on 3 May, paid 9 June")).toBe("local");
+        expect(p("hi")).toBe("groq");
         expect(p("explain black holes simply")).toBe("groq");
-        expect(p("explain black holes simply", { lessons: [{ score: 0.9 }] })).toBe("local");      // taught before
-        expect(p("latest iphone price", { lessons: [{ score: 0.9 }] })).toBe("groq");            // today's news is never from memory
+        expect(p("fix this python function, it throws a syntax error")).toBe("groq");
+        expect(p("extract the dates from this text as json: met on 3 May, paid 9 June")).toBe("local");
         expect(p("explain black holes simply", { mayAsk: false })).toBe("local");
         expect(p("explain black holes simply", { groqUp: false })).toBe("local");
         expect(p("hi", { model: "groq" })).toBe("groq");
         expect(p("explain black holes simply", { model: "qwen3.5:9b" })).toBe("local");
         process.env.CHAT_ROUTE = "local-first";
         try { expect(p("explain black holes simply")).toBe("local"); } finally { delete process.env.CHAT_ROUTE; }
+        process.env.CHAT_LOCAL_SMALLTALK = "on";
+        try { expect(p("hi")).toBe("local"); expect(p("explain black holes simply")).toBe("groq"); } finally { delete process.env.CHAT_LOCAL_SMALLTALK; }
+    });
+
+    test("Stashr memory: only a near-identical first question, not about today, in the same language", () => {
+        const lessons = [{ prompt: "explain how a mutual fund works", target: "A mutual fund pools money.", score: 1 }];
+        const one = [{ role: "user", content: "explain how a mutual fund works" }];
+        expect(t.memoryFor({ lessons, messages: one, question: one[0].content }).target).toBe("A mutual fund pools money.");
+        expect(t.memoryFor({ lessons: [{ ...lessons[0], score: 0.7 }], messages: one, question: one[0].content })).toBe(null);
+        expect(t.memoryFor({ lessons, messages: one, question: one[0].content, fresh: true })).toBe(null);
+        expect(t.memoryFor({ lessons, messages: one, question: one[0].content, model: "qwen3.5:9b" })).toBe(null);
+        expect(t.memoryFor({ lessons, messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "yo" }, ...one], question: one[0].content })).toBe(null);
+        expect(t.memoryFor({ lessons: [{ ...lessons[0], prompt: "mutual fund kya hai bhai" }], messages: one, question: one[0].content })).toBe(null);   // other language
+        expect(require("../utils/liveSearch").needsFresh("5*12 kitna hai")).toBe(false);   // a sum is not a price question
     });
 
     test("language: Hinglish is answered in English letters, English in English, Hindi in Devanagari", () => {
@@ -87,7 +97,7 @@ describe("Stashr Chat: Groq streams its answer, and who answers first", () => {
         expect(t.langOf("पंचायत कब आएगा")).toBe("hindi");
         expect(t.chatSystem({ question: "mujhe goa trip plan karna hai" })).toContain("Do NOT use Devanagari");
         expect(t.chatSystem({ question: "plan a goa trip" })).toContain("reply in English");
-        expect(t.chatSystem({ question: "x" })).toContain("never a label like 'Direct answer'");
+        expect(t.chatSystem({ question: "x" })).toContain("with no label in front of it");
     });
 
     test("effort: low for chat, medium for code and long work", () => {

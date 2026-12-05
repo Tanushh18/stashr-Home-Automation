@@ -126,7 +126,7 @@ const CHAT_MODEL = () => process.env.GROQ_CHAT_MODEL || process.env.GROQ_MODEL |
 const chatSystem = ({ hits = [], custom = "", question = "" } = {}) => [
     custom ? custom.trim() : "",
     `You are Stashr Chat, a knowledgeable and friendly assistant, as good as ChatGPT. Today is ${today()}.`,
-    "Give complete, correct and well-organised answers: start with the answer itself (never a label like 'Direct answer'), then what is useful to know (key facts, steps, examples, numbers, options, caveats). "
+    "Give complete, correct and well-organised answers. Open with the answer itself in the first line, with no label in front of it. Then add the details that help, such as facts, steps, examples, numbers, options and caveats, under headings that name the topic (never generic headings about the answer itself). "
         + "Use Markdown: short headings for longer answers, bullet or numbered lists, tables for comparisons, code blocks for code. "
         + "Fit the length to the question: one or two lines for small talk and simple facts; thorough for explanations, how-tos, comparisons, plans and advice. No filler, no repeating the question.",
     "Reply in the SAME language and script as the user's last message: English gets English; Hinglish written in English letters (like 'kya haal hai') gets Hinglish in English letters, never Devanagari; Hindi in Devanagari gets Hindi.",
@@ -198,22 +198,32 @@ const TRIVIAL = /^\s*(?:(?:hi+|hello+|hey+|hii+|yo|hola|namaste|namaskar|thanks?
 const trivial = (question) => TRIVIAL.test(String(question || "")) && String(question || "").length <= 60;
 
 /**
- * Who answers first. The local models (the Stashr AI gateway) take what they do well and fast:
- *   - small talk and plain sums (the fast model, about a second),
- *   - extraction (the tiny model),
- *   - anything Groq taught them before (a close lesson is in their instructions: they answer it themselves now),
- * and still get 2.5 s before Groq steps in. Groq streams the rest: explanations, code (the local code model is slower and
- * weaker on this CPU), Hinglish chat, plans, today's news.
- * Secrets never go to Groq. A model picked by hand goes local first; "groq" picks Groq. CHAT_ROUTE=local-first: local always first.
+ * Who answers first, decided at once by rules (no model call):
+ *   - "local" (the Stashr AI gateway): a message with a secret or personal data (it never leaves the server), extraction,
+ *     a local model picked by hand, no Groq key, or CHAT_ROUTE=local-first; small talk too with CHAT_LOCAL_SMALLTALK=on
+ *     (worth it once a good small model stays loaded on the server; llama3.2:1b answers small talk badly);
+ *   - "groq": everything else, streamed (first words in about a second, the best answers).
+ * Before either, a question Groq already answered word for word is answered from memory (memoryFor), with no model at all.
  */
 const LOCAL_TASKS = new Set(["extract"]);
-function plan({ model = "auto", question = "", mayAsk = true, task = "general", lessons = [], groqUp = groqReady() } = {}) {
+function plan({ model = "auto", question = "", mayAsk = true, task = "general", groqUp = groqReady() } = {}) {
     if (!mayAsk || !groqUp) return "local";
     if (model === "groq") return "groq";
     if (model !== "auto" || /^local/i.test(process.env.CHAT_ROUTE || "")) return "local";
-    if (trivial(question) || LOCAL_TASKS.has(task)) return "local";
-    if (lessons.some((l) => l.score >= 0.6) && !live.needsFresh(question)) return "local";
+    if (LOCAL_TASKS.has(task)) return "local";
+    if (trivial(question) && /^(on|1|true|yes)$/i.test(process.env.CHAT_LOCAL_SMALLTALK || "")) return "local";
     return "groq";
+}
+
+/**
+ * Stashr memory: the answer Groq gave to (almost) this exact question before, when it is safe to give again: a first message
+ * (a follow-up depends on the chat before it), not about today (news goes stale), and the lesson is a near match.
+ */
+const MEMORY_SCORE = 0.9;
+function memoryFor({ lessons = [], messages = [], question = "", fresh = false, model = "auto" } = {}) {
+    if (fresh || model !== "auto" || messages.filter((m) => m.role === "user").length !== 1) return null;
+    const best = lessons.filter((l) => l.score >= MEMORY_SCORE && l.target && l.target.trim().length > 1).sort((a, b) => b.score - a.score)[0];
+    return best && langOf(best.prompt) === langOf(question) ? best : null;
 }
 
 /** Keeps the question and the teacher's answer as a training example (once per account and question). Returns whether it was saved. */
@@ -228,4 +238,4 @@ async function teach(user, question, answer, model) {
 
 module.exports = { dontKnow, lessonsFor, lessonText, similarity, askGroq, teach, groqReady, lastUserText, sensitive, TEACHER_SYSTEM, teacherSystem,
     today, searchQuery, liveSearch, needsFresh: live.needsFresh, notes: live.notes, sourceList: live.sourceList,
-    streamGroq, chatSystem, plan, trivial, effortFor, CHAT_MODEL, langOf, langRule };
+    streamGroq, chatSystem, plan, trivial, effortFor, CHAT_MODEL, langOf, langRule, memoryFor, MEMORY_SCORE };
