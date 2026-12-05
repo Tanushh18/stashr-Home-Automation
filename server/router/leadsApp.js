@@ -42,6 +42,7 @@ const leadOut = (l) => ({
     id: String(l._id), name: l.name || "", phone: l.phone || "", alternatePhones: l.alternatePhones || [], category: l.category || "",
     status: l.status || "", requirement: l.requirement || "", address: l.address || "", budget: l.budget || "", notes: l.notes || "",
     origin: l.origin || "", plot: l.plotInFarukhNagar || "", email: l.email || "", info: l.info || "",
+    followUpAt: l.followUpAt || null, followUpNote: l.followUpNote || "",
     updatedByName: l.updatedByName || "", statusUpdatedAt: l.statusUpdatedAt || null, whatsappSentAt: l.whatsappSentAt || null,
     createdAt: l.createdAt, updatedAt: l.updatedAt
 });
@@ -176,6 +177,11 @@ router.patch("/leads-app/leads/:id", appLimiter, appAuth, async (req, res) => {
                 lead.notInterestedAt = /not\s*int[e]?rest/i.test(next) ? (lead.notInterestedAt || new Date()) : null;
             }
         }
+        // Follow-up (the app sends it only when it changed): "dd/mm/yyyy hh:mm" or "" to clear. A reminder goes to ShineOne's WhatsApp then.
+        if (Object.prototype.hasOwnProperty.call(b, "followUp")) {
+            const fu = await require("../utils/leadFollowUps").setFollowUp(await leadWa.senderOwner(), lead, clean(b.followUp, 40), clean(b.followUpNote, 300), req.appUser.name || req.appUser.mobileNumber);
+            if (fu.error) return res.status(400).json({ error: fu.error });
+        }
         if (b.whatsappSent === true) { lead.whatsappSentAt = new Date(); lead.whatsappHistory.push({ at: new Date(), templateName: "", byName: req.appUser.name || "" }); }
         lead.updatedByName = req.appUser.name || req.appUser.mobileNumber;
         lead.editedAt = new Date();
@@ -279,6 +285,30 @@ router.post("/leads-app/contacts/sync", adminLimiter, appAuth, async (req, res) 
         }
         res.json({ added, updated, existing, invalid, list: "My contacts" });
     } catch (e) { fail(res, e, "Could not sync the contacts."); }
+});
+
+// Follow-ups from the Leads portal: one lead or many at once, at a date and time ("dd/mm/yyyy hh:mm", India time; "" clears).
+// Each lead's reminder goes to ShineOne Estate's WhatsApp then, and the month's list on the 1st (utils/leadFollowUps.js).
+router.post("/api/shine/leads/follow-up", adminLimiter, ...admin, async (req, res) => {
+    try {
+        const b = req.body || {};
+        const ids = (Array.isArray(b.leadIds) ? b.leadIds : []).filter((x) => mongoose.isValidObjectId(x)).slice(0, 100);
+        if (!ids.length) return res.status(400).json({ error: "Pick at least one lead." });
+        const fu = require("../utils/leadFollowUps");
+        const owner = await leadWa.senderOwner();
+        const by = req.rootUser.name || req.rootUser.email || "Stashr";
+        const leads = await Lead.find({ _id: { $in: ids } });
+        const done = [], failed = [];
+        for (const lead of leads) {
+            const r = await fu.setFollowUp(owner, lead, clean(b.at, 40), clean(b.note, 300), by);
+            if (r.error) { failed.push({ id: String(lead._id), error: r.error }); if (failed.length === 1 && leads.length === 1) break; continue; }
+            lead.editedAt = new Date();
+            await lead.save();
+            done.push({ id: String(lead._id), followUpAt: lead.followUpAt, followUpNote: lead.followUpNote });
+        }
+        if (!done.length && failed.length) return res.status(400).json({ error: failed[0].error });
+        res.json({ done, failed });
+    } catch (e) { fail(res, e, "Could not set the follow-up."); }
 });
 
 router.get("/api/shine/share-contacts", ...admin, async (_req, res) => {

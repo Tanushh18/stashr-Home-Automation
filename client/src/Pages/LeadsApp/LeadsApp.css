@@ -89,3 +89,7 @@
 .la-sync-list li span { opacity:.7; white-space:nowrap; }
 .la-sync-more { justify-content:center !important; opacity:.7; }
 .la-sync-go { margin-top:4px; }
+.la-fu { border-top:1px solid var(--line); border-bottom:1px solid var(--line); padding:12px 0 4px; margin:4px 0 12px; }
+.la-fu small { font-weight:400; opacity:.65; margin-left:4px; }
+.la-fu-chip { font-size:13px; margin:6px 0 2px; padding:5px 9px; border-radius:8px; display:inline-block; background:rgba(var(--accent-rgb, 43,179,177), .12); color:var(--accent, #2bb3b1); }
+.la-fu-chip.due { background:rgba(230,120,40,.14); color:#e0782a; }

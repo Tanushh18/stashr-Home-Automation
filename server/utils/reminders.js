@@ -508,6 +508,7 @@ async function settle(r, ok, error, now) {
 
 /** The WhatsApp text: the title, the message and, for a linked lead sent to someone else, the lead's details. */
 async function messageOf(r) {
+    if (r.digestMonth) return require("./leadFollowUps").digestText(r.digestMonth);
     const head = r.title && r.title !== r.text ? `*${r.title}*\n` : "";
     let out = (r.kind === "task" ? "✅ Task: " : "") + head + r.text;
     const linked = storedLeads(r);

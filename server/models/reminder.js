@@ -30,7 +30,8 @@ const reminderSchema = new mongoose.Schema({
     leadName: { type: String, default: "" },
     leadPhone: { type: String, default: "" },
     leads: { type: [{ _id: false, id: { type: mongoose.Schema.Types.ObjectId }, name: { type: String, default: "" }, phone: { type: String, default: "" } }], default: [] },  // every linked lead (leadId = the first)
-    withLead: { type: Boolean, default: true },                    // add the lead's details under the message
+    withLead: { type: Boolean, default: true },
+    digestMonth: { type: String, default: "" },                    // "2026-12": the month's lead follow-ups, listed when it is sent                    // add the lead's details under the message
     doneAt: { type: Date, default: null }
 }, { timestamps: true });
 reminderSchema.index({ owner: 1, status: 1, dueAt: 1 });

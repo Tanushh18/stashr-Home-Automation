@@ -53,6 +53,7 @@ function serializeLead(lead) {
         alternatePhones: lead.alternatePhones || [], email: lead.email || "", info: lead.info || "",
         updatedByName: lead.updatedByName || "", statusUpdatedAt: lead.statusUpdatedAt || null,
         editedAt: lead.editedAt || null, notInterestedAt: lead.notInterestedAt || null,
+        followUpAt: lead.followUpAt || null, followUpNote: lead.followUpNote || "",
         whatsappSentAt: lead.whatsappSentAt || null, whatsappTemplateId: asId(lead.whatsappTemplateId) || null,
         whatsappHistory: lead.whatsappHistory || [], smsState: lead.smsState || "",
         smsAttempts: lead.smsAttempts || 0, smsSentAt: lead.smsSentAt || null,

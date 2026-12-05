@@ -907,6 +907,7 @@ export const shareLeadOnWhatsApp = (id, body) => instance.post("/api/shine/leads
 export const getLeadSheets = () => instance.get("/api/leads-app/sheets").then((r) => r.data);
 export const addLeadSheet = (body) => instance.post("/api/leads-app/sheets", body, { timeout: 90000 }).then((r) => r.data);
 export const updateLeadSheet = (id, body) => instance.patch("/api/leads-app/sheets/" + encodeURIComponent(id), body).then((r) => r.data);
+export const setLeadFollowUp = (body) => instance.post("/api/shine/leads/follow-up", body).then((r) => r.data);
 export const shareLeadsBatch = (body) => instance.post("/api/shine/leads/share-batch", body).then((r) => r.data);
 export const getLeadBatches = () => instance.get("/api/shine/leads/share-batch").then((r) => r.data);
 export const cancelLeadBatch = (id) => instance.delete("/api/shine/leads/share-batch/" + encodeURIComponent(id)).then((r) => r.data);

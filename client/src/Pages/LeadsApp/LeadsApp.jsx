@@ -4,6 +4,16 @@ import "./LeadsApp.css";
 
 const digits = (s) => String(s || "").replace(/\D/g, "");
 
+/** A date as the value of <input type="datetime-local"> (this phone's time). "" for none. */
+function fuInput(d) {
+    if (!d) return "";
+    const x = new Date(d);
+    if (Number.isNaN(x.getTime())) return "";
+    const p = (n) => String(n).padStart(2, "0");
+    return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}T${p(x.getHours())}:${p(x.getMinutes())}`;
+}
+const fuLabel = (d) => new Date(d).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
 function statusTone(s) {
     const v = String(s || "").toLowerCase();
     if (!v) return "new";
@@ -110,6 +120,7 @@ function LeadCard({ lead, onOpen, onWhatsApp }) {
                 <span className="la-time">{relTime(lead.updatedAt)}</span>
             </div>
             {snippet && <div className="la-snippet">{snippet}</div>}
+            {lead.followUpAt && <div className={`la-fu-chip ${new Date(lead.followUpAt) < new Date() ? "due" : ""}`}>📅 Follow up {fuLabel(lead.followUpAt)}{lead.followUpNote ? ` · ${lead.followUpNote}` : ""}</div>}
             <div className="la-actions" onClick={(e) => e.stopPropagation()}>
                 <a className="la-btn la-call" href={`tel:${lead.phone}`}>Call</a>
                 {wa && <a className="la-btn la-wa" href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer" onClick={() => onWhatsApp(lead)}>WhatsApp{lead.whatsappSentAt ? " ✓" : ""}</a>}
@@ -167,13 +178,17 @@ function LeadReminders({ lead }) {
 }
 
 function Sheet({ lead, me, onClose, onSaved }) {
+    const fuInit = { at: fuInput(lead.followUpAt), note: lead.followUpNote || "" };
     const [f, setF] = useState({ status: lead.status || "", category: lead.category || "", notes: lead.notes || "" });
+    const [fu, setFu] = useState(fuInit);
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState("");
     const save = async () => {
         setBusy(true); setErr("");
         try {
-            const { lead: updated } = await api.patchLead(lead.id, f);
+            const body = { ...f };
+            if (fu.at !== fuInit.at || fu.note !== fuInit.note) Object.assign(body, { followUp: fu.at ? whenOf(fu.at) : "", followUpNote: fu.at ? fu.note : "" });
+            const { lead: updated } = await api.patchLead(lead.id, body);
             onSaved(updated);
             onClose();
         } catch (e) { setErr(e.message); } finally { setBusy(false); }
@@ -202,6 +217,18 @@ function Sheet({ lead, me, onClose, onSaved }) {
                     <datalist id="la-cat-list">{(me?.categories || []).map((c) => <option key={c.name} value={c.name} />)}</datalist>
                 </label>
                 <label>Notes<textarea rows={4} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></label>
+                <div className="la-fu">
+                    <label>Follow up on <small>a reminder goes to ShineOne Estate's WhatsApp then</small>
+                        <input type="datetime-local" value={fu.at} min={fuInput(Date.now())} onChange={(e) => setFu({ ...fu, at: e.target.value })} />
+                    </label>
+                    <div className="la-chips la-chips-wrap">
+                        {[["Tomorrow 11 am", 1], ["In 3 days", 3], ["Next week", 7], ["In 15 days", 15]].map(([t, d]) => (
+                            <button key={t} type="button" className="la-chip" onClick={() => { const x = new Date(); x.setDate(x.getDate() + d); x.setHours(11, 0, 0, 0); setFu({ ...fu, at: fuInput(x) }); }}>{t}</button>
+                        ))}
+                        {fu.at && <button type="button" className="la-chip" onClick={() => setFu({ at: "", note: "" })}>Clear</button>}
+                    </div>
+                    {fu.at && <label>What to talk about <small>optional</small><input value={fu.note} maxLength={300} onChange={(e) => setFu({ ...fu, note: e.target.value })} placeholder="Site visit, price, documents…" /></label>}
+                </div>
                 {err && <p className="la-msg la-err">{err}</p>}
                 <button className="la-btn la-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
                 <LeadReminders lead={lead} />

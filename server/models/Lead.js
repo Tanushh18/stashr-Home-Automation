@@ -14,6 +14,7 @@ const schema = new mongoose.Schema({
   whatsappHistory:{type:[{_id:false,at:{type:Date,required:true},templateName:{type:String,default:""},byName:{type:String,default:""}}],default:[]},
   smsState:{type:String,default:""}, smsAttempts:{type:Number,default:0}, smsClaimedAt:{type:Date,default:null},
   smsSentAt:{type:Date,default:null}, smsError:{type:String,default:""},
+  followUpAt:{type:Date,default:null,index:true}, followUpNote:{type:String,default:""}, followUpReminderId:{type:mongoose.Schema.Types.ObjectId,default:null},
   smsHistory:{type:[{_id:false,at:{type:Date,required:true},sheet:{type:String,default:""},status:{type:String,default:""},deviceName:{type:String,default:""}}],default:[]}
 },{timestamps:true,collection:"leads"});
 schema.index({ownerId:1,phone:1},{unique:true}); schema.index({ownerId:1,archived:1,sheetDate:-1});
