@@ -30,10 +30,11 @@ describe("Stashr Chat: Groq streams its answer, and who answers first", () => {
         expect(seen[0].key).not.toBe(seen[1].key);                                   // the second key after a 429
         const body = seen[1].body;
         expect(body).toMatchObject({ model: "openai/gpt-oss-120b", stream: true, reasoning_effort: "low" });
-        expect(body.messages.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);   // the real turns, not a transcript
+        expect(body.messages.at(-1)).toEqual({ role: "system", content: "The user wrote in Hinglish (Hindi typed in English letters): reply in Hinglish written ONLY in English (Latin) letters, the way they type. Do NOT use Devanagari or any Hindi script at all." });
+        expect(body.messages.map((m) => m.role)).toEqual(["system", "user", "assistant", "user", "system"]);   // the real turns (not a transcript), then the language rule
         expect(body.messages[0].content).toContain("Call me Ana.");
         expect(body.messages[0].content).toContain("as good as ChatGPT");
-        expect(body.messages[0].content).toContain("Hinglish in English letters");
+        expect(body.messages[0].content).toContain("Do NOT use Devanagari");                        // "aur SIP?" is Hinglish
         expect(body.messages[0].content).not.toContain("local instructions");
         expect(pool.snapshot().services.find((s) => s.id === "chat").today.tokens).toBe(321);
     });
@@ -65,7 +66,8 @@ describe("Stashr Chat: Groq streams its answer, and who answers first", () => {
         expect(p("hi")).toBe("local");
         expect(p("kya haal hai bhai")).toBe("local");
         expect(p("12*7=?")).toBe("local");
-        expect(p("fix this python function, it throws a syntax error")).toBe("local");
+        expect(p("fix this python function, it throws a syntax error")).toBe("groq");             // code: Groq writes it better and faster
+        expect(p("extract the dates from this text as json: met on 3 May, paid 9 June")).toBe("local");
         expect(p("explain black holes simply")).toBe("groq");
         expect(p("explain black holes simply", { lessons: [{ score: 0.9 }] })).toBe("local");      // taught before
         expect(p("latest iphone price", { lessons: [{ score: 0.9 }] })).toBe("groq");            // today's news is never from memory
@@ -75,5 +77,23 @@ describe("Stashr Chat: Groq streams its answer, and who answers first", () => {
         expect(p("explain black holes simply", { model: "qwen3.5:9b" })).toBe("local");
         process.env.CHAT_ROUTE = "local-first";
         try { expect(p("explain black holes simply")).toBe("local"); } finally { delete process.env.CHAT_ROUTE; }
+    });
+
+    test("language: Hinglish is answered in English letters, English in English, Hindi in Devanagari", () => {
+        expect(t.langOf("panchayat ka agla season kab aaega")).toBe("hinglish");
+        expect(t.langOf("sb bdia h na")).toBe("hinglish");
+        expect(t.langOf("is it ok to go to the park")).toBe("english");
+        expect(t.langOf("hi")).toBe("english");
+        expect(t.langOf("पंचायत कब आएगा")).toBe("hindi");
+        expect(t.chatSystem({ question: "mujhe goa trip plan karna hai" })).toContain("Do NOT use Devanagari");
+        expect(t.chatSystem({ question: "plan a goa trip" })).toContain("reply in English");
+        expect(t.chatSystem({ question: "x" })).toContain("never a label like 'Direct answer'");
+    });
+
+    test("effort: low for chat, medium for code and long work", () => {
+        expect(t.effortFor("general")).toBe("low");
+        expect(t.effortFor("hindi")).toBe("low");
+        expect(t.effortFor("code")).toBe("medium");
+        expect(t.effortFor("longform")).toBe("medium");
     });
 });

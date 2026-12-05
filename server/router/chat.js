@@ -255,9 +255,10 @@ router.get("/models", maybeAuth, async (req, res) => {
 });
 
 /* ---------- chat ---------- */
-const SYSTEM = "You are Stashr Chat, a helpful assistant inside Stashr. Answer clearly; use Markdown for lists, tables and code. "
-    + "Reply in the SAME language and script as the user's last message: English gets English; Hinglish written in English letters (like 'kya haal hai') gets Hinglish in English letters, never Devanagari; Hindi in Devanagari gets Hindi. "
-    + "When a message has [Photo …: description], that is what the user's photo shows: answer as if you saw it. "
+// short on purpose: the small local models answer best to a few plain sentences, and a shorter prompt is read faster on the CPU
+const SYSTEM = "You are Stashr Chat, a helpful assistant. Answer clearly and correctly; use Markdown for lists, tables and code. "
+    + "Small talk gets a short, friendly reply. "
+    + "A message with [Photo …: description] means the user's photo shows that: answer as if you saw it. "
     + "If you do not know something (for example recent news or release dates), say plainly that you do not know.";
 
 const sse = (res, obj) => res.write(`data: ${typeof obj === "string" ? obj : JSON.stringify(obj)}\n\n`);
@@ -295,7 +296,7 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
         // who answers first: the local models (small talk, code, extraction, anything taught before) or Groq (the rest)
         const route = teacher.plan({ model, question, mayAsk, task, lessons, groqUp: teacher.groqReady() });
         const gatewayModel = model === "groq" ? "auto" : model;
-        const sys = (view.systemPrompt.trim() ? view.systemPrompt.trim() + "\n\n" + SYSTEM : SYSTEM) + ` Today is ${teacher.today()}.` + teacher.lessonText(lessons);
+        const sys = (view.systemPrompt.trim() ? view.systemPrompt.trim() + "\n\n" + SYSTEM : SYSTEM) + ` Today is ${teacher.today()}. ` + teacher.langRule(question) + teacher.lessonText(lessons);
         let convo = text[0].role === "system" ? text : [{ role: "system", content: sys }, ...text];
 
         const ctrl = new AbortController();

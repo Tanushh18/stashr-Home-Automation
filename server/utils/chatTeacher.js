@@ -102,23 +102,46 @@ async function askGroq(messages, { hits = [] } = {}) {
     return r && r.text ? { text: r.text, model: process.env.GROQ_MODEL || "groq" } : null;
 }
 
+/* ---------- the user's language ---------- */
+const HINGLISH_WORDS = /\b(?:kya|kyaa|ky|hai|hain|h|ho|hoga|hogi|hota|hoti|tha|thi|kaise|kaisa|kaisi|kese|mujhe|muje|mera|meri|mere|tum|tera|teri|aap|apna|nahi|nahin|nhi|ni|batao|btao|bata|samjhao|karna|krna|karo|kro|kar|kr|karu|karun|chahiye|chaiye|aur|bhi|bhai|yaar|yr|kab|kaun|kon|kitna|kitne|kitni|kyun|kyu|kyon|accha|acha|achha|thik|theek|sab|sb|kuch|kch|wala|wali|raha|rahi|rahe|gaya|gayi|aaega|aayega|jaldi|jldi|abhi|matlab|lekin|toh|haan|na|ab|yeh|ye|woh|wo|vo|bdia|badhiya|bahut|bht|kaafi|ke|ka|ki|ko|se|mein|pe)\b/gi;
+/** "hindi" (Devanagari), "hinglish" (Hindi in English letters) or "english", from the user's last message. */
+function langOf(text) {
+    const t = String(text || "");
+    if (/[\u0900-\u097F]/.test(t)) return "hindi";
+    const words = t.toLowerCase().match(/[a-z]+/g) || [];
+    if (!words.length) return "english";
+    const hi = (t.match(HINGLISH_WORDS) || []).length;
+    return hi >= 2 || (hi >= 1 && words.length <= 3) || hi / words.length >= 0.25 ? "hinglish" : "english";
+}
+/** The one-line language rule for this reply (models follow a plain, specific instruction far better than a general one). */
+const langRule = (text) => ({
+    hindi: "The user wrote in Hindi (Devanagari): reply in Hindi, in Devanagari.",
+    hinglish: "The user wrote in Hinglish (Hindi typed in English letters): reply in Hinglish written ONLY in English (Latin) letters, the way they type. Do NOT use Devanagari or any Hindi script at all.",
+    english: "The user wrote in English: reply in English."
+})[langOf(text)];
+
 /* ---------- Groq as the main answerer (streamed, ChatGPT-style) ---------- */
 const CHAT_MODEL = () => process.env.GROQ_CHAT_MODEL || process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 
-const chatSystem = ({ hits = [], custom = "" } = {}) => [
+const chatSystem = ({ hits = [], custom = "", question = "" } = {}) => [
     custom ? custom.trim() : "",
     `You are Stashr Chat, a knowledgeable and friendly assistant, as good as ChatGPT. Today is ${today()}.`,
-    "Give complete, correct and well-organised answers: lead with the direct answer, then what is useful to know (key facts, steps, examples, numbers, options, caveats). "
+    "Give complete, correct and well-organised answers: start with the answer itself (never a label like 'Direct answer'), then what is useful to know (key facts, steps, examples, numbers, options, caveats). "
         + "Use Markdown: short headings for longer answers, bullet or numbered lists, tables for comparisons, code blocks for code. "
         + "Fit the length to the question: one or two lines for small talk and simple facts; thorough for explanations, how-tos, comparisons, plans and advice. No filler, no repeating the question.",
     "Reply in the SAME language and script as the user's last message: English gets English; Hinglish written in English letters (like 'kya haal hai') gets Hinglish in English letters, never Devanagari; Hindi in Devanagari gets Hindi.",
     "A message with [Photo …: description] means the user sent a photo that shows that: answer as if you saw it.",
     hits.length ? live.notes(hits, today()) + "\nThese results are from today: use them over what you remember for anything recent, give the answer first (dates, names, numbers), and say what is confirmed and what is only expected. Do not list the sources yourself; they are shown under the answer." : "",
-    "Never invent facts, dates or links. If something is unknown, say so in one line and give what is known."
+    "Never invent facts, dates or links. If something is unknown, say so in one line and give what is known.",
+    question ? langRule(question) : ""
 ].filter(Boolean).join("\n\n");
 
-/** Effort for gpt-oss: "low" (first words in about a second); GROQ_CHAT_EFFORT=medium thinks longer before it answers. */
-const effortFor = () => (/^(low|medium|high)$/.test(process.env.GROQ_CHAT_EFFORT || "") ? process.env.GROQ_CHAT_EFFORT : "low");
+/**
+ * Effort for gpt-oss: "low" for chat (first words in about a second); "medium" for code, server questions and long work,
+ * where a little more thought (about a second) makes the answer clearly better. GROQ_CHAT_EFFORT sets one level for all.
+ */
+const HARD_TASKS = new Set(["code", "infra", "longform"]);
+const effortFor = (task) => (/^(low|medium|high)$/.test(process.env.GROQ_CHAT_EFFORT || "") ? process.env.GROQ_CHAT_EFFORT : HARD_TASKS.has(task) ? "medium" : "low");
 
 /**
  * Groq answers the conversation itself (all its turns), streaming: onText(piece) for each piece. Tries each Groq key the
@@ -131,7 +154,10 @@ async function streamGroq(messages, { hits = [], custom = "", task = "general", 
     const model = CHAT_MODEL();
     const turns = messages.filter((m) => m.role !== "system" && typeof m.content === "string" && m.content.trim()).slice(-24)
         .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content.slice(0, 24000) }));
-    const base = { model, stream: true, max_completion_tokens: 4096, temperature: 0.6, messages: [{ role: "system", content: chatSystem({ hits, custom }) }, ...turns] };
+    const question = lastUserText(messages);
+    // the language rule once more after the question: the model reads it last, so a Hinglish question is not answered in Devanagari
+    const base = { model, stream: true, max_completion_tokens: 4096, temperature: 0.6,
+        messages: [{ role: "system", content: chatSystem({ hits, custom, question }) }, ...turns, { role: "system", content: langRule(question) }] };
     const tuned = /gpt-oss/.test(model) ? { ...base, reasoning_effort: effortFor(task) } : base;
     for (const key of keys) {
         for (const body of tuned === base ? [base] : [tuned, base]) {   // an older model may not know reasoning_effort: ask again without it
@@ -173,13 +199,14 @@ const trivial = (question) => TRIVIAL.test(String(question || "")) && String(que
 
 /**
  * Who answers first. The local models (the Stashr AI gateway) take what they do well and fast:
- *   - small talk and plain sums (the fast model, under a second),
- *   - code, server questions and extraction (their own models),
+ *   - small talk and plain sums (the fast model, about a second),
+ *   - extraction (the tiny model),
  *   - anything Groq taught them before (a close lesson is in their instructions: they answer it themselves now),
- * and still get a few seconds before Groq steps in. Groq streams the rest (explanations, Hinglish chat, plans, today's news).
+ * and still get 2.5 s before Groq steps in. Groq streams the rest: explanations, code (the local code model is slower and
+ * weaker on this CPU), Hinglish chat, plans, today's news.
  * Secrets never go to Groq. A model picked by hand goes local first; "groq" picks Groq. CHAT_ROUTE=local-first: local always first.
  */
-const LOCAL_TASKS = new Set(["code", "infra", "extract"]);
+const LOCAL_TASKS = new Set(["extract"]);
 function plan({ model = "auto", question = "", mayAsk = true, task = "general", lessons = [], groqUp = groqReady() } = {}) {
     if (!mayAsk || !groqUp) return "local";
     if (model === "groq") return "groq";
@@ -201,4 +228,4 @@ async function teach(user, question, answer, model) {
 
 module.exports = { dontKnow, lessonsFor, lessonText, similarity, askGroq, teach, groqReady, lastUserText, sensitive, TEACHER_SYSTEM, teacherSystem,
     today, searchQuery, liveSearch, needsFresh: live.needsFresh, notes: live.notes, sourceList: live.sourceList,
-    streamGroq, chatSystem, plan, trivial, effortFor, CHAT_MODEL };
+    streamGroq, chatSystem, plan, trivial, effortFor, CHAT_MODEL, langOf, langRule };

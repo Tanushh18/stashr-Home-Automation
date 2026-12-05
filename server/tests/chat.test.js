@@ -255,7 +255,7 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
         };
         try {
             const t0 = Date.now();
-            const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "what is a CPU" }] });
+            const r = await request(app).post("/api/chat/completions").set(auth).send({ model: "qwen3.5:9b", messages: [{ role: "user", content: "what is a CPU" }] });
             expect(Date.now() - t0 < 5000).toBe(true);
             expect(r.text).toContain('"status":"Thinking…"');
             expect(r.text).toContain("Groq · local was slow");
@@ -341,8 +341,10 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
     test("Hinglish gets Hinglish: the instructions say so", async () => {
         const auth = await signUp();
         await saveKey(auth);
+        await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "kya haal hai bhai" }] });
+        expect(JSON.parse(calls[0].opts.body).messages[0].content).toContain("reply in Hinglish written ONLY in English (Latin) letters");
         await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "hi" }] });
-        expect(JSON.parse(calls[0].opts.body).messages[0].content).toContain("Hinglish in English letters, never Devanagari");
+        expect(JSON.parse(calls.at(-1).opts.body).messages[0].content).toContain("The user wrote in English: reply in English.");
     });
 
     const events = (r) => r.text.split("\n\n").filter(Boolean).map((e) => e.replace(/^data: /, ""));
@@ -414,11 +416,11 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
         const auth = await signUp();
         await saveKey(auth);
         const ask = async (content, extra = {}) => { calls = []; groqAsked = []; const r = await request(app).post("/api/chat/completions").set(auth).send({ ...extra, messages: [{ role: "user", content }] }); return { r, local: calls.some((c) => c.url.endsWith("/chat/completions")), groq: groqAsked.length > 0 }; };
-        for (const q of ["hi", "thanks bhai", "2+2 kitna hota hai?", "refactor this javascript function to use async await"]) {
+        for (const q of ["hi", "thanks bhai", "2+2 kitna hota hai?", "extract the dates as json: met on 3 May"]) {
             const a = await ask(q);
             expect([q, a.local, a.groq]).toEqual([q, true, false]);
         }
-        for (const q of ["explain how a mutual fund works", "mujhe ek trip plan karna hai goa ka, batao kaise karu"]) {
+        for (const q of ["explain how a mutual fund works", "mujhe ek trip plan karna hai goa ka, batao kaise karu", "refactor this javascript function to use async await"]) {
             const a = await ask(q);
             expect([q, a.local, a.groq]).toEqual([q, false, true]);
             expect(a.r.text).toContain('"label":"Groq"');
