@@ -134,7 +134,7 @@ describe("sending: from the normal WhatsApp, one at a time, never over a queued 
         const sent = await WaSend.findOne({ owner }).lean();
         assert.ok(sent, "a WhatsApp send was queued");
         assert.equal(sent.account, "normal");
-        assert.equal(sent.kind, "custom");
+        assert.equal(sent.kind, "reminder");
         assert.equal(sent.text, "ring the bank");
         assert.equal(sent.phone, "919899334123");
         assert.equal((await Reminder.findById(doc._id).lean()).status, "sending");

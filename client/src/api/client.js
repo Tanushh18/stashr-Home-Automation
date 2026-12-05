@@ -910,3 +910,14 @@ export const updateLeadSheet = (id, body) => instance.patch("/api/leads-app/shee
 export const shareLeadsBatch = (body) => instance.post("/api/shine/leads/share-batch", body).then((r) => r.data);
 export const getLeadBatches = () => instance.get("/api/shine/leads/share-batch").then((r) => r.data);
 export const cancelLeadBatch = (id) => instance.delete("/api/shine/leads/share-batch/" + encodeURIComponent(id)).then((r) => r.data);
+
+/* Reminders: own reminders and tasks (repeat every N days, linked to a lead), the board of everything Stashr sends, and the live WhatsApp queue. */
+export const getReminders = () => instance.get("/api/reminders").then((r) => r.data);
+export const addReminder = (body) => instance.post("/api/reminders", body).then((r) => r.data);
+export const saveReminder = (id, body) => instance.patch(`/api/reminders/${id}`, body).then((r) => r.data);
+export const cancelReminder = (id) => instance.delete(`/api/reminders/${id}`).then((r) => r.data);
+export const doneReminder = (id) => instance.post(`/api/reminders/${id}/done`).then((r) => r.data);
+export const sendReminderNow = (id) => instance.post(`/api/reminders/${id}/send-now`).then((r) => r.data);
+export const getReminderBoard = () => instance.get("/api/reminders/board").then((r) => r.data);
+export const getReminderQueue = () => instance.get("/api/reminders/queue").then((r) => r.data);
+export const findReminderLeads = (q) => instance.get("/api/reminders/leads", { params: { q } }).then((r) => r.data);

@@ -5,7 +5,7 @@ const mongoose = require("mongoose");
 //         cancelled at any point before it is sent.
 const reminderSchema = new mongoose.Schema({
     owner: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
-    status: { type: String, enum: ["draft", "scheduled", "sending", "sent", "failed", "cancelled"], default: "draft", index: true },
+    status: { type: String, enum: ["draft", "scheduled", "sending", "sent", "failed", "cancelled", "done"], default: "draft", index: true },
     step: { type: String, enum: ["to", "when", "date", "text", "ready"], default: "to" },   // what is being asked for right now
     contact: { type: String, default: "" },                     // key of the contact (tanush, mom, dad, shineone)
     name: { type: String, default: "" },                        // the contact's name when it was chosen
@@ -14,11 +14,23 @@ const reminderSchema = new mongoose.Schema({
     dueAt: { type: Date, default: null, index: true },
     account: { type: String, enum: ["normal"], default: "normal" },
     createdBy: { type: String, default: "" },                   // who asked for it (the Telegram name, or the website user)
-    via: { type: String, enum: ["telegram", "web", "widget", "jarvis"], default: "telegram" },
+    via: { type: String, enum: ["telegram", "web", "widget", "jarvis", "leads-app"], default: "telegram" },
     sendId: { type: mongoose.Schema.Types.ObjectId, default: null },   // the WhatsApp send on the tablet
     attempts: { type: Number, default: 0 },
     error: { type: String, default: "" },
-    sentAt: { type: Date, default: null }
+    sentAt: { type: Date, default: null },
+    // reminders and tasks that repeat, and their lead
+    title: { type: String, default: "", maxlength: 120 },
+    kind: { type: String, enum: ["reminder", "task"], default: "reminder" },
+    repeatDays: { type: Number, default: 0, min: 0, max: 365 },   // 0 = once; n = again every n days until done or cancelled
+    sentCount: { type: Number, default: 0 },
+    lastSentAt: { type: Date, default: null },
+    history: { type: [{ at: Date, status: String, error: String, _id: false }], default: [] },   // the last 30 sends
+    leadId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
+    leadName: { type: String, default: "" },
+    leadPhone: { type: String, default: "" },
+    withLead: { type: Boolean, default: true },                    // add the lead's details under the message
+    doneAt: { type: Date, default: null }
 }, { timestamps: true });
 reminderSchema.index({ owner: 1, status: 1, dueAt: 1 });
 

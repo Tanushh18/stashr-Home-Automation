@@ -431,6 +431,7 @@ export default function ShineCrm() {
                       <a className="btn btn--ghost btn--sm" href={"tel:" + lead.phone}>Call</a>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => openWhatsApp(lead)}>WhatsApp</button>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => setShareLead(lead)} title="The home tablet sends this lead's details on WhatsApp to a person you choose">Send lead</button>
+                      <Link className="btn btn--ghost btn--sm" to={`/reminders?lead=${encodeURIComponent(lead.id)}&leadName=${encodeURIComponent(lead.name || "")}`} title="A reminder about this lead, once or every few days, from normal WhatsApp">Remind</Link>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => void markWhatsApp(lead)}>{lead.whatsappSentAt ? "Undo sent" : "Mark sent"}</button>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => startEdit(lead)}>Details / edit</button>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => void toggleArchive(lead)}>{archived ? "Restore" : "Archive"}</button>

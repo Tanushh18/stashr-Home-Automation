@@ -116,6 +116,54 @@ function LeadCard({ lead, onOpen, onWhatsApp }) {
     );
 }
 
+/** "dd/mm/yyyy hh:mm" from a datetime-local value, the format the server reads. */
+const whenOf = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(v || ""); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : ""; };
+const localInput = (ms) => { const d = new Date(ms); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+
+/** Reminders on this lead: to me (my mobile) or to the lead, once or every N days, from Stashr's normal WhatsApp. */
+function LeadReminders({ lead }) {
+    const [list, setList] = useState(null);
+    const [f, setF] = useState({ to: "me", text: "", at: localInput(Date.now() + 24 * 3600 * 1000), repeatDays: 0 });
+    const [busy, setBusy] = useState(false);
+    const [msg, setMsg] = useState("");
+    const load = () => api.getLeadReminders(lead.id).then((d) => setList(d.reminders)).catch((e) => setMsg(e.message));
+    useEffect(() => { load(); }, [lead.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    const add = async () => {
+        setBusy(true); setMsg("");
+        try {
+            await api.addLeadReminder(lead.id, { to: f.to, text: f.text || `Call ${lead.name || "the lead"}`, when: whenOf(f.at), repeatDays: Number(f.repeatDays) || 0 });
+            setF({ ...f, text: "" }); setMsg("Reminder saved."); load();
+        } catch (e) { setMsg(e.message); } finally { setBusy(false); }
+    };
+    const cancel = async (id) => { try { await api.cancelLeadReminder(id); load(); } catch (e) { setMsg(e.message); } };
+    return (
+        <div className="la-rem">
+            <h3>Reminders</h3>
+            <div className="la-chips">
+                {[["me", "To me"], ["lead", "To the lead"]].map(([k, t]) => <button key={k} type="button" className={`la-chip ${f.to === k ? "on" : ""}`} onClick={() => setF({ ...f, to: k })}>{t}</button>)}
+            </div>
+            <label>Message<input value={f.text} maxLength={900} onChange={(e) => setF({ ...f, text: e.target.value })} placeholder={f.to === "me" ? `Call ${lead.name || "the lead"}` : "Hello, following up on…"} /></label>
+            <div className="la-row">
+                <label>When<input type="datetime-local" value={f.at} onChange={(e) => setF({ ...f, at: e.target.value })} /></label>
+                <label>Repeat every (days, 0 = once)<input type="number" min={0} max={365} value={f.repeatDays} onChange={(e) => setF({ ...f, repeatDays: e.target.value })} /></label>
+            </div>
+            <button className="la-btn la-primary" onClick={add} disabled={busy}>{busy ? "Saving…" : "Add reminder"}</button>
+            {msg && <p className="la-msg">{msg}</p>}
+            {list && list.length > 0 && (
+                <ul className="la-rem-list">
+                    {list.map((r) => (
+                        <li key={r.id}>
+                            <b>{r.text}</b>
+                            <span>{r.name} · {r.status === "scheduled" ? `next ${new Date(r.dueAt).toLocaleString()}` : r.status}{r.repeatDays ? ` · every ${r.repeatDays}d` : ""} · sent {r.sentCount}×</span>
+                            {["scheduled", "failed"].includes(r.status) && <button className="la-link" onClick={() => cancel(r.id)}>Cancel</button>}
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    );
+}
+
 function Sheet({ lead, me, onClose, onSaved }) {
     const [f, setF] = useState({ status: lead.status || "", category: lead.category || "", notes: lead.notes || "" });
     const [busy, setBusy] = useState(false);
@@ -154,6 +202,7 @@ function Sheet({ lead, me, onClose, onSaved }) {
                 <label>Notes<textarea rows={4} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></label>
                 {err && <p className="la-msg la-err">{err}</p>}
                 <button className="la-btn la-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+                <LeadReminders lead={lead} />
                 <dl className="la-ro">{ro.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
                 {(lead.updatedByName || lead.statusUpdatedAt) && (
                     <p className="la-foot">Last updated by {lead.updatedByName || "—"}{lead.statusUpdatedAt ? ` · ${relTime(lead.statusUpdatedAt)}` : ""}</p>

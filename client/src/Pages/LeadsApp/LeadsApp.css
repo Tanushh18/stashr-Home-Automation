@@ -66,3 +66,9 @@
 .la-card:hover { border-color:var(--line-strong, #2a4447); }
 .la-logo { background:linear-gradient(135deg, var(--accent, #2bb3b1), var(--primary, #0e7f6d)); }
 .la-auth-card h1 { font-family:var(--font-display, inherit); }
+
+.la-rem { margin: 16px 0; padding: 12px; border: 1px solid rgba(127,127,127,.25); border-radius: 12px; display: grid; gap: 8px; }
+.la-rem h3 { margin: 0; font-size: 15px; }
+.la-rem-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+.la-rem-list li { display: grid; gap: 2px; font-size: 13px; padding: 8px; border-radius: 8px; background: rgba(127,127,127,.08); }
+.la-rem-list li span { opacity: .75; }

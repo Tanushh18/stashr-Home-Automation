@@ -232,7 +232,7 @@ async function list(owner) {
     const tz = await tzOf(owner);
     const upcoming = await Reminder.find({ owner, status: { $in: ["scheduled", "sending"] } }).sort({ dueAt: 1 }).limit(10).lean();
     const recent = await Reminder.find({ owner, status: { $in: ["sent", "failed"] } }).sort({ updatedAt: -1 }).limit(3).lean();
-    const line = (r) => `• ${esc(fmtWhen(r.dueAt, tz))} → <b>${esc(r.name)}</b>: ${esc(String(r.text).slice(0, 60))}`;
+    const line = (r) => `• ${esc(fmtWhen(r.dueAt, tz))} → <b>${esc(r.name)}</b>: ${esc(String(r.title || r.text).slice(0, 60))}${r.repeatDays ? ` 🔁 every ${r.repeatDays}d` : ""}`;
     const parts = ["🗓 <b>WhatsApp reminders</b>"];
     parts.push(upcoming.length ? upcoming.map(line).join("\n") : "No reminders are waiting.");
     if (recent.length) parts.push("<b>Recently</b>\n" + recent.map((r) => (r.status === "sent" ? "✅ " : "❌ ") + line(r) + (r.status === "failed" && r.error ? `\n   ${esc(r.error)}` : "")).join("\n"));
@@ -339,35 +339,84 @@ async function callback(owner, data, who = "", now = Date.now()) {
 
 /* ---------- used by the website API as well ---------- */
 
-/** Checks what a website request sent. Returns { error } or { contact, text, dueAt }. */
-function checkFields({ contact, text, when }, now = Date.now(), tz = DEFAULT_TZ) {
+const KINDS = ["reminder", "task"];
+const MAX_REPEAT = 365;
+const HISTORY_KEEP = 30;
+const intOf = (v) => (v === undefined || v === null || v === "" ? 0 : Number(v));
+
+/**
+ * Who gets it: one of the saved people, the linked lead ("lead"), or any number ("custom", with phone and name).
+ * Returns { contact, name, phone } or { error }.
+ */
+function recipientOf({ contact, phone, name }, lead) {
+    if (contact === "lead") {
+        if (!lead) return { error: "Link a lead to send it to the lead." };
+        const p = sender.normalizePhone(lead.phone);
+        if (!p) return { error: "The lead has no valid phone number." };
+        return { contact: "lead", name: lead.name || "+" + p, phone: p };
+    }
+    if (contact === "custom") {
+        const p = sender.normalizePhone(phone);
+        if (!p) return { error: "Give a valid 10-digit mobile number." };
+        return { contact: "custom", name: String(name || "").trim().slice(0, 80) || "+" + p, phone: p };
+    }
     const c = contactOf(contact);
-    if (!c) return { error: "Pick one of the four people." };
-    const body = String(text || "").trim().slice(0, 900);
-    if (!body) return { error: "Write the message." };
-    const r = parseWhen(when, now, tz);
-    if (r.error) return { error: r.error };
-    return { contact: c.key, name: c.name, phone: c.phone, text: body, dueAt: new Date(r.dueAt) };
+    if (!c) return { error: "Pick who gets it." };
+    return { contact: c.key, name: c.name, phone: c.phone };
 }
+
+/** Checks what a website request sent. Returns { error } or the fields to save. */
+function checkFields(f, now = Date.now(), tz = DEFAULT_TZ, lead = null) {
+    const who = recipientOf(f || {}, lead);
+    if (who.error) return who;
+    const title = String(f.title || "").trim().slice(0, 120);
+    const body = String(f.text || "").trim().slice(0, 900);
+    if (!body && !title) return { error: "Write the message." };
+    const kind = f.kind === undefined ? "reminder" : f.kind;
+    if (!KINDS.includes(kind)) return { error: "Pick reminder or task." };
+    const repeatDays = intOf(f.repeatDays);
+    if (!Number.isInteger(repeatDays) || repeatDays < 0 || repeatDays > MAX_REPEAT) return { error: `Repeat every 0 to ${MAX_REPEAT} days (0 = once).` };
+    const r = parseWhen(f.when, now, tz);
+    if (r.error) return { error: r.error };
+    return { ...who, title, text: body || title, kind, repeatDays, withLead: f.withLead !== false, dueAt: new Date(r.dueAt) };
+}
+
+/** The lead a reminder is linked to (any lead in Stashr Leads / the Leads app). null when none or not found. */
+async function leadOf(id) {
+    if (!id || !/^[a-f0-9]{24}$/.test(String(id))) return null;
+    try { return await require("../models/Lead").findById(id).lean(); } catch { return null; }
+}
+const leadFields = (lead) => (lead ? { leadId: lead._id, leadName: lead.name || "", leadPhone: lead.phone || "" } : { leadId: null, leadName: "", leadPhone: "" });
 
 async function createScheduled(owner, fields, who = "", via = "web", now = Date.now()) {
     const tz = await tzOf(owner);
-    const ok = checkFields(fields, now, tz);
+    const lead = fields.leadId ? await leadOf(fields.leadId) : null;
+    if (fields.leadId && !lead) return { error: "That lead was not found." };
+    const ok = checkFields(fields, now, tz, lead);
     if (ok.error) return ok;
-    const doc = await Reminder.create({ owner, status: "scheduled", step: "ready", ...ok, createdBy: String(who).slice(0, 80), via });
+    const doc = await Reminder.create({ owner, status: "scheduled", step: "ready", ...ok, ...leadFields(lead), createdBy: String(who).slice(0, 80), via });
     return { reminder: doc };
 }
 
+/** Changes a reminder that is waiting (or failed: it is put back in line). Any of the create fields. */
 async function updateScheduled(owner, id, fields, now = Date.now()) {
     const doc = await Reminder.findOne({ _id: id, owner });
     if (!doc) return { error: "Reminder not found.", status: 404 };
-    if (doc.status !== "scheduled") return { error: "Only a reminder that is not sent yet can be changed.", status: 409 };
+    if (doc.status !== "scheduled" && doc.status !== "failed") return { error: "Only a reminder that is waiting (or failed) can be changed.", status: 409 };
     const tz = await tzOf(owner);
-    const next = { contact: fields.contact ?? doc.contact, text: fields.text ?? doc.text, when: fields.when };
-    const ok = fields.when === undefined ? { contact: contactOf(next.contact), text: next.text, dueAt: doc.dueAt } : checkFields({ ...next, when: next.when }, now, tz);
+    const pick = (k) => (fields[k] !== undefined ? fields[k] : doc[k]);
+    let lead = null;
+    if (fields.leadId !== undefined) { lead = fields.leadId ? await leadOf(fields.leadId) : null; if (fields.leadId && !lead) return { error: "That lead was not found." }; }
+    else if (doc.leadId) lead = (await leadOf(doc.leadId)) || { _id: doc.leadId, name: doc.leadName, phone: doc.leadPhone };
+    const merged = {
+        contact: pick("contact"), phone: fields.phone !== undefined ? fields.phone : doc.phone, name: fields.name !== undefined ? fields.name : doc.name,
+        title: pick("title"), text: pick("text"), kind: pick("kind"), repeatDays: pick("repeatDays"), withLead: pick("withLead"),
+        when: fields.when !== undefined ? fields.when : "+1m"
+    };
+    const ok = checkFields(merged, now, tz, lead);
     if (ok.error) return ok;
-    const c = contactOf(next.contact) || contactOf(doc.contact);
-    Object.assign(doc, { contact: c.key, name: c.name, phone: c.phone, text: String(next.text).trim().slice(0, 900), dueAt: ok.dueAt || doc.dueAt });
+    if (fields.when === undefined) ok.dueAt = doc.status === "failed" && doc.dueAt < new Date(now) ? new Date(now) : doc.dueAt;
+    Object.assign(doc, ok, leadFields(lead), { status: "scheduled", error: doc.status === "failed" ? "" : doc.error, sendId: null });
     await doc.save();
     return { reminder: doc };
 }
@@ -375,25 +424,80 @@ async function updateScheduled(owner, id, fields, now = Date.now()) {
 async function cancelReminder(owner, id) {
     const doc = await Reminder.findOne({ _id: id, owner });
     if (!doc) return { error: "Reminder not found.", status: 404 };
-    if (doc.status !== "scheduled" && doc.status !== "draft") return { error: "It is already being sent or was sent.", status: 409 };
+    if (!["scheduled", "draft", "failed"].includes(doc.status)) return { error: "It is already being sent, was sent or is done.", status: 409 };
     doc.status = "cancelled"; await doc.save();
     return { reminder: doc };
 }
 
-async function listFor(owner, limit = 50) {
+/** A task (or a repeating reminder) is finished: it stops repeating. */
+async function markDone(owner, id, now = Date.now()) {
+    const doc = await Reminder.findOne({ _id: id, owner });
+    if (!doc) return { error: "Reminder not found.", status: 404 };
+    if (doc.status === "sending") return { error: "It is being sent right now. Try again in a minute.", status: 409 };
+    if (doc.status === "cancelled") return { error: "It was cancelled.", status: 409 };
+    doc.status = "done"; doc.doneAt = new Date(now); await doc.save();
+    return { reminder: doc };
+}
+
+/** Puts a reminder at the front of the line: it goes out within a minute (one WhatsApp at a time, a minute apart). */
+async function sendNow(owner, id, now = Date.now()) {
+    const doc = await Reminder.findOne({ _id: id, owner });
+    if (!doc) return { error: "Reminder not found.", status: 404 };
+    if (!["scheduled", "failed", "sent", "done"].includes(doc.status)) return { error: "It is being sent already or was cancelled.", status: 409 };
+    Object.assign(doc, { status: "scheduled", dueAt: new Date(now), error: "", sendId: null, doneAt: null });
+    await doc.save();
+    return { reminder: doc };
+}
+
+async function listFor(owner, limit = 200) {
     return Reminder.find({ owner, status: { $ne: "draft" } }).sort({ dueAt: -1 }).limit(limit).lean();
+}
+
+/** The next day of a repeating reminder: its time moved on by repeatDays until it is in the future. */
+function nextDue(dueAt, repeatDays, now) {
+    const step = repeatDays * 24 * 3600 * 1000;
+    let t = new Date(dueAt).getTime();
+    if (!Number.isFinite(t)) t = now;
+    do t += step; while (t <= now);
+    return new Date(t);
+}
+
+/** After a send: counts it, keeps its history and, for a repeating one, sets the next day. */
+async function settle(r, ok, error, now) {
+    const at = new Date(now);
+    const hist = [...(r.history || []), { at, status: ok ? "sent" : "failed", error: ok ? "" : String(error || "").slice(0, 200) }].slice(-HISTORY_KEEP);
+    const set = { history: hist, sendId: null };
+    const fresh = await Reminder.findById(r._id).select("status").lean();
+    const stopped = fresh && (fresh.status === "done" || fresh.status === "cancelled");
+    if (ok) Object.assign(set, { sentCount: (r.sentCount || 0) + 1, lastSentAt: at, sentAt: at, error: "" });
+    else set.error = String(error || "Not sent").slice(0, 300);
+    if (stopped) { /* finished while it was being sent: keep its status */ }
+    else if (r.repeatDays > 0) Object.assign(set, { status: "scheduled", dueAt: nextDue(r.dueAt, r.repeatDays, now) });
+    else set.status = ok ? "sent" : "failed";
+    await Reminder.updateOne({ _id: r._id }, { $set: set });
+}
+
+/** The WhatsApp text: the title, the message and, for a linked lead sent to someone else, the lead's details. */
+async function messageOf(r) {
+    const head = r.title && r.title !== r.text ? `*${r.title}*\n` : "";
+    let out = (r.kind === "task" ? "✅ Task: " : "") + head + r.text;
+    if (r.leadId && r.withLead !== false && r.contact !== "lead") {
+        const lead = (await leadOf(r.leadId)) || { name: r.leadName, phone: r.leadPhone };
+        out += "\n\n" + require("./leadWhatsApp").leadText(lead);
+    }
+    return out.slice(0, 1800);
 }
 
 /* ---------- the sending side (run every minute by the home sweep) ---------- */
 
 /** Updates reminders that were handed to the tablet, from what the tablet answered. */
 async function reconcile(now = Date.now()) {
-    const rows = await Reminder.find({ status: "sending" }).lean();
+    const rows = await Reminder.find({ status: "sending", contact: { $nin: telegramKeys() } }).lean();
     for (const r of rows) {
         const send = r.sendId ? await WaSend.findById(r.sendId).lean() : null;
-        if (!send) { await Reminder.updateOne({ _id: r._id }, { $set: { status: "failed", error: "The send record was lost" } }); continue; }
-        if (send.status === "sent") await Reminder.updateOne({ _id: r._id }, { $set: { status: "sent", sentAt: send.doneAt || new Date(now), error: "" } });
-        else if (send.status === "failed") await Reminder.updateOne({ _id: r._id }, { $set: { status: "failed", error: send.result || "WhatsApp did not send it" } });
+        if (!send) { await settle(r, false, "The send record was lost", now); continue; }
+        if (send.status === "sent") await settle(r, true, "", send.doneAt ? new Date(send.doneAt).getTime() : now);
+        else if (send.status === "failed") await settle(r, false, send.result || "WhatsApp did not send it", now);
     }
 }
 
@@ -409,7 +513,7 @@ async function dispatchDue(owner, now = Date.now()) {
     if (!r) return null;
     const tz = await tzOf(owner);
     const contact = contactOf(r.contact) || {};
-    const send = await sender.dispatch({ owner, tablet, sheet: null, recipient: null, phone: r.phone, name: r.name, text: r.text, kind: "custom", day: dateKey(now, tz), now, account: "normal", archiveAfter: false, group: contact.channel === "group" ? contact.name : "" });
+    const send = await sender.dispatch({ owner, tablet, sheet: null, recipient: null, phone: r.phone, name: r.name, text: await messageOf(r), kind: "reminder", day: dateKey(now, tz), now, account: "normal", archiveAfter: false, group: contact.channel === "group" ? contact.name : "" });
     if (!send) { await Reminder.updateOne({ _id: r._id }, { $set: { status: "scheduled" } }); return null; }
     await Reminder.updateOne({ _id: r._id }, { $set: { sendId: send._id } });
     return send;
@@ -418,7 +522,8 @@ async function dispatchDue(owner, now = Date.now()) {
 /** The Telegram card for a reminder: a box with a quote, not the WhatsApp text. */
 function reminderCard(r, tz) {
     return ["🔔 <b>REMINDER</b>", "━━━━━━━━━━━━━━", `<i>For:</i> <b>${esc(r.name)}</b>`, `<i>When:</i> ${esc(fmtWhen(r.dueAt, tz))}`,
-        "", `<blockquote>${esc(r.text)}</blockquote>`, "━━━━━━━━━━━━━━", "<i>Stashr · Telegram reminder</i>"].join("\n");
+        ...(r.title && r.title !== r.text ? [`<b>${esc(r.title)}</b>`] : []), "", `<blockquote>${esc(r.text)}</blockquote>`,
+        ...(r.leadId ? [`<i>Lead:</i> ${esc(r.leadName || "")} ${esc(r.leadPhone || "")}`] : []), "━━━━━━━━━━━━━━", "<i>Stashr · Telegram reminder</i>"].join("\n");
 }
 
 /** Sends the next due Telegram reminder of one account to its linked chat. No tablet or WhatsApp queue involved. */
@@ -433,7 +538,7 @@ async function sendTelegramDue(owner, now = Date.now()) {
         const user = await User.findById(owner);
         ok = user ? await bot.sendReminderCard(user, reminderCard(r, await tzOf(owner))) : false;
     } catch (e) { console.log("[reminders] telegram send failed:", e.message); ok = false; }
-    await Reminder.updateOne({ _id: r._id }, ok ? { $set: { status: "sent", sentAt: new Date(now), error: "" } } : { $set: { status: "failed", error: "Telegram did not accept the reminder" } });
+    await settle(r, ok, "Telegram did not accept the reminder", now);
     return ok;
 }
 
@@ -448,6 +553,6 @@ async function tickAll(now = Date.now()) {
 
 module.exports = {
     CONTACTS, DEFAULT_TZ, zonedParts, zonedToUtc, parseWhen, presetDue, nextStep, missing, fmtWhen, checkFields,
-    start, list, textInput, callback, createScheduled, updateScheduled, cancelReminder, listFor,
-    reconcile, dispatchDue, tickAll, viewOf
+    start, list, textInput, callback, createScheduled, updateScheduled, cancelReminder, listFor, markDone, sendNow,
+    reconcile, dispatchDue, tickAll, viewOf, nextDue, messageOf, tzOf, contactOf, MAX_REPEAT
 };

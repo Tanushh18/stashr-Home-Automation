@@ -184,6 +184,53 @@ router.patch("/leads-app/leads/:id", appLimiter, appAuth, async (req, res) => {
     } catch (e) { fail(res, e, "Could not save the lead."); }
 });
 
+// Reminders on a lead (utils/reminders.js): sent from Stashr's normal WhatsApp on the home tablet (the chat is never
+// archived), to the app user ("me", their own mobile number) or to the lead, once or again every N days.
+const remindersUtil = require("../utils/reminders");
+const reminderOut = (r) => require("./reminders").out(r);
+async function leadInScope(req) {
+    if (!mongoose.isValidObjectId(req.params.id)) return null;
+    return Lead.findOne({ _id: req.params.id, ...scope(req.appUser) }).select("_id name phone").lean();
+}
+router.get("/leads-app/leads/:id/reminders", appLimiter, appAuth, async (req, res) => {
+    try {
+        const lead = await leadInScope(req);
+        if (!lead) return res.status(404).json({ error: "Lead not found." });
+        const Reminder = require("../models/reminder");
+        const rows = await Reminder.find({ leadId: lead._id, status: { $ne: "draft" } }).sort({ dueAt: -1 }).limit(50).lean();
+        res.json({ reminders: rows.map(reminderOut) });
+    } catch (e) { fail(res, e, "Could not load the reminders."); }
+});
+router.post("/leads-app/leads/:id/reminders", adminLimiter, appAuth, async (req, res) => {
+    try {
+        const lead = await leadInScope(req);
+        if (!lead) return res.status(404).json({ error: "Lead not found." });
+        const b = req.body || {};
+        const toLead = b.to === "lead";
+        const fields = {
+            leadId: String(lead._id), title: clean(b.title, 120), text: clean(b.text, 900), when: clean(b.when, 40), repeatDays: b.repeatDays,
+            kind: b.kind === "task" ? "task" : "reminder", withLead: !toLead,
+            ...(toLead ? { contact: "lead" } : { contact: "custom", phone: req.appUser.mobileNumber, name: req.appUser.name || req.appUser.mobileNumber })
+        };
+        const owner = await leadWa.senderOwner();
+        const r = await remindersUtil.createScheduled(owner, fields, `${req.appUser.name || req.appUser.mobileNumber} (Leads app)`, "leads-app");
+        if (r.error) return res.status(400).json({ error: r.error });
+        res.status(201).json(reminderOut(r.reminder));
+    } catch (e) { fail(res, e, "Could not save the reminder."); }
+});
+router.delete("/leads-app/reminders/:rid", adminLimiter, appAuth, async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.rid)) return res.status(404).json({ error: "Reminder not found." });
+        const Reminder = require("../models/reminder");
+        const r = await Reminder.findById(req.params.rid).lean();
+        const lead = r && r.leadId ? await Lead.findOne({ _id: r.leadId, ...scope(req.appUser) }).select("_id").lean() : null;
+        if (!r || !lead) return res.status(404).json({ error: "Reminder not found." });
+        const done = await remindersUtil.cancelReminder(r.owner, r._id);
+        if (done.error) return res.status(done.status || 400).json({ error: done.error });
+        res.json(reminderOut(done.reminder));
+    } catch (e) { fail(res, e, "Could not cancel the reminder."); }
+});
+
 // Website only (Stashr's Leads page): the home tablet sends a lead's details to a saved person, e.g. Papa, who calls the lead.
 const leadWa = require("../utils/leadWhatsApp");
 

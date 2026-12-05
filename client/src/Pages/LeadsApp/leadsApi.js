@@ -86,3 +86,8 @@ export function getLeads(params) {
     return authed(`/leads-app/leads?${q}`);
 }
 export const patchLead = (id, body) => authed(`/leads-app/leads/${id}`, { method: "PATCH", body });
+
+// Reminders on a lead: sent from Stashr's normal WhatsApp (the chat is not archived), to me or to the lead.
+export const getLeadReminders = (id) => authed(`/leads-app/leads/${id}/reminders`);
+export const addLeadReminder = (id, body) => authed(`/leads-app/leads/${id}/reminders`, { method: "POST", body });
+export const cancelLeadReminder = (rid) => authed(`/leads-app/reminders/${rid}`, { method: "DELETE" });

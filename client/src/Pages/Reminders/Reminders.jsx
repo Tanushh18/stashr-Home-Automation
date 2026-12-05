@@ -1,0 +1,269 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { toast } from "react-toastify";
+import {
+  getReminders, addReminder, saveReminder, cancelReminder, doneReminder, sendReminderNow,
+  getReminderBoard, getReminderQueue, findReminderLeads
+} from "../../api/client";
+import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
+import { errorMessage } from "../Render/renderUtils";
+import "../Render/RenderDashboard.css";
+import "./Reminders.css";
+
+/* ---------- small helpers ---------- */
+const pad = (n) => String(n).padStart(2, "0");
+const localInput = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+/** "dd/mm/yyyy hh:mm", the format the server reads, from a datetime-local value. */
+const whenOf = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(v || ""); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : ""; };
+const fmt = (d) => (d ? new Date(d).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
+const fmtDay = (d) => (d ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(d) ? d + "T00:00:00" : d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—");
+const ago = (d) => {
+  if (!d) return "never";
+  const m = Math.round((Date.now() - new Date(d).getTime()) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+};
+const tomorrowNine = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); };
+const STATUS_TONE = { scheduled: "is-warn", sending: "is-warn", sent: "is-ok", done: "is-ok", failed: "is-bad", cancelled: "is-dim" };
+const EMPTY = () => ({ kind: "reminder", title: "", text: "", contact: "", phone: "", name: "", at: localInput(Date.now() + 3600000), repeatDays: 0, lead: null, withLead: true });
+
+/* ---------- link a lead ---------- */
+function LeadPicker({ lead, onPick }) {
+  const [q, setQ] = useState("");
+  const [rows, setRows] = useState([]);
+  useEffect(() => {
+    if (q.trim().length < 2) { setRows([]); return undefined; }
+    const t = setTimeout(() => findReminderLeads(q).then((d) => setRows(d.leads)).catch(() => setRows([])), 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  if (lead) return (
+    <div className="rm-lead">
+      <span>Lead: <b>{lead.name || lead.phone || "linked"}</b>{lead.phone ? ` · ${lead.phone}` : ""}</span>
+      <button type="button" className="rd-btn" onClick={() => onPick(null)}>Unlink</button>
+    </div>
+  );
+  return (
+    <label className="rm-full">Link a lead (Stashr Leads / the Leads app) <small className="bl-dim">optional</small>
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name, number or list" />
+      {rows.length > 0 && (
+        <ul className="rm-suggest">
+          {rows.map((l) => <li key={l.id}><button type="button" onClick={() => { onPick(l); setQ(""); }}>{l.name || "No name"} · {l.phone}{l.list ? ` · ${l.list}` : ""}</button></li>)}
+        </ul>
+      )}
+    </label>
+  );
+}
+
+/* ---------- add / edit ---------- */
+function ReminderForm({ contacts, canLinkLeads, initial, onSaved, onCancel }) {
+  const [f, setF] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setF(initial), [initial]);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
+  const submit = async (e) => {
+    e.preventDefault(); setBusy(true);
+    try {
+      const body = { kind: f.kind, title: f.title, text: f.text, contact: f.contact, when: whenOf(f.at), repeatDays: Number(f.repeatDays) || 0, withLead: f.withLead };
+      if (f.contact === "custom") Object.assign(body, { phone: f.phone, name: f.name });
+      if (canLinkLeads) body.leadId = f.lead ? f.lead.id : "";
+      if (f.id) await saveReminder(f.id, body); else await addReminder(body);
+      toast.success(f.id ? "Saved." : "Saved. It will go from normal WhatsApp (the chat is not archived).");
+      onSaved();
+    } catch (err) { toast.error(errorMessage(err, "Could not save.")); } finally { setBusy(false); }
+  };
+  return (
+    <Section title={f.id ? "Change the reminder" : "New reminder or task"} subtitle="WhatsApp ones go from the home tablet's normal WhatsApp, one at a time, and the chat is never archived. Repeat = again every so many days until you mark it done.">
+      <form className="rm-form" onSubmit={submit}>
+        <div className="rm-seg rm-full" role="group" aria-label="Kind">
+          {[["reminder", "Reminder"], ["task", "Task"]].map(([k, t]) => <button key={k} type="button" className={f.kind === k ? "on" : ""} onClick={() => setF({ ...f, kind: k })}>{t}</button>)}
+        </div>
+        <label className="rm-full">Title <small className="bl-dim">optional</small><input value={f.title} maxLength={120} onChange={set("title")} placeholder={f.kind === "task" ? "Renew the gym" : "Call back"} /></label>
+        <label className="rm-full">Message<textarea rows={3} value={f.text} maxLength={900} onChange={set("text")} placeholder="What the message says" /></label>
+        <label>Send to
+          <select value={f.contact} onChange={set("contact")} required>
+            <option value="" disabled>Pick…</option>
+            {contacts.map((c) => <option key={c.key} value={c.key}>{c.name}{c.channel === "telegram" ? " (Telegram)" : c.channel === "group" ? " (WhatsApp group)" : ""}</option>)}
+            <option value="custom">Another number…</option>
+            {f.lead && <option value="lead">The lead ({f.lead.name || f.lead.phone})</option>}
+          </select>
+        </label>
+        {f.contact === "custom" && <>
+          <label>Mobile number<input value={f.phone} inputMode="tel" onChange={set("phone")} placeholder="98xxxxxxxx" required /></label>
+          <label>Name<input value={f.name} maxLength={80} onChange={set("name")} placeholder="Who it is" /></label>
+        </>}
+        <label>When<input type="datetime-local" value={f.at} onChange={set("at")} required /></label>
+        <div className="rm-quick">
+          {[["In 1 hour", Date.now() + 3600000], ["Tomorrow 9 am", tomorrowNine()], ["In 7 days", Date.now() + 7 * 86400000]].map(([t, ms]) => <button key={t} type="button" className="rd-btn" onClick={() => setF({ ...f, at: localInput(ms) })}>{t}</button>)}
+        </div>
+        <label>Repeat every (days)<input type="number" min={0} max={365} value={f.repeatDays} onChange={set("repeatDays")} /><small className="bl-dim">{Number(f.repeatDays) > 0 ? `Again every ${f.repeatDays} day${Number(f.repeatDays) === 1 ? "" : "s"}` : "0 = once"}</small></label>
+        {canLinkLeads && <LeadPicker lead={f.lead} onPick={(l) => setF({ ...f, lead: l, contact: !l && f.contact === "lead" ? "" : f.contact })} />}
+        {f.lead && f.contact !== "lead" && <label className="rm-check rm-full"><input type="checkbox" checked={f.withLead} onChange={set("withLead")} /> Add the lead's details under the message</label>}
+        <div className="rm-actions rm-full">
+          <button type="submit" className="rd-btn rd-btn--primary" disabled={busy}>{busy ? "Saving…" : f.id ? "Save" : "Add"}</button>
+          {onCancel && <button type="button" className="rd-btn" onClick={onCancel}>Cancel</button>}
+        </div>
+      </form>
+    </Section>
+  );
+}
+
+/* ---------- my reminders ---------- */
+function ReminderCard({ r, onEdit, onChanged }) {
+  const { ask, dialog } = useConfirm();
+  const act = async (fn, ok) => { try { await fn(r.id); toast.success(ok); onChanged(); } catch (e) { toast.error(errorMessage(e, "Could not do that.")); } };
+  const waiting = r.status === "scheduled" || r.status === "failed";
+  return (
+    <li className={"rm-item " + (STATUS_TONE[r.status] || "")}>
+      {dialog}
+      <div className="rm-main">
+        <b>{r.kind === "task" ? "✅ " : "🔔 "}{r.title || r.text}</b>
+        {r.title && r.title !== r.text && <span className="rm-text">{r.text}</span>}
+        <small>
+          To {r.name}{r.phone ? ` (+${r.phone})` : ""} · <span className={"rm-pill " + (STATUS_TONE[r.status] || "")}>{r.status}</span>
+          {r.status === "scheduled" ? ` · next ${fmt(r.dueAt)}` : ""}
+          {r.repeatDays ? ` · every ${r.repeatDays} day${r.repeatDays === 1 ? "" : "s"}` : " · once"}
+          {` · sent ${r.sentCount}×`}{r.lastSentAt ? ` (last ${ago(r.lastSentAt)})` : ""}
+        </small>
+        {r.lead && <small>Lead: {r.lead.name || "—"} {r.lead.phone}</small>}
+        {r.error && <small className="bl-bad">{r.error}</small>}
+      </div>
+      <div className="rm-btns">
+        {r.status !== "sending" && r.status !== "cancelled" && <button className="rd-btn" onClick={() => act(sendReminderNow, "It goes out within a minute.")}>Send now</button>}
+        {waiting && <button className="rd-btn" onClick={() => onEdit(r)}>Edit</button>}
+        {(r.kind === "task" || r.repeatDays > 0) && !["done", "cancelled", "sending"].includes(r.status) && <button className="rd-btn" onClick={() => act(doneReminder, "Marked done.")}>Done</button>}
+        {waiting && <button className="rd-btn" onClick={async () => { if (await ask({ title: "Cancel this reminder?", message: r.title || r.text, confirmLabel: "Cancel it", cancelLabel: "Keep it", danger: true })) act(cancelReminder, "Cancelled."); }}>Cancel</button>}
+      </div>
+    </li>
+  );
+}
+
+function Mine({ data, reload, prefillLead }) {
+  const [editing, setEditing] = useState(null);
+  const [filter, setFilter] = useState("open");
+  useEffect(() => {
+    if (prefillLead) setEditing({ ...EMPTY(), lead: prefillLead, title: `Follow up: ${prefillLead.name || "lead"}`, text: `Call ${prefillLead.name || "the lead"} back` });
+  }, [prefillLead]);
+  const list = useMemo(() => {
+    const rows = data.reminders || [];
+    if (filter === "open") return rows.filter((r) => ["scheduled", "sending", "failed"].includes(r.status)).sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt));
+    if (filter === "tasks") return rows.filter((r) => r.kind === "task");
+    if (filter === "leads") return rows.filter((r) => r.lead);
+    return rows;
+  }, [data, filter]);
+  const toForm = (r) => ({ ...EMPTY(), id: r.id, kind: r.kind, title: r.title, text: r.text, contact: r.contact, phone: r.phone || "", name: r.name, at: localInput(new Date(r.dueAt).getTime()), repeatDays: r.repeatDays, lead: r.lead, withLead: r.withLead });
+  return (
+    <>
+      {editing
+        ? <ReminderForm contacts={data.contacts} canLinkLeads={data.canLinkLeads} initial={editing} onSaved={() => { setEditing(null); reload(); }} onCancel={() => setEditing(null)} />
+        : <div><button className="rd-btn rd-btn--primary" onClick={() => setEditing(EMPTY())}>New reminder or task</button></div>}
+      <Section title="My reminders and tasks" actions={
+        <div className="rm-seg">{[["open", "Waiting"], ["tasks", "Tasks"], ["leads", "Leads"], ["all", "All"]].map(([k, t]) => <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{t}</button>)}</div>
+      }>
+        {!list.length ? <p className="bl-dim">Nothing here.</p> : <ul className="rm-list">{list.map((r) => <ReminderCard key={r.id} r={r} onEdit={(x) => setEditing(toForm(x))} onChanged={reload} />)}</ul>}
+      </Section>
+    </>
+  );
+}
+
+/* ---------- live queue ---------- */
+function Queue() {
+  const [q, setQ] = useState(null);
+  const [err, setErr] = useState("");
+  const load = useCallback(() => getReminderQueue().then((d) => { setQ(d); setErr(""); }).catch((e) => setErr(errorMessage(e, "Could not load the queue."))), []);
+  useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]);
+  if (!q) return err ? <p className="bl-bad">{err}</p> : <Skeleton lines={6} />;
+  const tablet = q.tablets.length ? q.tablets.map((t) => `${t.name}: ${t.state === "online" ? "🟢 on" : t.state === "standby" ? "🟡 tablet mode" : "🔴 offline"}`).join(" · ") : "No tablet linked";
+  // The first two always show; the rest only when something waits in them.
+  const block = (title, rows, render, empty = "Nothing waiting.", always = false) => (!rows.length && !always ? null :
+    <Section title={`${title} (${rows.length})`}>
+      {rows.length ? <ul className="rm-qlist">{rows.map(render)}</ul> : <p className="bl-dim">{empty}</p>}
+    </Section>
+  );
+  return (
+    <>
+      <div className="rm-status">
+        <span>{tablet}</span>
+        <span className="bl-dim">Last WhatsApp sent {ago(q.lastSentAt)} · one at a time, at least a minute apart · refreshes every 10 s</span>
+      </div>
+      {err && <p className="bl-bad">{err}</p>}
+      {block("On the tablet now", q.onTablet, (s) => <li key={s.id}><b>{s.to || "—"}</b> <span className="rm-pill">{s.kind}</span> <span className="rm-pill">{s.account} WhatsApp</span><small>{s.text}</small><small className="bl-dim">queued {ago(s.queuedAt)}{s.step ? ` · ${s.step}` : ""}</small></li>, "Nothing on the tablet right now.", true)}
+      {block("Due, waiting for their turn", q.dueReminders, (r) => <li key={r.id}><b>{r.title}</b><small>To {r.to} · due {fmt(r.dueAt)}{r.status === "sending" ? " · being sent" : q.tabletUp ? " · next in line" : " · waits for the tablet"}{r.lead ? ` · lead ${r.lead}` : ""}</small></li>, "Nothing due right now.", true)}
+      {block("Group messages for the tablet", q.commands, (c, i) => <li key={i}><b>{c.device}</b><small>{c.label}</small><small className="bl-dim">{c.status === "sent" ? "sent, no answer yet" : "waiting"} · {ago(c.at)}</small></li>)}
+      {block("Bill and vehicle group reminders not sent yet", q.groupReminders, (w, i) => <li key={i}><b>{w.kind === "bill" ? "🧾" : "🚗"} {w.text}</b><small>→ {w.group} · {q.beforeNine ? "from 9 am" : q.tabletUp ? "in the next minute" : "when the tablet is on"}</small></li>)}
+      {block("Place messages waiting for the tablet", q.places, (p, i) => <li key={i}><b>{p.name}</b><small>{p.state === "in" ? "arrive" : "leave"} message → {p.group} · since {fmt(p.at)}</small></li>)}
+      {q.leadBatches && q.leadBatches.length > 0 && block("Leads being sent", q.leadBatches, (b) => <li key={b.id}><b>{b.left} lead{b.left === 1 ? "" : "s"} to {b.to}</b><small>{b.status} · {fmt(b.runAt)}</small></li>)}
+      {block("Telegram notes not sent yet today", q.telegram, (t, i) => <li key={i}><b>{t.kind === "bill" ? "🧾" : "🚗"} {t.text}</b></li>)}
+      {block("Coming up in the next 24 hours", q.upcoming, (r) => <li key={r.id}><b>{r.title}</b><small>To {r.to} · {fmt(r.dueAt)}{r.repeatDays ? ` · every ${r.repeatDays}d` : ""}</small></li>, "Nothing in the next 24 hours.")}
+    </>
+  );
+}
+
+/* ---------- everything Stashr sends ---------- */
+function BoardTable({ rows, dateLabel = "Next", dayOnly }) {
+  if (!rows.length) return <p className="bl-dim">None.</p>;
+  return (
+    <div className="rm-table-wrap">
+      <table className="rm-table">
+        <thead><tr><th>What</th><th>To</th><th>Sent</th><th>Last sent</th><th>{dateLabel}</th><th>Still to go</th><th>Status</th></tr></thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.source + r.id}>
+            <td><b>{r.title}</b>{r.detail && <small>{r.detail}</small>}{r.lead && <small>Lead: {r.lead.name}</small>}</td>
+            <td>{r.to}<small>{r.channel}</small></td>
+            <td>{r.sentCount}×{r.sent && r.sent.length ? <small>{r.sent.join(", ")}</small> : null}</td>
+            <td>{r.lastSentAt ? ago(r.lastSentAt) : "—"}</td>
+            <td>{r.next ? (dayOnly ? fmtDay(r.next) : fmt(r.next)) : "—"}</td>
+            <td>{r.toGo && r.toGo.length ? r.toGo.join(", ") : "—"}</td>
+            <td><span className={"rm-pill " + (STATUS_TONE[r.status] || "")}>{r.status}</span></td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function Board() {
+  const [b, setB] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { getReminderBoard().then(setB).catch((e) => setErr(errorMessage(e, "Could not load."))); }, []);
+  if (!b) return err ? <p className="bl-bad">{err}</p> : <Skeleton lines={8} />;
+  const totals = Object.entries(b.whatsapp30d || {});
+  return (
+    <>
+      {totals.length > 0 && (
+        <div className="rm-totals">{totals.map(([k, v]) => <div key={k} className="rm-total"><span>{k === "scheduled" ? "WhatsApp sender" : k}</span><b>{v.sent}</b><small>sent · {v.queued} queued · {v.failed} failed (30 days)</small></div>)}</div>
+      )}
+      <Section title="My reminders and tasks"><BoardTable rows={b.reminders} /></Section>
+      <Section title="My bills" subtitle="Group reminders before each due date (the days you set on My bills), and a Telegram note."><BoardTable rows={b.bills} dateLabel="Due" dayOnly /></Section>
+      <Section title="My vehicles" subtitle="Insurance, PUC and the other papers: group reminders before they expire."><BoardTable rows={b.vehicles} dateLabel="Expires" dayOnly /></Section>
+      <Section title="Place automations" subtitle="“Reached office” and the other arrive / leave messages, sent from the tablet to the WhatsApp group (counted for 60 days)."><BoardTable rows={b.places} /></Section>
+      {b.leadShares && b.leadShares.length > 0 && <Section title="Leads sent on WhatsApp"><BoardTable rows={b.leadShares} /></Section>}
+    </>
+  );
+}
+
+export default function Reminders() {
+  const [params, setParams] = useSearchParams();
+  const [tab, setTab] = useState(params.get("tab") || "mine");
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const reload = useCallback(() => getReminders().then((d) => { setData(d); setError(""); }).catch((e) => setError(errorMessage(e, "Could not load the reminders."))), []);
+  useEffect(() => { reload(); }, [reload]);
+  const prefillLead = useMemo(() => (params.get("lead") ? { id: params.get("lead"), name: params.get("leadName") || "", phone: "" } : null), [params]);
+  const go = (t) => { setTab(t); const p = new URLSearchParams(params); p.set("tab", t); setParams(p, { replace: true }); };
+  return (
+    <main className="bl-page rm-page">
+      <header className="bl-head">
+        <div><h1>Reminders</h1><p className="bl-dim">Your reminders and tasks (once or every few days, linked to a lead if you like), the live WhatsApp queue, and every reminder Stashr sends: bills, vehicles and place automations. WhatsApp goes from normal WhatsApp and the chat is never archived.</p></div>
+      </header>
+      <div className="rm-tabs" role="tablist">
+        {[["mine", "My reminders"], ["queue", "Live queue"], ["all", "All reminders"]].map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => go(k)}>{t}</button>)}
+      </div>
+      {error && <p className="bl-bad" role="alert">{error}</p>}
+      {tab === "mine" && (data ? <Mine data={data} reload={reload} prefillLead={prefillLead} /> : !error && <Skeleton lines={6} />)}
+      {tab === "queue" && <Queue />}
+      {tab === "all" && <Board />}
+    </main>
+  );
+}

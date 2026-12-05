@@ -38,6 +38,7 @@ export function navGroups(profile) {
           { to: "/job-agent-test", label: "Visual form lab", icon: "work" }
         ] }] : []),
         ...(on(f, "money") ? [{ to: "/money", label: "Money", icon: "rupee" }] : []),
+        ...(on(f, "money") ? [{ to: "/reminders", label: "Reminders", icon: "bell" }] : []),
         ...(on(f, "money") ? [{ to: "/bills", label: "My bills", icon: "clock" }] : []),
         ...(on(f, "money") ? [{ to: "/vehicles", label: "My vehicles", icon: "car" }] : []),
         // An administrator has the full AI Infrastructure page in the Infrastructure group; everyone else reaches their own API keys here (the page says so if no access was granted).
