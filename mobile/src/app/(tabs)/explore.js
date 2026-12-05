@@ -1,7 +1,13 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
+import { Pressable, Text, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import { useVault } from "../../lib/vault";
-import { Page, Heading, Group, Line, Note, Status } from "../../components/kit";
+import { useTheme, alpha } from "../../lib/theme";
+import Icon from "../../components/Icon";
+import { Page, Heading, Group, Line, Empty } from "../../components/kit";
+
+/* The tiles at the top: what is used most, one tap each (Photos and the generator left the bottom bar for here). */
+const QUICK = ["/photos", "/generator", "/stashr-home", "/home", "/money", "/reminders", "/whatsapp", "/projects"];
 
 /*
  * Native entries use a real Expo Router screen in this APK.
@@ -24,6 +30,8 @@ const SECTIONS = [
       { title: "Photos", subtitle: "Your backed-up photos and videos", icon: "image", path: "/photos", native: true, feature: "photos" },
       { title: "Photo backup", subtitle: "Google accounts, folders and automatic backup", icon: "cloud", path: "/photo-backup", native: true, feature: "photos" },
       { title: "Albums and people", subtitle: "Browse albums and face groups on this phone", icon: "user", path: "/albums", native: true, feature: "photos" },
+      { title: "Photo folders", subtitle: "Folders mirrored in Google Drive", icon: "grid", path: "/photo-folders", native: true, feature: "photos" },
+      { title: "People", subtitle: "Photos grouped by face, on this phone only", icon: "user", path: "/people", native: true, feature: "photos" },
       { title: "Shared with me", subtitle: "Photo folders other people shared with you", icon: "folder", path: "/shared", native: true, feature: "photos" },
       { title: "Projects", subtitle: "Project notes, variables, repositories and deploys", icon: "folder", path: "/projects", native: true, feature: "projects" },
       { title: "Smart home", subtitle: "Devices, scenes, family phones and camera", icon: "home", path: "/home", native: true, feature: "smartHome" },
@@ -31,6 +39,7 @@ const SECTIONS = [
       { title: "Places by phone", subtitle: "Family location and place history", icon: "globe", path: "/places", native: false, feature: "smartHome" },
       { title: "WhatsApp sender", subtitle: "Queues, sheets, tablet delivery and message logs", icon: "mail", path: "/whatsapp", native: true, feature: "smartHome" },
       { title: "Money and bank SMS", subtitle: "Read permitted bank SMS on this Android device and sync payments", icon: "note", path: "/money", native: true, feature: "money" },
+      { title: "Reminders", subtitle: "Reminders and tasks on WhatsApp, every reminder Stashr sends and the live queue", icon: "clock", path: "/reminders", native: false, feature: "money" },
       { title: "Bills", subtitle: "Recurring bills, due dates and payment tracking", icon: "clock", path: "/bills", native: false, feature: "money" },
       { title: "SMS sender console", subtitle: "Manage campaign sheets, limits, sending phones and delivery logs", icon: "mail", path: "/sms", native: false, feature: "smartHome" },
       { title: "LinkedIn job auto-apply", subtitle: "Job search and application workflow", icon: "user", path: "/linkedin", native: true, feature: "smartHome" },
@@ -98,6 +107,8 @@ export default function Explore() {
     }),
   })).filter((section) => section.items.length), [features, isAdmin]);
 
+  const { theme } = useTheme();
+  const [q, setQ] = useState("");
   const open = (item) => {
     if (item.native) {
       router.push(item.path);
@@ -105,34 +116,59 @@ export default function Explore() {
     }
     router.push({ pathname: "/website", params: { path: item.path, title: item.title } });
   };
+  const all = sections.flatMap((s) => s.items);
+  const quick = QUICK.map((p) => all.find((i) => i.path === p)).filter(Boolean);
+  const term = q.trim().toLowerCase();
+  const found = term ? all.filter((i) => `${i.title} ${i.subtitle}`.toLowerCase().includes(term)) : null;
+  const short = { "/photos": "Photos", "/generator": "Generator", "/stashr-home": "Stashr Home", "/home": "Smart home", "/money": "Money", "/reminders": "Reminders", "/whatsapp": "WhatsApp", "/projects": "Projects" };
 
   return (
-    <Page
-      title="Explore"
-      subtitle="Stashr features in one place. Native screens stay native; the remaining website screens open inside this app with the same website UI."
-      back={false}
-      bottom={44}
-    >
-      <Note tone="mute">
-        Website pages open in an in-app view and may need a separate first sign-in there. Bank SMS reading remains native and requires Android SMS permission in the Money screen.
-      </Note>
-      {sections.map((section) => (
-        <React.Fragment key={section.title}>
-          <Heading>{section.title}</Heading>
-          <Group>
-            {section.items.map((item) => (
-              <Line
+    <Page title="Explore" subtitle="Everything in Stashr, in one place." back={false} bottom={110}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, height: 46, borderRadius: 14, borderWidth: 1, borderColor: theme.line, backgroundColor: theme.surfaceSolid }}>
+        <Icon name="search" size={18} color={theme.textMuted} />
+        <TextInput
+          value={q}
+          onChangeText={setQ}
+          placeholder="Find a feature"
+          placeholderTextColor={theme.textFaint}
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={{ flex: 1, color: theme.heading, fontFamily: theme.font.body, fontSize: 15, paddingVertical: 0 }}
+        />
+        {q ? <Pressable onPress={() => setQ("")} hitSlop={10}><Icon name="close" size={16} color={theme.textMuted} /></Pressable> : null}
+      </View>
+
+      {found ? (
+        found.length ? (
+          <Group>{found.map((item) => <Line key={item.path} title={item.title} subtitle={item.subtitle} icon={item.icon} onPress={() => open(item)} />)}</Group>
+        ) : <Empty title="Nothing found">Try another word.</Empty>
+      ) : (
+        <>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 10 }}>
+            {quick.map((item) => (
+              <Pressable
                 key={item.path}
-                title={item.title}
-                subtitle={item.subtitle}
-                icon={item.icon}
-                right={<Status text={item.native ? "Native" : "Web UI"} tone="ok" />}
                 onPress={() => open(item)}
-              />
+                android_ripple={{ color: alpha(theme.accent, 0.12) }}
+                style={({ pressed }) => ({ width: "22.8%", alignItems: "center", gap: 8, paddingVertical: 14, borderRadius: 16, borderWidth: 1, borderColor: theme.line, backgroundColor: pressed ? alpha(theme.accent, 0.08) : theme.surfaceSolid })}
+              >
+                <View style={{ width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: alpha(theme.accent, 0.14) }}>
+                  <Icon name={item.icon} size={20} color={theme.accent} />
+                </View>
+                <Text numberOfLines={1} style={{ color: theme.heading, fontFamily: theme.font.bodyMedium, fontSize: 12 }}>{short[item.path] || item.title}</Text>
+              </Pressable>
             ))}
-          </Group>
-        </React.Fragment>
-      ))}
+          </View>
+          {sections.map((section) => (
+            <React.Fragment key={section.title}>
+              <Heading>{section.title}</Heading>
+              <Group>
+                {section.items.map((item) => <Line key={item.path} title={item.title} subtitle={item.subtitle} icon={item.icon} onPress={() => open(item)} />)}
+              </Group>
+            </React.Fragment>
+          ))}
+        </>
+      )}
     </Page>
   );
 }

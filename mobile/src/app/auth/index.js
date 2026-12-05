@@ -1,5 +1,5 @@
 import React from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Image, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
@@ -15,14 +15,11 @@ const FEATURES = [
   { icon: "fingerprint", title: "Biometric unlock", body: "Open your vault with a touch." },
 ];
 
-/** Shield logo. */
+/** The Stashr logo (the app icon). */
 function HeroMark() {
-  const { theme } = useTheme();
   return (
     <View style={styles.markWrap}>
-      <View style={[styles.mark, { backgroundColor: theme.accent }]}>
-        <Icon name="shieldCheck" size={44} color={theme.onAccent} strokeWidth={1.8} />
-      </View>
+      <Image source={require("../../../assets/logo.png")} style={styles.logo} accessibilityLabel="Stashr" />
     </View>
   );
 }
@@ -79,6 +76,7 @@ export default function Welcome() {
 }
 
 const styles = StyleSheet.create({
+  logo: { width: 112, height: 112, borderRadius: 26 },
   safe: { flex: 1, paddingHorizontal: 22, paddingBottom: 16 },
   markWrap: { width: 120, height: 120, alignItems: "center", justifyContent: "center", marginTop: 12, marginBottom: 8 },
   mark: { width: 84, height: 84, borderRadius: 20, alignItems: "center", justifyContent: "center", shadowOpacity: 0, shadowRadius: 30, shadowOffset: { width: 0, height: 14 }, elevation: 0 },

@@ -119,15 +119,11 @@ export default function Vault() {
       <FadeIn style={styles.top}>
         <View style={{ flex: 1 }}>
           <Text style={{ color: theme.heading, fontFamily: theme.font.display, fontSize: 26, letterSpacing: -0.4 }}>Vault</Text>
-          <Text style={{ color: theme.textMuted, fontFamily: theme.font.body, fontSize: 13, marginTop: 2 }}>
+          <Text numberOfLines={1} style={{ color: theme.textMuted, fontFamily: theme.font.body, fontSize: 13, marginTop: 2 }}>
             {greeting()}, {firstName}
           </Text>
         </View>
         <IconButton name={selecting ? "close" : "check"} active={selecting} onPress={() => (selecting ? stopSelecting() : setSelecting(true))} />
-        <View style={{ width: 10 }} />
-        <IconButton name="search" onPress={() => router.push("/search")} />
-        <View style={{ width: 10 }} />
-        <IconButton name="folder" onPress={() => router.push("/projects")} />
         <View style={{ width: 10 }} />
         <IconButton name="lock" onPress={lock} />
         <View style={{ width: 10 }} />
