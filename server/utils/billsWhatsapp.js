@@ -82,4 +82,4 @@ async function groupTick({ now = Date.now(), send } = {}) {
     return sent;
 }
 
-module.exports = { settingsOf, saveSettings, keyFor, groupText, groupTick, cleanDays };
+module.exports = { settingsOf, saveSettings, keyFor, groupText, groupTick, cleanDays, tabletOf };

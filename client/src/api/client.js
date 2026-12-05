@@ -824,6 +824,16 @@ export const saveBill = (id, body) => instance.patch(`/bills/${id}`, body).then(
 export const deleteBill = (id) => instance.delete(`/bills/${id}`).then((r) => r.data);
 export const payBill = (id, body = {}) => instance.post(`/bills/${id}/pay`, body).then((r) => r.data);
 export const unpayBill = (id) => instance.post(`/bills/${id}/unpay`).then((r) => r.data);
+/* My vehicles: each vehicle and its papers (insurance, PUC, RC…) with expiry dates and reminders. */
+export const getVehicleSettings = () => instance.get("/vehicles/settings").then((r) => r.data);
+export const saveVehicleSettings = (body) => instance.put("/vehicles/settings", body).then((r) => r.data);
+export const getVehicles = () => instance.get("/vehicles").then((r) => r.data);
+export const addVehicle = (body) => instance.post("/vehicles", body).then((r) => r.data);
+export const saveVehicle = (id, body) => instance.patch(`/vehicles/${id}`, body).then((r) => r.data);
+export const deleteVehicle = (id) => instance.delete(`/vehicles/${id}`).then((r) => r.data);
+export const addVehicleDoc = (id, body) => instance.post(`/vehicles/${id}/docs`, body).then((r) => r.data);
+export const saveVehicleDoc = (id, docId, body) => instance.patch(`/vehicles/${id}/docs/${docId}`, body).then((r) => r.data);
+export const deleteVehicleDoc = (id, docId) => instance.delete(`/vehicles/${id}/docs/${docId}`).then((r) => r.data);
 export const readBillText = (text) => instance.post("/bills/read", { text }).then((r) => r.data);
 export const readBillPdf = (file, password) => instance.post("/bills/read", file, {
   headers: { "Content-Type": "application/octet-stream", ...(password ? { "x-bill-password": encodeURIComponent(password) } : {}) },

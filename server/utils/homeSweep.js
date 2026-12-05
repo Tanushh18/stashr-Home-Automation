@@ -50,6 +50,8 @@ function startHomeSweep() {
         require("./linkedin").tickAll().catch((e) => console.log("[linkedin] tick failed:", e.message))
             .then(() => require("./naukri").tickAll()).catch((e) => console.log("[naukri] tick failed:", e.message));
         require("./bills").dailyNote({ send: automation.sendTelegram }).catch((e) => console.log("[bills] note failed:", e.message));
+        require("./vehicles").dailyNote({ send: automation.sendTelegram }).catch((e) => console.log("[vehicles] note failed:", e.message))
+            .then(() => require("./vehiclesWhatsapp").groupTick()).catch((e) => console.log("[vehicles] whatsapp failed:", e.message));
         require("./billsWhatsapp").groupTick().catch((e) => console.log("[bills] whatsapp note failed:", e.message));
         require("../router/expensesGmail").autoTick().catch((e) => console.log("[gmail] auto check failed:", e.message));
         phonePush.nudgeStale().catch((e) => console.log("[home] phone push failed:", e.message));

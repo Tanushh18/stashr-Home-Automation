@@ -43,6 +43,7 @@ const LeadsApp = lazy(() => import("./Pages/LeadsApp/LeadsApp"));
 const JobAgentTest = lazy(() => import("./Pages/JobAgentTest/JobAgentTest"));
 const GgnAdmin = lazy(() => import("./Pages/GgnAdmin/GgnAdmin"));
 const Bills = lazy(() => import("./Pages/Bills/Bills"));
+const Vehicles = lazy(() => import("./Pages/Vehicles/Vehicles"));
 const Money = lazy(() => import("./Pages/Money/Money"));
 const Forgot = lazy(() => import("./Pages/Forgot/Forgot"));
 const RenderDashboard = lazy(() => import("./Pages/Render/RenderDashboard"));
@@ -182,6 +183,7 @@ export default function App() {
           <Route path="/generator" element={<RequireVault><Suspense fallback={<Splash />}><Generator /></Suspense></RequireVault>} />
           <Route path="/money" element={<RequireVault><Suspense fallback={<Splash />}><Money /></Suspense></RequireVault>} />
           <Route path="/bills" element={<RequireVault><Suspense fallback={<Splash />}><Bills /></Suspense></RequireVault>} />
+          <Route path="/vehicles" element={<RequireVault><Suspense fallback={<Splash />}><Vehicles /></Suspense></RequireVault>} />
           <Route path="/smart-home" element={<RequireVault><Suspense fallback={<Splash />}><SmartHome /></Suspense></RequireVault>} />
           <Route path="/places" element={<RequireVault><Suspense fallback={<Splash />}><PlacesPage /></Suspense></RequireVault>} />
           <Route path="/whatsapp" element={<RequireVault><Suspense fallback={<Splash />}><WhatsAppSender /></Suspense></RequireVault>} />
