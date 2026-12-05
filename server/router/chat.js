@@ -28,11 +28,13 @@ const rateLimit = require("../middlewares/rateLimit");
 const ChatSettings = require("../models/chatSettings");
 const { seal, unseal } = require("../models/EncDecManager");
 const { FORMAT } = require("../aiGateway/lib/keys");
+const routing = require("../aiGateway/lib/routing");
 
 const router = express.Router();
 router.use(express.json({ limit: "20mb" }));   // photos travel as data URLs; the rest of the API keeps its 1 MB limit
 
 const DEFAULT_GATEWAY = "https://ai.130-210-11-74.sslip.io";
+const LOCAL_WAIT_MS = 15000;                 // how long the chat waits for the local model's first words before Groq answers
 const MAX_MESSAGES = 200;
 const MAX_TEXT = 200000;
 const MAX_IMAGE_CHARS = 8 * 1024 * 1024;     // one image as a data URL (~6 MB file)
@@ -317,46 +319,61 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
             }
         }
 
-        let local = "", failed = "";
-        let r = null;
-        try { r = await fetchImpl(c.base + "/chat/completions", { method: "POST", headers: headersFor(c), body: JSON.stringify({ model, stream: true, messages: convo }), signal: ctrl.signal }); }
-        catch (e) { if (e.name === "AbortError") throw e; failed = "The Stashr AI gateway could not be reached."; }
-        if (r && !r.ok) {
-            const err = await upstreamError(r, c);
-            if (err.status !== 502 || !mayAsk) throw err;   // a refused key or a quota is the user's to fix, not Groq's
-            failed = err.message;
-        }
+        let local = "", failed = "", slow = false;
+        // "auto": the gateway picks the model from the task. Name the task from the last question only: the gateway would
+        // otherwise read these instructions and the whole chat too, and send even "hi" to its biggest (slowest) model.
+        const task = model === "auto" ? routing.classify(question || "hi") : undefined;
+        // no answer from the local model within LOCAL_WAIT_MS (a cold or busy model on the CPU): Groq answers instead
+        const gw = new AbortController();
+        ctrl.signal.addEventListener("abort", () => gw.abort());
+        const canSkip = mayAsk && teacher.groqReady();
+        const waitMs = Math.max(1000, Number(process.env.CHAT_LOCAL_WAIT_MS) || LOCAL_WAIT_MS);
+        const timer = canSkip ? setTimeout(() => { if (!local) { slow = true; gw.abort(); } }, waitMs) : null;
         openSse(res, model);
-        if (r && r.ok && r.body) {
-            // pass the stream through, keep its text, and hold back its [DONE] until we know whether Groq must answer
-            const dec = new TextDecoder();
-            let buf = "";
-            for await (const chunk of r.body) {
-                buf += dec.decode(chunk, { stream: true });
-                let i;
-                while ((i = buf.indexOf("\n")) >= 0) {
-                    const line = buf.slice(0, i).trim();
-                    buf = buf.slice(i + 1);
-                    if (!line.startsWith("data:")) continue;
-                    const data = line.slice(5).trim();
-                    if (data === "[DONE]") continue;
-                    let j; try { j = JSON.parse(data); } catch (e) { continue; }
-                    if (j.error) { failed = (j.error && j.error.message) || "The local model stopped."; continue; }
-                    const piece = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
-                    if (piece) local += piece;
-                    sse(res, data);
-                    if (res.flush) res.flush();
+        if (!fresh) { sse(res, { stashr: { status: "Thinking…" } }); if (res.flush) res.flush(); }
+        let r = null;
+        try {
+            try { r = await fetchImpl(c.base + "/chat/completions", { method: "POST", headers: headersFor(c), body: JSON.stringify({ model, stream: true, messages: convo, ...(task ? { task } : {}) }), signal: gw.signal }); }
+            catch (e) { if (e.name !== "AbortError") failed = "The Stashr AI gateway could not be reached."; else if (!slow) throw e; }
+            if (r && !r.ok) {
+                const err = await upstreamError(r, c);
+                if (err.status !== 502 || !mayAsk) throw err;   // a refused key or a quota is the user's to fix, not Groq's
+                failed = err.message;
+            }
+            if (r && r.ok && r.body) {
+                // pass the stream through, keep its text, and hold back its [DONE] until we know whether Groq must answer
+                const dec = new TextDecoder();
+                let buf = "";
+                for await (const chunk of r.body) {
+                    buf += dec.decode(chunk, { stream: true });
+                    let i;
+                    while ((i = buf.indexOf("\n")) >= 0) {
+                        const line = buf.slice(0, i).trim();
+                        buf = buf.slice(i + 1);
+                        if (!line.startsWith("data:")) continue;
+                        const data = line.slice(5).trim();
+                        if (data === "[DONE]") continue;
+                        let j; try { j = JSON.parse(data); } catch (e) { continue; }
+                        if (j.error) { failed = (j.error && j.error.message) || "The local model stopped."; continue; }
+                        const piece = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
+                        if (piece) local += piece;
+                        sse(res, data);
+                        if (res.flush) res.flush();
+                    }
                 }
             }
-        }
+        } catch (e) {
+            if (!(e.name === "AbortError" && slow)) throw e;
+        } finally { clearTimeout(timer); }
+        if (slow && !local) failed = "The local model was slow, so Groq answered.";
 
         if ((failed || teacher.dontKnow(local)) && mayAsk && teacher.groqReady()) {
-            sse(res, { stashr: { replace: true, by: "groq", status: "Asking Groq…", note: failed ? "The local model failed, so Groq answered." : "The local model did not know, so Groq answered and taught it." } });
+            sse(res, { stashr: { replace: true, by: "groq", status: "Asking Groq…", note: slow ? "The local model was slow, so Groq answered." : failed ? "The local model failed, so Groq answered." : "The local model did not know, so Groq answered and taught it." } });
             if (res.flush) res.flush();
             if (!searched && !failed) hits = await teacher.liveSearch(text).catch(() => []);   // it did not know: today's web may
             const g = await teacher.askGroq(convo, { hits });
             if (g) {
-                sse(res, { choices: [{ delta: { content: g.text + teacher.sourceList(hits) } }], stashr: { model: "groq", label: failed ? "Groq" : "Groq · taught the local model" } });
+                sse(res, { choices: [{ delta: { content: g.text + teacher.sourceList(hits) } }], stashr: { model: "groq", label: slow ? "Groq · local was slow" : failed ? "Groq" : "Groq · taught the local model" } });
                 // teach: only answers to a real question, not to a failure of the local model with nothing to learn
                 if (learner) await teacher.teach(learner, question, g.text, g.model).catch(() => false);
             } else sse(res, { error: { message: failed || "The local model did not know, and Groq could not answer right now." } });

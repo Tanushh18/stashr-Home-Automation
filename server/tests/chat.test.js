@@ -214,9 +214,46 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
         const other = "sk-stashr_" + "b".repeat(43);
         await request(app).put("/api/chat/settings").set(auth).send({ apiKey: other });
         const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "hi" }] });
-        expect(r.status).toBe(400);
-        expect(r.body.error).toContain("refused the key");
-        expect(r.body.error).not.toContain(other);
+        // the stream is open at once ("Thinking…"), so the error comes as an event the chat shows
+        expect(r.status).toBe(200);
+        const err = r.text.split("\n\n").map((e) => e.replace(/^data: /, "")).filter((e) => e.startsWith("{")).map((e) => JSON.parse(e)).find((j) => j.error);
+        expect(err.error.message).toContain("refused the key");
+        expect(r.text).not.toContain(other);
+        expect(groqAsked.length).toBe(0);                                      // the user's key problem is not Groq's to answer
+    });
+
+    test("auto: the task is named from the question alone, so \"hi\" is not sent to the biggest model", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "hi" }] });
+        expect(JSON.parse(calls.at(-1).opts.body).task).toBe("quick");
+        await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "hi kya haal hai bhai" }] });
+        expect(JSON.parse(calls.at(-1).opts.body).task).toBe("hindi");
+        await request(app).post("/api/chat/completions").set(auth).send({ model: "llama3.2:3b", messages: [{ role: "user", content: "hi" }] });
+        expect(JSON.parse(calls.at(-1).opts.body).task).toBe(undefined);    // a model picked by hand is used as it is
+    });
+
+    test("a local model that says nothing for too long: Groq answers instead", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        process.env.CHAT_LOCAL_WAIT_MS = "1000";
+        const realFetchNow = chat.fetch;
+        // a gateway that holds the answer back (a cold model) until it is aborted
+        chat.fetch = async (url, opts = {}) => {
+            if (!url.endsWith("/chat/completions")) return realFetchNow(url, opts);
+            calls.push({ url, opts });
+            return new Promise((resolve, reject) => opts.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))));
+        };
+        try {
+            const t0 = Date.now();
+            const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "what is a CPU" }] });
+            expect(Date.now() - t0 < 5000).toBe(true);
+            expect(r.text).toContain('"status":"Thinking…"');
+            expect(r.text).toContain("Groq · local was slow");
+            expect(r.text).toContain("Season 6");                              // the fake Groq's answer
+            expect(r.text.trim().endsWith("data: [DONE]")).toBe(true);
+            // without Groq it just waits for the local model (here: the user stops it)
+        } finally { delete process.env.CHAT_LOCAL_WAIT_MS; chat.fetch = realFetchNow; }
     });
 
     test("models list (with auto) and the key test use the gateway", async () => {

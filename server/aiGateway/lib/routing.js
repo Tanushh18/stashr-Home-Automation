@@ -28,7 +28,9 @@ function classify(text) {
 
 /** Returns { task, model } where model is a registered+enabled+allowed model (or null). */
 function route({ allowed, messages, settings, hint }) {
-  const text = messages.filter((m) => m.role !== "assistant").map((m) => m.content).join("\n");
+  // what the user asked, not the caller's own instructions: a system prompt that mentions Hinglish or code must not
+  // send every question to the "hindi" or "code" model
+  const text = messages.filter((m) => m.role === "user").map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
   const task = hint && TASKS.includes(hint) ? hint : classify(text);
   const table = { ...DEFAULT_ROUTING, ...(settings.routing || {}) };
   const want = table[task];
