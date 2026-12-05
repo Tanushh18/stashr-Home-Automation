@@ -11,6 +11,7 @@ import "./Chat.css";
  * Stashr Chat: a ChatGPT-style chat on the account's own API key. Inside Stashr at /chat, and as its own installable
  * app (PWA) at /chat-app. Text streams in; photos (upload, paste, drop or the camera) go to a vision model; voice works
  * as dictation (mic), read-aloud per answer, and hands-free Talk mode (listen → answer → speak → listen again).
+ * It runs on the account's Stashr AI gateway key; photos are described by the server first (the gateway reads text only).
  */
 
 /* ---------- install prompt (the browser fires it once, maybe before this page mounts) ---------- */
@@ -42,14 +43,14 @@ const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|js|jsx|ts|tsx|mjs|cjs|py|java|
 const SUGGESTIONS = ["Explain this in simple Hinglish: how does HTTPS work?", "Write a polite WhatsApp message to reschedule a meeting", "Give me a 20-minute home workout", "Debug this: my React state is not updating"];
 
 /* A photo, shrunk so it travels fast and fits the provider's limits. */
-const shrinkImage = (src, max = 1600) => new Promise((resolve, reject) => {
+const shrinkImage = (src, max = 1280) => new Promise((resolve, reject) => {
   const img = new Image();
   img.onload = () => {
     const k = Math.min(1, max / Math.max(img.width, img.height));
     const c = document.createElement("canvas");
     c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
     c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-    resolve(c.toDataURL("image/jpeg", 0.85));
+    resolve(c.toDataURL("image/jpeg", 0.8));
   };
   img.onerror = () => reject(new Error("That image could not be opened."));
   img.src = src;
@@ -567,8 +568,8 @@ export default function ChatPage({ standalone = false }) {
         <div className="sc-list" ref={listRef} onScroll={onScroll}>
           {settings && !settings.hasKey ? (
             <div className="sc-center"><div className="sc-card">
-              <h2>Add your API key</h2>
-              <p className="sc-set__muted">Chat runs on your own key: OpenAI, Groq, OpenRouter, Gemini, your Stashr AI gateway key, or any OpenAI-compatible service.</p>
+              <h2>Add your Stashr AI key</h2>
+              <p className="sc-set__muted">Chat runs on your own Stashr AI gateway key (sk-stashr_…).</p>
               <ChatSettingsPanel compact onSaved={() => refreshSettings()} />
             </div></div>
           ) : !messages.length ? (
@@ -614,10 +615,10 @@ export default function ChatPage({ standalone = false }) {
           <input ref={fileRef} type="file" hidden multiple accept="image/*,text/*,.md,.csv,.json,.js,.jsx,.ts,.tsx,.py,.java,.c,.cpp,.go,.rs,.html,.css,.xml,.yml,.yaml,.log,.sql,.sh" onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
           <input ref={captureRef} type="file" hidden accept="image/*" capture="environment" onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
         </form>
-        <p className="sc-foot">{notice || (hasPhoto && settings?.visionModel && currentModel === settings?.defaultModel ? `Photos are answered by ${settings.visionModel}.` : "Answers can be wrong. Chats are saved on this device.")}</p>
+        <p className="sc-foot">{notice || (hasPhoto ? "Stashr reads the photo first, then answers." : "Answers can be wrong. Chats are saved on this device.")}</p>
       </section>
 
-      {camera && <CameraModal onClose={() => setCamera(false)} onShot={async (url) => { setCamera(false); setAttach((a) => [...a, { id: newId(), kind: "image", name: "camera.jpg", url }]); shrinkImage(url).then((small) => setAttach((a) => a.map((x) => (x.url === url ? { ...x, url: small } : x)))).catch(() => {}); }} />}
+      {camera && <CameraModal onClose={() => setCamera(false)} onShot={async (url) => { setCamera(false); const small = await shrinkImage(url).catch(() => url); setAttach((a) => [...a, { id: newId(), kind: "image", name: "camera.jpg", url: small }]); }} />}
       {showSettings && (
         <div className="sc-modal" role="dialog" aria-modal="true" aria-label="Chat settings" onClick={() => setShowSettings(false)}>
           <div className="sc-card sc-card--modal" onClick={(e) => e.stopPropagation()}>

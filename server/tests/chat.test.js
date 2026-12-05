@@ -5,34 +5,35 @@ const mongoose = require("mongoose");
 const request = require("supertest");
 
 process.env.SECRET_KEY = "test-secret"; process.env.CRYPTO_SECRET_KEY = "test-crypto-secret"; process.env.RATE_LIMIT_MAX = "1000"; process.env.ALLOW_SIGNUP = "true"; process.env.HOME_ROUTING = "off";
+delete process.env.AI_GATEWAY_URL;
 const app = require("../app");
 const User = require("../models/schema");
 const ChatSettings = require("../models/chatSettings");
 const chat = require("../router/chat");
 const { unseal } = require("../models/EncDecManager");
 
-const KEY = "sk-test-1234567890abcdWXYZ";
+const KEY = "sk-stashr_" + "a".repeat(39) + "WXYZ";       // the gateway's format: sk-stashr_ + 43 characters
+const GATEWAY = "https://ai.130-210-11-74.sslip.io/v1";
 
-describe("Stashr Chat (own API key)", () => {
-    let mongo, calls;
-    const realFetch = chat.fetch;
+describe("Stashr Chat (own Stashr AI key)", () => {
+    let mongo, calls, described;
+    const realFetch = chat.fetch, realDescribe = chat.describePhoto;
     beforeAll(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
-    afterAll(async () => { chat.fetch = realFetch; await mongoose.disconnect(); await mongo.stop(); });
+    afterAll(async () => { chat.fetch = realFetch; chat.describePhoto = realDescribe; await mongoose.disconnect(); await mongo.stop(); });
     beforeEach(async () => {
         for (const M of [User, ChatSettings]) await M.deleteMany({});
-        calls = [];
-        // a fake provider: models, a two-chunk streamed answer, Whisper and TTS
+        calls = []; described = [];
+        chat.describePhoto = async (url, question) => { described.push(question); return "a teal card with the word TEST"; };
+        // a fake gateway: models and a two-chunk streamed answer
         chat.fetch = async (url, opts = {}) => {
             calls.push({ url, opts });
             const auth = (opts.headers || {}).Authorization;
-            if (auth !== "Bearer " + KEY) return new Response(JSON.stringify({ error: { message: "Incorrect API key provided: " + String(auth).slice(7) } }), { status: 401 });
-            if (url.endsWith("/models")) return Response.json({ data: [{ id: "gpt-4o-mini" }, { id: "whisper-1" }, { id: "gpt-4o" }] });
+            if (auth !== "Bearer " + KEY) return new Response(JSON.stringify({ error: { message: "Invalid or missing API key." } }), { status: 401 });
+            if (url.endsWith("/models")) return Response.json({ data: [{ id: "qwen3.5:9b" }, { id: "llama3.2:3b" }] });
             if (url.endsWith("/chat/completions")) {
                 const sse = 'data: {"choices":[{"delta":{"content":"Na"}}]}\n\ndata: {"choices":[{"delta":{"content":"maste"}}]}\n\ndata: [DONE]\n\n';
                 return new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } });
             }
-            if (url.endsWith("/audio/transcriptions")) return Response.json({ text: " hello there " });
-            if (url.endsWith("/audio/speech")) return new Response(Buffer.from("ID3fakeaudio"), { status: 200 });
             return new Response("nope", { status: 404 });
         };
     });
@@ -42,55 +43,54 @@ describe("Stashr Chat (own API key)", () => {
         const r = await request(app).post("/login").send({ email, password: "master-pass", client: "mobile" });
         return { Authorization: `Bearer ${r.body.token}` };
     };
-    const saveKey = (auth, extra = {}) => request(app).put("/api/chat/settings").set(auth).send({ provider: "openai", apiKey: KEY, ...extra });
+    const saveKey = (auth, extra = {}) => request(app).put("/api/chat/settings").set(auth).send({ apiKey: KEY, ...extra });
 
     test("needs sign-in", async () => {
         expect((await request(app).get("/api/chat/settings")).status).toBe(401);
         expect((await request(app).post("/api/chat/completions").send({ messages: [{ role: "user", content: "hi" }] })).status).toBe(401);
     });
 
-    test("the key is saved sealed and only its last four characters ever come back", async () => {
+    test("only a Stashr AI key is taken; it is saved sealed and only its last four characters come back", async () => {
         const auth = await signUp();
-        const empty = await request(app).get("/api/chat/settings").set(auth);
-        expect(empty.body.hasKey).toBe(false);
-        expect(empty.body.providers.map((p) => p.id)).toContain("groq");
-        const r = await saveKey(auth, { defaultModel: "gpt-4o", voice: "provider" });
+        expect((await request(app).get("/api/chat/settings").set(auth)).body).toMatchObject({ provider: "stashr", hasKey: false, defaultModel: "auto" });
+        for (const apiKey of ["sk-proj-abcdefghijklmnopqrstuvwxyz123456", "sk-stashr_short", "gsk_abcdefghijklmnopqrstuvwxyz"]) {
+            const r = await request(app).put("/api/chat/settings").set(auth).send({ apiKey });
+            expect(r.status).toBe(400);
+            expect(r.body.error).toContain("sk-stashr_");
+        }
+        const r = await saveKey(auth, { defaultModel: "qwen3.5:9b" });
         expect(r.status).toBe(200);
-        expect(r.body).toMatchObject({ provider: "openai", hasKey: true, keyHint: "WXYZ", defaultModel: "gpt-4o", voice: "provider" });
+        expect(r.body).toMatchObject({ provider: "stashr", hasKey: true, keyHint: "WXYZ", defaultModel: "qwen3.5:9b" });
         expect(JSON.stringify(r.body)).not.toContain(KEY);
         const row = await ChatSettings.findOne({}).lean();
         expect(row.keySealed.startsWith("gcm:")).toBe(true);
-        expect(row.keySealed).not.toContain(KEY);
         expect(unseal(row.keySealed)).toBe(KEY);
-        // saving other settings keeps the key; an empty apiKey does not erase it
-        const again = await request(app).put("/api/chat/settings").set(auth).send({ apiKey: "", systemPrompt: "Be short." });
-        expect(again.body).toMatchObject({ hasKey: true, systemPrompt: "Be short." });
-        const gone = await request(app).delete("/api/chat/settings/key").set(auth);
-        expect(gone.body.hasKey).toBe(false);
+        // other settings keep the key; an empty apiKey does not erase it; old provider fields are ignored
+        const again = await request(app).put("/api/chat/settings").set(auth).send({ apiKey: "", systemPrompt: "Be short.", provider: "openai", baseUrl: "https://evil.example/v1" });
+        expect(again.body).toMatchObject({ provider: "stashr", hasKey: true, systemPrompt: "Be short." });
+        expect((await request(app).delete("/api/chat/settings/key").set(auth)).body.hasKey).toBe(false);
     });
 
-    test("bad input is refused: unknown provider, odd key, private or plain-http addresses", async () => {
+    test("a key saved earlier for another provider is refused before any call", async () => {
         const auth = await signUp();
-        expect((await request(app).put("/api/chat/settings").set(auth).send({ provider: "nope" })).status).toBe(400);
-        expect((await request(app).put("/api/chat/settings").set(auth).send({ apiKey: "has space in it" })).status).toBe(400);
-        for (const baseUrl of ["http://api.example.com/v1", "https://127.0.0.1/v1", "https://localhost/v1", "https://10.0.0.5/v1", "https://[::1]/v1", "https://169.254.169.254/latest"]) {
-            const r = await request(app).put("/api/chat/settings").set(auth).send({ provider: "custom", baseUrl, apiKey: KEY });
-            expect(r.status).toBe(400);
-        }
-        expect((await request(app).put("/api/chat/settings").set(auth).send({ provider: "custom", apiKey: KEY })).status).toBe(400);   // no address
-    });
-
-    test("one account never uses another account's key", async () => {
-        const ana = await signUp();
-        await saveKey(ana);
-        const bob = await signUp("bob@example.com");
-        const r = await request(app).post("/api/chat/completions").set(bob).send({ messages: [{ role: "user", content: "hi" }] });
+        const owner = (await User.findOne({}))._id;
+        await ChatSettings.create({ owner, provider: "openai", keySealed: require("../models/EncDecManager").seal("sk-proj-old-openai-key-123456"), keyHint: "3456" });
+        const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "hi" }] });
         expect(r.status).toBe(400);
-        expect(r.body.error).toContain("API key");
+        expect(r.body.error).toContain("not a Stashr AI key");
         expect(calls.length).toBe(0);
     });
 
-    test("an answer streams through from the provider with the saved key and a system prompt", async () => {
+    test("one account never uses another account's key", async () => {
+        await saveKey(await signUp());
+        const bob = await signUp("bob@example.com");
+        const r = await request(app).post("/api/chat/completions").set(bob).send({ messages: [{ role: "user", content: "hi" }] });
+        expect(r.status).toBe(400);
+        expect(r.body.error).toContain("Stashr AI key");
+        expect(calls.length).toBe(0);
+    });
+
+    test("an answer streams through from the Stashr AI gateway with the saved key, model auto by default", async () => {
         const auth = await signUp();
         await saveKey(auth);
         const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "hi" }] });
@@ -98,62 +98,75 @@ describe("Stashr Chat (own API key)", () => {
         expect(r.headers["content-type"]).toContain("text/event-stream");
         expect(r.text).toContain('"Na"');
         expect(r.text).toContain("[DONE]");
+        expect(calls[0].url).toBe(GATEWAY + "/chat/completions");
         const sent = JSON.parse(calls[0].opts.body);
-        expect(calls[0].url).toBe("https://api.openai.com/v1/chat/completions");
-        expect(sent).toMatchObject({ model: "gpt-4o-mini", stream: true });
+        expect(sent).toMatchObject({ model: "auto", stream: true });
         expect(sent.messages[0].role).toBe("system");
         expect(sent.messages[1]).toEqual({ role: "user", content: "hi" });
     });
 
-    test("a photo goes to the vision model; non-images and bad roles are refused before the provider", async () => {
+    test("the gateway address follows AI_GATEWAY_URL", async () => {
+        process.env.AI_GATEWAY_URL = "https://ai.example.test/";
+        try { expect(await chat.gatewayUrl()).toBe("https://ai.example.test/v1"); }
+        finally { delete process.env.AI_GATEWAY_URL; }
+        expect(await chat.gatewayUrl()).toBe(GATEWAY);
+    });
+
+    test("a photo is described first and the gateway gets text only", async () => {
         const auth = await signUp();
-        await saveKey(auth, { defaultModel: "gpt-4o-mini", visionModel: "gpt-4o" });
-        const img = "data:image/png;base64," + Buffer.from("fakepng").toString("base64");
-        const ok = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: [{ type: "text", text: "what is this?" }, { type: "image_url", image_url: { url: img } }] }] });
+        await saveKey(auth);
+        const img = "data:image/jpeg;base64," + Buffer.from("fakejpeg").toString("base64");
+        const old = { role: "user", content: [{ type: "text", text: "earlier one" }, { type: "image_url", image_url: { url: img } }] };
+        const ok = await request(app).post("/api/chat/completions").set(auth).send({ messages: [old, { role: "assistant", content: "ok" }, { role: "user", content: [{ type: "text", text: "what is this?" }, { type: "image_url", image_url: { url: img } }] }] });
         expect(ok.status).toBe(200);
         const sent = JSON.parse(calls[0].opts.body);
-        expect(sent.model).toBe("gpt-4o");
-        expect(sent.messages[1].content[1].image_url.url).toBe(img);
-        calls = [];
-        const pdf = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:application/pdf;base64,AAAA" } }] }] });
-        expect(pdf.status).toBe(400);
-        const role = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "tool", content: "x" }] });
-        expect(role.status).toBe(400);
-        const model = await request(app).post("/api/chat/completions").set(auth).send({ model: "bad model name!", messages: [{ role: "user", content: "x" }] });
-        expect(model.status).toBe(400);
+        expect(described).toEqual(["what is this?"]);                     // only the newest photo is read
+        expect(sent.messages.every((m) => typeof m.content === "string")).toBe(true);
+        expect(sent.messages[1].content).toBe("[Photo 1 attached earlier]\n\nearlier one");
+        expect(sent.messages[3].content).toBe("[Photo 1: a teal card with the word TEST]\n\nwhat is this?");
+        expect(JSON.stringify(sent)).not.toContain("base64");
+    });
+
+    test("a photo that cannot be read still gets an answer, and says so", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        chat.describePhoto = async () => null;
+        const img = "data:image/png;base64," + Buffer.from("fakepng").toString("base64");
+        await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: img } }] }] });
+        expect(JSON.parse(calls[0].opts.body).messages[1].content).toBe("[Photo 1: attached, but it could not be read]");
+    });
+
+    test("non-photos, bad roles and odd model names are refused before the gateway", async () => {
+        const auth = await signUp();
+        await saveKey(auth);
+        expect((await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:application/pdf;base64,AAAA" } }] }] })).status).toBe(400);
+        expect((await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "tool", content: "x" }] })).status).toBe(400);
+        expect((await request(app).post("/api/chat/completions").set(auth).send({ model: "bad model!", messages: [{ role: "user", content: "x" }] })).status).toBe(400);
         expect(calls.length).toBe(0);
     });
 
     test("a refused key is reported without echoing it", async () => {
         const auth = await signUp();
-        await request(app).put("/api/chat/settings").set(auth).send({ provider: "openai", apiKey: "sk-wrong-key-000000" });
+        const other = "sk-stashr_" + "b".repeat(43);
+        await request(app).put("/api/chat/settings").set(auth).send({ apiKey: other });
         const r = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "hi" }] });
         expect(r.status).toBe(400);
-        expect(r.body.error).toContain("refused the API key");
-        expect(r.body.error).not.toContain("sk-wrong-key-000000");
+        expect(r.body.error).toContain("refused the key");
+        expect(r.body.error).not.toContain(other);
     });
 
-    test("models list, key test, speech to text and text to speech use the provider", async () => {
+    test("models list (with auto) and the key test use the gateway", async () => {
         const auth = await signUp();
         await saveKey(auth);
-        const m = await request(app).get("/api/chat/models").set(auth);
-        expect(m.body.models).toEqual(["gpt-4o", "gpt-4o-mini"]);   // whisper is not a chat model
+        expect((await request(app).get("/api/chat/models").set(auth)).body.models).toEqual(["auto", "qwen3.5:9b", "llama3.2:3b"]);
         expect((await request(app).post("/api/chat/settings/test").set(auth)).body).toEqual({ ok: true, models: 2 });
-        const t = await request(app).post("/api/chat/transcribe").set(auth).send({ audio: Buffer.from("webmdata").toString("base64"), mime: "audio/webm;codecs=opus" });
-        expect(t.body).toEqual({ text: "hello there" });
-        expect(calls.at(-1).opts.body instanceof FormData).toBe(true);
-        expect((await request(app).post("/api/chat/transcribe").set(auth).send({ audio: "AAAA", mime: "video/mp4" })).status).toBe(400);
-        const s = await request(app).post("/api/chat/speech").set(auth).send({ text: "Namaste" });
-        expect(s.status).toBe(200);
-        expect(s.headers["content-type"]).toContain("audio/mpeg");
+        expect(calls[0].url).toBe(GATEWAY + "/models");
     });
 
-    test("a provider without speech-to-text says so instead of failing upstream", async () => {
+    test("the old speech routes are gone (voice runs in the browser)", async () => {
         const auth = await signUp();
-        await request(app).put("/api/chat/settings").set(auth).send({ provider: "openrouter", apiKey: KEY });
-        const r = await request(app).post("/api/chat/transcribe").set(auth).send({ audio: "AAAA", mime: "audio/webm" });
-        expect(r.status).toBe(400);
-        expect(calls.length).toBe(0);
+        expect((await request(app).post("/api/chat/transcribe").set(auth).send({})).status).not.toBe(200);
+        expect((await request(app).post("/api/chat/speech").set(auth).send({})).status).not.toBe(200);
     });
 
     test("photos larger than the 1 MB API default are accepted on the chat route", async () => {

@@ -758,7 +758,7 @@ export default function Settings() {
               {(profile?.isAdmin || String(profile?.email || "").trim().toLowerCase() === ADMIN_EMAIL) && <AdminNeedsPanel />}
             </Section>
 
-            <Section id="chat" code="C5" title="Chat & AI key" lede="Your own API key for Stashr Chat (OpenAI, Groq, OpenRouter, Gemini or your Stashr AI gateway). Stored encrypted; never shown again.">
+            <Section id="chat" code="C5" title="Chat & AI key" lede="Your Stashr AI key (sk-stashr_…) for Stashr Chat. Stored encrypted; never shown again.">
               <Group title="Stashr Chat">
                 <div style={{ padding: "0.25rem 1rem 1rem" }}>
                   <ChatSettingsPanel />
