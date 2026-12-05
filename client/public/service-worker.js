@@ -8,7 +8,7 @@
    network and are never stored.
    ══════════════════════════════════════════════════════════ */
 
-const VERSION = "aurelia-v3";
+const VERSION = "aurelia-v4";
 const SHELL_CACHE = `${VERSION}-shell`;
 const ASSET_CACHE = `${VERSION}-assets`;
 

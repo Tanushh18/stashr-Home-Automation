@@ -35,6 +35,8 @@ function usePwaHead() {
             else { el = create(); document.head.appendChild(el); touched.push([el, null]); }
         };
         swap('link[rel="manifest"]', "href", "/leads-app.webmanifest", () => Object.assign(document.createElement("link"), { rel: "manifest", href: "/leads-app.webmanifest" }));
+        swap('link[rel="apple-touch-icon"]', "href", "/icons/leads/apple-touch-icon.png", () => Object.assign(document.createElement("link"), { rel: "apple-touch-icon", href: "/icons/leads/apple-touch-icon.png" }));
+        swap('link[rel="icon"][sizes="32x32"]', "href", "/icons/leads/icon-32.png", () => Object.assign(document.createElement("link"), { rel: "icon", sizes: "32x32", href: "/icons/leads/icon-32.png" }));
         swap('meta[name="theme-color"]', "content", "#08121a", () => { const m = document.createElement("meta"); m.name = "theme-color"; m.content = "#08121a"; return m; });
         return () => {
             document.title = prevTitle;
@@ -76,7 +78,7 @@ function Auth() {
     return (
         <div className="la-auth">
             <form className="la-auth-card" onSubmit={submit}>
-                <div className="la-logo">L</div>
+                <img className="la-logo-img" src="/icons/leads/icon-192.png" alt="ShineOne Estate Leads" width="96" height="96" />
                 <h1>{mode === "login" ? "Sign in to Leads" : "Create account"}</h1>
                 {mode === "register" && <label>Name<input value={f.name} onChange={set("name")} autoComplete="name" /></label>}
                 <label>Mobile number<input value={f.mobile} onChange={set("mobile")} inputMode="numeric" autoComplete="tel" placeholder="10-digit number" /></label>
@@ -257,7 +259,7 @@ function Main({ user }) {
     return (
         <div className="la-app">
             <header className="la-header">
-                <div className="la-title">Leads</div>
+                <div className="la-title"><img className="la-title-logo" src="/icons/leads/icon-32.png" alt="" width="28" height="28" />Leads</div>
                 <div className="la-user">
                     <span>{user?.name}</span>
                     <button className="la-link" onClick={() => api.logout()}>Sign out</button>

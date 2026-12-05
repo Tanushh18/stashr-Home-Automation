@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Stashr Autofill",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Fill your saved Stashr logins on any website with one click.",
   "icons": {
     "16": "icons/icon16.png",
