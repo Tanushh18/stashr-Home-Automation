@@ -65,7 +65,7 @@ object JarvisBubble {
     /** True when the bubble should be on screen. */
     private fun wanted(c: Context): Boolean {
         val p = Prefs(c)
-        if (!p.bubbleOn || !p.jarvisOn || !p.voiceOn) return false
+        if (p.tabletMode || !p.bubbleOn || !p.jarvisOn || !p.voiceOn) return false
         val front = FrontApp.pkg
         if (front.isEmpty() || front == c.packageName || front in LAUNCHERS) return false
         if (JarvisActivity.screenTaken() || PinGate.locked(c)) return false

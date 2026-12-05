@@ -53,6 +53,7 @@ object VoiceListener {
         val c = ctx.applicationContext
         main.post {
             app = c
+            if (Prefs(c).tabletMode) { lastStatus = "tablet mode"; return@post }
             if (!Prefs(c).voiceOn) { lastStatus = "off"; return@post }
             if (!Prefs(c).jarvisOn) { lastStatus = "Jarvis is switched off"; return@post }
             if (ContextCompat.checkSelfPermission(c, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { lastStatus = "no microphone permission"; return@post }

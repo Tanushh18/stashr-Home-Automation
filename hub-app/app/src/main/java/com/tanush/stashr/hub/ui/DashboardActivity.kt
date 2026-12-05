@@ -96,6 +96,8 @@ class DashboardActivity : Activity() {
     private lateinit var toastLine: TextView
     private lateinit var healthList: LinearLayout
     private lateinit var homeScenes: LinearLayout
+    private lateinit var dock: LinearLayout
+    private lateinit var batteryChip: TextView
     private val pages = ArrayList<View>()
     private val railItems = ArrayList<View>()
     private var pageIndex = 0
@@ -121,6 +123,8 @@ class DashboardActivity : Activity() {
         super.onCreate(savedInstanceState)
         // This is the tablet's home screen now, so it can be opened before the tablet is set up: send it to the setup first.
         if (!prefs.paired || prefs.role != "hub") { startActivity(Intent(this, MainActivity::class.java)); finish(); return }
+        // Tablet mode: this is not the home screen right now.
+        if (prefs.tabletMode) { startActivity(Intent(this, TabletModeActivity::class.java)); finish(); return }
         if (!prefs.screenOffAfter) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ui = Ui(this, dark = true)
         HubService.start(this)
@@ -176,8 +180,15 @@ class DashboardActivity : Activity() {
             railItems.add(item)
             col.addView(item, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        // Bottom left: the list of every other app on the tablet.
+        // Bottom left: tablet mode (Stashr off), then the list of every other app on the tablet.
         col.addView(View(this), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        col.addView(ui.column(2).apply {
+            gravity = Gravity.CENTER; isClickable = true; isFocusable = true; contentDescription = "Tablet mode"
+            setPadding(ui.dp(4), ui.dp(12), ui.dp(4), ui.dp(10))
+            addView(ImageView(context).apply { setImageDrawable(LineIcon("power", 0xFFFFC46B.toInt())); layoutParams = LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)) })
+            addView(ui.text("Tablet", 11f, 0xFFFFC46B.toInt()).apply { gravity = Gravity.CENTER })
+            setOnClickListener { TabletModeActivity.confirmEnter(this@DashboardActivity) }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         col.addView(ui.column(2).apply {
             gravity = Gravity.CENTER; isClickable = true; isFocusable = true; contentDescription = "Apps"
             setPadding(ui.dp(4), ui.dp(12), ui.dp(4), ui.dp(10))
@@ -218,7 +229,10 @@ class DashboardActivity : Activity() {
         val right = ui.column(10).apply { gravity = Gravity.END }
         weather = ui.text("", 17f, Color.WHITE, bold = true).apply { background = ui.glass(999); setPadding(ui.dp(20), ui.dp(11), ui.dp(20), ui.dp(11)) }
         statusChip = ui.text("", 13f, 0xE6FFFFFF.toInt()).apply { background = ui.glass(999); setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8)) }
-        right.addView(weather); right.addView(statusChip)
+        batteryChip = ui.text("", 13f, 0xE6FFFFFF.toInt()).apply { background = ui.glass(999); setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8)) }
+        val chipsRow = ui.row(8).apply { gravity = Gravity.END }
+        chipsRow.addView(batteryChip); chipsRow.addView(statusChip)
+        right.addView(weather); right.addView(chipsRow)
         head.addView(right)
         addView(head)
 
@@ -227,6 +241,13 @@ class DashboardActivity : Activity() {
             visibility = if (LocalMode.offline) View.VISIBLE else View.GONE
         }
         addView(offlineBanner)
+
+        // The dock: the pinned apps, one tap away, like a tablet's own home screen. Hold "All apps" to change it.
+        val dockCard = ui.glassCard().apply { setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14)) }
+        dock = ui.row(6)
+        dockCard.addView(HorizontalScrollView(this@DashboardActivity).apply { isHorizontalScrollBarEnabled = false; addView(dock) })
+        addView(dockCard)
+        renderDock()
 
         coming = ui.glassCard().apply { visibility = View.GONE; background = ui.rounded(Color.argb(70, 14, 127, 109), Color.argb(150, 43, 179, 177), 22) }
         addView(coming)
@@ -278,6 +299,10 @@ class DashboardActivity : Activity() {
         mini.addView(ui.pill(null, "home") { cmd("tv home", "TV home") })
         tvCard.addView(HorizontalScrollView(this@DashboardActivity).apply { isHorizontalScrollBarEnabled = false; addView(mini) })
         r.addView(tvCard)
+
+        val tabletCard = ui.glassCard("Use as a normal tablet", "Stashr band, tablet ka apna launcher. Jo kaam aayega woh server pe ruk jaayega aur wapas on karte hi chalega.", "power")
+        tabletCard.addView(ui.pill("Tablet mode", "power", strong = true) { TabletModeActivity.confirmEnter(this@DashboardActivity) })
+        r.addView(tabletCard)
 
         two.addView(l, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f))
         two.addView(r, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -401,6 +426,7 @@ class DashboardActivity : Activity() {
                 statusLine.text = msg
             }
         })
+        buttons.addView(ui.pill("Tablet mode (Stashr off)", "power") { TabletModeActivity.confirmEnter(this@DashboardActivity) })
         buttons.addView(ui.pill("Unpair", null) { unpair() })
         ctl.addView(HorizontalScrollView(this@DashboardActivity).apply { isHorizontalScrollBarEnabled = false; addView(buttons) })
         l.addView(ctl)
@@ -469,6 +495,10 @@ class DashboardActivity : Activity() {
         clock.text = clockFmt.format(now)
         date.text = dateFmt.format(now)
         hello.text = greeting()
+        val bat = com.tanush.stashr.hub.core.DeviceInfo.battery(this)
+        val pct = bat.optInt("pct", -1)
+        batteryChip.text = if (pct >= 0) (if (bat.optBoolean("charging")) "⚡ " else "🔋 ") + "$pct%" else "🔋 --"
+        batteryChip.setTextColor(if (pct in 0..20 && !bat.optBoolean("charging")) 0xFFFF8A8E.toInt() else 0xE6FFFFFF.toInt())
         val ago = if (HubService.lastReport > 0) agoText(HubService.lastReport) else "not yet"
         val err = HubService.lastError
         statusChip.text = if (LocalMode.offline) "● Offline · home Wi-Fi only" else if (err.isNotEmpty()) "● Problem: " + err.take(40) else "● Connected · reported $ago"
@@ -488,6 +518,30 @@ class DashboardActivity : Activity() {
             startActivity(Intent(this, SlideshowActivity::class.java))
         }
         main.postDelayed({ tick() }, 5_000)
+    }
+
+    /** The pinned apps as big icons, then "All apps". */
+    private fun renderDock() {
+        if (!::dock.isInitialized) return
+        dock.removeAllViews()
+        fun tile(label: String, icon: android.graphics.drawable.Drawable, onClick: () -> Unit) = ui.column(6).apply {
+            gravity = Gravity.CENTER_HORIZONTAL; isClickable = true; isFocusable = true; contentDescription = label
+            setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(8))
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), ui.rounded(Color.argb(70, 255, 255, 255), null, 18))
+                addState(intArrayOf(), ui.rounded(Color.TRANSPARENT, null, 18))
+            }
+            addView(ImageView(context).apply { setImageDrawable(icon); layoutParams = LinearLayout.LayoutParams(ui.dp(56), ui.dp(56)) })
+            addView(ui.text(label, 12f, Color.WHITE).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; layoutParams = LinearLayout.LayoutParams(ui.dp(84), ViewGroup.LayoutParams.WRAP_CONTENT) })
+            setOnClickListener { onClick() }
+        }
+        for (a in LauncherActivity.pinned(this).take(10)) dock.addView(tile(a.label, a.icon) {
+            try { startActivity(a.intent) } catch (e: Exception) { toast("Could not open ${a.label}") }
+        })
+        val all = LineIcon("apps").apply { setBounds(0, 0, ui.dp(56), ui.dp(56)) }
+        dock.addView(tile("All apps", android.graphics.drawable.LayerDrawable(arrayOf(ui.rounded(Color.argb(40, 255, 255, 255), Color.argb(90, 255, 255, 255), 16), android.graphics.drawable.InsetDrawable(all, ui.dp(14))))) {
+            startActivity(Intent(this, LauncherActivity::class.java))
+        })
     }
 
     private fun greeting(): String {
@@ -805,7 +859,7 @@ class DashboardActivity : Activity() {
     /* ───────── lifecycle ───────── */
 
     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean { lastTouch = System.currentTimeMillis(); com.tanush.stashr.hub.core.PinGate.touch(this); return super.dispatchTouchEvent(ev) }
-    override fun onResume() { super.onResume(); if (intent?.getBooleanExtra(EXTRA_STAY, false) == true && com.tanush.stashr.hub.core.PinGate.bounce(this)) return; resumed = true; lastTouch = System.currentTimeMillis(); renderChecks(); applyFullscreen(); applyJarvisSwitch() }
+    override fun onResume() { super.onResume(); if (intent?.getBooleanExtra(EXTRA_STAY, false) == true && com.tanush.stashr.hub.core.PinGate.bounce(this)) return; resumed = true; lastTouch = System.currentTimeMillis(); renderChecks(); applyFullscreen(); applyJarvisSwitch(); renderDock() }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) applyFullscreen() }
 

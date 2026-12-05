@@ -126,6 +126,8 @@ class JarvisActivity : Activity() {
         handsPill = Hud.button(this, "Start talking") { toggleConversation() }
         top.addView(handsPill)
         top.addView(Hud.button(this, "Apps", Hud.CYAN) { startActivity(Intent(this, LauncherActivity::class.java)) })
+        // Tablet mode: Stashr off, the tablet's own launcher back (asks first).
+        top.addView(Hud.button(this, "Tablet mode", Hud.DIM) { TabletModeActivity.confirmEnter(this) })
         // SET PIN (no PIN yet) / LOCK (open) / LOCKED. Press and hold while open: change or remove the PIN.
         lockBtn = Hud.button(this, "Set PIN", Hud.DIM) { lockPressed() }.apply { setOnLongClickListener { pinOptions(); true } }
         top.addView(lockBtn)

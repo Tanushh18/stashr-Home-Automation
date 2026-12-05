@@ -99,6 +99,15 @@ class Prefs(ctx: Context) {
         get() = p.getString("localKey", "") ?: ""
         set(v) = p.edit().putString("localKey", v).apply()
 
+    /** Tablet mode (core/TabletMode.kt): a plain tablet, nothing of Stashr runs and the server keeps its work waiting. */
+    var tabletMode: Boolean
+        get() = p.getBoolean("tabletMode", false)
+        set(v) = p.edit().putBoolean("tabletMode", v).commit().let { }
+    /** Tablet mode just ended: the hub service tells the server before its first report. */
+    var standbyResumePending: Boolean
+        get() = p.getBoolean("standbyResumePending", false)
+        set(v) = p.edit().putBoolean("standbyResumePending", v).apply()
+
     val paired get() = token.startsWith("sh_") && role.isNotEmpty()
 
     fun forget() = p.edit().remove("localKey").remove("token").remove("role").remove("deviceName").apply()

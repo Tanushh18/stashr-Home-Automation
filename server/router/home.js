@@ -777,11 +777,29 @@ router.post("/home/agent/reminders", agentLimiter, (req, res, next) => agentAuth
     } catch (e) { res.status(500).json({ error: "Could not save the reminder." }); }
 });
 
+// Tablet mode, switched on the tablet: it goes quiet (shown offline, no "disconnected" alert) and its commands wait. Switching it back
+// off restarts the 10-minute clock of every waiting command, so nothing queued meanwhile is given up on before the tablet takes it.
+router.post("/home/agent/standby", agentLimiter, (req, res, next) => agentAuth(req, res, next), async (req, res) => {
+    try {
+        const d = req.device, on = Boolean(req.body && req.body.on);
+        if (on) {
+            await HomeDevice.updateOne({ _id: d._id }, { $set: { standby: true, online: false } });
+        } else {
+            await HomeDevice.updateOne({ _id: d._id }, { $set: { standby: false } });
+            await HomeDevice.updateOne({ _id: d._id }, { $set: { "commands.$[c].createdAt": new Date(), "commands.$[c].status": "pending" } }, { arrayFilters: [{ "c.status": { $in: ["pending", "sent"] } }] });
+        }
+        if (Boolean(d.standby) !== on) await record({ owner: d.owner, device: d._id, deviceName: d.name, kind: on ? "standby_on" : "standby_off", text: on ? `📴 ${d.name} is in tablet mode: Stashr work waits until it is back` : `✅ ${d.name} is back on Stashr: waiting work runs now` }).catch(() => {});
+        return res.json({ ok: true, standby: on });
+    } catch (e) { return fail(res, e, "Could not change tablet mode."); }
+});
+
 router.post("/home/agent/report", agentLimiter, (req, res, next) => agentAuth(req, res, next), async (req, res) => {
     try {
         const d = req.device, body = req.body || {};
         // Paused from the website: nothing is stored and no commands go out. The device keeps asking now and then, so it notices when syncing is back on.
         if (d.syncPaused) return res.json({ ok: true, paused: true, commands: [], childCommands: {}, serverTime: new Date().toISOString() });
+        // A report means the tablet left tablet mode (even if its "back on" call was lost).
+        if (d.standby) await HomeDevice.updateOne({ _id: d._id }, { $set: { standby: false } });
         const own = await ingest(d, body);
         if (own.error) return res.status(400).json({ error: own.error });
 

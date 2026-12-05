@@ -20,7 +20,8 @@ async function sweepOnce(now = Date.now()) {
     const durable = [...DURABLE];
     // Ordinary commands nobody answered are given up on. Durable ones (removing a movie) wait for the device however long it is off.
     await HomeDevice.updateMany(
-        { commands: { $elemMatch: { status: { $in: ["pending", "sent"] }, createdAt: { $lt: cut }, type: { $nin: durable } } } },
+        // A tablet in tablet mode (standby) keeps its queue: everything runs when it is switched back on.
+        { standby: { $ne: true }, commands: { $elemMatch: { status: { $in: ["pending", "sent"] }, createdAt: { $lt: cut }, type: { $nin: durable } } } },
         { $set: { "commands.$[c].status": "failed", "commands.$[c].result": "No answer from the device", "commands.$[c].doneAt": new Date(now) } },
         { arrayFilters: [{ "c.status": { $in: ["pending", "sent"] }, "c.createdAt": { $lt: cut }, "c.type": { $nin: durable } }] }
     );

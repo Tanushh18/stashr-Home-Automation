@@ -28,7 +28,26 @@ import com.tanush.stashr.hub.core.Ui
  * to, or take it off, this list. It does not lock anything: every app is one tap away. Back returns to the home screen.
  */
 class LauncherActivity : Activity() {
-    private class App(val pkg: String, val label: String, val icon: Drawable, val intent: Intent)
+    class App(val pkg: String, val label: String, val icon: Drawable, val intent: Intent)
+
+    companion object {
+        private val DEFAULTS = setOf("com.whatsapp", "com.whatsapp.w4b", "com.google.android.apps.youtube.music", "com.google.android.youtube", "com.android.settings")
+        fun isPinned(pkg: String, pins: Set<String>?) = if (pins != null) pkg in pins else pkg.startsWith("com.tanush.stashr") || pkg in DEFAULTS
+        /** Every app with a launcher icon, Stashr Hub itself left out, A to Z. */
+        fun installed(ctx: android.content.Context): List<App> {
+            val pm = ctx.packageManager
+            val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            return pm.queryIntentActivities(q, 0)
+                .filter { it.activityInfo.packageName != ctx.packageName }
+                .map { r ->
+                    val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(r.activityInfo.packageName, r.activityInfo.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    App(r.activityInfo.packageName, r.loadLabel(pm).toString(), r.loadIcon(pm), i)
+                }
+                .distinctBy { it.pkg }.sortedBy { it.label.lowercase() }
+        }
+        /** The apps pinned to the Stashr home screen (the dock on the dashboard shows them). */
+        fun pinned(ctx: android.content.Context): List<App> { val pins = Prefs(ctx).homeApps; return try { installed(ctx).filter { isPinned(it.pkg, pins) } } catch (e: Exception) { emptyList() } }
+    }
 
     private lateinit var ui: Ui
     private lateinit var content: LinearLayout
@@ -84,23 +103,9 @@ class LauncherActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (showAll) { showAll = false; render() } else finish() }
 
-    private fun defaults(): Set<String> = setOf(
-        "com.whatsapp", "com.whatsapp.w4b", "com.google.android.apps.youtube.music", "com.google.android.youtube", "com.android.settings"
-    )
+    private fun isPinned(a: App, pins: Set<String>?) = isPinned(a.pkg, pins)
 
-    private fun isPinned(a: App, pins: Set<String>?) = if (pins != null) a.pkg in pins else a.pkg.startsWith("com.tanush.stashr") || a.pkg in defaults()
-
-    private fun allApps(): List<App> {
-        val pm = packageManager
-        val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return pm.queryIntentActivities(q, 0)
-            .filter { it.activityInfo.packageName != packageName }          // Stashr Hub has its own tiles
-            .map { r ->
-                val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(r.activityInfo.packageName, r.activityInfo.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                App(r.activityInfo.packageName, r.loadLabel(pm).toString(), r.loadIcon(pm), i)
-            }
-            .distinctBy { it.pkg }.sortedBy { it.label.lowercase() }
-    }
+    private fun allApps(): List<App> = installed(this)
 
     private fun render() {
         content.removeAllViews()

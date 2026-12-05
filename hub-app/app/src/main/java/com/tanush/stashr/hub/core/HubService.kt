@@ -76,6 +76,8 @@ class HubService : LifecycleService() {
         super.onCreate()
         running = this
         startInForeground()
+        // Tablet mode: nothing of Stashr runs (core/TabletMode.kt).
+        if (Prefs(this).tabletMode) { stopped = true; stopSelf(); return }
         wakeLock = getSystemService(PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "stashr:hub")?.apply { setReferenceCounted(false); acquire() }
         // Plugging in or unplugging changes the pace at once (fast on the charger), not after the next wait ends.
         val powerFilter = android.content.IntentFilter().apply { addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED) }
@@ -114,7 +116,10 @@ class HubService : LifecycleService() {
         override fun onReceive(c: Context, i: Intent) { if (i.action == Intent.ACTION_SCREEN_OFF) PinGate.lock(); VoiceListener.screen(c, i.action == Intent.ACTION_SCREEN_ON) }
     }
 
+    private var stopped = false
+
     override fun onDestroy() {
+        if (stopped) { running = null; super.onDestroy(); return }
         try { unregisterReceiver(powerReceiver) } catch (e: Exception) { /* not registered */ }
         try { unregisterReceiver(screenReceiver) } catch (e: Exception) { /* not registered */ }
         CameraWatch.stop()
@@ -148,6 +153,8 @@ class HubService : LifecycleService() {
         while (true) {
             try {
                 if (!Prefs(this).paired) { stopSelf(); return }
+                if (Prefs(this).tabletMode) { stopSelf(); return }
+                withContext(Dispatchers.IO) { TabletMode.resumeOnServer(this@HubService) }
                 val now = System.currentTimeMillis()
                 if (paused) {
                     val r = withContext(Dispatchers.IO) { api.report(JSONObject().put("status", JSONObject().put("agent", "stashr-hub"))) }
@@ -344,7 +351,7 @@ class HubService : LifecycleService() {
         @Volatile var lastReport = 0L
         @Volatile var lastError = ""
 
-        fun start(ctx: Context) = ContextCompat.startForegroundService(ctx, Intent(ctx, HubService::class.java))
-        fun reportNow(ctx: Context) = ContextCompat.startForegroundService(ctx, Intent(ctx, HubService::class.java).setAction(ACTION_REPORT_NOW))
+        fun start(ctx: Context) { if (!Prefs(ctx).tabletMode) ContextCompat.startForegroundService(ctx, Intent(ctx, HubService::class.java)) }
+        fun reportNow(ctx: Context) { if (!Prefs(ctx).tabletMode) ContextCompat.startForegroundService(ctx, Intent(ctx, HubService::class.java).setAction(ACTION_REPORT_NOW)) }
     }
 }

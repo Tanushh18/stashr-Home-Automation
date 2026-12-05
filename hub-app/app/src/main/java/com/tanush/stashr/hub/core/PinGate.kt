@@ -79,7 +79,7 @@ object PinGate {
     }
 
     /** A PIN is set AND the switch asks for it right now. */
-    fun required(ctx: Context): Boolean = hasPin(ctx) && when (mode(ctx)) { MODE_OFF -> false; MODE_AUTO -> ownerAway(ctx); else -> true }
+    fun required(ctx: Context): Boolean = !TabletMode.on(ctx) && hasPin(ctx) && when (mode(ctx)) { MODE_OFF -> false; MODE_AUTO -> ownerAway(ctx); else -> true }
 
     /** True when a person must enter the PIN before using the tablet. */
     fun locked(ctx: Context, now: Long = System.currentTimeMillis()): Boolean = required(ctx) && now >= unlockedUntil

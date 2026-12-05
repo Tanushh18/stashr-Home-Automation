@@ -58,6 +58,8 @@
         </activity>
         <!-- The apps list: opened from the Apps button of the Stashr home screen (the dashboard). -->
         <activity android:name=".ui.LauncherActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+        <!-- Tablet mode is on: one switch to bring Stashr back (core/TabletMode.kt). -->
+        <activity android:name=".ui.TabletModeActivity" android:exported="false" android:excludeFromRecents="true" />
         <activity android:name=".ui.SetupActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <!-- The Stashr home screen: it is also a launcher, so the Home button of the tablet opens it once Stashr Hub is the Home app. -->
         <activity android:name=".ui.DashboardActivity" android:exported="true" android:launchMode="singleTask" android:excludeFromRecents="true"

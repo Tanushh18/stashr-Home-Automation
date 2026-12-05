@@ -14,6 +14,7 @@ class MainActivity : Activity() {
         val prefs = Prefs(this)
         val next = when {
             !prefs.paired -> SetupActivity::class.java
+            prefs.role == "hub" && prefs.tabletMode -> TabletModeActivity::class.java
             prefs.role == "hub" -> { HubService.start(this); DashboardActivity::class.java }
             else -> { PhoneReporter.schedule(this); PhoneActivity::class.java }
         }
