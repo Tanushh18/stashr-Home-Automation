@@ -26,8 +26,10 @@ const ago = (d) => {
   return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
 };
 const tomorrowNine = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); };
-const STATUS_TONE = { scheduled: "is-warn", sending: "is-warn", sent: "is-ok", done: "is-ok", failed: "is-bad", cancelled: "is-dim" };
+const STATUS_TONE = { scheduled: "is-warn", sending: "is-warn", sent: "is-ok", done: "is-ok", failed: "is-bad", cancelled: "is-dim", overdue: "is-bad", expired: "is-bad", unpaid: "is-warn", paid: "is-ok", active: "is-ok", on: "is-ok", off: "is-dim", running: "is-warn" };
 const EMPTY = () => ({ kind: "reminder", title: "", text: "", contact: "", phone: "", name: "", at: localInput(Date.now() + 3600000), repeatDays: 0, lead: null, withLead: true });
+
+const nice = (st) => ({ scheduled: "Waiting", sending: "Sending", sent: "Sent", done: "Done", failed: "Failed", cancelled: "Cancelled", overdue: "Overdue", expired: "Expired", unpaid: "Unpaid", paid: "Paid", active: "Active", on: "On", off: "Off", running: "Sending" }[st] || st);
 
 /* ---------- link a lead ---------- */
 function LeadPicker({ lead, onPick }) {
@@ -45,7 +47,7 @@ function LeadPicker({ lead, onPick }) {
     </div>
   );
   return (
-    <label className="rm-full">Link a lead (Stashr Leads / the Leads app) <small className="bl-dim">optional</small>
+    <label className="rm-full"><span>Link a lead <small className="bl-dim">optional · Stashr Leads or the Leads app</small></span>
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name, number or list" />
       {rows.length > 0 && (
         <ul className="rm-suggest">
@@ -74,12 +76,12 @@ function ReminderForm({ contacts, canLinkLeads, initial, onSaved, onCancel }) {
     } catch (err) { toast.error(errorMessage(err, "Could not save.")); } finally { setBusy(false); }
   };
   return (
-    <Section title={f.id ? "Change the reminder" : "New reminder or task"} subtitle="WhatsApp ones go from the home tablet's normal WhatsApp, one at a time, and the chat is never archived. Repeat = again every so many days until you mark it done.">
+    <Section className="rm-formcard" title={f.id ? "Change the reminder" : "New reminder or task"} subtitle="Sent from normal WhatsApp on the home tablet; the chat is never archived." actions={onCancel ? <button type="button" className="rd-btn" aria-label="Close" onClick={onCancel}>✕</button> : null}>
       <form className="rm-form" onSubmit={submit}>
         <div className="rm-seg rm-full" role="group" aria-label="Kind">
           {[["reminder", "Reminder"], ["task", "Task"]].map(([k, t]) => <button key={k} type="button" className={f.kind === k ? "on" : ""} onClick={() => setF({ ...f, kind: k })}>{t}</button>)}
         </div>
-        <label className="rm-full">Title <small className="bl-dim">optional</small><input value={f.title} maxLength={120} onChange={set("title")} placeholder={f.kind === "task" ? "Renew the gym" : "Call back"} /></label>
+        <label className="rm-full"><span>Title <small className="bl-dim">optional</small></span><input value={f.title} maxLength={120} onChange={set("title")} placeholder={f.kind === "task" ? "Renew the gym" : "Call back"} /></label>
         <label className="rm-full">Message<textarea rows={3} value={f.text} maxLength={900} onChange={set("text")} placeholder="What the message says" /></label>
         <label>Send to
           <select value={f.contact} onChange={set("contact")} required>
@@ -93,16 +95,23 @@ function ReminderForm({ contacts, canLinkLeads, initial, onSaved, onCancel }) {
           <label>Mobile number<input value={f.phone} inputMode="tel" onChange={set("phone")} placeholder="98xxxxxxxx" required /></label>
           <label>Name<input value={f.name} maxLength={80} onChange={set("name")} placeholder="Who it is" /></label>
         </>}
-        <label>When<input type="datetime-local" value={f.at} onChange={set("at")} required /></label>
-        <div className="rm-quick">
-          {[["In 1 hour", Date.now() + 3600000], ["Tomorrow 9 am", tomorrowNine()], ["In 7 days", Date.now() + 7 * 86400000]].map(([t, ms]) => <button key={t} type="button" className="rd-btn" onClick={() => setF({ ...f, at: localInput(ms) })}>{t}</button>)}
+        <div className="rm-when">
+          <label>When<input type="datetime-local" value={f.at} onChange={set("at")} required /></label>
+          <div className="rm-quick">
+            {[["+1 hour", Date.now() + 3600000], ["Tomorrow 9 am", tomorrowNine()], ["+7 days", Date.now() + 7 * 86400000]].map(([t, ms]) => <button key={t} type="button" className="rm-chip" onClick={() => setF({ ...f, at: localInput(ms) })}>{t}</button>)}
+          </div>
         </div>
-        <label>Repeat every (days)<input type="number" min={0} max={365} value={f.repeatDays} onChange={set("repeatDays")} /><small className="bl-dim">{Number(f.repeatDays) > 0 ? `Again every ${f.repeatDays} day${Number(f.repeatDays) === 1 ? "" : "s"}` : "0 = once"}</small></label>
+        <div className="rm-when">
+          <label>Repeat every (days)<input type="number" min={0} max={365} value={f.repeatDays} onChange={set("repeatDays")} /></label>
+          <div className="rm-quick">
+            {[["Once", 0], ["Daily", 1], ["Weekly", 7], ["Monthly", 30]].map(([t, n]) => <button key={t} type="button" className={"rm-chip " + (Number(f.repeatDays) === n ? "on" : "")} onClick={() => setF({ ...f, repeatDays: n })}>{t}</button>)}
+          </div>
+        </div>
         {canLinkLeads && <LeadPicker lead={f.lead} onPick={(l) => setF({ ...f, lead: l, contact: !l && f.contact === "lead" ? "" : f.contact })} />}
         {f.lead && f.contact !== "lead" && <label className="rm-check rm-full"><input type="checkbox" checked={f.withLead} onChange={set("withLead")} /> Add the lead's details under the message</label>}
-        <div className="rm-actions rm-full">
-          <button type="submit" className="rd-btn rd-btn--primary" disabled={busy}>{busy ? "Saving…" : f.id ? "Save" : "Add"}</button>
+        <div className="rm-formbtns rm-full">
           {onCancel && <button type="button" className="rd-btn" onClick={onCancel}>Cancel</button>}
+          <button type="submit" className="rd-btn rd-btn--primary" disabled={busy}>{busy ? "Saving…" : f.id ? "Save changes" : "Add reminder"}</button>
         </div>
       </form>
     </Section>
@@ -110,41 +119,51 @@ function ReminderForm({ contacts, canLinkLeads, initial, onSaved, onCancel }) {
 }
 
 /* ---------- my reminders ---------- */
+
 function ReminderCard({ r, onEdit, onChanged }) {
   const { ask, dialog } = useConfirm();
-  const act = async (fn, ok) => { try { await fn(r.id); toast.success(ok); onChanged(); } catch (e) { toast.error(errorMessage(e, "Could not do that.")); } };
+  const [busy, setBusy] = useState(false);
+  const act = async (fn, ok) => { setBusy(true); try { await fn(r.id); toast.success(ok); onChanged(); } catch (e) { toast.error(errorMessage(e, "Could not do that.")); } finally { setBusy(false); } };
   const waiting = r.status === "scheduled" || r.status === "failed";
+  const canSend = !["sending", "cancelled"].includes(r.status);
+  const canDone = !["done", "cancelled", "sending"].includes(r.status) && (r.kind === "task" || r.repeatDays > 0 || waiting);
+  const cancel = async () => { if (await ask({ title: "Cancel this reminder?", message: r.title || r.text, confirmLabel: "Cancel it", cancelLabel: "Keep it", danger: true })) act(cancelReminder, "Cancelled."); };
   return (
-    <li className={"rm-item " + (STATUS_TONE[r.status] || "")}>
+    <li className={"rm-card " + (STATUS_TONE[r.status] || "")}>
       {dialog}
+      <div className={"rm-icon " + (r.kind === "task" ? "is-task" : "")} aria-hidden="true">{r.kind === "task" ? "✓" : "🔔"}</div>
       <div className="rm-main">
-        <b>{r.kind === "task" ? "✅ " : "🔔 "}{r.title || r.text}</b>
-        {r.title && r.title !== r.text && <span className="rm-text">{r.text}</span>}
-        <small>
-          To {r.name}{r.phone ? ` (+${r.phone})` : ""} · <span className={"rm-pill " + (STATUS_TONE[r.status] || "")}>{r.status}</span>
-          {r.status === "scheduled" ? ` · next ${fmt(r.dueAt)}` : ""}
-          {r.repeatDays ? ` · every ${r.repeatDays} day${r.repeatDays === 1 ? "" : "s"}` : " · once"}
-          {` · sent ${r.sentCount}×`}{r.lastSentAt ? ` (last ${ago(r.lastSentAt)})` : ""}
-        </small>
-        {r.lead && <small>Lead: {r.lead.name || "—"} {r.lead.phone}</small>}
-        {r.error && <small className="bl-bad">{r.error}</small>}
+        <div className="rm-titlerow">
+          <b className="rm-title">{r.title || r.text}</b>
+          {r.status === "scheduled" && new Date(r.dueAt).getTime() <= Date.now()
+            ? <span className="rm-pill is-bad">Due now</span>
+            : <span className={"rm-pill " + (STATUS_TONE[r.status] || "")}>{nice(r.status)}</span>}
+        </div>
+        {r.title && r.title !== r.text && <p className="rm-text">{r.text}</p>}
+        <div className="rm-meta">
+          <span>👤 {r.name}{r.phone ? ` · +${r.phone}` : ""}</span>
+          {r.status === "scheduled" && <span>🕒 {fmt(r.dueAt)}</span>}
+          <span>🔁 {r.repeatDays ? `Every ${r.repeatDays} day${r.repeatDays === 1 ? "" : "s"}` : "Once"}</span>
+          <span>📤 Sent {r.sentCount}×{r.lastSentAt ? ` · ${ago(r.lastSentAt)}` : ""}</span>
+          {r.lead && <span className="rm-lead-chip">🏠 {r.lead.name || r.lead.phone || "Lead"}</span>}
+        </div>
+        {r.error && <p className="rm-err">{r.error}</p>}
       </div>
-      <div className="rm-btns">
-        {r.status !== "sending" && r.status !== "cancelled" && <button className="rd-btn" onClick={() => act(sendReminderNow, "It goes out within a minute.")}>Send now</button>}
-        {waiting && <button className="rd-btn" onClick={() => onEdit(r)}>Edit</button>}
-        {(r.kind === "task" || r.repeatDays > 0) && !["done", "cancelled", "sending"].includes(r.status) && <button className="rd-btn" onClick={() => act(doneReminder, "Marked done.")}>Done</button>}
-        {waiting && <button className="rd-btn" onClick={async () => { if (await ask({ title: "Cancel this reminder?", message: r.title || r.text, confirmLabel: "Cancel it", cancelLabel: "Keep it", danger: true })) act(cancelReminder, "Cancelled."); }}>Cancel</button>}
+      <div className="rm-actions" role="group" aria-label="Actions">
+        <button className="rd-btn rd-btn--primary" disabled={busy || !canSend} onClick={() => act(sendReminderNow, "It goes out within a minute.")}>Send now</button>
+        <button className="rd-btn" disabled={busy || !waiting} onClick={() => onEdit(r)}>Edit</button>
+        <button className="rd-btn" disabled={busy || !canDone} onClick={() => act(doneReminder, "Marked done.")}>Done</button>
+        <button className="rd-btn rm-danger" disabled={busy || !waiting} onClick={cancel}>Cancel</button>
       </div>
     </li>
   );
 }
 
-function Mine({ data, reload, prefillLead }) {
-  const [editing, setEditing] = useState(null);
+function Mine({ data, reload, prefillLead, editing, setEditing }) {
   const [filter, setFilter] = useState("open");
   useEffect(() => {
     if (prefillLead) setEditing({ ...EMPTY(), lead: prefillLead, title: `Follow up: ${prefillLead.name || "lead"}`, text: `Call ${prefillLead.name || "the lead"} back` });
-  }, [prefillLead]);
+  }, [prefillLead, setEditing]);
   const list = useMemo(() => {
     const rows = data.reminders || [];
     if (filter === "open") return rows.filter((r) => ["scheduled", "sending", "failed"].includes(r.status)).sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt));
@@ -152,17 +171,24 @@ function Mine({ data, reload, prefillLead }) {
     if (filter === "leads") return rows.filter((r) => r.lead);
     return rows;
   }, [data, filter]);
+  const counts = useMemo(() => {
+    const rows = data.reminders || [];
+    return { open: rows.filter((r) => ["scheduled", "sending", "failed"].includes(r.status)).length, tasks: rows.filter((r) => r.kind === "task").length, leads: rows.filter((r) => r.lead).length, all: rows.length };
+  }, [data]);
   const toForm = (r) => ({ ...EMPTY(), id: r.id, kind: r.kind, title: r.title, text: r.text, contact: r.contact, phone: r.phone || "", name: r.name, at: localInput(new Date(r.dueAt).getTime()), repeatDays: r.repeatDays, lead: r.lead, withLead: r.withLead });
   return (
     <>
-      {editing
-        ? <ReminderForm contacts={data.contacts} canLinkLeads={data.canLinkLeads} initial={editing} onSaved={() => { setEditing(null); reload(); }} onCancel={() => setEditing(null)} />
-        : <div><button className="rd-btn rd-btn--primary" onClick={() => setEditing(EMPTY())}>New reminder or task</button></div>}
-      <Section title="My reminders and tasks" actions={
-        <div className="rm-seg">{[["open", "Waiting"], ["tasks", "Tasks"], ["leads", "Leads"], ["all", "All"]].map(([k, t]) => <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{t}</button>)}</div>
-      }>
-        {!list.length ? <p className="bl-dim">Nothing here.</p> : <ul className="rm-list">{list.map((r) => <ReminderCard key={r.id} r={r} onEdit={(x) => setEditing(toForm(x))} onChanged={reload} />)}</ul>}
-      </Section>
+      {editing && <ReminderForm contacts={data.contacts} canLinkLeads={data.canLinkLeads} initial={editing} onSaved={() => { setEditing(null); reload(); }} onCancel={() => setEditing(null)} />}
+      <div className="rm-listhead">
+        <div className="rm-seg" role="group" aria-label="Show">
+          {[["open", "Waiting", counts.open], ["tasks", "Tasks", counts.tasks], ["leads", "Leads", counts.leads], ["all", "All", counts.all]].map(([k, t, n]) => (
+            <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{t} <span className="rm-count">{n}</span></button>
+          ))}
+        </div>
+      </div>
+      {!list.length
+        ? <div className="rm-empty"><span aria-hidden="true">🔔</span><b>Nothing here yet</b><p className="bl-dim">Add a reminder or a task; it can repeat every few days and be linked to a lead.</p><button className="rd-btn rd-btn--primary" onClick={() => setEditing(EMPTY())}>New reminder</button></div>
+        : <ul className="rm-list">{list.map((r) => <ReminderCard key={r.id} r={r} onEdit={(x) => { setEditing(toForm(x)); window.scrollTo({ top: 0, behavior: "smooth" }); }} onChanged={reload} />)}</ul>}
     </>
   );
 }
@@ -214,8 +240,8 @@ function BoardTable({ rows, dateLabel = "Next", dayOnly }) {
             <td>{r.sentCount}×{r.sent && r.sent.length ? <small>{r.sent.join(", ")}</small> : null}</td>
             <td>{r.lastSentAt ? ago(r.lastSentAt) : "—"}</td>
             <td>{r.next ? (dayOnly ? fmtDay(r.next) : fmt(r.next)) : "—"}</td>
-            <td>{r.toGo && r.toGo.length ? r.toGo.join(", ") : "—"}</td>
-            <td><span className={"rm-pill " + (STATUS_TONE[r.status] || "")}>{r.status}</span></td>
+            <td>{r.toGo && r.toGo.length ? <div className="rm-togo">{r.toGo.map((t) => <span key={t}>{t}</span>)}</div> : "—"}</td>
+            <td><span className={"rm-pill " + (STATUS_TONE[r.status] || "")}>{nice(r.status)}</span></td>
           </tr>
         ))}</tbody>
       </table>
@@ -243,25 +269,43 @@ function Board() {
   );
 }
 
+/** Four numbers at the top. */
+function Stats({ rows }) {
+  const now = Date.now();
+  const end = new Date(); end.setHours(23, 59, 59, 999);
+  const waiting = rows.filter((r) => ["scheduled", "sending"].includes(r.status));
+  const today = waiting.filter((r) => new Date(r.dueAt).getTime() <= end.getTime()).length;
+  const week = rows.reduce((n, r) => n + (r.history || []).filter((h) => h.status === "sent" && now - new Date(h.at).getTime() < 7 * 86400000).length, 0);
+  const failed = rows.filter((r) => r.status === "failed").length;
+  const tiles = [["Waiting", waiting.length, ""], ["Due today", today, today ? "is-warn" : ""], ["Sent this week", week, "is-ok"], ["Failed", failed, failed ? "is-bad" : ""]];
+  return <div className="rm-stats">{tiles.map(([t, n, tone]) => <div key={t} className={"rm-stat " + tone}><b>{n}</b><span>{t}</span></div>)}</div>;
+}
+
 export default function Reminders() {
   const [params, setParams] = useSearchParams();
   const [tab, setTab] = useState(params.get("tab") || "mine");
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState(null);
   const reload = useCallback(() => getReminders().then((d) => { setData(d); setError(""); }).catch((e) => setError(errorMessage(e, "Could not load the reminders."))), []);
   useEffect(() => { reload(); }, [reload]);
   const prefillLead = useMemo(() => (params.get("lead") ? { id: params.get("lead"), name: params.get("leadName") || "", phone: "" } : null), [params]);
   const go = (t) => { setTab(t); const p = new URLSearchParams(params); p.set("tab", t); setParams(p, { replace: true }); };
   return (
     <main className="bl-page rm-page">
-      <header className="bl-head">
-        <div><h1>Reminders</h1><p className="bl-dim">Your reminders and tasks (once or every few days, linked to a lead if you like), the live WhatsApp queue, and every reminder Stashr sends: bills, vehicles and place automations. WhatsApp goes from normal WhatsApp and the chat is never archived.</p></div>
+      <header className="rm-head">
+        <div>
+          <h1>Reminders</h1>
+          <p className="bl-dim">Reminders and tasks on WhatsApp, the live queue, and everything Stashr reminds you about.</p>
+        </div>
+        <button className="rd-btn rd-btn--primary rm-new" onClick={() => { go("mine"); setEditing(EMPTY()); }}>+ New reminder</button>
       </header>
+      {data && <Stats rows={data.reminders || []} />}
       <div className="rm-tabs" role="tablist">
         {[["mine", "My reminders"], ["queue", "Live queue"], ["all", "All reminders"]].map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => go(k)}>{t}</button>)}
       </div>
       {error && <p className="bl-bad" role="alert">{error}</p>}
-      {tab === "mine" && (data ? <Mine data={data} reload={reload} prefillLead={prefillLead} /> : !error && <Skeleton lines={6} />)}
+      {tab === "mine" && (data ? <Mine data={data} reload={reload} prefillLead={prefillLead} editing={editing} setEditing={setEditing} /> : !error && <Skeleton lines={6} />)}
       {tab === "queue" && <Queue />}
       {tab === "all" && <Board />}
     </main>
