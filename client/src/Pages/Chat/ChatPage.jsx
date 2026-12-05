@@ -347,7 +347,7 @@ export default function ChatPage({ standalone = false }) {
     const body = String(text ?? "").trim();
     const files = opts.attachments || [];
     if (!body && !files.length) return "";
-    if (!settings?.hasKey) { setShowSettings(true); return ""; }
+    if (!settings?.hasKey) { if (!settings?.guest) setShowSettings(true); return ""; }
     stopSpeaking();
     let chatId = activeRef.current;
     const now = Date.now();
@@ -427,7 +427,7 @@ export default function ChatPage({ standalone = false }) {
   const useWhisper = Boolean(settings?.canTranscribe && canRecord);
   const dictate = async () => {
     if (dictating) { dictateRef.current?.abort(); return; }   // second tap: done talking
-    if (!settings?.hasKey) { setShowSettings(true); return; }
+    if (!settings?.hasKey) { if (!settings?.guest) setShowSettings(true); return; }
     const stop = new AbortController();
     dictateRef.current = stop;
     setDictating(true);
@@ -450,7 +450,7 @@ export default function ChatPage({ standalone = false }) {
 
   /* ---------- Talk mode loop ---------- */
   const startTalk = async () => {
-    if (!settings?.hasKey) { setTalk(null); setShowSettings(true); return; }
+    if (!settings?.hasKey) { setTalk(null); if (!settings?.guest) setShowSettings(true); return; }
     if (!useWhisper && !Recognition) { setTalk({ state: "idle", error: "This browser cannot listen. Use Chrome or Edge, or set OpenAI or Groq (they have speech-to-text) in Settings." }); return; }
     const ctrl = new AbortController();
     talkRef.current = ctrl;
@@ -551,7 +551,9 @@ export default function ChatPage({ standalone = false }) {
         </nav>
         <div className="sc-side__bottom">
           {!isInstalled() && <button type="button" className="sc-sidebtn" onClick={doInstall}><Icon d={I.download} size={16} /> Install app</button>}
-          <button type="button" className="sc-sidebtn" onClick={() => setShowSettings(true)}><Icon d={I.gear} size={16} /> API key &amp; settings</button>
+          {settings?.guest
+            ? <a className="sc-sidebtn" href="/signin"><Icon d={I.gear} size={16} /> Sign in for your own key</a>
+            : <button type="button" className="sc-sidebtn" onClick={() => setShowSettings(true)}><Icon d={I.gear} size={16} /> API key &amp; settings</button>}
           {standalone && <a className="sc-sidebtn" href="/dashboard" target="_blank" rel="noreferrer">Open Stashr</a>}
         </div>
       </aside>
@@ -574,7 +576,13 @@ export default function ChatPage({ standalone = false }) {
         </header>
 
         <div className="sc-list" ref={listRef} onScroll={onScroll}>
-          {settings && !settings.hasKey ? (
+          {settings?.guest && !settings.hasKey ? (
+            <div className="sc-center"><div className="sc-card">
+              <h2>The open chat is not set up yet</h2>
+              <p className="sc-set__muted">Sign in to Stashr and chat on your own Stashr AI key.</p>
+              <a className="sc-btn sc-btn--primary" href="/signin">Sign in</a>
+            </div></div>
+          ) : settings && !settings.hasKey ? (
             <div className="sc-center"><div className="sc-card">
               <h2>Add your Stashr AI key</h2>
               <p className="sc-set__muted">Chat runs on your own Stashr AI gateway key (sk-stashr_…).</p>
@@ -623,7 +631,7 @@ export default function ChatPage({ standalone = false }) {
           <input ref={fileRef} type="file" hidden multiple accept="image/*,text/*,.md,.csv,.json,.js,.jsx,.ts,.tsx,.py,.java,.c,.cpp,.go,.rs,.html,.css,.xml,.yml,.yaml,.log,.sql,.sh" onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
           <input ref={captureRef} type="file" hidden accept="image/*" capture="environment" onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
         </form>
-        <p className="sc-foot">{notice || (hasPhoto ? "Stashr reads the photo first, then answers." : "Answers can be wrong. Chats are saved on this device.")}</p>
+        <p className="sc-foot">{notice || (hasPhoto ? "Stashr reads the photo first, then answers." : (settings?.guest ? "Open chat, no sign-in. " : "") + "Answers can be wrong. Chats are saved on this device.")}</p>
       </section>
 
       {camera && <CameraModal onClose={() => setCamera(false)} onShot={async (url) => { setCamera(false); const small = await shrinkImage(url).catch(() => url); setAttach((a) => [...a, { id: newId(), kind: "image", name: "camera.jpg", url: small }]); }} />}

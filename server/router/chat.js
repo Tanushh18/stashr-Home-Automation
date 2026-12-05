@@ -14,6 +14,10 @@
  *                                     notes ride along as { stashr: { status, replace, label, note } }.
  *
  * When the local model does not know (or fails), Groq answers and the local model is taught (utils/chatTeacher.js).
+ * Open chat (no sign-in): /settings, /models and /completions also answer a visitor without a session. A visitor chats on the
+ * Stashr admin's key (CHAT_GUEST_KEY, else the key an admin saved in Chat), without the admin's custom instructions, limited per
+ * address (CHAT_GUEST_PER_HOUR, default 30 messages an hour). CHAT_GUEST=off turns it off. Settings stay for signed-in accounts.
+ *
  * The gateway's model reads text only. A photo in the chat is first described by Stashr's vision helper (utils/aiAssistant
  * completeVision) and the description goes to the gateway with the question. Voice runs in the browser (speech recognition
  * and speech synthesis). Conversations stay in the browser (IndexedDB): the server keeps only the settings.
@@ -35,6 +39,20 @@ const MAX_IMAGE_CHARS = 8 * 1024 * 1024;     // one image as a data URL (~6 MB f
 
 const chatLimiter = rateLimit({ windowMs: 60 * 1000, max: 40, message: "Too many messages. Slow down." });
 const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, message: "Too many changes. Slow down." });
+/* Visitors: their own limit per address, not lifted by RATE_LIMIT_MAX (which the general limiter honours). */
+const guestHits = new Map();   // ip -> { count, reset }
+function guestLimiter(req, res, next) {
+    const now = Date.now(), max = Math.max(1, Number(process.env.CHAT_GUEST_PER_HOUR) || 30);
+    const ip = req.ip || (req.connection && req.connection.remoteAddress) || "unknown";
+    let e = guestHits.get(ip);
+    if (!e || e.reset <= now) { e = { count: 0, reset: now + 60 * 60 * 1000 }; guestHits.set(ip, e); }
+    if (guestHits.size > 5000) for (const [k, v] of guestHits) if (v.reset <= now) guestHits.delete(k);
+    if (++e.count > max) {
+        res.set("Retry-After", String(Math.ceil((e.reset - now) / 1000)));
+        return res.status(429).json({ error: "The open chat allows " + max + " messages an hour. Sign in to Stashr to keep chatting." });
+    }
+    return next();
+}
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 const fail = (res, e, fallback) => res.status(Number.isInteger(e.status) ? e.status : 500).json({ error: Number.isInteger(e.status) ? e.message : fallback });
@@ -64,6 +82,39 @@ async function connection(owner) {
     if (!FORMAT.test(key)) throw httpError(400, "The saved key is not a Stashr AI key (sk-stashr_…). Paste your Stashr key again.");
     return { s, key, base: await gatewayUrl() };
 }
+
+/* ---------- the open chat (no sign-in) ---------- */
+const guestOff = () => /^(off|0|false|no)$/i.test(String(process.env.CHAT_GUEST || "").trim());
+
+/** A session if the request has a working one; otherwise the request goes on as a visitor (req.guest). */
+function maybeAuth(req, res, next) {
+    if (!authenticate.readTokens(req).length) { req.guest = true; return next(); }
+    // a stale or signed-out token is not an error here: the visitor just chats as a guest
+    const shim = Object.create(res);
+    shim.status = (code) => (code === 401 ? { json: () => { req.guest = true; next(); } } : res.status(code));
+    return authenticate(req, shim, next);
+}
+const limitGuests = (req, res, next) => (req.guest ? guestLimiter(req, res, next) : next());
+
+/** The visitor's connection: the admin's key. owner is the admin account (lessons and teaching go there), or null. */
+async function guestConnection() {
+    if (guestOff()) throw httpError(401, "Sign in to Stashr to use the chat.");
+    const User = require("../models/schema");
+    const { ADMINS } = require("../utils/registryDefaults");
+    const admins = ADMINS.length ? await User.find({ email: { $in: ADMINS } }).select("_id email").lean() : [];
+    const base = await gatewayUrl();
+    const envKey = String(process.env.CHAT_GUEST_KEY || "").trim();
+    if (FORMAT.test(envKey)) return { s: { defaultModel: "auto" }, key: envKey, base, owner: admins[0] || null, guest: true };
+    for (const a of admins) {
+        const s = await ChatSettings.findOne({ owner: a._id, keySealed: { $nin: ["", null] } }).lean();
+        if (!s) continue;
+        let key = "";
+        try { key = unseal(s.keySealed); } catch (e) { continue; }
+        if (FORMAT.test(key)) return { s: { defaultModel: s.defaultModel || "auto" }, key, base, owner: a, guest: true };
+    }
+    throw httpError(503, "The open chat is not set up yet. Sign in to Stashr and use your own key.");
+}
+const connectionFor = (req) => (req.guest ? guestConnection() : connection(req.rootUser._id));
 
 const headersFor = (c, json = true) => ({ Authorization: "Bearer " + c.key, ...(json ? { "Content-Type": "application/json" } : {}) });
 
@@ -138,9 +189,14 @@ async function textOnly(messages) {
 const modelId = (v) => { const m = String(v || "").trim(); if (m && !/^[\w.:/@+-]{1,100}$/.test(m)) throw httpError(400, "That model name is not valid."); return m; };
 
 /* ---------- settings ---------- */
-router.get("/settings", authenticate, async (req, res) => {
+router.get("/settings", maybeAuth, async (req, res) => {
     try {
         res.set("Cache-Control", "no-store");
+        if (req.guest) {
+            const ok = await guestConnection().then(() => true, (e) => (e.status === 401 ? null : false));
+            if (ok === null) return res.status(401).json({ error: "Sign in to Stashr to use the chat." });
+            return res.json({ ...publicView({ defaultModel: "auto" }), guest: true, hasKey: ok });
+        }
         return res.json(publicView(await ChatSettings.findOne({ owner: req.rootUser._id }).lean()));
     } catch (e) { return fail(res, e, "Could not load the chat settings."); }
 });
@@ -181,10 +237,10 @@ router.post("/settings/test", authenticate, writeLimiter, async (req, res) => {
     catch (e) { return fail(res, e, "Could not reach the Stashr AI gateway."); }
 });
 
-router.get("/models", authenticate, async (req, res) => {
+router.get("/models", maybeAuth, async (req, res) => {
     try {
         res.set("Cache-Control", "no-store");
-        const c = await connection(req.rootUser._id);
+        const c = await connectionFor(req);
         let models = [];
         try { models = await listModels(c); } catch (e) { if (e.status !== 502 && e.status !== 400) throw e; }   // a key without the "models" permission still chats
         const view = publicView(c.s);
@@ -213,11 +269,13 @@ const openSse = (res, model) => {
  * that answer ({ stashr: { replace: true } }) and Groq's answer follows; the question and Groq's answer are kept so the local
  * model is taught (utils/chatTeacher.js). A message with a secret or personal data never leaves the server.
  */
-router.post("/completions", authenticate, chatLimiter, async (req, res) => {
+router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res) => {
     let c;
     const teacher = module.exports.teacher;
     try {
-        c = await connection(req.rootUser._id);
+        c = await connectionFor(req);
+        // whose lessons the model is given and who its new lessons are kept for: the visitor's are the admin's
+        const learner = req.guest ? (c.owner ? { _id: c.owner._id, email: c.owner.email } : null) : req.rootUser;
         const view = publicView(c.s);
         const { messages, images } = cleanMessages((req.body || {}).messages);
         const model = modelId((req.body || {}).model) || view.defaultModel || "auto";
@@ -226,7 +284,7 @@ router.post("/completions", authenticate, chatLimiter, async (req, res) => {
         const mayAsk = !teacher.sensitive(text.filter((m) => m.role !== "system"));
         const fresh = mayAsk && teacher.needsFresh(question);       // about today: news, a release, a score, a price
         // lessons about today go stale: for those, only ones taught in the last two days
-        const lessons = await teacher.lessonsFor(req.rootUser._id, question, fresh ? { maxAgeDays: 2 } : {}).catch(() => []);
+        const lessons = (learner ? await teacher.lessonsFor(learner._id, question, fresh ? { maxAgeDays: 2 } : {}).catch(() => []) : []);
         const sys = (view.systemPrompt.trim() ? view.systemPrompt.trim() + "\n\n" + SYSTEM : SYSTEM) + ` Today is ${teacher.today()}.` + teacher.lessonText(lessons);
         let convo = text[0].role === "system" ? text : [{ role: "system", content: sys }, ...text];
 
@@ -247,7 +305,7 @@ router.post("/completions", authenticate, chatLimiter, async (req, res) => {
                 const g = await teacher.askGroq(convo, { hits });
                 if (g) {
                     sse(res, { choices: [{ delta: { content: g.text + teacher.sourceList(hits) } }], stashr: { model: "groq", label: "Groq · web", note: "Answered from today's web results." } });
-                    await teacher.teach(req.rootUser, question, g.text, g.model).catch(() => false);
+                    if (learner) await teacher.teach(learner, question, g.text, g.model).catch(() => false);
                     sse(res, "[DONE]");
                     return res.end();
                 }
@@ -300,7 +358,7 @@ router.post("/completions", authenticate, chatLimiter, async (req, res) => {
             if (g) {
                 sse(res, { choices: [{ delta: { content: g.text + teacher.sourceList(hits) } }], stashr: { model: "groq", label: failed ? "Groq" : "Groq · taught the local model" } });
                 // teach: only answers to a real question, not to a failure of the local model with nothing to learn
-                await teacher.teach(req.rootUser, question, g.text, g.model).catch(() => false);
+                if (learner) await teacher.teach(learner, question, g.text, g.model).catch(() => false);
             } else sse(res, { error: { message: failed || "The local model did not know, and Groq could not answer right now." } });
         } else if (failed) sse(res, { error: { message: failed } });
         sse(res, "[DONE]");
@@ -317,4 +375,5 @@ module.exports.fetch = (...a) => fetch(...a);
 module.exports.describePhoto = describePhoto;
 module.exports.gatewayUrl = gatewayUrl;
 module.exports.cleanMessages = cleanMessages;
-module.exports.teacher = require("../utils/chatTeacher");   // tests replace parts of it
+module.exports.teacher = require("../utils/chatTeacher");
+module.exports._guestHits = guestHits;   // tests replace parts of it

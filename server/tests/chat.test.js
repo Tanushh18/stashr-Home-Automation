@@ -6,6 +6,7 @@ const request = require("supertest");
 
 process.env.SECRET_KEY = "test-secret"; process.env.CRYPTO_SECRET_KEY = "test-crypto-secret"; process.env.RATE_LIMIT_MAX = "1000"; process.env.ALLOW_SIGNUP = "true"; process.env.HOME_ROUTING = "off";
 delete process.env.AI_GATEWAY_URL;
+process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_KEY; delete process.env.CHAT_GUEST;
 const app = require("../app");
 const User = require("../models/schema");
 const ChatSettings = require("../models/chatSettings");
@@ -58,9 +59,58 @@ describe("Stashr Chat (own Stashr AI key)", () => {
     };
     const saveKey = (auth, extra = {}) => request(app).put("/api/chat/settings").set(auth).send({ apiKey: KEY, ...extra });
 
-    test("needs sign-in", async () => {
-        expect((await request(app).get("/api/chat/settings")).status).toBe(401);
-        expect((await request(app).post("/api/chat/completions").send({ messages: [{ role: "user", content: "hi" }] })).status).toBe(401);
+    test("settings need sign-in; the chat itself is open", async () => {
+        expect((await request(app).put("/api/chat/settings").send({ apiKey: KEY })).status).toBe(401);
+        expect((await request(app).delete("/api/chat/settings/key")).status).toBe(401);
+        expect((await request(app).post("/api/chat/settings/test")).status).toBe(401);
+        const s = await request(app).get("/api/chat/settings");
+        expect(s.status).toBe(200);
+        expect(s.body).toMatchObject({ guest: true, hasKey: false });                   // no admin key yet
+        const r = await request(app).post("/api/chat/completions").send({ messages: [{ role: "user", content: "hi" }] });
+        expect(r.status).toBe(503);
+        expect(r.body.error).toContain("not set up");
+    });
+
+    test("a visitor chats on the admin's key, without the admin's instructions, and teaches the admin's model", async () => {
+        const boss = await signUp("boss@example.com");
+        await saveKey(boss, { systemPrompt: "Call me Boss." });
+        chat._guestHits.clear();
+        const s = await request(app).get("/api/chat/settings");
+        expect(s.body).toMatchObject({ guest: true, hasKey: true, systemPrompt: "" });
+        expect(s.text).not.toContain("WXYZ");
+        const r = await request(app).post("/api/chat/completions").send({ messages: [{ role: "user", content: "hi" }] });
+        expect(r.status).toBe(200);
+        expect(r.text).toContain("maste");
+        const sent = calls.find((c) => c.url.endsWith("/chat/completions"));
+        expect(sent.opts.headers.Authorization).toBe("Bearer " + KEY);
+        expect(JSON.parse(sent.opts.body).messages[0].content).not.toContain("Call me Boss");
+        // a stale token is not an error: it chats as a visitor too
+        expect((await request(app).post("/api/chat/completions").set({ Authorization: "Bearer stale.token.here" }).send({ messages: [{ role: "user", content: "hi" }] })).status).toBe(200);
+        // Groq's answer to a visitor is a lesson for the admin's account
+        await request(app).post("/api/chat/completions").send({ messages: [{ role: "user", content: "kya panchayat ka agla season aaega" }] });
+        const taught = await AiLearningExample.find({}).lean();
+        expect(taught.length).toBe(1);
+        expect(taught[0].submittedByEmail).toBe("boss@example.com");
+        expect((await request(app).get("/api/chat/models")).body.models).toContain("qwen3.5:9b");
+    });
+
+    test("visitors: CHAT_GUEST_KEY, CHAT_GUEST=off, and the hourly limit", async () => {
+        chat._guestHits.clear();
+        process.env.CHAT_GUEST_KEY = KEY;
+        try {
+            expect((await request(app).post("/api/chat/completions").send({ messages: [{ role: "user", content: "hi" }] })).status).toBe(200);
+            process.env.CHAT_GUEST_PER_HOUR = "2";
+            expect((await request(app).post("/api/chat/completions").send({ messages: [{ role: "user", content: "hi" }] })).status).toBe(200);
+            const r = await request(app).post("/api/chat/completions").send({ messages: [{ role: "user", content: "hi" }] });
+            expect(r.status).toBe(429);
+            expect(r.body.error).toContain("2 messages an hour");
+            // a signed-in account is not held to the visitors' limit
+            const auth = await signUp();
+            await saveKey(auth);
+            expect((await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "hi" }] })).status).toBe(200);
+            process.env.CHAT_GUEST = "off";
+            expect((await request(app).get("/api/chat/settings")).status).toBe(401);
+        } finally { delete process.env.CHAT_GUEST_KEY; delete process.env.CHAT_GUEST_PER_HOUR; delete process.env.CHAT_GUEST; chat._guestHits.clear(); }
     });
 
     test("only a Stashr AI key is taken; it is saved sealed and only its last four characters come back", async () => {
@@ -121,7 +171,8 @@ describe("Stashr Chat (own Stashr AI key)", () => {
     test("the gateway address follows AI_GATEWAY_URL", async () => {
         process.env.AI_GATEWAY_URL = "https://ai.example.test/";
         try { expect(await chat.gatewayUrl()).toBe("https://ai.example.test/v1"); }
-        finally { delete process.env.AI_GATEWAY_URL; }
+        finally { delete process.env.AI_GATEWAY_URL;
+process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_KEY; delete process.env.CHAT_GUEST; }
         expect(await chat.gatewayUrl()).toBe(GATEWAY);
     });
 

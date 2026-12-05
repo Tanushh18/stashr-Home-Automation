@@ -194,7 +194,7 @@ export default function App() {
           <Route path="/deal-model/groq" element={<Navigate to="/groq" replace />} />
           <Route path="/deal-model" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><DealModel /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/project-servers" element={<RequireVault><Suspense fallback={<Splash />}><ProjectServers /></Suspense></RequireVault>} />
-          <Route path="/chat" element={<RequireVault><Suspense fallback={<Splash />}><ChatPage /></Suspense></RequireVault>} />
+          <Route path="/chat" element={<Suspense fallback={<Splash />}><ChatPage /></Suspense>} />{/* open: no sign-in needed (guest chat) */}
           <Route path="/jarvis" element={<RequireVault><Suspense fallback={<Splash />}><JarvisPage /></Suspense></RequireVault>} />
           <Route path="/linkedin" element={<RequireVault><Suspense fallback={<Splash />}><LinkedInApply /></Suspense></RequireVault>} />
           <Route path="/linkedin/company-sites" element={<RequireVault><Suspense fallback={<Splash />}><CompanySiteJobs /></Suspense></RequireVault>} />
