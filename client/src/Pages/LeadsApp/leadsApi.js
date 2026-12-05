@@ -91,3 +91,4 @@ export const patchLead = (id, body) => authed(`/leads-app/leads/${id}`, { method
 export const getLeadReminders = (id) => authed(`/leads-app/leads/${id}/reminders`);
 export const addLeadReminder = (id, body) => authed(`/leads-app/leads/${id}/reminders`, { method: "POST", body });
 export const cancelLeadReminder = (rid) => authed(`/leads-app/reminders/${rid}`, { method: "DELETE" });
+export const syncContacts = (contacts) => authed("/leads-app/contacts/sync", { method: "POST", body: { contacts } });

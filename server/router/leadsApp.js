@@ -240,6 +240,47 @@ const leadWa = require("../utils/leadWhatsApp");
 const admin = [authenticate, (req, res, next) => (registry.isAdminUser(req.rootUser) ? next() : res.status(403).json({ error: "Not allowed." }))];
 const adminUser = (u) => ({ ...publicUser(u), origins: u.origins || [], blocked: !!u.blocked, approved: u.approved !== false, devices: (u.refreshTokens || []).length, lastLoginAt: u.lastLoginAt, createdAt: u.createdAt });
 
+// Sync contacts: the phone contacts saved with "lead" in the name (the app picks them, from the phone or a .vcf file) go into
+// the "My contacts" list. A number Stashr already has is not added again: only an empty name / email and the other numbers are filled in.
+router.post("/leads-app/contacts/sync", adminLimiter, appAuth, async (req, res) => {
+    try {
+        const contacts = Array.isArray(req.body && req.body.contacts) ? req.body.contacts.slice(0, 3000) : [];
+        if (!contacts.length) return res.status(400).json({ error: "No contacts to sync." });
+        const { normalizePhone } = require("../utils/leadSheetSync");
+        const LeadSource = require("../models/LeadSource");
+        const owner = await leadWa.senderOwner();
+        let source = await LeadSource.findOne({ kind: "manual" }).sort({ createdAt: 1, _id: 1 });
+        if (!source) source = await LeadSource.findOneAndUpdate({ ownerId: owner, sheetId: "manual", gid: "0" },
+            { $setOnInsert: { ownerId: owner, sheetId: "manual", gid: "0", kind: "manual", label: "My contacts", url: "" } }, { upsert: true, new: true, setDefaultsOnInsert: true });
+        const by = req.appUser.name || req.appUser.mobileNumber;
+        let added = 0, updated = 0, existing = 0, invalid = 0;
+        const seen = new Set();
+        for (const c of contacts) {
+            const phones = [...new Set((Array.isArray(c && c.phones) ? c.phones : [c && c.phone]).slice(0, 8).map(normalizePhone).filter(Boolean))].slice(0, 5);
+            if (!phones.length) { invalid++; continue; }
+            if (phones.some((p) => seen.has(p))) continue;
+            phones.forEach((p) => seen.add(p));
+            const name = clean(c.name, 120), email = clean(c.email, 200);
+            const found = await Lead.findOne({ $or: [{ phone: { $in: phones } }, { alternatePhones: { $in: phones } }] });
+            if (found) {
+                let changed = false;
+                if (!found.name && name) { found.name = name; changed = true; }
+                if (!found.email && email) { found.email = email; changed = true; }
+                const more = phones.filter((p) => p !== found.phone && !(found.alternatePhones || []).includes(p));
+                if (more.length && (found.alternatePhones || []).length < 5) { found.alternatePhones = [...(found.alternatePhones || []), ...more].slice(0, 5); changed = true; }
+                if (changed) { found.updatedByName = by; found.editedAt = new Date(); await found.save(); updated++; } else existing++;
+                continue;
+            }
+            try {
+                await Lead.create({ ownerId: owner, phone: phones[0], alternatePhones: phones.slice(1), name, email, status: "",
+                    info: `From ${by}'s phone contacts`, updatedByName: by, sourceIds: [source._id], origin: "My contacts", originId: source._id, sheetDate: new Date() });
+                added++;
+            } catch (e) { if (e && e.code === 11000) existing++; else throw e; }
+        }
+        res.json({ added, updated, existing, invalid, list: "My contacts" });
+    } catch (e) { fail(res, e, "Could not sync the contacts."); }
+});
+
 router.get("/api/shine/share-contacts", ...admin, async (_req, res) => {
     try { res.json({ contacts: await leadWa.contacts() }); } catch (e) { fail(res, e, "Could not load the saved numbers."); }
 });

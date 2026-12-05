@@ -76,3 +76,16 @@
 .la-logo-img { display:block; width:96px; height:96px; border-radius:22px; margin:0 auto; }
 .la-title { display:flex; align-items:center; gap:8px; }
 .la-title-logo { width:28px; height:28px; border-radius:7px; }
+.la-ghost { background:transparent; color:var(--primary); border:1px solid var(--line); width:100%; padding:12px; }
+.la-file { cursor:pointer; }
+.la-sync-note { font-size:14px; line-height:1.5; margin:0 0 14px; opacity:.85; }
+.la-sync-hint { font-size:13px; opacity:.7; margin:8px 0 0; }
+.la-sync-actions { display:grid; gap:8px; }
+.la-sync-check { display:flex !important; flex-direction:row !important; align-items:center; gap:8px; font-size:14px; margin:14px 0 8px; }
+.la-sync-check input { width:auto; }
+.la-sync-list { list-style:none; margin:0 0 12px; padding:0; max-height:40vh; overflow-y:auto; border:1px solid var(--line); border-radius:10px; }
+.la-sync-list li { display:flex; justify-content:space-between; gap:10px; padding:9px 12px; font-size:14px; border-bottom:1px solid var(--line); }
+.la-sync-list li:last-child { border-bottom:0; }
+.la-sync-list li span { opacity:.7; white-space:nowrap; }
+.la-sync-more { justify-content:center !important; opacity:.7; }
+.la-sync-go { margin-top:4px; }

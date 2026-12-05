@@ -214,6 +214,99 @@ function Sheet({ lead, me, onClose, onSaved }) {
     );
 }
 
+/* ---------- Sync contacts: phone contacts saved with "lead" in the name -> the "My contacts" list ---------- */
+const LEAD_WORD = /\bleads?\b/i;
+/** "Ravi Sharma Lead", "Lead - Ravi", "Ravi (lead)" -> "Ravi Sharma", "Ravi". */
+const cleanName = (n) => String(n || "").replace(/[\s\-–—_:|,.]*[([]?\s*\bleads?\b\s*[)\]]?[\s\-–—_:|,.]*/gi, " ").replace(/\s+/g, " ").trim();
+/** The contacts in a .vcf file (the export of the phone's Contacts app): name, numbers, email. */
+function parseVcf(text) {
+    const out = [];
+    const unfolded = String(text || "").replace(/\r\n/g, "\n").replace(/\n[ \t]/g, "");
+    for (const card of unfolded.split(/BEGIN:VCARD/i).slice(1)) {
+        const c = { name: "", phones: [], email: "" };
+        for (const line of card.split("\n")) {
+            const i = line.indexOf(":");
+            if (i < 0) continue;
+            const key = line.slice(0, i).toUpperCase(), val = line.slice(i + 1).trim();
+            if (/QUOTED-PRINTABLE/.test(key)) continue;
+            if (key.split(";")[0] === "FN") c.name = val.replace(/\\,/g, ",");
+            else if (key.split(";")[0] === "N" && !c.name) c.name = val.split(";").filter(Boolean).reverse().join(" ");
+            else if (/(^|\.)TEL/.test(key.split(";")[0])) c.phones.push(val);
+            else if (/(^|\.)EMAIL/.test(key.split(";")[0]) && !c.email) c.email = val;
+        }
+        if (c.phones.length) out.push(c);
+    }
+    return out;
+}
+
+function SyncContacts({ onClose, onDone }) {
+    const [rows, setRows] = useState(null);
+    const [onlyLeads, setOnlyLeads] = useState(true);
+    const [busy, setBusy] = useState(false);
+    const [err, setErr] = useState("");
+    const [result, setResult] = useState(null);
+    const canPick = typeof navigator !== "undefined" && "contacts" in navigator && typeof window !== "undefined" && "ContactsManager" in window;
+    const pick = async () => {
+        setErr("");
+        try {
+            const got = await navigator.contacts.select(["name", "tel", "email"], { multiple: true });
+            setRows(got.map((c) => ({ name: (c.name || [])[0] || "", phones: c.tel || [], email: (c.email || [])[0] || "" })).filter((c) => c.phones.length));
+        } catch (e) { setErr(e.message || "Could not open the contacts."); }
+    };
+    const file = async (e) => {
+        const f = e.target.files && e.target.files[0];
+        e.target.value = "";
+        if (!f) return;
+        setErr("");
+        const list = parseVcf(await f.text());
+        if (!list.length) setErr("No contacts with a number were found in that file.");
+        setRows(list);
+    };
+    const chosen = (rows || []).filter((c) => !onlyLeads || LEAD_WORD.test(c.name)).map((c) => ({ ...c, name: cleanName(c.name) }));
+    const upload = async () => {
+        setBusy(true); setErr("");
+        try { const r = await api.syncContacts(chosen); setResult(r); onDone(); }
+        catch (e) { setErr(e.message); } finally { setBusy(false); }
+    };
+    return (
+        <div className="la-overlay" onClick={onClose}>
+            <div className="la-sheet" onClick={(e) => e.stopPropagation()}>
+                <div className="la-sheet-head">
+                    <h2>Sync contacts</h2>
+                    <button className="la-x" onClick={onClose} aria-label="Close">×</button>
+                </div>
+                {result ? (
+                    <>
+                        <p className="la-msg la-ok">Done. {result.added} new lead{result.added === 1 ? "" : "s"} added to <b>{result.list}</b>{result.updated ? `, ${result.updated} updated` : ""}{result.existing ? `, ${result.existing} already there` : ""}{result.invalid ? `, ${result.invalid} without a valid Indian mobile number` : ""}.</p>
+                        <button className="la-btn la-primary" onClick={onClose}>Close</button>
+                    </>
+                ) : (
+                    <>
+                        <p className="la-sync-note">Contacts saved with <b>lead</b> in the name (like "Ravi Sharma Lead") are uploaded to the <b>My contacts</b> list. The word "lead" is taken out of the name. Numbers already in Stashr are not added twice.</p>
+                        <div className="la-sync-actions">
+                            {canPick && <button className="la-btn la-primary" onClick={pick}>Pick from this phone</button>}
+                            <label className="la-btn la-ghost la-file">Choose a .vcf file<input type="file" accept=".vcf,text/vcard,text/x-vcard" onChange={file} hidden /></label>
+                        </div>
+                        {!canPick && <p className="la-sync-hint">On this phone: Contacts app → Settings → Export → save the .vcf file, then choose it here.</p>}
+                        {rows && (
+                            <>
+                                <label className="la-sync-check"><input type="checkbox" checked={onlyLeads} onChange={(e) => setOnlyLeads(e.target.checked)} /> Only names with "lead" ({rows.filter((c) => LEAD_WORD.test(c.name)).length} of {rows.length})</label>
+                                <ul className="la-sync-list">
+                                    {chosen.slice(0, 50).map((c, i) => <li key={i}><b>{c.name || "No name"}</b><span>{c.phones[0]}{c.phones.length > 1 ? ` +${c.phones.length - 1}` : ""}</span></li>)}
+                                    {chosen.length > 50 && <li className="la-sync-more">and {chosen.length - 50} more</li>}
+                                </ul>
+                                {!chosen.length && <p className="la-empty">No contacts with "lead" in the name.</p>}
+                            </>
+                        )}
+                        {err && <p className="la-msg la-err">{err}</p>}
+                        {rows && chosen.length > 0 && <button className="la-btn la-primary la-sync-go" onClick={upload} disabled={busy}>{busy ? "Uploading…" : `Upload ${chosen.length} contact${chosen.length === 1 ? "" : "s"}`}</button>}
+                    </>
+                )}
+            </div>
+        </div>
+    );
+}
+
 function Main({ user }) {
     const [me, setMe] = useState(null);
     const [list, setList] = useState("");
@@ -227,6 +320,7 @@ function Main({ user }) {
     const [loading, setLoading] = useState(false);
     const [err, setErr] = useState("");
     const [open, setOpen] = useState(null);
+    const [syncing, setSyncing] = useState(false);
     const reqId = useRef(0);
 
     const loadMe = useCallback(() => api.getMe().then(setMe).catch((e) => setErr(e.message)), []);
@@ -261,6 +355,7 @@ function Main({ user }) {
             <header className="la-header">
                 <div className="la-title"><img className="la-title-logo" src="/icons/leads/icon-32.png" alt="" width="28" height="28" />Leads</div>
                 <div className="la-user">
+                    <button className="la-link" onClick={() => setSyncing(true)}>Sync contacts</button>
                     <span>{user?.name}</span>
                     <button className="la-link" onClick={() => api.logout()}>Sign out</button>
                 </div>
@@ -295,6 +390,7 @@ function Main({ user }) {
                 {!loading && leads.length < total && <button className="la-btn la-more" onClick={() => load(page + 1)}>Load more</button>}
             </main>
             {open && <Sheet lead={open} me={me} onClose={() => setOpen(null)} onSaved={onSaved} />}
+            {syncing && <SyncContacts onClose={() => setSyncing(false)} onDone={() => { loadMe(); load(1); }} />}
         </div>
     );
 }
