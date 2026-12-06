@@ -69,6 +69,7 @@ import BottomNav from "./Components/BottomNav/BottomNav";
 import Sidebar from "./Components/AppShell/Sidebar";
 import { useVault } from "./state/vault";
 import PageEnvironment from "./three/PageEnvironment";
+import { isMobileDevice } from "./three/immersive";
 import CursorHalo from "./Components/CursorHalo/CursorHalo";
 
 const WAKING = { title: "Waking the server…", body: "Your sign-in is saved. Free servers sleep when idle and can take up to a minute to start." };
@@ -157,8 +158,8 @@ export default function App() {
         <NetBar />
         <CommandPalette />
         <PageEnvironment />
-        <JungleScene />
-        <SkyFx />
+        {!isMobileDevice() && <JungleScene />}
+        {!isMobileDevice() && <SkyFx />}
         <Navbar />
         <Sidebar />
         <ToastContainer position="top-right" autoClose={3500} newestOnTop closeOnClick pauseOnHover draggable theme="colored" />

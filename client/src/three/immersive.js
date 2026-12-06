@@ -6,12 +6,18 @@ import { webglSupported } from "./capabilities";
 const KEY = "stashr.workspaceMode";
 const EVT = "stashr:workspace-mode";
 
+export function isMobileDevice() {
+  if (typeof window === "undefined" || !window.matchMedia) return false;
+  return window.matchMedia("(pointer: coarse)").matches || window.matchMedia("(max-width: 820px)").matches;
+}
+
 function read() {
   try {
     const v = localStorage.getItem(KEY);
     if (v === "standard" || v === "immersive") return v;
   } catch { /* storage blocked */ }
-  return "immersive";
+  // Phones and tablets start in the light 2D workspace; 3D stays one tap away.
+  return isMobileDevice() ? "standard" : "immersive";
 }
 
 function subscribe(cb) {
