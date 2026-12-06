@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "ShineOne Leads",
+    "slug": "shineone-leads",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#08121a",
+    "icon": "../client/public/icons/leads/icon-512.png",
+    "android": {
+      "package": "com.shineoneestate.leads",
+      "versionCode": 1,
+      "adaptiveIcon": { "foregroundImage": "../client/public/icons/leads/maskable-192.png", "backgroundColor": "#08121a" },
+      "permissions": ["android.permission.READ_CONTACTS", "android.permission.INTERNET"],
+      "blockedPermissions": ["android.permission.WRITE_CONTACTS"]
+    },
+    "plugins": [
+      ["expo-contacts", { "contactsPermission": "Allow ShineOne Leads to read your phone contacts to sync contacts saved with Lead in their name to My contacts." }],
+      "expo-secure-store"
+    ],
+    "extra": { "webUrl": "https://stashr.tanush.qd.je/leads-app", "apiUrl": "https://api.130-210-11-74.sslip.io" }
+  }
+}

@@ -273,6 +273,21 @@ function SyncContacts({ onClose, onDone }) {
     const [err, setErr] = useState("");
     const [result, setResult] = useState(null);
     const canPick = typeof navigator !== "undefined" && "contacts" in navigator && typeof window !== "undefined" && "ContactsManager" in window;
+    const canNativePick = typeof window !== "undefined" && !!window.ReactNativeWebView;
+    useEffect(() => {
+        const receive = (event) => {
+            const got = Array.isArray(event.detail) ? event.detail : [];
+            setRows(got.map((c) => ({ name: c.name || "", phones: Array.isArray(c.phones) ? c.phones : [], email: c.email || "" })).filter((c) => c.phones.length));
+            setErr("");
+        };
+        window.addEventListener("leads-native-contacts", receive);
+        return () => window.removeEventListener("leads-native-contacts", receive);
+    }, []);
+    const pickNative = () => {
+        setErr("");
+        try { window.ReactNativeWebView.postMessage(JSON.stringify({ type: "REQUEST_NATIVE_CONTACTS" })); }
+        catch (e) { setErr("Could not open Android contacts."); }
+    };
     const pick = async () => {
         setErr("");
         try {
@@ -311,10 +326,11 @@ function SyncContacts({ onClose, onDone }) {
                     <>
                         <p className="la-sync-note">Contacts saved with <b>lead</b> in the name (like "Ravi Sharma Lead") are uploaded to the <b>My contacts</b> list. The word "lead" is taken out of the name. Numbers already in Stashr are not added twice.</p>
                         <div className="la-sync-actions">
+                            {canNativePick && <button className="la-btn la-primary" onClick={pickNative}>Sync from Android contacts</button>}
                             {canPick && <button className="la-btn la-primary" onClick={pick}>Pick from this phone</button>}
                             <label className="la-btn la-ghost la-file">Choose a .vcf file<input type="file" accept=".vcf,text/vcard,text/x-vcard" onChange={file} hidden /></label>
                         </div>
-                        {!canPick && <p className="la-sync-hint">On this phone: Contacts app → Settings → Export → save the .vcf file, then choose it here.</p>}
+                        {!canPick && !canNativePick && <p className="la-sync-hint">On this phone: Contacts app → Settings → Export → save the .vcf file, then choose it here.</p>}
                         {rows && (
                             <>
                                 <label className="la-sync-check"><input type="checkbox" checked={onlyLeads} onChange={(e) => setOnlyLeads(e.target.checked)} /> Only names with "lead" ({rows.filter((c) => LEAD_WORD.test(c.name)).length} of {rows.length})</label>

@@ -10,6 +10,7 @@ export function getSession() {
 }
 function setSession(s) {
     try { s ? localStorage.setItem(KEY, JSON.stringify(s)) : localStorage.removeItem(KEY); } catch { /* ignore */ }
+    try { if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify({ type: "LEADS_SESSION", session: s })); } catch { /* native bridge unavailable */ }
     listeners.forEach((fn) => fn(s));
 }
 export function onSession(fn) {
