@@ -61,6 +61,8 @@ export default function WebsiteScreen() {
   }, []);
 
   useEffect(() => {
+    setLoading(true);
+    setProgress(0);
     setUrl(makeTarget(params.path));
     setCanGoBack(false);
     setError("");
