@@ -39,6 +39,13 @@ const SOURCE = { telegram: "you (Telegram)", web: "you (website)", seed: "resume
 const FILTERS = [["all", "All"], ["needs_answer", "Waiting for you"], ["applied", "Applied"], ["ready", "Dry run"], ["found", "In line"], ["failed", "Failed"], ["skipped", "Skipped"]];
 const when = (v) => (v ? new Date(v).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "");
 
+/* One page of an in-memory list; the page number is clamped when the list shrinks. */
+function pageOf(list, page, size) {
+  const pages = Math.max(1, Math.ceil(list.length / size));
+  const p = Math.min(Math.max(1, page), pages);
+  return { rows: list.slice((p - 1) * size, p * size), page: p, pages };
+}
+
 function QuestionRow({ q, onSaved }) {
   const [v, setV] = useState(q.answer || "");
   const [busy, setBusy] = useState(false);
@@ -232,6 +239,10 @@ export default function LinkedInApply() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("all");
+  const [pendPage, setPendPage] = useState(1);
+  const [pendSize, setPendSize] = useState(10);
+  const [knownPage, setKnownPage] = useState(1);
+  const [knownSize, setKnownSize] = useState(25);
   const [jobsPage, setJobsPage] = useState(1);
   const [jobsSize, setJobsSize] = useState(25);
   const [jobsData, setJobsData] = useState(null);           // { jobs, total, page, pages, pageSize }: one page of the jobs table, paged by the server
@@ -258,6 +269,8 @@ export default function LinkedInApply() {
   const c = data.counts || {};
   const pending = data.questions.filter((q) => q.status === "pending");
   const known = data.questions.filter((q) => q.status !== "pending");
+  const pendingPg = pageOf(pending, pendPage, pendSize);
+  const knownPg = pageOf(known, knownPage, knownSize);
   const jobRows = (jobsData && jobsData.jobs) || [];
   const nk = data.naukriCounts || {};
   const toggle = async (k) => {
@@ -304,7 +317,8 @@ export default function LinkedInApply() {
 
       {pending.length ? (
         <Section title="Questions waiting for you" subtitle="Answer here or in Telegram. Each answer is kept and used for every job that asks it.">
-          <div className="wa-table-wrap"><table className="wa-table"><tbody>{pending.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} />)}</tbody></table></div>
+          <div className="wa-table-wrap"><table className="wa-table"><tbody>{pendingPg.rows.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} />)}</tbody></table></div>
+          <Pager page={pendingPg.page} pages={pendingPg.pages} total={pending.length} pageSize={pendSize} shown={pendingPg.rows.length} onPage={setPendPage} onSize={(n) => { setPendSize(n); setPendPage(1); }} />
         </Section>
       ) : null}
 
@@ -324,9 +338,12 @@ export default function LinkedInApply() {
         {known.length === 0 ? <p className="wa-muted">Empty. It fills as forms are seen.</p> : (
           <div className="wa-table-wrap"><table className="wa-table">
             <thead><tr><th>Question</th><th>Answer</th><th>From</th><th /></tr></thead>
-            <tbody>{known.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} />)}</tbody>
+            <tbody>{knownPg.rows.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} />)}</tbody>
           </table></div>
         )}
+        {known.length > 0 ? (
+          <Pager page={knownPg.page} pages={knownPg.pages} total={known.length} pageSize={knownSize} shown={knownPg.rows.length} onPage={setKnownPage} onSize={(n) => { setKnownSize(n); setKnownPage(1); }} />
+        ) : null}
       </Section>
 
       <RunLog />
