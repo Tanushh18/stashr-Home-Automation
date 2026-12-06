@@ -17,7 +17,7 @@ import { useTheme } from "../lib/theme";
 const WEBSITE_BASE = String(
   process.env.EXPO_PUBLIC_WEBSITE_URL ||
   Constants.expoConfig?.extra?.websiteUrl ||
-  "https://stashr-client.onrender.com"
+  "https://stashr.tanush.qd.je"
 ).replace(/\/+$/, "");
 
 const FIT_JS = `(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';document.head&&document.head.appendChild(m);}m&&(m.content='width=device-width,initial-scale=1,viewport-fit=cover');document.addEventListener('DOMContentLoaded',function(){var s=document.createElement('style');s.textContent='html,body{max-width:100vw;overflow-x:hidden;-webkit-tap-highlight-color:transparent}img,video{max-width:100%}';document.head.appendChild(s);});})();true;`;
@@ -166,6 +166,7 @@ export default function WebsiteScreen() {
       ) : null}
 
       <WebView
+        key={url}
         ref={web}
         source={{ uri: url }}
         style={{ flex: 1, backgroundColor: theme.bg }}
