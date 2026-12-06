@@ -27,6 +27,16 @@ button, input, select, textarea { font: inherit; }
   }
 }
 
+/* ── One-finger scrolling ──
+   A box that scrolls sideways also became a vertical scroller, so a finger that started on a table or
+   list scrolled that box instead of the page (and needed a second finger). Sideways-only boxes now
+   never trap vertical swipes, and nested scroll areas hand the swipe on to the page at their edge. */
+.wa-table-wrap, .table-wrap, [class*="table-wrap"] { overflow-y: hidden; overscroll-behavior-x: contain; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; }
+@media (pointer: coarse), (max-width: 820px) {
+  table { max-width: 100%; }
+  [class*="log"], [class*="list"], [class*="feed"], [class*="scroll"] { overscroll-behavior-y: auto; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; }
+}
+
 /* ── Phones & touch screens: keep it light and smooth ── */
 @media (pointer: coarse), (max-width: 820px) {
   html { scroll-behavior: auto; }
@@ -44,7 +54,6 @@ button, input, select, textarea { font: inherit; }
   /* Comfortable tap targets */
   button, .btn, a.btn { min-height: 40px; }
   img { content-visibility: auto; }
-  table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 }
 
 @media (prefers-reduced-motion: reduce) {
