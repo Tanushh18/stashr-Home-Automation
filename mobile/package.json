@@ -30,7 +30,7 @@
     "expo-screen-capture": "~57.0.4",
     "expo-secure-store": "~57.0.4",
     "expo-sharing": "~57.0.23",
-    "expo-splash-screen": "~57.0.10",
+    "expo-splash-screen": "~58.0.15",
     "expo-status-bar": "~57.0.1",
     "expo-system-ui": "~57.0.4",
     "expo-task-manager": "~57.0.0",
