@@ -59,3 +59,50 @@ button, input, select, textarea { font: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+/* ── Reliable document scrolling across browser, PWA and Android WebView ──
+   Keep the document as the primary vertical scroller. Avoid a viewport-height/overflow
+   boundary on the React root or app shell, and let nested panes hand gestures back to it. */
+html, body, #root {
+  min-height: 100%;
+}
+
+html {
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+body {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+  touch-action: pan-y;
+}
+
+#root,
+.App,
+.app-main {
+  min-height: 0;
+  overflow: visible;
+}
+
+#root,
+.App {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.app-main {
+  min-width: 0;
+  touch-action: pan-y;
+}
+
+@media (pointer: coarse), (max-width: 820px) {
+  body,
+  #root,
+  .App,
+  .app-main {
+    overscroll-behavior-y: auto;
+  }
+}
