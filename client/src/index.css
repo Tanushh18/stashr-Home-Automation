@@ -1,9 +1,16 @@
 /* Base overrides that sit on top of styles/theme.css */
 
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
 }
+
+a, button, [role="button"], input, select, textarea, label { touch-action: manipulation; }
 
 code, kbd, samp {
   font-family: var(--font-mono);
@@ -18,4 +25,28 @@ button, input, select, textarea { font: inherit; }
   body {
     padding-bottom: env(safe-area-inset-bottom);
   }
+}
+
+/* ── Phones & touch screens: keep it light and smooth ── */
+@media (pointer: coarse), (max-width: 820px) {
+  html { scroll-behavior: auto; }
+  body { overscroll-behavior-y: none; }
+  /* Blur filters are the biggest scroll-jank on phones; fall back to the solid glass colour */
+  *, *::before, *::after {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  /* Decorative looping animations only burn battery; keep the loader spinner */
+  *:not(.splash__seal):not([class*="spin"]):not([class*="loader"]):not([class*="Toastify"]) { animation-iteration-count: 1 !important; }
+  .skyfx, .jungle, .cursor-halo, .page-env { display: none !important; }
+  /* Inputs at 16px stop iOS zooming the page on focus */
+  input, select, textarea { font-size: 16px; }
+  /* Comfortable tap targets */
+  button, .btn, a.btn { min-height: 40px; }
+  img { content-visibility: auto; }
+  table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
