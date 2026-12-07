@@ -48,10 +48,12 @@ function cleanImage(dataUrl) {
 }
 
 async function countsFor(owner, day) {
-    const rows = await WaRecipient.aggregate([{ $match: { owner } }, { $group: { _id: { sheet: "$sheet", status: "$status" }, n: { $sum: 1 } } }]);
+    const [rows, todayRows] = await Promise.all([
+        WaRecipient.aggregate([{ $match: { owner } }, { $group: { _id: { sheet: "$sheet", status: "$status" }, n: { $sum: 1 } } }]),
+        WaSend.aggregate([{ $match: { owner, day, kind: "scheduled", status: { $in: ["queued", "sent"] } } }, { $group: { _id: "$sheet", n: { $sum: 1 } } }])
+    ]);
     const bySheet = {};
     for (const r of rows) { const k = String(r._id.sheet); (bySheet[k] = bySheet[k] || {})[r._id.status] = r.n; }
-    const todayRows = await WaSend.aggregate([{ $match: { owner, day, kind: "scheduled", status: { $in: ["queued", "sent"] } } }, { $group: { _id: "$sheet", n: { $sum: 1 } } }]);
     const today = {};
     for (const r of todayRows) today[String(r._id)] = r.n;
     return { bySheet, today };
@@ -97,17 +99,23 @@ router.get("/wa/overview", authenticate, async (req, res) => {
             settings.shareDay = local.date; settings.sharePct = sender.drawShare(settings);
             await WaSettings.updateOne({ owner }, { $set: { shareDay: settings.shareDay, sharePct: settings.sharePct } });
         }
-        const sheets = await WaSheet.find({ owner }).select("-image").sort({ name: 1 }).lean();
+        // Sheet pictures are stored as base64 data URLs. The overview needs only counts, not the image bytes;
+        // returning them here made the entire page payload grow with every saved picture.
+        const [sheets, imageRows, counts, tablet, sentToday, waitingRow] = await Promise.all([
+            WaSheet.find({ owner }).select("-image -images").sort({ name: 1 }).lean(),
+            WaSheet.aggregate([{ $match: { owner } }, { $project: { n: { $cond: [{ $gt: [{ $size: { $ifNull: ["$images", []] } }, 0] }, { $size: "$images" }, { $cond: [{ $ne: ["$image", ""] }, 1, 0] }] } } }]),
+            countsFor(owner, local.date),
+            sender.tabletOf(owner),
+            WaSend.countDocuments({ owner, day: local.date, kind: "scheduled", status: { $in: ["queued", "sent"] } }),
+            WaSend.exists({ owner, status: "queued" })
+        ]);
         const imageCounts = {};
-        for (const row of await WaSheet.aggregate([{ $match: { owner } }, { $project: { n: { $cond: [{ $gt: [{ $size: { $ifNull: ["$images", []] } }, 0] }, { $size: "$images" }, { $cond: [{ $ne: ["$image", ""] }, 1, 0] }] } } }])) imageCounts[String(row._id)] = row.n;
+        for (const row of imageRows) imageCounts[String(row._id)] = row.n;
         const withImage = new Set(Object.keys(imageCounts).filter((k) => imageCounts[k] > 0));
-        const { bySheet, today } = await countsFor(owner, local.date);
-        const tablet = await sender.tabletOf(owner);
-        const recent = await WaSend.find({ owner }).sort({ createdAt: -1 }).limit(30).lean();
-        const sentToday = await WaSend.countDocuments({ owner, day: local.date, kind: "scheduled", status: { $in: ["queued", "sent"] } });
+        const { bySheet, today } = counts;
         const pendingBy = {};
         for (const id of Object.keys(bySheet)) pendingBy[id] = (bySheet[id] || {}).pending || 0;
-        const waiting = Boolean(await WaSend.exists({ owner, status: "queued" }));
+        const waiting = Boolean(waitingRow);
         const schedule = sender.schedulePlan({ settings, local, now: Date.now(), tablet, sentToday, waiting, sheets, today, pendingBy });
         res.json({
             settings, today: local.date, sentToday, tablet: tablet ? { id: tablet._id, name: tablet.name } : null, next: schedule.next,
@@ -115,7 +123,6 @@ router.get("/wa/overview", authenticate, async (req, res) => {
                 const c = bySheet[String(s._id)] || {};
                 return { ...s, hasImage: withImage.has(String(s._id)), imageCount: imageCounts[String(s._id)] || 0, counts: { pending: c.pending || 0, queued: c.queued || 0, sent: c.sent || 0, failed: c.failed || 0, skipped: c.skipped || 0 }, sentToday: today[String(s._id)] || 0, plan: schedule.sheets[String(s._id)] || null };
             }),
-            recent: recent.map(sendRow)
         });
     } catch (e) { fail(res, e, "Could not load the sender."); }
 });
