@@ -104,12 +104,14 @@ object WaLeadSender {
             }
             throw IllegalStateException(if (j.clicks > 0) "Pressed Send but WhatsApp did not confirm" else "Timed out before pressing Send (step ${j.stage}${if (j.shared) ", picture shared" else ""}; screen: ${j.seen.ifEmpty { "nothing from WhatsApp" }})")
         } finally {
+            val sentSuccessfully = j.done
             j.done = true
             if (job === j) job = null
             try { shareFile?.delete() } catch (e: Exception) { }
             WhatsAppAccessibility.instance?.hideKeyboard(false)
             try { if (wl.isHeld) wl.release() } catch (e: Exception) { }
-            ScreenGuard.restore(ctx, wasOff)
+            // A failed send is announced by HubService; the old screen-off restore used to lock that alert 1.5 s later.
+            if (sentSuccessfully) ScreenGuard.restore(ctx, wasOff)
         }
     }
 
