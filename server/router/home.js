@@ -99,6 +99,117 @@ router.get("/home/devices", authenticate, async (req, res) => {
     } catch (e) { return fail(res, e, "Could not load your devices."); }
 });
 
+
+/**
+ * The tablet's durable work queue. Unlike HomeDevice.commands (a rolling last-50 delivery buffer),
+ * TabletTask is the paged audit trail for every queued, delivered and acknowledged task.
+ */
+function localDayBounds(date, timeZone) {
+    const dateText = automation.localParts(date, timeZone).date;
+    const [year, month, day] = dateText.split("-").map(Number);
+    const wall = Date.UTC(year, month - 1, day);
+    const midnight = (target) => {
+        let guess = target;
+        for (let i = 0; i < 3; i++) {
+            const parts = new Intl.DateTimeFormat("en-GB", {
+                timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+                hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+            }).formatToParts(new Date(guess));
+            const v = Object.fromEntries(parts.map((x) => [x.type, x.value]));
+            const hour = v.hour === "24" ? 0 : Number(v.hour);
+            const represented = Date.UTC(Number(v.year), Number(v.month) - 1, Number(v.day), hour, Number(v.minute), Number(v.second));
+            guess += target - represented;
+        }
+        return new Date(guess);
+    };
+    return { date: dateText, start: midnight(wall), end: midnight(wall + 86400000) };
+}
+
+router.get("/home/tablet-queue", authenticate, async (req, res) => {
+    try {
+        res.set("Cache-Control", "no-store");
+        const owner = req.rootUser._id;
+        const now = Date.now();
+        const settings = await automation.settingsOf(owner);
+        const tz = settings.timezone || "Asia/Kolkata";
+        const day = localDayBounds(now, tz);
+        const HomeTask = require("../models/tabletTask");
+        const taskLog = require("../utils/tabletTaskLog");
+        const devices = await HomeDevice.find({ owner, kind: { $ne: "phone" } })
+            .select("name kind online standby lastSeen controlSeenAt syncPaused commands").lean();
+        await Promise.all(devices.map((d) => taskLog.backfillDevice(d)));
+
+        const status = String(req.query.status || "all");
+        const validStatuses = new Set(["all", "queued", "sent", "done", "failed"]);
+        if (!validStatuses.has(status)) return res.status(400).json({ error: "Unknown tablet queue status." });
+        const taskQuery = { owner, ...(status === "all" ? {} : { status }) };
+        const { pageParams, windowOf } = require("../utils/paging");
+        const w = windowOf(await HomeTask.countDocuments(taskQuery), pageParams(req.query, { size: 20, max: 100 }));
+        const rawTasks = await HomeTask.find(taskQuery).sort({ createdAt: -1, _id: -1 }).skip(w.skip).limit(w.pageSize).lean();
+        const commandIds = rawTasks.filter((t) => ["li_apply", "nk_apply", "li_search", "nk_search"].includes(t.type)).map((t) => t.commandId);
+        const linkedJobs = commandIds.length ? await require("../models/liJob").find({ owner, commandId: { $in: commandIds } })
+            .select("title company location platform status result score scoreWhy events updatedAt appliedAt").lean() : [];
+        const byCommand = new Map(linkedJobs.map((j) => [j.commandId, j]));
+        const tasks = rawTasks.map((t) => {
+            const job = byCommand.get(t.commandId);
+            return {
+                id: String(t._id), commandId: t.commandId, type: t.type, args: t.args || {},
+                title: job ? job.title : "", company: job ? job.company : "",
+                device: t.deviceName, status: t.status, result: t.result || "",
+                source: t.source, createdAt: t.createdAt, sentAt: t.sentAt || null, doneAt: t.doneAt || null,
+                events: (t.events || []).slice(-12), linkedIn: job ? {
+                    title: job.title, company: job.company, location: job.location, platform: job.platform,
+                    status: job.status, result: job.result, score: job.score, scoreWhy: job.scoreWhy,
+                    updatedAt: job.updatedAt, appliedAt: job.appliedAt || null, events: (job.events || []).slice(-12)
+                } : null
+            };
+        });
+
+        const LiJob = require("../models/liJob");
+        const liStatus = String(req.query.liStatus || "all");
+        const liStatuses = new Set(["all", "found", "queued", "applying", "acked", "needs_answer", "applied", "ready", "failed", "skipped", "external"]);
+        if (!liStatuses.has(liStatus)) return res.status(400).json({ error: "Unknown LinkedIn queue status." });
+        const liPlatform = String(req.query.liPlatform || "all");
+        const liQuery = { owner };
+        if (liStatus === "found") liQuery.status = { $in: ["found", "queued"] };
+        else if (liStatus !== "all") liQuery.status = liStatus;
+        if (liPlatform === "linkedin") liQuery.platform = { $ne: "naukri" };
+        else if (liPlatform === "naukri") liQuery.platform = "naukri";
+        const liW = windowOf(await LiJob.countDocuments(liQuery), pageParams({ page: req.query.liPage, pageSize: req.query.liPageSize }, { size: 10, max: 50 }));
+        const liRows = await LiJob.find(liQuery).sort({ updatedAt: -1, _id: -1 }).skip(liW.skip).limit(liW.pageSize)
+            .select("title company location platform status result score scoreWhy attempts events createdAt updatedAt appliedAt day").lean();
+        const liJobs = liRows.map((j) => ({
+            id: String(j._id), title: j.title, company: j.company, location: j.location, platform: j.platform,
+            status: j.status, result: j.result, score: j.score, scoreWhy: j.scoreWhy, attempts: j.attempts,
+            createdAt: j.createdAt, updatedAt: j.updatedAt, appliedAt: j.appliedAt || null, day: j.day,
+            events: (j.events || []).slice(-16)
+        }));
+
+        const [queued, sent, doneToday, failedToday, liTodayApplied, liTodayReady, liCounts] = await Promise.all([
+            HomeTask.countDocuments({ owner, status: "queued" }),
+            HomeTask.countDocuments({ owner, status: "sent" }),
+            HomeTask.countDocuments({ owner, status: "done", doneAt: { $gte: day.start, $lt: day.end } }),
+            HomeTask.countDocuments({ owner, status: "failed", doneAt: { $gte: day.start, $lt: day.end } }),
+            LiJob.countDocuments({ owner, day: day.date, status: "applied" }),
+            LiJob.countDocuments({ owner, day: day.date, status: "ready" }),
+            LiJob.aggregate([{ $match: { owner } }, { $group: { _id: "$status", count: { $sum: 1 } } }])
+        ]);
+        const linkedin = Object.fromEntries(liCounts.map((x) => [x._id, x.count]));
+        return res.json({
+            generatedAt: new Date(now).toISOString(), today: day.date, timeZone: tz,
+            devices: devices.map((d) => ({
+                id: String(d._id), name: d.name, kind: d.kind,
+                online: Boolean(d.online) && home.isOnline(d, now), standby: Boolean(d.standby),
+                standbyReachable: Boolean(d.controlSeenAt) && now - new Date(d.controlSeenAt).getTime() < 45000,
+                syncPaused: Boolean(d.syncPaused), lastSeen: d.lastSeen || null, controlSeenAt: d.controlSeenAt || null
+            })),
+            summary: { queued, sent, doneToday, failedToday, completedToday: doneToday, linkedinTodayApplied: liTodayApplied, linkedinTodayReady: liTodayReady, linkedin },
+            tasks: { items: tasks, total: w.total, page: w.page, pages: w.pages, pageSize: w.pageSize, status },
+            linkedinJobs: { items: liJobs, total: liW.total, page: liW.page, pages: liW.pages, pageSize: liW.pageSize, status: liStatus, platform: liPlatform }
+        });
+    } catch (e) { return fail(res, e, "Could not load the tablet queue."); }
+});
+
 router.post("/home/devices", authenticate, writeLimiter, async (req, res) => {
     try {
         const name = String((req.body && req.body.name) || "").trim().slice(0, 60);
@@ -213,6 +324,7 @@ router.post("/home/devices/:id/commands", authenticate, writeLimiter, async (req
         if (waiting >= home.MAX_COMMANDS) return res.status(429).json({ error: "Too many commands are waiting. Wait for the device to catch up." });
         const entry = { id: new mongoose.Types.ObjectId().toString(), ...command, status: "pending", result: "", createdAt: new Date() };
         await HomeDevice.updateOne({ _id: device._id }, { $push: { commands: { $each: [entry], $slice: -50 } } });
+        await require("../utils/tabletTaskLog").queued(device, entry, "website", `Added ${command.type.replace(/_/g, " ")} from Stashr`);
         await record({ owner: req.rootUser._id, device: device._id, deviceName: device.name, kind: "command", text: `Sent to ${device.name}: ${command.type}${command.args.name ? " " + command.args.name : ""}` });
         return res.status(202).json({ id: entry.id, queued: home.DURABLE.has(command.type), online: home.isOnline(device) });
     } catch (e) { return fail(res, e, "Could not send the command."); }
@@ -687,6 +799,10 @@ async function ingest(d, body, seenAt = new Date()) {
                 ? { "commands.$[c].status": "pending", "commands.$[c].result": msg }
                 : { "commands.$[c].status": status, "commands.$[c].result": result, "commands.$[c].doneAt": new Date() }
         }, { arrayFilters: [{ "c.id": a.id, "c.status": { $in: ["pending", "sent"] } }] });
+        await require("../utils/tabletTaskLog").transition(d._id, a.id, status === "pending" ? "queued" : status, {
+            result: status === "done" ? result : msg,
+            note: status === "pending" ? `Tablet requested a retry: ${msg}` : status === "done" ? `Completed: ${msg}` : `Failed: ${msg}`
+        }).catch((e) => console.log("[tablet-queue] ack audit failed:", e.message));
         // A WhatsApp group message (a place's "reached office"): what the tablet answered goes to the timeline, so a message that
         // did not go out is never silent.
         const grp = (d.commands || []).find((c) => c.id === a.id && c.type === "send_whatsapp" && (c.status === "pending" || c.status === "sent"));
@@ -711,6 +827,7 @@ async function ingest(d, body, seenAt = new Date()) {
         const lost = (before.commands || []).filter((c) => c.status === "sent" && !got.has(c.id) && c.sentAt && Date.now() - new Date(c.sentAt).getTime() > REDELIVER_MS).map((c) => c.id);
         if (lost.length) {
             await HomeDevice.updateOne({ _id: d._id }, { $set: { "commands.$[c].status": "pending" } }, { arrayFilters: [{ "c.status": "sent", "c.id": { $in: lost } }] });
+            await Promise.all(lost.map((commandId) => require("../utils/tabletTaskLog").transition(d._id, commandId, "queued", { note: "Tablet did not confirm receipt; returned to queue" }).catch(() => null)));
             console.log(`[home] ${d.name}: ${lost.length} command(s) never reached it, sending again`);
         }
     }
@@ -721,7 +838,11 @@ async function ingest(d, body, seenAt = new Date()) {
     const out = (d.kind === "hub"
         ? home.handOut(fresh.commands, { warmUntil: set.warmUntil || d.warmUntil, now: now.getTime(), skip: retried })
         : (fresh.commands || []).filter((c) => c.status === "pending" && !retried.has(c.id))).map((c) => ({ id: c.id, type: c.type, args: c.args }));
-    if (out.length) await HomeDevice.updateOne({ _id: d._id }, { $set: { "commands.$[c].status": "sent", "commands.$[c].sentAt": new Date() } }, { arrayFilters: [{ "c.status": "pending", "c.id": { $in: out.map((c) => c.id) } }] });
+    if (out.length) {
+        const sentAt = new Date();
+        await HomeDevice.updateOne({ _id: d._id }, { $set: { "commands.$[c].status": "sent", "commands.$[c].sentAt": sentAt } }, { arrayFilters: [{ "c.status": "pending", "c.id": { $in: out.map((c) => c.id) } }] });
+        await Promise.all(out.map((command) => require("../utils/tabletTaskLog").transition(d._id, command.id, "sent", { at: sentAt, note: "Sent to tablet on check-in" }).catch(() => null)));
+    }
     // The WhatsApp messages among them now count as "received by the tablet" on the sender's timeline.
     if (d.kind === "hub") await waSender.onDelivered(out.filter((c) => c.type === "send_wa").map((c) => c.id)).catch(() => {});
     // Every device learns the Jarvis master switch from its check-in (the tablet stops listening for "Hey Jarvis" when off).
