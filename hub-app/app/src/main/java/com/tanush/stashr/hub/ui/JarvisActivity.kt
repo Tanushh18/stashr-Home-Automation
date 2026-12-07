@@ -247,6 +247,23 @@ class JarvisActivity : Activity() {
         }
         root.addView(subtitle)
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        var listening = false
+        var commandBusy = false
+        var oneShotRecognizer: SpeechRecognizer? = null
+        val answer = TextView(this).apply {
+            text = "Tap the Jarvis orb to speak. Replies appear here as text only."
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setPadding(12, 18, 12, 18)
+            setBackgroundColor(Color.rgb(12, 28, 42))
+        }
+        val mic = TextView(this).apply {
+            text = "  TAP JARVIS TO SPEAK  "
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(16, 12, 16, 12)
+            setBackgroundColor(Color.rgb(20, 100, 125))
+        }
         val refresh = TextView(this).apply {
             text = "  REFRESH  "
             textSize = 14f
@@ -262,13 +279,15 @@ class JarvisActivity : Activity() {
             setBackgroundColor(Color.rgb(30, 75, 65))
             setOnClickListener {
                 val p = com.tanush.stashr.hub.core.Prefs(this@JarvisActivity)
-                p.jarvisHome = !p.jarvisHome
-                text = if (p.jarvisHome) "  HOME SCREEN: FIXED  " else "  FIX AS HOME SCREEN  "
+                p.jarvisHome = true
+                text = "  HOME SCREEN: FIXED  "
             }
         }
+        controls.addView(mic)
         controls.addView(refresh)
         controls.addView(home)
         root.addView(controls)
+        root.addView(answer)
         val status = TextView(this).apply {
             text = "Loading Stashr summaries…"
             textSize = 14f
@@ -336,6 +355,7 @@ class JarvisActivity : Activity() {
                     results["TODAY"] = api.today()
                     results["HOME & DEVICES"] = api.dashboard()
                     results["ROOM STATUS"] = api.roomLive()
+                    results["SERVER MANAGER · LIVE SPECS"] = api.get("/home/agent/jarvis/hud").optJSONObject("servers") ?: JSONObject()
                 } catch (e: Exception) { error = e.message ?: "Could not reach Stashr" }
                 main.post {
                     status.text = if (error == null) "Updated just now · read-only" else "Some summaries unavailable: $error"
@@ -345,6 +365,98 @@ class JarvisActivity : Activity() {
             }
         }
         refresh.setOnClickListener { load() }
+        mic.setOnClickListener {
+            if (commandBusy) return@setOnClickListener
+            if (listening) {
+                try { oneShotRecognizer?.cancel(); oneShotRecognizer?.destroy() } catch (_: Exception) {}
+                oneShotRecognizer = null
+                listening = false
+                mic.text = "  TAP JARVIS TO SPEAK  "
+                status.text = "Listening cancelled. Tap Jarvis when ready."
+                return@setOnClickListener
+            }
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 71)
+                status.text = "Allow microphone permission, then tap Jarvis again."
+                return@setOnClickListener
+            }
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                status.text = "Speech recognition is unavailable on this tablet."
+                return@setOnClickListener
+            }
+            try {
+                oneShotRecognizer?.destroy()
+                val rec = SpeechRecognizer.createSpeechRecognizer(this)
+                oneShotRecognizer = rec
+                listening = true
+                mic.text = "  LISTENING… TAP TO CANCEL  "
+                status.text = "Listening for one complete command…"
+                rec.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) { status.text = "Speak now — one command only." }
+                    override fun onBeginningOfSpeech() { status.text = "Hearing you…" }
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() { status.text = "Processing what you said…" }
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                    override fun onPartialResults(partial: Bundle?) {
+                        val partialText = partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        if (partialText.isNotBlank()) answer.text = "YOU SAID\n$partialText"
+                    }
+                    override fun onError(error: Int) {
+                        if (oneShotRecognizer !== rec) return
+                        listening = false
+                        try { rec.destroy() } catch (_: Exception) {}
+                        oneShotRecognizer = null
+                        mic.text = "  TAP JARVIS TO SPEAK  "
+                        status.text = "I couldn't catch that (error $error). Tap Jarvis and retry."
+                    }
+                    override fun onResults(results: Bundle?) {
+                        if (oneShotRecognizer !== rec) return
+                        val command = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                        listening = false
+                        try { rec.destroy() } catch (_: Exception) {}
+                        oneShotRecognizer = null
+                        mic.text = "  TAP JARVIS TO SPEAK  "
+                        if (command.isBlank()) {
+                            status.text = "No clear command detected. Tap Jarvis to retry."
+                            return
+                        }
+                        commandBusy = true
+                        answer.text = "YOU SAID\n$command\n\nJARVIS\nThinking…"
+                        status.text = "Sending one command to your Stashr Jarvis model…"
+                        thread {
+                            val reply = try {
+                                val chunks = StringBuilder()
+                                val done = Api(applicationContext).jarvisTalk(command) { line ->
+                                    if (line.optString("t") == "text") chunks.append(line.optString("text"))
+                                }
+                                done?.optString("reply").orEmpty().ifBlank { chunks.toString().ifBlank { "No text response returned." } }
+                            } catch (e: Exception) { "Couldn't reach Jarvis: ${e.message ?: "server unavailable"}" }
+                            main.post {
+                                commandBusy = false
+                                answer.text = "YOU SAID\n$command\n\nJARVIS\n$reply"
+                                status.text = "Command completed · screen response only · microphone off"
+                            }
+                        }
+                    }
+                })
+                rec.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                    putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("hi-IN", "en-US"))
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1800L)
+                })
+            } catch (e: Exception) {
+                listening = false
+                mic.text = "  TAP JARVIS TO SPEAK  "
+                status.text = "Couldn't start microphone: ${e.message ?: "unknown error"}"
+            }
+        }
         load()
     }
 
