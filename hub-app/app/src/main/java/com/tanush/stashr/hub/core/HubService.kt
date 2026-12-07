@@ -185,6 +185,11 @@ class HubService : LifecycleService() {
                     if (!stopped) { stopActiveComponents(); startInForeground(true) }
                     startControlPolling()
                     withContext(Dispatchers.IO) { TabletMode.resumeOnServer(this@HubService) }
+                    if (Prefs(this).standbyResumePending) {
+                        // Keep the local OFF choice authoritative until the server confirms it.
+                        withTimeoutOrNull(15_000L) { wake.receive() }
+                        continue
+                    }
                     val control = withContext(Dispatchers.IO) { api.tabletControl() }
                     lastReport = System.currentTimeMillis()
                     lastError = ""
@@ -199,9 +204,15 @@ class HubService : LifecycleService() {
                     }
                     continue
                 }
+                withContext(Dispatchers.IO) { TabletMode.resumeOnServer(this@HubService) }
+                if (Prefs(this).standbyResumePending) {
+                    // Retry the local ON request before the server is allowed to put the tablet back into standby.
+                    startControlPolling()
+                    withTimeoutOrNull(15_000L) { wake.receive() }
+                    continue
+                }
                 stopControlPolling()
                 if (stopped) { startActiveComponents(); startInForeground(false) }
-                withContext(Dispatchers.IO) { TabletMode.resumeOnServer(this@HubService) }
                 val now = System.currentTimeMillis()
                 if (paused) {
                     val r = withContext(Dispatchers.IO) { api.report(JSONObject().put("status", JSONObject().put("agent", "stashr-hub"))) }
