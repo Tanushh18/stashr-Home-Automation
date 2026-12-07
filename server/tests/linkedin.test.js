@@ -89,6 +89,22 @@ describe("the answer model (liBrain)", () => {
 
 describe("learning from job outcomes", () => {
     const skip = (title) => ({ title, status: "skipped", events: [{ step: "skipped" }] });
+    test("posting time creates a 24-hour band followed by a 7-day band; resume fit wins inside each band", () => {
+        const now = Date.parse("2026-12-07T00:00:00Z");
+        assert.equal(li.postedAtOf("4 hours ago", now), now - 4 * 3600000);
+        assert.equal(li.postedAtOf("2 days ago", now), now - 2 * 86400000);
+        assert.equal(li.recencyTier({ posted: "12 hours ago" }, now), 0);
+        assert.equal(li.recencyTier({ posted: "6 days ago" }, now), 1);
+        assert.equal(li.recencyTier({ posted: "2 weeks ago" }, now), 2);
+        const ranked = li.rankJobsForApply([
+            { key: "week-best", posted: "3 days ago", score: 0.99 },
+            { key: "day-good", posted: "10 hours ago", score: 0.65 },
+            { key: "day-best", posted: "5 hours ago", score: 0.9 },
+            { key: "unknown", posted: "", score: 1 }
+        ], now);
+        assert.deepEqual(ranked.map((x) => x.key), ["day-best", "day-good", "week-best", "unknown"]);
+    });
+
     test("words of applied titles gain weight, words you skipped twice become avoided", () => {
         const r = brain.learnTitles([{ title: "Data Analyst", status: "applied" }, { title: "Data Scientist", status: "applied" }, skip("Sales Data Executive"), skip("Sales Analyst"), skip("Business Analyst"), { title: "Telesales", status: "skipped", events: [] }], ["analyst", "data"]);
         assert.ok(r.weights.data > 0);
