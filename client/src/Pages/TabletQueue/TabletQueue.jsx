@@ -185,7 +185,7 @@ export default function TabletQueue() {
       {devices.filter((d) => d.kind === "hub").length > 0 && <section className="ltq-panel">
         <div className="ltq-section-head"><div><h2>Home tablet</h2><p>Control Stashr mode. Turning it off leaves tasks queued; it does not delete them.</p></div></div>
         <div className="ltq-device-controls">{devices.filter((d) => d.kind === "hub").map((d) => <div className="ltq-device-control" key={d.id}>
-          <div className="ltq-device-info"><b>{d.name}</b><span><Pill value={d.standby ? "queued" : d.online ? "done" : "failed"} /> {d.standby ? (d.standbyReachable ? "Stashr OFF · control channel connected" : "Stashr OFF · waiting for control check-in") : d.online ? "Stashr ON · connected" : "Stashr ON · offline"}</span><small>Last full report {ago(d.lastSeen)} · control check-in {ago(d.controlSeenAt)}</small></div>
+          <div className="ltq-device-info"><b>{d.name}</b><span><i className={`ltq-device-state ${d.standby ? "is-standby" : d.online ? "is-online" : "is-offline"}`} />{d.standby ? (d.standbyReachable ? "Stashr OFF · control channel connected" : "Stashr OFF · waiting for control check-in") : d.online ? "Stashr ON · connected" : "Stashr ON · offline"}</span><small>Last full report {ago(d.lastSeen)} · control check-in {ago(d.controlSeenAt)}</small></div>
           <label className="ltq-switch"><input type="checkbox" checked={!d.standby} disabled={Boolean(modeBusy[d.id]) || d.syncPaused} onChange={(e) => setTabletMode(d, e.target.checked)} /><span className="ltq-switch-track" /><b>{modeBusy[d.id] ? "Updating…" : d.standby ? "OFF" : "ON"}</b></label>
         </div>)}</div>
       </section>}
