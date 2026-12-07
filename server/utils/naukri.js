@@ -54,7 +54,7 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
         return r.searching ? r : { idle: "waiting for the gap" };
     }
     if (!next) return searchStep(owner, s, tablet, now, SEARCH_EVERY_MS);
-    return applyNext(owner, s, tablet, next, now, random);
+    return applyNext(owner, s, tablet, next, now, random, minutesLeft, applicationsLeft);
 }
 
 /** Sends the next Naukri search to the tablet, unless one was sent less than `every` ms ago. -> { searching } or { idle } */
@@ -71,7 +71,7 @@ async function searchStep(owner, s, tablet, now, every) {
 }
 
 /** Sends one job to the tablet to apply. -> { applying: id } or { idle: reason } */
-async function applyNext(owner, s, tablet, next, now, random) {
+async function applyNext(owner, s, tablet, next, now, random, minutesLeft, applicationsLeft) {
     if (!await automation.claim(`nk-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
     const myYears = Number(li.profileOf(await li.settingsOf(owner)).totalExperienceYears) || 0;
     const entry = await automation.queue(tablet, "nk_apply", { jobId: String(next._id), title: next.title, company: next.company, search: next.search || next.title, location: next.searchLocation || "", submit: s.submit === true, myYears });
