@@ -198,39 +198,6 @@ function Mine({ data, reload, prefillLead, editing, setEditing }) {
   );
 }
 
-/* ---------- live queue ---------- */
-function Queue() {
-  const [q, setQ] = useState(null);
-  const [err, setErr] = useState("");
-  const load = useCallback(() => getReminderQueue().then((d) => { setQ(d); setErr(""); }).catch((e) => setErr(errorMessage(e, "Could not load the queue."))), []);
-  useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]);
-  if (!q) return err ? <p className="bl-bad">{err}</p> : <Skeleton lines={6} />;
-  const tablet = q.tablets.length ? q.tablets.map((t) => `${t.name}: ${t.state === "online" ? "🟢 on" : t.state === "standby" ? "🟡 tablet mode" : "🔴 offline"}`).join(" · ") : "No tablet linked";
-  // The first two always show; the rest only when something waits in them.
-  const block = (title, rows, render, empty = "Nothing waiting.", always = false) => (!rows.length && !always ? null :
-    <Section title={`${title} (${rows.length})`}>
-      {rows.length ? <ul className="rm-qlist">{rows.map(render)}</ul> : <p className="bl-dim">{empty}</p>}
-    </Section>
-  );
-  return (
-    <>
-      <div className="rm-status">
-        <span>{tablet}</span>
-        <span className="bl-dim">Last WhatsApp sent {ago(q.lastSentAt)} · one at a time, at least a minute apart · refreshes every 10 s</span>
-      </div>
-      {err && <p className="bl-bad">{err}</p>}
-      {block("On the tablet now", q.onTablet, (s) => <li key={s.id}><b>{s.to || "—"}</b> <span className="rm-pill">{s.kind}</span> <span className="rm-pill">{s.account} WhatsApp</span><small>{s.text}</small><small className="bl-dim">queued {ago(s.queuedAt)}{s.step ? ` · ${s.step}` : ""}</small></li>, "Nothing on the tablet right now.", true)}
-      {block("Due, waiting for their turn", q.dueReminders, (r) => <li key={r.id}><b>{r.title}</b><small>To {r.to} · due {fmt(r.dueAt)}{r.status === "sending" ? " · being sent" : q.tabletUp ? " · next in line" : " · waits for the tablet"}{r.lead ? ` · lead ${r.lead}` : ""}</small></li>, "Nothing due right now.", true)}
-      {block("Group messages for the tablet", q.commands, (c, i) => <li key={i}><b>{c.device}</b><small>{c.label}</small><small className="bl-dim">{c.status === "sent" ? "sent, no answer yet" : "waiting"} · {ago(c.at)}</small></li>)}
-      {block("Bill and vehicle group reminders not sent yet", q.groupReminders, (w, i) => <li key={i}><b>{w.kind === "bill" ? "🧾" : "🚗"} {w.text}</b><small>→ {w.group} · {q.beforeNine ? "from 9 am" : q.tabletUp ? "in the next minute" : "when the tablet is on"}</small></li>)}
-      {block("Place messages waiting for the tablet", q.places, (p, i) => <li key={i}><b>{p.name}</b><small>{p.state === "in" ? "arrive" : "leave"} message → {p.group} · since {fmt(p.at)}</small></li>)}
-      {q.leadBatches && q.leadBatches.length > 0 && block("Leads being sent", q.leadBatches, (b) => <li key={b.id}><b>{b.left} lead{b.left === 1 ? "" : "s"} to {b.to}</b><small>{b.status} · {fmt(b.runAt)}</small></li>)}
-      {block("Telegram notes not sent yet today", q.telegram, (t, i) => <li key={i}><b>{t.kind === "bill" ? "🧾" : "🚗"} {t.text}</b></li>)}
-      {block("Coming up in the next 24 hours", q.upcoming, (r) => <li key={r.id}><b>{r.title}</b><small>To {r.to} · {fmt(r.dueAt)}{r.repeatDays ? ` · every ${r.repeatDays}d` : ""}</small></li>, "Nothing in the next 24 hours.")}
-    </>
-  );
-}
-
 /* ---------- everything Stashr sends ---------- */
 function BoardTable({ rows, dateLabel = "Next", dayOnly }) {
   if (!rows.length) return <p className="bl-dim">None.</p>;
@@ -288,7 +255,7 @@ function Stats({ rows }) {
 
 export default function Reminders() {
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useState(params.get("tab") || "mine");
+  const [tab, setTab] = useState(params.get("tab") === "all" ? "all" : "mine");
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(null);
@@ -306,17 +273,16 @@ export default function Reminders() {
       <header className="rm-head">
         <div>
           <h1>Reminders</h1>
-          <p className="bl-dim">Reminders and tasks on WhatsApp, the live queue, and everything Stashr reminds you about.</p>
+          <p className="bl-dim">Reminders and tasks on WhatsApp, plus everything Stashr reminds you about.</p>
         </div>
         <button className="rd-btn rd-btn--primary rm-new" onClick={() => { go("mine"); setEditing(EMPTY()); }}>+ New reminder</button>
       </header>
       {data && <Stats rows={data.reminders || []} />}
       <div className="rm-tabs" role="tablist">
-        {[["mine", "My reminders"], ["queue", "Live queue"], ["all", "All reminders"]].map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => go(k)}>{t}</button>)}
+        {[["mine", "My reminders"], ["all", "All reminders"]].map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => go(k)}>{t}</button>)}
       </div>
       {error && <p className="bl-bad" role="alert">{error}</p>}
       {tab === "mine" && (data ? <Mine data={data} reload={reload} prefillLead={prefillLead} editing={editing} setEditing={setEditing} /> : !error && <Skeleton lines={6} />)}
-      {tab === "queue" && <Queue />}
       {tab === "all" && <Board />}
     </main>
   );
