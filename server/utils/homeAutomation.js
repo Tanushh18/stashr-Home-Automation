@@ -55,6 +55,7 @@ async function queue(device, type, args, { note } = {}) {
     if (waiting >= home.MAX_COMMANDS) return null;
     const entry = { id: new mongoose.Types.ObjectId().toString(), ...command, status: "pending", result: "", createdAt: new Date() };
     await HomeDevice.updateOne({ _id: device._id }, { $push: { commands: { $each: [entry], $slice: -50 } } });
+    await require("./tabletTaskLog").queued(device, entry, "automation", note || `Added ${entry.type.replace(/_/g, " ")} to the tablet queue`);
     if (note) await record({ owner: device.owner, device: device._id, deviceName: device.name, kind: "command", text: note });
     return entry;
 }
