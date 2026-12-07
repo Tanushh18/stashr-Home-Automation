@@ -377,8 +377,7 @@ class JarvisActivity : Activity() {
         mic.setOnClickListener {
             if (commandBusy) return@setOnClickListener
             if (quickLookListening) {
-                try { activeQuickLookRecognizer?.cancel(); activeQuickLookRecognizer?.destroy() } catch (_: Exception) {}
-                quickLookRecognizer = null
+                try { quickLookRecognizer?.cancel(); quickLookRecognizer?.destroy() } catch (_: Exception) {}
                 quickLookRecognizer = null
                 quickLookListening = false
                 mic.text = "  TAP JARVIS TO SPEAK  "
@@ -417,7 +416,6 @@ class JarvisActivity : Activity() {
                         quickLookListening = false
                         try { rec.destroy() } catch (_: Exception) {}
                         quickLookRecognizer = null
-                        quickLookRecognizer = null
                         mic.text = "  TAP JARVIS TO SPEAK  "
                         status.text = "I couldn't catch that (error $error). Tap Jarvis and retry."
                     }
@@ -426,7 +424,6 @@ class JarvisActivity : Activity() {
                         val command = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                         quickLookListening = false
                         try { rec.destroy() } catch (_: Exception) {}
-                        quickLookRecognizer = null
                         quickLookRecognizer = null
                         mic.text = "  TAP JARVIS TO SPEAK  "
                         if (command.isBlank()) {
@@ -464,7 +461,6 @@ class JarvisActivity : Activity() {
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1800L)
                 })
             } catch (e: Exception) {
-                listening = false
                 mic.text = "  TAP JARVIS TO SPEAK  "
                 quickLookListening = false
                 quickLookRecognizer = null
@@ -497,10 +493,10 @@ class JarvisActivity : Activity() {
         if (conversation) endConversation()
         turn++
         stopListening()
-        try { quickLookRecognizer?.cancel(); quickLookRecognizer?.destroy() } catch (_: Exception) {}
         val activeQuickLookRecognizer = quickLookRecognizer
         quickLookRecognizer = null
         quickLookListening = false
+        try { activeQuickLookRecognizer?.cancel(); activeQuickLookRecognizer?.destroy() } catch (_: Exception) {}
         quickLookMic?.text = "  TAP JARVIS TO SPEAK  "
         JarvisVoice.stop()
         VoiceListener.stop()
