@@ -163,6 +163,25 @@ router.put("/linkedin/settings", authenticate, writeLimiter, async (req, res) =>
     } catch (e) { fail(res, e, "Could not save the settings."); }
 });
 
+router.post("/linkedin/questions/:id/suggest", authenticate, writeLimiter, async (req, res) => {
+    try {
+        if (!validId(req.params.id)) return res.status(400).json({ error: "Bad id." });
+        const owner = req.rootUser._id;
+        const [question, settings, bank] = await Promise.all([
+            LiQuestion.findOne({ _id: req.params.id, owner }).lean(),
+            li.settingsOf(owner),
+            LiQuestion.find({ owner, status: "answered" }).select("text norm kind options answer source confidence").lean()
+        ]);
+        if (!question) return res.status(404).json({ error: "No such question." });
+        const suggestion = await brain.askModel(
+            { label: question.text, kind: question.kind, options: question.options || [], required: true, value: "" },
+            settings.profile || {}, bank, { local: false }
+        );
+        if (!suggestion || !suggestion.answer) return res.status(200).json({ ok: true, suggestion: null, reason: "No safe, confident suggestion is available. Personal questions are never suggested." });
+        res.json({ ok: true, suggestion: suggestion.answer, provider: suggestion.provider });
+    } catch (e) { fail(res, e, "Could not generate an answer suggestion."); }
+});
+
 router.post("/linkedin/questions/:id", authenticate, writeLimiter, async (req, res) => {
     try {
         if (!validId(req.params.id)) return res.status(400).json({ error: "Bad id." });
