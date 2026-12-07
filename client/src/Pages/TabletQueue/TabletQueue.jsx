@@ -93,7 +93,24 @@ export default function TabletQueue() {
           <div><span>Due reminders</span><b>{waiting.length}</b></div>
           <div><span>Recent device commands</span><b>{commands.length}</b></div>
         </div>
-        <div className="ltq-meta"><span>{hubs.length ? hubs.map((d) => `${d.name}: ${d.online ? "online" : d.standby ? "standby" : "offline"} · last seen ${ago(d.lastSeen)}`).join(" · ") : "No tablet linked to this account."}</span><span>Auto-refresh: 5 seconds · Updated {updatedAt?.toLocaleTimeString("en-IN") || "—"}</span></div>
+        {hubs.length > 0 && <Section title="Tablet mode" subtitle="Two-way switch. Tablet-side changes appear here; website changes are applied by the tablet's control check-in.">
+          <div className="ltq-device-controls">{hubs.map((d) => (
+            <div className="ltq-device-control" key={d.id}>
+              <div className="ltq-device-info">
+                <b>{d.name}</b>
+                <span>{d.standby ? (d.standbyReachable ? "Stashr OFF · remote control connected" : "Stashr OFF · tablet not checking in") : d.online ? "Stashr ON · tablet connected" : "Stashr ON requested · waiting for tablet"}</span>
+                <small>Last control check-in {ago(d.controlSeenAt)} · last full report {ago(d.lastSeen)}</small>
+              </div>
+              <label className="ltq-switch" title={d.standby ? "Turn Stashr on" : "Turn Stashr off"}>
+                <input type="checkbox" checked={!d.standby} disabled={Boolean(modeBusy[d.id]) || d.syncPaused} onChange={(e) => setTabletMode(d, e.target.checked)} />
+                <span className="ltq-switch-track" />
+                <b>{modeBusy[d.id] ? "Updating…" : d.standby ? "OFF" : "ON"}</b>
+              </label>
+            </div>
+          ))}</div>
+          <p className="ltq-footnote">This controls Stashr's tablet mode, not Android's physical power. A fully powered-off tablet cannot receive a remote wake request; it applies the saved mode after it boots and checks in.</p>
+        </Section>}
+        <div className="ltq-meta"><span>{hubs.length ? hubs.map((d) => d.name + ": " + (d.online ? "online" : d.standby ? (d.standbyReachable ? "standby · control online" : "standby") : "offline") + " · last seen " + ago(d.lastSeen)).join(" · ") : "No tablet linked to this account."}</span><span>Auto-refresh: 5 seconds · Updated {updatedAt?.toLocaleTimeString("en-IN") || "—"}</span></div>
         <Section title="Jobs currently queued for WhatsApp"><QueueRows rows={queued} empty="No WhatsApp job is currently waiting on the tablet." /></Section>
         <Section title="Tablet command history" subtitle="Latest command records reported by each linked device.">
           <QueueRows rows={commands} empty="No recent device commands found." />
