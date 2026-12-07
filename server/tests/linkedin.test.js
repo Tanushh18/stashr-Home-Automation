@@ -316,6 +316,16 @@ describe("salary units and the gap", () => {
         assert.equal(li.gapMs({ gapMin: 0, gapMax: 0 }), 0);
         assert.equal(li.gapMs({}, () => 0), 120000);
     });
+    test("a short time window shortens a long gap to fit the remaining daily target", () => {
+        const s = { from: "09:30", to: "10:00", gapMin: 5, gapMax: 10 };
+        assert.equal(li.windowRemainingMinutes(s, 570), 30);
+        assert.equal(li.nextApplicationGapMs(s, () => 1, 30, 15), 30 * 60000 / 14);
+    });
+    test("a roomy window keeps the configured gap and an overnight window is measured correctly", () => {
+        const s = { from: "09:30", to: "21:30", gapMin: 5, gapMax: 10 };
+        assert.equal(li.nextApplicationGapMs(s, () => 0, 720, 15), 5 * 60000);
+        assert.equal(li.windowRemainingMinutes({ from: "21:00", to: "02:00" }, 1380), 300);
+    });
 });
 function DEFAULT_PROFILE_FOR_UNITS() { return { ...require("../utils/liSeed").DEFAULT_PROFILE }; }
 
