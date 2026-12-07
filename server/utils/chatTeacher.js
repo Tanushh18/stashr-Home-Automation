@@ -66,11 +66,11 @@ const transcript = (messages, n = 8, cut = 2000) => messages.filter((m) => m.rol
 
 /* ---------- the web ---------- */
 /** An English web search query for the user's last message (follow-ups made whole: "aur season 6?" -> "Panchayat season 6 release"). */
-async function searchQuery(messages) {
+async function searchQuery(messages, { allowGroq = true } = {}) {
     const question = lastUserText(messages);
     // a first question searches as it is (no extra model call); only a follow-up ("aur season 6?") needs the chat to make sense
     const followUp = messages.filter((m) => m.role === "user").length > 1;
-    if (followUp && groqReady()) {
+    if (allowGroq && followUp && groqReady()) {
         const r = await require("./aiAssistant").complete(
             "You write web search queries. Reply with ONE short English search query (at most 10 words) that finds today's answer to the user's last message, using the conversation for context. No quotes, no explanation.",
             `Today is ${today()}.\n\n${transcript(messages, 6, 600)}`, { only: "groq", consumer: "chat", maxTokens: 400 }).catch(() => null);
@@ -81,8 +81,8 @@ async function searchQuery(messages) {
 }
 
 /** Today's web results for the conversation: [{ title, url, host, snippet, date }] ([] when nothing answered). */
-async function liveSearch(messages) {
-    const q = await searchQuery(messages).catch(() => live.plainQuery(lastUserText(messages)));
+async function liveSearch(messages, options = {}) {
+    const q = await searchQuery(messages, options).catch(() => live.plainQuery(lastUserText(messages)));
     return live.search(q).catch(() => []);
 }
 
