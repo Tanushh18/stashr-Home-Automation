@@ -545,7 +545,6 @@ export default function ChatPage({ standalone = false }) {
           {settings?.guest
             ? <a className="sc-sidebtn" href="/signin"><Icon d={I.gear} size={16} /> Sign in for your own key</a>
             : <button type="button" className="sc-sidebtn" onClick={() => setShowSettings(true)}><Icon d={I.gear} size={16} /> API key &amp; settings</button>}
-          {standalone && <a className="sc-sidebtn" href="/dashboard" target="_blank" rel="noreferrer">Open Stashr</a>}
         </div>
       </aside>
       {side && <div className="sc-scrim" onClick={() => setSide(false)} aria-hidden="true" />}
