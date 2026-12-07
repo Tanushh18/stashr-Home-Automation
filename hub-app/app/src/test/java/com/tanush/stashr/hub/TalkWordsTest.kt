@@ -42,4 +42,47 @@ class TalkWordsTest {
         assertEquals("○ WAKE WORD ONLY", TalkWords.micLine(listening = false, wakeOn = true))
         assertEquals("MIC OFF", TalkWords.micLine(listening = false, wakeOn = false))
     }
+
+    @Test fun wakeWordIsTakenOffOnlyWhenItIsJarvissName() {
+        assertEquals("turn off the lights", TalkWords.afterWake("Hey Jarvis, turn off the lights"))
+        assertEquals("what about tomorrow", TalkWords.afterWake("okay so jarvis what about tomorrow"))
+        assertEquals("", TalkWords.afterWake("Jarvis"))
+        assertEquals("tv ki awaaz kam karo", TalkWords.afterWake("hey stashr tv ki awaaz kam karo"))
+        // Not Jarvis's name: other words, or the name deep inside someone else's sentence.
+        assertNull(TalkWords.afterWake("hey travis scott is on tour"))
+        assertNull(TalkWords.afterWake("i stashed it in the drawer"))
+        assertNull(TalkWords.afterWake("jarvisx is a robot"))
+        assertNull(TalkWords.afterWake("tell papa that the new jarvis update is ready"))
+        assertNull(TalkWords.afterWake("what is the weather"))
+    }
+
+    @Test fun talkingOverJarvis() {
+        // "Wait, no. Tell me the second point.": Jarvis stops and answers the rest.
+        assertEquals(TalkWords.Barge("ask", "Tell me the second point."), TalkWords.barge("Wait, no. Tell me the second point."))
+        assertEquals(TalkWords.Barge("ask", "weather batao"), TalkWords.barge("nahi nahi, weather batao"))
+        assertEquals(TalkWords.Barge("ask", "what about tomorrow"), TalkWords.barge("Jarvis, what about tomorrow"))
+        assertEquals(TalkWords.Barge("ask", "doosra point batao"), TalkWords.barge("ruko, doosra point batao"))
+        assertEquals(TalkWords.Barge("ask", "that's not what I asked"), TalkWords.barge("actually that's not what I asked"))
+        // The interrupting words alone pause it to listen; control words do what they always did.
+        assertEquals(TalkWords.Barge("pause"), TalkWords.barge("wait, no"))
+        assertEquals(TalkWords.Barge("pause"), TalkWords.barge("ruko"))
+        assertEquals(TalkWords.Barge("stop"), TalkWords.barge("bas karo"))
+        assertEquals(TalkWords.Barge("stop"), TalkWords.barge("Jarvis stop"))
+        // The TV and the room: a sentence that does not start by interrupting is not for Jarvis.
+        assertEquals(TalkWords.Barge(""), TalkWords.barge("and now the news from delhi"))
+        assertEquals(TalkWords.Barge(""), TalkWords.barge("stop the music on the tv"))
+        assertEquals(TalkWords.Barge(""), TalkWords.barge("nobody knows the answer"))
+        assertEquals(TalkWords.Barge(""), TalkWords.barge("naukri pe naya job aaya"))
+        assertEquals(TalkWords.Barge(""), TalkWords.barge(""))
+    }
+
+    @Test fun partialsThatStartATalkOver() {
+        assertEquals(true, TalkWords.startsBarge("wait"))
+        assertEquals(true, TalkWords.startsBarge("no tell me"))
+        assertEquals(true, TalkWords.startsBarge("Jarvis"))
+        assertEquals(true, TalkWords.startsBarge("bas"))
+        assertEquals(false, TalkWords.startsBarge("the weather in delhi"))
+        assertEquals(false, TalkWords.startsBarge("nobody"))
+        assertEquals(false, TalkWords.startsBarge(""))
+    }
 }

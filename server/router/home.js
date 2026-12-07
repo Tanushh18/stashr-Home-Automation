@@ -435,6 +435,7 @@ router.get("/home/jarvis", authenticate, async (req, res) => {
         const phones = await HomeDevice.find({ owner, kind: "phone" }).lean();
         return res.json({
             enabled: (s.jarvis || {}).enabled !== false,
+            replyLang: (s.jarvis || {}).replyLang === "match" ? "match" : "en",
             model: await jarvis.modelStatus(),
             brain: require("../utils/jarvisBrain").status(s),
             proactive: require("../utils/jarvisProactive").settingsOf(s),
@@ -454,6 +455,18 @@ router.put("/home/jarvis/enabled", authenticate, writeLimiter, async (req, res) 
         await HomeSettings.updateOne({ owner }, { $set: { "jarvis.enabled": req.body.enabled } });
         if (!req.body.enabled) jarvis.pending.delete(String(owner));            // nothing waits for a "yes" while it is off
         return res.json({ ok: true, enabled: req.body.enabled });
+    } catch (e) { return fail(res, e, "Could not save."); }
+});
+
+// How Jarvis answers: replyLang "en" (always English, the default) or "match" (Hindi / Hinglish answered in Hinglish).
+router.put("/home/jarvis/style", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const lang = req.body && req.body.replyLang;
+        if (!["en", "match"].includes(lang)) return res.status(400).json({ error: "replyLang must be en or match." });
+        const owner = req.rootUser._id;
+        await automation.settingsOf(owner);
+        await HomeSettings.updateOne({ owner }, { $set: { "jarvis.replyLang": lang } });
+        return res.json({ ok: true, replyLang: lang });
     } catch (e) { return fail(res, e, "Could not save."); }
 });
 
@@ -528,9 +541,9 @@ function hubsFor(owned, type) {
 }
 
 /** One sentence, from the page, the tablet's microphone or Telegram, to commands. Shared by the routes. */
-/** The Jarvis master switch (Jarvis page): off = Jarvis answers nowhere (tablet, website, laptop, phones). Telegram's own commands stay. */
+/** The Jarvis master switch (Smart Home → What is switched on): off = Jarvis answers nowhere (tablet, website, laptop, phones). Telegram's own commands stay. */
 const jarvisOn = async (owner) => ((await automation.settingsOf(owner)).jarvis || {}).enabled !== false;
-const JARVIS_OFF = "Jarvis is switched off. Turn it on again from the Jarvis page on the Stashr website.";
+const JARVIS_OFF = "Jarvis is switched off. Turn it on again on the Stashr website: Smart Home, What is switched on, Jarvis.";
 
 async function runSentence(owner, sentence, opts = {}) {
     if (!opts.noJarvis) {
@@ -625,7 +638,7 @@ async function askJarvis(owner, sentence, opts = {}) {
         if (target && !busy) await automation.queue(target, "announce", { text: out.reply.slice(0, 200), speak: true });
     };
     const timed = opts.fromHub && !opts.onText;           // a streaming talk never needs the "answer later" path
-    const out = await jarvis.ask(owner, sentence, { deps, budgetMs: timed ? (opts.hubWaitMs || 17000) : 0, late: timed ? late : null, onText: opts.onText || null, alts: opts.alts || [], source: opts.fromHub ? "tablet" : opts.source || "website" });
+    const out = await jarvis.ask(owner, sentence, { deps, budgetMs: timed ? (opts.hubWaitMs || 17000) : 0, late: timed ? late : null, onText: opts.onText || null, alts: opts.alts || [], source: opts.fromHub ? "tablet" : opts.source || "website", signal: opts.signal || null, spoken: opts.spoken });
     return { sent: [], ...out };
 }
 
@@ -637,15 +650,21 @@ async function askJarvis(owner, sentence, opts = {}) {
 async function talkStream(res, owner, text, opts = {}) {
     res.status(200).set({ "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
     res.flushHeaders();
-    const send = (o) => { if (!res.writableEnded) { res.write(JSON.stringify(o) + "\n"); if (typeof res.flush === "function") res.flush(); } };
+    const send = (o) => { if (!res.writableEnded && !res.destroyed) { res.write(JSON.stringify(o) + "\n"); if (typeof res.flush === "function") res.flush(); } };
+    // The app went away mid-answer (the person talked over Jarvis, or closed the page): the model stops writing at once instead
+    // of finishing an answer nobody hears. Actions already running finish; no new ones start.
+    const ctl = new AbortController();
+    const gone = () => { if (!res.writableEnded) ctl.abort(Object.assign(new Error("client closed"), { name: "AbortError" })); };
+    res.on("close", gone);
     let streamed = false;
     try {
-        const out = await runSentence(owner, String(text || "").slice(0, 500), { ...opts, onText: (piece) => { streamed = true; send({ t: "text", text: piece }); } });
+        const out = await runSentence(owner, String(text || "").slice(0, 500), { ...opts, signal: ctl.signal, onText: (piece) => { streamed = true; send({ t: "text", text: piece }); } });
         send({ t: "done", ...(out.error ? { reply: out.error, error: true } : out), streamed });
     } catch (e) {
         send({ t: "done", reply: "Jarvis could not do that.", error: true, streamed });
     }
-    res.end();
+    res.off("close", gone);
+    if (!res.writableEnded) res.end();
 }
 router.talkStream = talkStream;
 
@@ -653,7 +672,8 @@ router.talkStream = talkStream;
 const altsOf = (body) => (Array.isArray(body && body.alts) ? body.alts.filter((a) => typeof a === "string" && a.trim()).slice(0, 3).map((a) => a.slice(0, 300)) : []);
 router.altsOf = altsOf;
 
-router.post("/home/jarvis/talk", authenticate, writeLimiter, (req, res) => talkStream(res, req.rootUser._id, req.body && req.body.text, { alts: altsOf(req.body), source: "website" }));
+// `voice: false` (the website's "Silent" switch): the answer is only read, so it may use short lists; otherwise it is spoken.
+router.post("/home/jarvis/talk", authenticate, writeLimiter, (req, res) => talkStream(res, req.rootUser._id, req.body && req.body.text, { alts: altsOf(req.body), source: "website", spoken: !(req.body && req.body.voice === false) }));
 
 // Every device in one list (utils/jarvisDevices.js): online or not, battery, what it can do.
 router.get("/home/jarvis/devices", authenticate, async (req, res) => {
@@ -700,13 +720,23 @@ router.post("/home/laptop/poll", authenticate, async (req, res) => {
 
 // Memory: what Jarvis remembers about you (facts), and a fresh conversation.
 router.get("/home/jarvis/memory", authenticate, async (req, res) => {
-    try { res.set("Cache-Control", "no-store"); const m = await require("../utils/jarvisMemory").load(req.rootUser._id); return res.json({ facts: m.facts, turns: m.turns.length }); }
+    try { res.set("Cache-Control", "no-store"); return res.json(await require("../utils/jarvisMemory").overview(req.rootUser._id)); }
     catch (e) { return fail(res, e, "Could not load the memory."); }
 });
 router.post("/home/jarvis/memory/forget", authenticate, writeLimiter, async (req, res) => {
     try { return res.json({ forgotten: await require("../utils/jarvisMemory").forget(req.rootUser._id, String((req.body && req.body.what) || "")) }); }
     catch (e) { return fail(res, e, "Could not forget that."); }
 });
+// A suggested memory ("Is learning Azure", from something he said): kept as a fact, or dropped. { text, keep }
+router.post("/home/jarvis/memory/suggested", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const b = req.body || {};
+        if (typeof b.text !== "string" || !b.text.trim() || typeof b.keep !== "boolean") return res.status(400).json({ error: "Send text and keep (true or false)." });
+        const out = await require("../utils/jarvisMemory").decide(req.rootUser._id, b.text.slice(0, 300), b.keep);
+        return out.error ? res.status(404).json(out) : res.json(out);
+    } catch (e) { return fail(res, e, "Could not change the memory."); }
+});
+
 router.post("/home/jarvis/new", authenticate, writeLimiter, async (req, res) => {
     try { await require("../utils/jarvisMemory").clearTalk(req.rootUser._id); return res.json({ ok: true }); }
     catch (e) { return fail(res, e, "Could not start a new conversation."); }

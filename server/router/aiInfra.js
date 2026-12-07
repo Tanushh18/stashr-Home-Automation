@@ -134,6 +134,8 @@ router.get("/admin/settings", adminOnly, wrap(async (req, res) => res.json({ set
 router.put("/admin/settings", adminOnly, wrap(async (req, res) => {
   const r = await settingsLib.saveSettings(req.body || {});
   if (r.error) return res.status(400).json({ error: r.error });
+  // Jarvis runs in this process: the global Groq switch applies to its next turn at once (utils/groqSwitch.js).
+  if (r.settings && r.settings.fallback) require("../utils/groqSwitch").set(r.settings.fallback.enabled);
   if (r.changed.includes("retentionDays")) await acct.applyRetention(r.settings.retentionDays);
   await audit(req, "settings.update", "global", { fields: r.changed });
   res.json({ settings: r.settings });

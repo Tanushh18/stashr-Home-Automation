@@ -37,7 +37,7 @@ function Overview() {
   const s = d.service, h = d.host, t = d.totals;
   return (
     <>
-      <Card title="Groq API" hint="Global switch for Groq use in Stashr Chat and AI API fallback. When off, answers stay on local models; no Groq fallback is attempted.">
+      <Card title="Groq API" hint="Global switch for Groq use in Stashr Chat, Jarvis (talk, research, screen agent) and AI API fallback. When off, answers stay on local models; no Groq call is attempted.">
         <div className="aii-row aii-between aii-wrap">
           <div>
             <strong>{groqEnabled ? "Groq is enabled" : "Groq is disabled"}</strong>

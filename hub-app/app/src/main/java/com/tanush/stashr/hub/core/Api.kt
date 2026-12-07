@@ -88,8 +88,32 @@ class Api(ctx: Context) {
      * answer is written and {"t":"done",…} at the end. Returns the "done" line. 90 s: a long answer can take a while to finish.
      */
     /** `alts`: the recogniser's other guesses for the same words; the server's rules may find the request in one of them. */
-    fun jarvisTalk(text: String, alts: List<String> = emptyList(), onLine: (JSONObject) -> Unit): JSONObject? = failover {
+    /**
+     * One talk turn that can be cancelled (Jarvis was talked over, or the screen closed): closing its connection makes the server
+     * stop the model at once and run nothing more for this turn (server/router/home.js talkStream).
+     */
+    class TalkCall {
+        @Volatile var cancelled = false
+            private set
+        @Volatile var finished = false
+        @Volatile internal var conn: HttpURLConnection? = null
+        fun cancel() {
+            if (cancelled) return
+            cancelled = true
+            val c = conn ?: return
+            // Closing a TLS socket may touch the network: never on the main thread.
+            Thread { try { c.disconnect() } catch (_: Exception) { } }.start()
+        }
+    }
+
+    /** The talk turn was cancelled on purpose: nothing to show, and never sent again to the other server. */
+    class TalkCancelled : RuntimeException("cancelled")
+
+    fun jarvisTalk(text: String, alts: List<String> = emptyList(), call: TalkCall? = null, onLine: (JSONObject) -> Unit): JSONObject? = try { failover {
+        if (call?.cancelled == true) throw TalkCancelled()
         val c = open("/home/agent/jarvis/talk", "POST", true, 90000)
+        call?.conn = c
+        var started = false
         try {
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
@@ -103,17 +127,24 @@ class Api(ctx: Context) {
                 var done: JSONObject? = null
                 c.inputStream.bufferedReader().useLines { lines ->
                     for (line in lines) {
+                        if (call?.cancelled == true) throw TalkCancelled()
                         val t = line.trim()
                         if (t.isEmpty()) continue
                         val o = try { JSONObject(t) } catch (e: Exception) { continue }
+                        started = true
                         if (o.optString("t") == "done") done = o
                         onLine(o)
                     }
                 }
                 done
             }
+        } catch (e: IOException) {
+            if (call?.cancelled == true) throw TalkCancelled()
+            // The answer had started: the server may already have acted on it. Asking the other server would do it twice.
+            if (started && e !is ApiError) throw ApiError(499, "The connection dropped in the middle of the answer.")
+            throw e
         } finally { c.disconnect() }
-    }
+    } } finally { call?.finished = true }
 
     /** Jarvis's answer in the owner's own voice (Piper on the server); null when it is not trained yet. */
     /** The streamed voice of one sentence (GET, played by MediaPlayer as it arrives) and the header it needs. */

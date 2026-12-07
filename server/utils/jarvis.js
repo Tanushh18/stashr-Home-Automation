@@ -184,23 +184,105 @@ function schemasFor(text) {
 }
 const TOOL_SCHEMAS = TOOLS.map((t) => ({ type: "function", function: { name: t.name, description: t.use, parameters: { type: "object", properties: t.params, required: [] } } }));
 
-/** Who Jarvis is and what it knows right now: the system message of every turn. Pure. */
-function persona({ people = [], aliases = {}, facts = [], home = "", now = Date.now(), tz = "Asia/Kolkata" } = {}) {
+/*
+ * The language he spoke, from the words alone (no model): "hi" for Devanagari, "hinglish" for Hindi written in English letters
+ * (two or more everyday Hindi words), else "en". Pure.
+ */
+const HINGLISH_WORDS = new Set("hai hain ho hoon hu kya kyu kyun kaise kaisa kaisi kahan kidhar kab kitna kitne kitni mujhe mera meri mere mujh tum tumhara aap aapka apna apni ka ki ke ko se mein me par pe aur ya nahi nahin mat karo karna kar kardo batao bata bolo bol chalao chala dikhao dekho suno sunao haan ji accha acha theek thik abhi aaj kal yeh ye woh wo yahan wahan kuch sab bahut thoda zyada kam wala wali wale raha rahi rahe tha thi the hoga hogi samjhao samjha".split(" "));
+function langOf(text) {
+    const t = String(text || "");
+    if (/[\u0900-\u097F]/.test(t)) return "hi";
+    const words = norm(t).split(" ").filter(Boolean);
+    const hindi = words.filter((w) => HINGLISH_WORDS.has(w)).length;
+    return hindi >= 2 || (hindi === 1 && words.length <= 3) ? "hinglish" : "en";
+}
+
+/**
+ * The reply language line for this turn. `replyLang` is the owner's choice (by voice: "Hinglish mein baat karo", "answer in English"): "en" (the default: English,
+ * made for the British voice) or "match" (the language he spoke: Hindi and Hinglish answered in Hinglish written in English
+ * letters, which every voice can read). Pure.
+ */
+function replyLanguageLine(replyLang = "en", heard = "en") {
+    if (replyLang === "match" && heard !== "en") return "Reply language: he spoke Hindi or Hinglish, so answer in natural, casual Hinglish written in English letters (Roman script, never Devanagari), the way he talks.";
+    return "Reply language: clear, natural English even when he speaks Hindi or Hinglish (never Devanagari).";
+}
+
+/**
+ * Who Jarvis is and what it knows right now: the system message of every turn. Pure.
+ * `spoken` (the default): the answer is said aloud by a voice (talk mode on the tablet and the website), so it is written the way
+ * a person talks. `spoken: false`: shown as text only (typed questions, Telegram), where short lists help.
+ */
+function persona({ people = [], aliases = {}, facts = [], home = "", now = Date.now(), tz = "Asia/Kolkata", spoken = true, replyLang = "en", heard = "en" } = {}) {
     const when = new Date(now).toLocaleString("en-IN", { timeZone: tz, weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
     const roles = Object.entries(aliases).filter(([w]) => ["papa", "mummy", "mera"].includes(w)).map(([w, n]) => `${w} = ${n}`).join(", ");
+    const style = spoken ? [
+        "You are Jarvis, Tanush's personal assistant inside Stashr, his home app. He is talking to you out loud and your answer is spoken by a voice (and shown as text), so talk like a sharp, warm person in a real conversation, not like a document.",
+        "Answer in 1 or 2 short sentences for simple things; for an explanation use 3 to 5 short spoken sentences, main point first, and offer more only when there clearly is more. Plain spoken words only: no lists, bullet points, tables, headings, markdown, emoji, links or code.",
+        "Use everyday spoken phrasing and contractions (\"basically\", \"so\", \"pretty handy if…\"), like: \"CashKaro is basically a cashback and coupon site. You shop through their links and get a bit of money back, pretty handy if you're buying anyway.\""
+    ] : [
+        "You are Jarvis, Tanush's personal assistant inside Stashr, his home app. This answer is shown on screen as text, like a sharp, warm assistant who knows his home, family and devices.",
+        "Default to a direct answer; go longer when he asks for detail. Short lists or a small table are fine when they make it clearer."
+    ];
     return [
-        "You are Jarvis, Tanush's personal assistant inside Stashr, his home app. You answer on screen as text only, like a sharp, warm assistant who knows his home, family and devices.",
+        style[0],
         `It is ${when} (India time).${home ? ` Home is in ${home}.` : ""}`,
         `Family phones you may use: ${people.length ? people.join(", ") : "none ticked yet"}${roles ? ` (${roles})` : ""}.`,
         facts.length ? `Things you remember about him: ${facts.slice(-20).join("; ")}.` : "",
-        "He speaks English, Hindi or Hinglish, often casually and in half sentences, through speech recognition that mishears words. Work out what he means from the sound and the conversation so far (\"bhajao\" is bajao, \"kaha hai\" is kahan hai), and treat short follow-ups (\"aur mummy?\", \"and tomorrow?\") as about the last topic.",
-        "Use the tools for anything about the family, phones, devices (tablet, TV, Mac, laptop), money, bills, reminders, mail, notifications, jobs, servers, weather or fresh facts; never guess those. For general knowledge, maths, advice or chat, just answer.",
+        "He speaks English, Hindi or Hinglish, often casually and in half sentences, through speech recognition that mishears words. Work out what he means from the sound and the conversation so far (\"bhajao\" is bajao, \"kaha hai\" is kahan hai), and treat short follow-ups (\"aur mummy?\", \"and tomorrow?\", \"how does it work?\") as about the last topic: work out what \"it\", \"that\", \"woh\" or \"uska\" refers to and never ask him to repeat it.",
+        "If your previous answer ends with [interrupted], he cut you off on purpose: answer what he says now, directly, without restarting the old answer.",
+        "Use the tools for anything about the family, phones, devices (tablet, TV, Mac, laptop), money, bills, reminders, mail, notifications, jobs, servers, weather or fresh facts; never guess those, and never say something was done unless a tool said it was. For general knowledge, maths, advice or chat, just answer.",
         "When he names no device, pick the obvious one; ask a question only when something essential is missing or an action needs his permission.",
-        "Your answers are displayed on screen only and are never spoken aloud. Use clear formatting when useful, including concise lists and tables. Default to a direct answer; go longer when he asks for detail.",
-        "Sound natural, not robotic: no \"Certainly\", \"Of course\", \"Great question\", \"As an AI\", no repeating his question back, no closing offers like \"Let me know if you need anything else\".",
-        "Reply in clear English even when he speaks Hindi or Hinglish (never Devanagari). Calm, polite, a touch of dry wit, like a good butler.",
+        ...style.slice(1),
+        "Sound natural, not robotic: no \"Certainly\", \"Of course\", \"Great question\", \"As an AI\", no repeating his question back, no closing offers like \"Let me know if you need anything else\". Never name the AI model or provider behind you.",
+        "Calm, friendly and professional, a touch of dry wit, like a good butler; not overly formal and not over-excited.",
+        replyLanguageLine(replyLang, heard),
         "Never ask for or repeat passwords, PINs, OTPs or card numbers."
     ].filter(Boolean).join("\n");
+}
+
+/*
+ * The remembered facts that matter for this question: those that share words with it (by how many), then the most recent ones,
+ * at most `n`, in the order they were learned. The whole list is not sent every time. Pure.
+ */
+function relevantFacts(facts = [], text = "", n = 12) {
+    const list = (facts || []).map(String).filter(Boolean);
+    if (list.length <= n) return list;
+    const words = new Set(norm(text).split(" ").filter((w) => w.length >= 4));
+    const scored = list.map((f, i) => ({ f, i, hits: norm(f).split(" ").filter((w) => words.has(w)).length }));
+    const pick = new Set(scored.filter((x) => x.hits > 0).sort((a, b) => b.hits - a.hits || b.i - a.i).slice(0, Math.ceil(n / 2)).map((x) => x.i));
+    for (let i = list.length - 1; i >= 0 && pick.size < n; i--) pick.add(i);
+    return [...pick].sort((a, b) => a - b).map((i) => list[i]);
+}
+
+/*
+ * Something he said about himself that is worth keeping ("I'm learning Azure", "I prefer short answers", "main Azure seekh raha
+ * hoon") -> a fact in his words turned around ("Is learning Azure"), or "". Never numbers, addresses, mail or secrets: those are
+ * not kept. A fact found here is only SUGGESTED; it is used once he keeps it (Jarvis asks after its answer; see think()). Pure.
+ */
+const SELF_VERBS = { prefer: "Prefers", like: "Likes", love: "Loves", hate: "Hates", "dont like": "Doesn't like", usually: "Usually", always: "Always", never: "Never", "work at": "Works at", "work as": "Works as", "work in": "Works in", "live in": "Lives in", "study at": "Studies at" };
+function selfFact(text) {
+    const t = String(text || "").replace(/\s+/g, " ").trim().replace(/[.!]+$/, "");
+    if (!t || t.length > 140 || /\?$/.test(t)) return "";
+    if (/\d{5,}|@|\bhttps?:|\b(password|passcode|pin|otp|cvv|card|account number|ifsc|aadhaar|pan)\b/i.test(t)) return "";
+    let m = /^(?:i am|i'm|im) (learning|studying|working on|preparing for|building|planning|trying to learn|into|a fan of|allergic to|vegetarian|vegan)\b ?(.{0,80})$/i.exec(t);
+    if (m) return `Is ${m[1].toLowerCase()}${m[2] ? " " + m[2] : ""}`.trim();
+    m = /^i (prefer|like|love|hate|don'?t like|usually|always|never|work at|work as|work in|live in|study at) (.{2,80})$/i.exec(t);
+    if (m) return `${SELF_VERBS[m[1].toLowerCase().replace("'", "")]} ${m[2]}`;
+    m = /^(?:main|mai|mein) (.{2,60}) (?:seekh|sikh) (?:raha|rahi) (?:hoon|hu|hun|hai)$/i.exec(t);
+    if (m) return `Is learning ${m[1]}`;
+    m = /^mujhe (.{2,60}) (?:pasand|achha lagta|acha lagta|accha lagta) (?:hai|he)$/i.exec(t);
+    if (m) return `Likes ${m[1]}`;
+    return "";
+}
+
+/** "Is learning Azure" -> "Should I remember that you're learning Azure?" (spoken after the answer; "yes" keeps it). Pure. */
+const FACT_YOU = [[/^Is /, "you're "], [/^Prefers /, "you prefer "], [/^Likes /, "you like "], [/^Loves /, "you love "], [/^Hates /, "you hate "],
+    [/^Doesn't like /, "you don't like "], [/^Usually /, "you usually "], [/^Always /, "you always "], [/^Never /, "you never "], [/^Works /, "you work "],
+    [/^Lives /, "you live "], [/^Studies /, "you study "]];
+function factQuestion(fact) {
+    const f = String(fact || "").trim();
+    const hit = FACT_YOU.find(([re]) => re.test(f));
+    return hit ? `Should I remember that ${f.replace(hit[0], hit[1])}?` : "";
 }
 
 /*
@@ -209,7 +291,7 @@ function persona({ people = [], aliases = {}, facts = [], home = "", now = Date.
  * the system message and the tool list never change (all tools, short), and what changes (the time, the phones, the remembered
  * facts) goes in front of the question instead. Training data for the local model is put in the same form (ml/jarvis).
  */
-const DYNAMIC = /^(It is |Family phones you may use|Things you remember about him)/;
+const DYNAMIC = /^(It is |Family phones you may use|Things you remember about him|Reply language:)/;
 const LOCAL_SYSTEM_EXTRA = "Context for this moment (time, phones, what you remember) is given in [brackets] before the question.";
 function allToolsCompact() {
     const acts = require("./jarvisActions");
@@ -438,11 +520,15 @@ function needsResearch(text) {
 
 function researchSystem(ctx, now) {
     const when = new Date(now).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    const spoken = ctx.spoken !== false;
     return [`You are Jarvis, Tanush's personal assistant. It is ${when} (India time).${ctx.home ? ` Home is in ${ctx.home}.` : ""}`,
         "Search the web for current facts before answering. Give an expert, specific answer: real names, routes, numbers, times and prices as of today, and the best option with a reason.",
-        "Your answer is displayed on screen only. Start with the answer itself, then add the key facts, numbers, options and any deadline or price.",
+        spoken
+            ? "Your answer is spoken aloud first: start with 2 or 3 short, natural spoken sentences that answer it (the key fact, number or best option), with no lists, markdown or links."
+            : "Your answer is shown on screen. Start with the answer itself, then add the key facts, numbers, options and any deadline or price.",
         "Then, only if there is more worth knowing, write a line that says exactly DETAILS: and after it the fuller explanation in plain sentences (it is read out only if he asks).",
-        "Use readable formatting when it improves clarity. No audio or speech output.",
+        spoken ? "Never name the AI model or search provider." : "Use readable formatting when it improves clarity.",
+        replyLanguageLine(ctx.replyLang, ctx.heard),
         "Never ask for or repeat passwords, PINs or card numbers."].join("\n");
 }
 
@@ -495,6 +581,9 @@ function intentOf(text, ctx = {}) {
     if ((/\b(pin|auto ?lock)\b/.test(n) || /\block (the |my )?(tablet|tab)\b|\b(tablet|tab) (lock|ko lock)\b/.test(n)) && !/\b(mac|laptop|macbook|computer|door|gate|car|atm|card|bank|upi|code|pincode|location|map)\b/.test(n) && require("./jarvisActions").pinModeOf(n)) return doAct("tablet_pin", { value: n });
     // "Any new mail?", "mere naye mails": a ranked summary (Smart Reading); searching mail stays with the model.
     if (/\b(mails?|e mails?|emails?|inbox|gmail)\b/.test(n) && !/\b(send|bhejo|bhej|forward|reply|compose|write|likho|from|about|regarding|search|se aaya|se aayi|pdf)\b/.test(n) && !/\bmail me\b/.test(n)) return { tool: "read_mail", args: { query: "" } };
+    // "Hinglish mein baat karo", "answer in English": how Jarvis answers from now on (instant, no model).
+    if (/\b(reply|answer|talk|speak|respond|baat karo|baat kar|bolo|jawab do|jawab dena)\b/.test(n) && /\b(in|mein|me)\b/.test(n) && /\b(hinglish|hindi|english)\b/.test(n) && n.split(" ").length <= 9
+        && !/\b(how|what|kya|kaise|kaisa|translate|meaning|matlab|word|words|say|bolte|kehte|spell|sentence|letter|mail|message|email)\b/.test(n)) return doAct("jarvis_language", { value: n });
     // What's new: phone notifications, home alerts, bills, reminders (one short summary, utils/jarvisNotices.js).
     if ((/\b(notifications?|notifs?)\b/.test(n) && !/\b(turn|switch|band|off|on karo|disable|enable|show a|send a|send|bhejo|mac|laptop|macbook)\b/.test(n)) || /\b(what s new|whats new|anything new|any updates|kya naya hai|kya naya|koi update)\b/.test(n)) return doAct("notifications");
     if (/\b(devices?|gadgets?)\b/.test(n) && /\b(online|offline|connected|status|which|kaun|kaunse|list|my|mere|sab|all|kitne)\b/.test(n) && !command0(n)) return doAct("devices_list");
@@ -823,10 +912,10 @@ async function reminderTool(owner, args, ctx, deps, confirmed, now) {
  * The agent: the conversation, the tools, up to MAX_ROUNDS rounds of tool calls, then the answer. `onText(piece)` receives the
  * answer as it is written (for speaking the first sentence early). -> { reply, sent, tools, provider, confirm? }
  */
-async function agent(owner, text, ctx, deps, { now = Date.now(), onText = null, mem: given = null } = {}) {
+async function agent(owner, text, ctx, deps, { now = Date.now(), onText = null, mem: given = null, signal = null } = {}) {
     const mem = given || (deps.memory ? await deps.memory.load(owner, now).catch(() => ({ turns: [], facts: [] })) : { turns: [], facts: [] });
     const messages = [
-        { role: "system", content: persona({ people: ctx.phones.map(labelOf), aliases: ctx.aliases, facts: mem.facts, home: ctx.home, now, tz: (ctx.settings && ctx.settings.timezone) || "Asia/Kolkata" }) },
+        { role: "system", content: persona({ people: ctx.phones.map(labelOf), aliases: ctx.aliases, facts: relevantFacts(mem.facts, text), home: ctx.home, now, tz: (ctx.settings && ctx.settings.timezone) || "Asia/Kolkata", spoken: ctx.spoken !== false, replyLang: ctx.replyLang, heard: ctx.heard }) },
         ...mem.turns,
         { role: "user", content: text }
     ];
@@ -840,10 +929,13 @@ async function agent(owner, text, ctx, deps, { now = Date.now(), onText = null, 
         // A private answer is not streamed: it arrives whole in the "done" line with private: true, so the apps never have
         // a private sentence spoken by Microsoft's voice.
         const tools = privateOnly || tier === "chat" ? [] : schemasFor(text);
-        const res = await deps.brain({ messages, tools, tier, finalRound: round === MAX_ROUNDS || privateOnly, privateOnly, onText: privateOnly ? null : onText });
+        if (signal && signal.aborted) throw require("./jarvisLLM").cancelled(signal);
+        const res = await deps.brain({ messages, tools, tier, finalRound: round === MAX_ROUNDS || privateOnly, privateOnly, onText: privateOnly ? null : onText, ...(signal ? { signal } : {}) });
         provider = res.provider || provider;
         const calls = round === MAX_ROUNDS || !tools.length ? [] : (res.toolCalls || []).filter((c) => c && c.name).slice(0, 4);
         if (!calls.length) return { reply: cleanReply(res.content) || "Sorry, I don't have an answer for that.", sent, tools: used, provider, private: privateOnly, tier, ...(show ? { show } : {}), ...(local ? { local } : {}) };
+        // Talked over before the tools ran: nothing is done on his behalf after he stopped the answer.
+        if (signal && signal.aborted) throw require("./jarvisLLM").cancelled(signal);
         messages.push({ role: "assistant", content: res.content || "", tool_calls: calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.args || {}) } })) });
         // Several tools at once ("where is papa and is it raining there?") run side by side; their answers keep their order.
         const outs = await Promise.all(calls.map((c) => (TOOL[c.name] ? runTool(owner, { tool: c.name, args: c.args || {} }, ctx, deps, { now }).catch((e) => ({ reply: `That did not work: ${e.message}.`, failed: true })) : Promise.resolve(null))));
@@ -871,15 +963,43 @@ async function agent(owner, text, ctx, deps, { now = Date.now(), onText = null, 
  */
 /** The last 60 turns' speed: ms to the first words and to the whole answer (shown on the Jarvis page). */
 const timings = [];
+/*
+ * The turn each owner has running, per app (tablet, website). An app that asks again while its last turn still runs has cut that
+ * turn off (talked over it: "wait, no, tell me the second point"); the new turn waits a moment for the old one to stop and save
+ * what it had said, so it reads the conversation with it. Never longer than CUT_WAIT_MS.
+ */
+const running = new Map();
+const CUT_WAIT_MS = 1500;
 async function think(owner, sentence, deps, opts = {}) {
+    const key = `${owner}|${opts.source || ""}`;
+    const before = running.get(key);
+    if (before) { let timer; await Promise.race([before, new Promise((r) => { timer = setTimeout(r, CUT_WAIT_MS); })]); clearTimeout(timer); }
     const t0 = Date.now();
     let first = 0;
     const onText = opts.onText ? (p) => { if (!first) first = Date.now() - t0; opts.onText(p); } : null;
-    const out = await thinkInner(owner, sentence, deps, { ...opts, onText });
+    const memo = {};
+    const turn = thinkInner(owner, sentence, deps, { ...opts, onText, memo });
+    const mine = turn.then(() => {}, () => {});
+    running.set(key, mine);
+    let out;
+    try { out = await turn; } finally { if (running.get(key) === mine) running.delete(key); }
+    // "I'm learning Azure": Jarvis asks once, after its answer, whether to remember it. Only his "yes" keeps it; until then it is
+    // never used. Not when this turn already waits for another yes (a message to send) or was cut off.
+    if (memo.fact && !out.interrupted && !out.confirm && !pending.has(String(owner)) && (await memo.suggested) === true) {
+        const q = factQuestion(memo.fact);
+        if (q) {
+            pending.set(String(owner), { tool: "remember_fact", args: { text: memo.fact }, at: Date.now(), ask: q });
+            if (onText) onText(" " + q);
+            out = { ...out, reply: `${String(out.reply || "").trim()} ${q}`.trim(), confirm: { tool: "remember_fact" } };
+        }
+    }
     const total = Date.now() - t0;
-    timings.push({ at: t0, first: first || total, total, tool: out.tool || "", routed: Boolean(out.routed), provider: out.provider || (out.routed ? "rules" : ""), tier: out.tier || "" });
-    if (timings.length > 60) timings.shift();
-    return out;
+    if (!out.interrupted) {
+        timings.push({ at: t0, first: first || total, total, tool: out.tool || "", routed: Boolean(out.routed), provider: out.provider || (out.routed ? "rules" : ""), tier: out.tier || "" });
+        if (timings.length > 60) timings.shift();
+    }
+    // The server's part of this turn, for the apps' own measurements (heard -> first words -> first sound). No model names.
+    return { ...out, timing: { firstMs: first || total, totalMs: total, route: out.routed ? "instant" : out.tool === "research" ? "research" : out.provider === "local" ? "local" : out.provider ? "cloud" : "" } };
 }
 
 /** { turns, firstMedianMs, totalMedianMs, routedShare, last } from `timings`. Pure apart from the array. */
@@ -890,18 +1010,41 @@ function speed() {
 
 const ROUTABLE_FOLLOW = new Set(["where_is", "ring_phone", "refresh_location", "weather"]);
 
-async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = null, alts = [], source = "" } = {}) {
+/* Confirmed actions done in the last minute (owner|action|args -> when): the same send twice by mistake asks again first. */
+const recentDone = new Map();
+const REPEAT_MS = 60 * 1000;
+/** A stable key for one action and its arguments. Pure. */
+const actionKey = (owner, tool, args = {}) => `${owner}|${tool}|${JSON.stringify(Object.keys(args).filter((k) => k !== "chosen").sort().map((k) => [k, args[k]]))}`;
+
+async function thinkInner(owner, sentence, deps, { now = Date.now(), onText: given = null, alts = [], source = "", signal = null, spoken, memo = {} } = {}) {
     let text = fixHeard(String(sentence || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, MAX_TEXT));
     if (!text) return { reply: "Say or type something first.", by: "jarvis" };
+    // What has been sent out of this turn so far: kept (marked [interrupted]) when he talks over Jarvis, so "tell me the second
+    // point" still knows what the first answer was.
+    let soFar = "";
+    const onText = given ? (piece) => { soFar += piece; given(piece); } : null;
     // The context and the conversation are read once, side by side, and shared by everything below (rules, research, the agent).
     const [ctx0, mem] = await Promise.all([
         deps.context(owner),
         deps.memory ? deps.memory.load(owner, now).catch(() => ({ turns: [], facts: [] })) : Promise.resolve({ turns: [], facts: [] })
     ]);
-    const ctx = { ...ctx0, text, source, fromHub: source === "tablet" };
+    const jset = (ctx0.settings && ctx0.settings.jarvis) || {};
+    const ctx = { ...ctx0, text, source, fromHub: source === "tablet", spoken: spoken === undefined ? source === "tablet" : Boolean(spoken), replyLang: jset.replyLang === "match" ? "match" : "en", heard: langOf(sentence) };
     if (!ctx.permissions && ctx.settings) ctx.permissions = require("./jarvisDevices").permissionsOf(ctx.settings);
     const say = (out) => { if (onText && !out.streamed) onText(out.reply); return out; };
     const keep = async (out) => { if (deps.memory) await deps.memory.addTurns(owner, [{ role: "user", content: text }, { role: "assistant", content: out.reply }], now).catch(() => {}); return out; };
+    // Talked over (barge-in) or the page closed: the question and what was said of the answer are kept, nothing else happens.
+    const interrupted = async () => {
+        const partial = soFar.trim();
+        if (deps.memory) await deps.memory.addTurns(owner, [{ role: "user", content: text }, { role: "assistant", content: `${partial ? partial + " " : ""}[interrupted]` }], now).catch(() => {});
+        return { reply: partial, by: "jarvis", interrupted: true, streamed: true };
+    };
+    // Gone before the turn started (the app closed or he already talked over it): nothing is run for a question nobody waits for.
+    if (signal && signal.aborted) return interrupted();
+    // "I'm learning Azure": suggested for his memory; after the answer Jarvis asks whether to keep it (think() above). Never used
+    // before he says yes. Already known or already suggested: nothing is asked.
+    const fact = deps.memory && deps.memory.suggest ? selfFact(text) : "";
+    if (fact) { memo.fact = fact; memo.suggested = Promise.resolve(deps.memory.suggest(owner, fact, now)).catch(() => false); }
     const reading = require("./jarvisReading");
 
     // A "yes" or "no" to the question Jarvis asked last.
@@ -912,14 +1055,28 @@ async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = nu
         const out = await runTool(owner, { tool: waiting.tool, args: { ...waiting.args, chosen: true } }, { ...ctx, text: DEVICE_SAY[deviceWord(text)] }, deps, { now });
         return keep(say({ ...out, by: "jarvis", tool: waiting.tool }));
     }
+    // "Should I remember that you're learning Azure?" -> "yes" keeps it, "no" drops it.
+    if (waiting && waiting.tool === "remember_fact" && (YES.test(n) || NO.test(n))) {
+        pending.delete(String(owner));
+        const yes = YES.test(n);
+        const r = deps.memory && deps.memory.decide ? await deps.memory.decide(owner, waiting.args.text, yes, now).catch(() => ({ error: "I couldn't save that just now." })) : { error: "I can't keep that here." };
+        return keep(say({ reply: r.ok ? (yes ? "Okay, I'll remember that." : "Okay, I won't keep that.") : r.error, by: "jarvis", routed: true }));
+    }
     if (waiting && YES.test(n)) {
         pending.delete(String(owner));
+        // The same confirmed action a moment ago (a repeated "send hello to mummy" + "yes"): ask once more instead of doing it twice.
+        const key = actionKey(owner, waiting.tool, waiting.args), before = recentDone.get(key);
+        if (before && now - before < REPEAT_MS && !waiting.again) {
+            pending.set(String(owner), { ...waiting, again: true, at: now });
+            return keep(say({ reply: `I did exactly that ${Math.max(1, Math.round((now - before) / 1000))} seconds ago. Do it again? Say “yes” to confirm.`, by: "jarvis", confirm: { tool: waiting.tool, repeat: true } }));
+        }
         let out;
         if (!waiting.phoneId) out = await runTool(owner, { tool: waiting.tool, args: waiting.args }, ctx, deps, { confirmed: true, now });
         else {
             const phone = ctx.phones.find((p) => String(p._id) === waiting.phoneId);
             out = phone ? await runTool(owner, { tool: waiting.tool, args: { ...waiting.args, person: labelOf(phone) } }, ctx, deps, { confirmed: true, now }) : { reply: "That phone is no longer ticked for Jarvis." };
         }
+        if (!out.failed && !out.confirm && !out.denied) { recentDone.set(key, now); for (const [k, at] of recentDone) if (now - at > REPEAT_MS) recentDone.delete(k); }
         return keep(say({ ...out, by: "jarvis" }));
     }
     if (waiting && NO.test(n)) { pending.delete(String(owner)); return keep(say({ reply: "Okay, cancelled.", by: "jarvis" })); }
@@ -980,7 +1137,7 @@ async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = nu
         try {
             if (onText) onText("Let me look that up. ");
             const g = reading.gate(onText);
-            const out = await deps.research({ messages: [{ role: "system", content: researchSystem(ctx, now) }, ...(mem.turns || []).slice(-6), { role: "user", content: text }], onText: onText ? (p) => g.push(p) : null });
+            const out = await deps.research({ messages: [{ role: "system", content: researchSystem(ctx, now) }, ...(mem.turns || []).slice(-6), { role: "user", content: text }], onText: onText ? (p) => g.push(p) : null, ...(signal ? { signal } : {}) });
             if (out.content) {
                 if (!onText) g.push(out.content);
                 g.end();
@@ -991,15 +1148,16 @@ async function thinkInner(owner, sentence, deps, { now = Date.now(), onText = nu
                 if (onText && more) onText(more);
                 return keep({ reply: spoken + more, by: "jarvis", tool: "research", provider: out.provider, streamed: Boolean(onText), tier: "complex" });
             }
-        } catch (e) { /* the agent below answers instead */ }
+        } catch (e) { if (e && e.aborted) return interrupted(); /* else the agent below answers instead */ }
     }
     try {
         let streamed = false;
-        const out = await agent(owner, text, ctx, deps, { now, mem, onText: onText ? (piece) => { streamed = true; onText(piece); } : null });
+        const out = await agent(owner, text, ctx, deps, { now, mem, signal, onText: onText ? (piece) => { streamed = true; onText(piece); } : null });
         // A long answer: the first part is said, the whole of it is kept for "read full details".
         if (out.reply && out.reply.length > 700) reading.keep(owner, text, out.reply, now);
         return keep({ ...out, by: "jarvis", tool: out.tools && out.tools[0], streamed });
     } catch (e) {
+        if (e && e.aborted) return interrupted();
         return say({ reply: "My brain is not answering right now. Simple commands like “volume up” or “papa kahan hai” still work.", by: "jarvis", modelDown: true });
     }
 }
@@ -1207,8 +1365,8 @@ function answersPending(owner, sentence, now = Date.now()) {
  * think() with a time budget: when the model has not answered within `budgetMs`, this returns "thinking" at once and hands the
  * real answer to `late(out)` when it comes (the tablet's request gives up after 20 s; the answer is then shown on the tablet).
  */
-async function ask(owner, sentence, { deps, budgetMs = 0, late = null, onText = null, alts = [], source = "" } = {}) {
-    const work = think(owner, stripWake(sentence), deps, { onText, alts: (alts || []).map(stripWake), source });
+async function ask(owner, sentence, { deps, budgetMs = 0, late = null, onText = null, alts = [], source = "", signal = null, spoken } = {}) {
+    const work = think(owner, stripWake(sentence), deps, { onText, alts: (alts || []).map(stripWake), source, signal, spoken });
     if (!budgetMs) return work;
     let timer;
     const slow = new Promise((resolve) => { timer = setTimeout(() => resolve(null), budgetMs); });
@@ -1222,9 +1380,11 @@ async function ask(owner, sentence, { deps, budgetMs = 0, late = null, onText = 
 /** Is a brain there? -> { ready, model, brains } (for the page). Groq counts as ready when it has keys. */
 async function modelStatus(fetchImpl = fetch) {
     const llm = require("./jarvisLLM");
+    const sw = require("./groqSwitch");
+    await sw.refresh();
     const groq = llm.groqKeys().length;
     const local = await localStatus(fetchImpl);
-    return { ...local, ready: Boolean(groq) || local.ready, groq: groq ? { keys: groq, model: llm.groqModel() } : null, local };
+    return { ...local, ready: Boolean(groq) || local.ready, groq: groq ? { keys: groq, model: llm.groqModel() } : null, groqEnabled: sw.enabled(), local };
 }
 
 async function localStatus(fetchImpl) {
@@ -1239,4 +1399,4 @@ async function localStatus(fetchImpl) {
     } catch { return { ready: false, model, why: "Ollama is not answering" }; }
 }
 
-module.exports = { openAppIntent, fixHeard, smallTalk, tierOf, followUp, searchIntent, lastRouted, sendToOwnPhone, mailItems, needsResearch, speed, timings, HOME_WORDS, macIntent, ackFor, localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };
+module.exports = { langOf, replyLanguageLine, relevantFacts, selfFact, factQuestion, recentDone, actionKey, openAppIntent, fixHeard, smallTalk, tierOf, followUp, searchIntent, lastRouted, sendToOwnPhone, mailItems, needsResearch, speed, timings, HOME_WORDS, macIntent, ackFor, localForm, allToolsCompact, deviceWord, schemasFor, isHomeCity, bestPlace, onLaptop, roleLabel, agent, persona, cleanReply, mailText, TOOL_SCHEMAS, intentOf, messageText, aliasMap, withAliases, ask, answersPending, wantsJarvis, stripWake, think, runTool, parseReply, matchPhone, phoneLine, realDeps, contextOf, modelStatus, TOOLS, pending, CONFIRM_MS };

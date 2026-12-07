@@ -372,16 +372,26 @@ class DashboardActivity : Activity() {
         cameraSwitch = switch("Camera alerts: send a photo when someone comes into view", prefs.cameraArmed) { on ->
             if (on) CameraWatch.arm() else CameraWatch.disarm()
         }
-        // Ambient wake-word listening is intentionally off. Jarvis listens only after a deliberate tap.
-        prefs.voiceOn = false
-        prefs.wakeLoopFallback = false
-        prefs.wakeScreenOnly = false
-        voiceSwitch = switch("Background wake listening disabled · tap Jarvis for one command", false) { _ ->
-            prefs.voiceOn = false
-            VoiceListener.stop()
-        }.apply { isEnabled = false }
-        val wakeScreenSwitch = switch("Background microphone: disabled", false) { _ -> prefs.wakeScreenOnly = false }.apply { visibility = View.GONE }
-        val wakeLoopSwitch = switch("Wake fallback: disabled", false) { _ -> prefs.wakeLoopFallback = false }.apply { visibility = View.GONE }
+        // "Hey Jarvis" (Jarvis 2.0): the on-device detector only, strict by default. Switched off here, it never listens; Jarvis then
+        // listens only after a tap on the core.
+        voiceSwitch = switch("“Hey Jarvis” wake word (heard on the tablet itself; nothing is sent until it hears it)", prefs.wakeOn) { on ->
+            prefs.wakeOn = on
+            if (on) VoiceListener.start(this@DashboardActivity) else VoiceListener.stop()
+            toast(if (on) "“Hey Jarvis” is listening (${com.tanush.stashr.hub.voice.WakeGate.Level.of(prefs.wakeLevel).label})" else "“Hey Jarvis” is off: tap Jarvis to talk")
+        }
+        val levelPill = ui.pill("Wake sensitivity: " + com.tanush.stashr.hub.voice.WakeGate.Level.of(prefs.wakeLevel).label, "sliders") { }
+        levelPill.setOnClickListener {
+            // Strict (default): never wakes from the TV or a similar word, may need "Hey Jarvis" said clearly. Relaxed: wakes from
+            // across the room, and more easily by mistake.
+            val next = com.tanush.stashr.hub.voice.WakeGate.Level.of(prefs.wakeLevel).next()
+            VoiceListener.setLevel(this@DashboardActivity, next)
+            levelPill.text = "Wake sensitivity: " + next.label
+            toast("Wake sensitivity: ${next.label}")
+        }
+        val wakeScreenSwitch = switch("“Hey Jarvis” only while the screen is on", prefs.wakeScreenOnly) { on ->
+            prefs.wakeScreenOnly = on
+            VoiceListener.stop(); VoiceListener.start(this@DashboardActivity)
+        }
         val homeSwitch = switch("Jarvis is the main screen (the Home button opens it)", prefs.jarvisHome) { on -> prefs.jarvisHome = on }
         val darkSwitch = switch("Keep the screen off (saves battery): it sleeps by itself and goes back to sleep after a WhatsApp message or announcement. Camera, voice and live view keep working.", prefs.screenOffAfter) { on ->
             prefs.screenOffAfter = on
@@ -391,7 +401,7 @@ class DashboardActivity : Activity() {
             prefs.batterySaver = on
             applyPower()
         }
-        sw.addView(cameraSwitch); sw.addView(voiceSwitch); sw.addView(homeSwitch); sw.addView(darkSwitch); sw.addView(saverSwitch)
+        sw.addView(cameraSwitch); sw.addView(voiceSwitch); sw.addView(levelPill); sw.addView(wakeScreenSwitch); sw.addView(homeSwitch); sw.addView(darkSwitch); sw.addView(saverSwitch)
         r.addView(sw)
 
         two.addView(l, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f))
@@ -566,7 +576,7 @@ class DashboardActivity : Activity() {
         val rssi = com.tanush.stashr.hub.core.DeviceInfo.wifiRssi(this)
         row("Wi-Fi", if (rssi < 0) "$rssi dBm" else "not connected", if (rssi in -67..-1) ui.c.ok else if (rssi < -67) ui.c.warn else ui.c.faint)
         row("Camera alerts", if (prefs.cameraArmed) "watching" else "off", if (prefs.cameraArmed) ui.c.ok else ui.c.faint)
-        row("Voice (“Hey Stashr”)", VoiceListener.status(), ui.c.ok)
+        row("Voice (“Hey Jarvis”)", VoiceListener.status(), ui.c.ok)
         row("Stashr Hub", "v" + com.tanush.stashr.hub.BuildConfig.VERSION_NAME + if (Updater.waiting) " · update waiting" else "", if (Updater.waiting) ui.c.warn else ui.c.ok)
     }
 
@@ -795,7 +805,7 @@ class DashboardActivity : Activity() {
     private fun done() {
         micButton.text = "Speak"
         oneShot?.destroy(); oneShot = null
-        if (prefs.voiceOn) main.postDelayed({ VoiceListener.start(this) }, 800)
+        if (prefs.wakeOn) main.postDelayed({ VoiceListener.start(this) }, 800)
     }
 
     private fun unpair() {

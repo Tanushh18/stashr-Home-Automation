@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import {
   makeHomePairCode, getHomeSettings, saveHomeSettings, saveHomeSchedules, saveHomePlaces, testHomePlace, getHomePlaceTest, getHomeDashboard, getHomeInsights, saveHomeHistory, deleteHomeHistory, saveHomeSpots, getLocationCode, rotateLocationCode, getHubCode, rotateHubCode, getHomeWhere, getHomeAppCost, getHomeEtaAccuracy, downloadHomeTrainingData, locateNow, saveHomeScenes, runHomeScene,
-  getHomeShare, saveHomeShare, getHomePlaceTrail, getHomeUsage, getHomeSpeed, getHomeMedia, getHomeMediaBlob, deleteHomeMedia, getHomeLiveFrame, testHomeBrief, setHomePhonePerson, removeHomeDevice, mergeHomeDevice, setHomeSyncPaused
+  getHomeShare, saveHomeShare, getHomePlaceTrail, getHomeUsage, getHomeSpeed, getHomeMedia, getHomeMediaBlob, deleteHomeMedia, getHomeLiveFrame, testHomeBrief, setHomePhonePerson, removeHomeDevice, mergeHomeDevice, setHomeSyncPaused, saveJarvisEnabled
 } from "../../api/client";
 import { Section, useConfirm } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
@@ -10,7 +10,7 @@ import { errorMessage } from "../Render/renderUtils";
 import { ago, fmtBytes, fmtMinutes, daysLabel, stepLabel, STEP_CHOICES } from "../../lib/smartHome";
 import { TvTimeChart, SpeedChart, CommuteChart, PlaceTrailChart } from "./HomeCharts";
 import { MapPicker, PlaceMap } from "./HomeMap";
-import { parseCoords, batteryOf, healthItems, healthReport } from "../../lib/smartHome";
+import { parseCoords, batteryOf, healthItems, healthReport, wakeState } from "../../lib/smartHome";
 
 /** The settings every card here edits, loaded once. */
 export function useHomeSettings() {
@@ -753,6 +753,7 @@ export function HomeScreenCard() {
 /* ───────── what is switched on ───────── */
 
 export function FeaturesCard({ home, devices, goTo }) {
+  const [switching, setSwitching] = useState(false);
   const s = home.settings;
   if (!s) return null;
   const hub = devices.find((d) => d.kind === "hub" && d.status?.agent === "stashr-hub");
@@ -764,7 +765,8 @@ export function FeaturesCard({ home, devices, goTo }) {
       ["Home tablet (Stashr Hub)", hub ? (hub.online ? "on" : "offline") : "off", hub ? "" : "Pair it under Devices", "devices"],
       ["Family phones", phones.length ? "on" : "off", phones.length ? `${phones.length} paired` : "None paired yet", "devices"],
       ["Phone locations (Stashr Location)", sharing.length ? "on" : "off", sharing.length ? `${sharing.length} sharing` : "Link phones with the Stashr Location app (Devices tab)", "devices"],
-      ["Voice “Hey Stashr”", hub?.status?.voice?.listening ? "on" : "off", hub ? "Turn on in the tablet app" : "", "devices"]
+      ["Jarvis", s.jarvis?.enabled === false ? "off" : "on", s.jarvis?.enabled === false ? "Off on every device: the tablet does not listen or answer" : "Answers on the tablet, Telegram and the phones", "jarvis"],
+      ["Voice “Hey Jarvis”", ...(hub ? wakeState(hub) : ["off", ""]), "devices"]
     ]],
     ["Camera and alerts", [
       ["Security camera", hub?.status?.camera?.armed ? "on" : "off", "Start it on the Camera & alerts tab", "security"],
@@ -795,6 +797,13 @@ export function FeaturesCard({ home, devices, goTo }) {
       ["Photo frame (slideshow)", s.slideshowFolder ? "on" : "off", "", "media"]
     ]]
   ];
+  // Jarvis's master switch (the website's Jarvis page, where it used to be, is gone).
+  const switchJarvis = async (on) => {
+    setSwitching(true);
+    try { await saveJarvisEnabled(on); await home.reload(); toast.success(on ? "Jarvis is on." : "Jarvis is off on every device."); }
+    catch (e) { toast.error(errorMessage(e, "Could not switch Jarvis.")); }
+    finally { setSwitching(false); }
+  };
   return (
     <Section title="What is switched on" subtitle="Everything you can turn on, and whether it is on right now.">
       {rows.map(([group, items]) => (
@@ -804,7 +813,9 @@ export function FeaturesCard({ home, devices, goTo }) {
             <li key={name}>
               <div className="sh-lan__main"><b>{name}</b>{note ? <span>{note}</span> : null}</div>
               <span className={"sh-chip" + (state === "on" ? " is-on" : "")}>{state === "on" ? "On" : state === "offline" ? "Offline" : "Off"}</span>
-              <button className="rd-btn rd-btn--quiet" onClick={() => goTo(tab)}>Open</button>
+              {tab === "jarvis"
+                ? <button className="rd-btn rd-btn--quiet" disabled={switching} onClick={() => switchJarvis(state !== "on")}>{state === "on" ? "Turn off" : "Turn on"}</button>
+                : <button className="rd-btn rd-btn--quiet" onClick={() => goTo(tab)}>Open</button>}
             </li>
           ))}</ul>
         </div>

@@ -283,3 +283,11 @@ export function downloadRows(status, now = Date.now()) {
     })
     .sort((a, b) => (rank[a.status] - rank[b.status]) || ((b.finishedAt || b.startedAt) - (a.finishedAt || a.startedAt)));
 }
+
+/** What the tablet reports for "Hey Jarvis" ("on", "off", "resting (screen off)", …) -> [on/off, a note]. */
+export function wakeState(hub) {
+  if (!hub) return ["off", ""];
+  const v = typeof hub.status?.voice === "string" ? hub.status.voice : "";
+  if (v === "on") return ["on", "Listens on the tablet itself; change it on the tablet (long-press the J.A.R.V.I.S. title)"];
+  return ["off", v && v !== "off" ? `Tablet says: ${v}` : "Off on the tablet: long-press the J.A.R.V.I.S. title to switch it on"];
+}

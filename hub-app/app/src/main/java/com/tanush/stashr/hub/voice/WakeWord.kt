@@ -15,7 +15,8 @@ import java.nio.FloatBuffer
  * "Hey Jarvis" heard on the tablet itself, all the time, without Android's speech recognizer (no beeps, no restarts, little
  * battery). openWakeWord's models (Apache-2.0 code; the hey_jarvis model from github.com/dscripka/openWakeWord) run with
  * ONNX Runtime: every 80 ms of 16 kHz audio -> 8 mel frames (melspectrogram.onnx, then x/10 + 2) -> one embedding of the last
- * 76 frames (embedding_model.onnx) -> a score from the last 16 embeddings (hey_jarvis_v0.1.onnx). Score above THRESHOLD = wake.
+ * 76 frames (embedding_model.onnx) -> a score from the last 16 embeddings (hey_jarvis_v0.1.onnx). WakeGate decides when the
+ * scores are a wake (a run of high frames, a cooldown, never during or right after Jarvis's own voice).
  * Checked on the server with synthetic voices: "Hey Jarvis" 0.997+, other sentences < 0.001, "Hey Travis" 0.36.
  */
 class WakeWord(ctx: Context, private val onWake: () -> Unit) {
@@ -25,6 +26,8 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
     private val ww: OrtSession
     @Volatile private var running = false
     private var thread: Thread? = null
+    /** When a score is a wake (voice/WakeGate.kt). Kept across restarts of the loop, so its cooldown holds. */
+    val gate = WakeGate()
 
     init {
         fun load(name: String) = env.createSession(ctx.assets.open("wake/$name").use { it.readBytes() }, OrtSession.SessionOptions().apply { setIntraOpNumThreads(1) })
@@ -76,6 +79,7 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
         thread?.let { if (it.isAlive && it !== Thread.currentThread()) it.join(700) }
         val rec = openMic() ?: return false
         reset()
+        gate.reset()
         running = true
         val gen = ++generation
         thread = Thread({ loop(rec, gen) }, "hey-jarvis").apply { isDaemon = true; priority = Thread.MAX_PRIORITY - 1; start() }
@@ -113,7 +117,7 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
     private fun loop(first: Mic, gen: Int) {
         var mic: Mic? = first
         val pcm = ShortArray(CHUNK); val f = FloatArray(CHUNK)
-        var hits = 0; var noise = 300f; var gain = 1f
+        var noise = 300f; var gain = 1f
         var woke = false
         var zeroChunks = 0; var badReads = 0
         var peak = 0f; var peakAt = System.currentTimeMillis()
@@ -134,7 +138,7 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
                 var sum = 0.0; var nonZero = false
                 for (i in 0 until CHUNK) { val v = pcm[i].toInt(); if (v != 0) nonZero = true; sum += v.toDouble() * v }
                 // Pure zeros for 4 s: Android silenced this recording (another app had the microphone). Reopen it.
-                if (!nonZero) { if (++zeroChunks >= 50) { android.util.Log.w(TAG, "microphone silenced, reopening"); m.close(); mic = null; zeroChunks = 0; hits = 0; warm = WARM_CHUNKS; reset() }; continue }
+                if (!nonZero) { if (++zeroChunks >= 50) { android.util.Log.w(TAG, "microphone silenced, reopening"); m.close(); mic = null; zeroChunks = 0; gate.reset(); warm = WARM_CHUNKS; reset() }; continue }
                 zeroChunks = 0
                 val rms = Math.sqrt(sum / CHUNK).toFloat()
                 noise = if (rms < noise) noise * 0.9f + rms * 0.1f else noise * 0.998f + rms * 0.002f
@@ -148,12 +152,10 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
                 if (s > peak) peak = s
                 val now = System.currentTimeMillis()
                 if (now - peakAt >= 2000) { if (peak >= 0.05f) android.util.Log.i(TAG, "peak %.3f gain %.1f noise %.0f".format(peak, gain, noise)); recentPeak = peak; peak = 0f; peakAt = now }
-                // Jarvis's own voice must not wake it.
-                if (JarvisVoice.speaking) { hits = 0; continue }
-                // One clearly high frame, or two medium ones in a row (a real "Hey Jarvis" scores for several frames; a cough or
-                // a TV voice for one low frame at most).
-                hits = if (s >= THRESHOLD) hits + 1 else 0
-                if (s >= STRONG || hits >= HITS) { android.util.Log.i(TAG, "wake: score %.3f".format(s)); woke = true; running = false; break }
+                // Jarvis's own voice (and its echo just after) must not wake it.
+                if (JarvisVoice.speaking) { gate.hold(now + WakeGate.GUARD_MS); continue }
+                gate.threshold = THRESHOLD; gate.strong = STRONG
+                if (gate.feed(s, now)) { android.util.Log.i(TAG, "wake: score %.3f (%s)".format(s, gate.level.key)); woke = true; running = false; break }
             }
         } catch (e: Exception) { android.util.Log.w(TAG, "wake loop stopped: ${e.message}") }
         finally { mic?.close() }
@@ -178,14 +180,12 @@ class WakeWord(ctx: Context, private val onWake: () -> Unit) {
         const val MEL_FRAMES = 76
         const val EMBEDS = 16
         private const val TAG = "StashrWake"
-        /** Two frames in a row at or above this wake Jarvis... */
-        var THRESHOLD = 0.3f
-        /** ...or one frame at or above this. */
-        var STRONG = 0.55f
+        /** Tuning over adb (ShellWake): replaces the sensitivity level's threshold and top score until the app restarts. */
+        @Volatile var THRESHOLD: Float? = null
+        @Volatile var STRONG: Float? = null
         /** Speech is lifted toward this loudness (int16 RMS), at most MAX_GAIN times. */
         const val TARGET_RMS = 2500f
         const val MAX_GAIN = 8f
-        const val HITS = 2
         private const val WARM_CHUNKS = 16
     }
 }

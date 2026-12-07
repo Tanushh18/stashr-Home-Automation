@@ -61,20 +61,22 @@ class Prefs(ctx: Context) {
     var bubbleOn: Boolean
         get() = p.getBoolean("bubbleOn", true)
         set(v) = p.edit().putBoolean("bubbleOn", v).apply()
-    var voiceOn: Boolean
-        get() = p.getBoolean("voiceOn", true)
-        set(v) = p.edit().putBoolean("voiceOn", v).apply()
+    /**
+     * "Hey Jarvis" on the tablet (Jarvis 2.0): only the on-device detector listens (voice/WakeWord.kt), never Android's speech
+     * recogniser in a loop, and no sound leaves the tablet until it has heard the wake word. On by default; the dashboard switches it.
+     * A new key: the safety switch of 1.21 saved "voiceOn" as false on every tablet.
+     */
+    var wakeOn: Boolean
+        get() = p.getBoolean("wakeOn2", true)
+        set(v) = p.edit().putBoolean("wakeOn2", v).apply()
+    /** How sure the detector must be: "strict" (default), "balanced" or "relaxed" (voice/WakeGate.kt). */
+    var wakeLevel: String
+        get() = p.getString("wakeLevel", "strict") ?: "strict"
+        set(v) = p.edit().putString("wakeLevel", v).apply()
     /** "Hey Jarvis" listens only while the screen is on (off by default: it keeps listening with the screen off). */
     var wakeScreenOnly: Boolean
         get() = p.getBoolean("wakeScreenOnly2", false)
         set(v) = p.edit().putBoolean("wakeScreenOnly2", v).apply()
-    /**
-     * Where the on-device "Hey Jarvis" detector cannot run, Android's speech recogniser can listen in a loop instead. It keeps the
-     * microphone busy (and beeps on some tablets), so it is off unless switched on in the dashboard.
-     */
-    var wakeLoopFallback: Boolean
-        get() = p.getBoolean("wakeLoopFallback", false)
-        set(v) = p.edit().putBoolean("wakeLoopFallback", v).apply()
     /** Power saving (always on by default, plugged in or not): scans the Wi-Fi and tests the speed less, and lets the screen sleep dimmed. */
     var batterySaver: Boolean
         get() = p.getBoolean("batterySaver", true)

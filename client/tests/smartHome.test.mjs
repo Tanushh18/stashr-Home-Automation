@@ -158,3 +158,16 @@ test("downloadRows lists the TV's downloads: running first, with percent, speed 
   assert.equal(rows[2].error, "Network is unreachable");
   assert.deepEqual(downloadRows({}), []);
 });
+
+import { wakeState } from "../src/lib/smartHome.js";
+
+test("wakeState: what the tablet reports for “Hey Jarvis”", () => {
+  assert.deepEqual(wakeState(null), ["off", ""]);
+  assert.equal(wakeState({ status: { voice: "on" } })[0], "on");
+  assert.deepEqual(wakeState({ status: { voice: "resting (screen off)" } }), ["off", "Tablet says: resting (screen off)"]);
+  assert.equal(wakeState({ status: { voice: "off" } })[0], "off");
+  assert.match(wakeState({ status: { voice: "off" } })[1], /long-press/);
+  // The old field the website read (voice.listening) is not what the tablet sends: an object is not "on".
+  assert.equal(wakeState({ status: { voice: { listening: true } } })[0], "off");
+  assert.equal(wakeState({ status: {} })[0], "off");
+});

@@ -45,4 +45,38 @@ async function forget(owner, words) {
 
 async function clearTalk(owner) { await JarvisMemory.updateOne({ owner }, { $set: { turns: [] } }); }
 
-module.exports = { load, addTurns, remember, forget, clearTalk, SECRET, MAX_TURNS, FRESH_MS };
+const MAX_SUGGESTED = 20;
+const same = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+
+/** A fact he may want kept (utils/jarvis.js selfFact): waits for his yes (Jarvis asks "Should I remember…?" after its answer). Already known: nothing changes. */
+async function suggest(owner, text, now = Date.now()) {
+    const t = String(text || "").replace(/\s+/g, " ").trim().slice(0, 300);
+    if (!t || SECRET.test(t)) return false;
+    const doc = await JarvisMemory.findOne({ owner }).select("facts suggested").lean();
+    if (doc && [...(doc.facts || []), ...(doc.suggested || [])].some((f) => same(f.text, t))) return false;
+    await JarvisMemory.updateOne({ owner }, { $push: { suggested: { $each: [{ text: t, at: new Date(now) }], $slice: -MAX_SUGGESTED } } }, { upsert: true });
+    return true;
+}
+
+/** What Jarvis remembers and what it suggests remembering (GET /home/jarvis/memory). */
+async function overview(owner) {
+    const doc = await JarvisMemory.findOne({ owner }).lean();
+    return { facts: ((doc && doc.facts) || []).map((f) => f.text), suggested: ((doc && doc.suggested) || []).map((f) => f.text), turns: ((doc && doc.turns) || []).length };
+}
+
+/** Keep a suggestion (it becomes a fact) or drop it. -> { ok } | { error } */
+async function decide(owner, text, keep, now = Date.now()) {
+    const doc = await JarvisMemory.findOne({ owner });
+    if (!doc) return { error: "There is nothing to keep." };
+    const found = (doc.suggested || []).find((f) => same(f.text, text));
+    if (!found) return { error: "That suggestion is gone." };
+    doc.suggested = doc.suggested.filter((f) => !same(f.text, text));
+    if (keep) {
+        if (SECRET.test(found.text)) return { error: "I don't keep passwords, PINs or account numbers." };
+        doc.facts = [...doc.facts.filter((f) => !same(f.text, found.text)), { text: found.text, at: new Date(now) }].slice(-MAX_FACTS);
+    }
+    await doc.save();
+    return { ok: true };
+}
+
+module.exports = { load, addTurns, remember, forget, clearTalk, suggest, overview, decide, SECRET, MAX_TURNS, FRESH_MS };

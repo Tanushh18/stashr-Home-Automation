@@ -238,6 +238,20 @@ for (const [name, enabled, say] of [["live_share_on", true, "Turn the live-locat
 }
 add("telegram_test", "Telegram", "Send a test message to your Telegram", async (c) => { const r = await c.call("POST", "/telegram/test", {}); return ok(r) ? "Sent a test message to your Telegram." : errOf(r, "Could not send to Telegram."); });
 add("daily_brief_now", "Smart home", "Send the daily home brief now", async (c) => { const r = await c.call("POST", "/home/brief/test", {}); return ok(r) ? "Sending the daily brief now." : errOf(r, "Could not send the brief."); });
+/** "Hinglish mein baat karo", "answer me in English": "match" (the language he speaks, Hinglish in English letters) or "en". Pure. */
+function replyLangOf(text) {
+    const t = String(text || "").toLowerCase();
+    if (/\b(hinglish|hindi|same language|my language|meri bhasha|jis language mein|jaise main bolu)\b/.test(t)) return "match";
+    if (/\benglish\b/.test(t)) return "en";
+    return "";
+}
+add("jarvis_language", "Jarvis", "The language Jarvis answers in (value: english, or hinglish = the language he speaks)", async (c) => {
+    const lang = replyLangOf(c.args.value || c.args.text);
+    if (!lang) return "Should I answer in English, or in the language you speak?";
+    const r = await c.call("PUT", "/home/jarvis/style", { replyLang: lang });
+    if (!ok(r)) return errOf(r, "Could not change that.");
+    return lang === "match" ? "Okay, I'll answer in the language you speak. Hinglish stays in English letters." : "Okay, I'll answer in English.";
+});
 add("jarvis_voice", "Jarvis", "Change Jarvis's voice (text: the voice name from jarvis_voices)", async (c) => {
     const v = String(c.args.text || "").trim();
     const list = await c.call("GET", "/home/jarvis/voices");
@@ -274,7 +288,43 @@ async function macDo(c, type, args, done) {
     return r.text || done;
 }
 const macWord = (v) => String(v || "").toLowerCase();
-add("mac_open_app", "Mac", "Open an app on the Mac (text: app name, e.g. Spotify, Safari, VS Code)", (c) => { const app = String(c.args.text || "").trim(); return app ? macDo(c, "open_app", { app }, `Opening ${app} on your Mac.`) : "Which app should I open on the Mac?"; });
+/* Sites people name like apps. "WhatsApp Web" is a page in the browser, not an app on the Mac (the live log: "I couldn't find an
+   app called whatsapp web on your Mac"). */
+const WEB_APPS = {
+    whatsapp: "https://web.whatsapp.com", gmail: "https://mail.google.com", "google mail": "https://mail.google.com", youtube: "https://www.youtube.com",
+    "youtube music": "https://music.youtube.com", linkedin: "https://www.linkedin.com", instagram: "https://www.instagram.com", facebook: "https://www.facebook.com",
+    netflix: "https://www.netflix.com", chatgpt: "https://chatgpt.com", "google drive": "https://drive.google.com", drive: "https://drive.google.com",
+    "google docs": "https://docs.google.com", "google sheets": "https://sheets.google.com", "google calendar": "https://calendar.google.com", github: "https://github.com",
+    naukri: "https://www.naukri.com", amazon: "https://www.amazon.in", flipkart: "https://www.flipkart.com", irctc: "https://www.irctc.co.in", stashr: "https://stashr.tanush.qd.je"
+};
+const BROWSER_TAIL = /\s+(?:on|in|using|with|from)\s+(?:the\s+|my\s+)?(?:google\s+)?(chrome|safari|firefox|brave|edge|arc|browser)$/;
+/**
+ * "whatsapp web", "whatsapp web on chrome", "station website", "irctc.co.in", "youtube in safari": a site, not a Mac app.
+ * -> the https address to open (a web search when the site is not known), or null for an app. Pure.
+ */
+function siteOf(name) {
+    let t = String(name || "").toLowerCase().replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "");
+    if (!t) return null;
+    const inBrowser = BROWSER_TAIL.test(t);
+    t = t.replace(BROWSER_TAIL, "").trim();
+    if (/^https?:\/\/\S+$/.test(t)) return t.replace(/^http:/, "https:");
+    if (/^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(\/\S*)?$/.test(t)) return "https://" + t;
+    const web = t.match(/^(.+?)\s+(?:web|website|site|web ?app|online|dot com|\.com)$/);
+    const base = web ? web[1].trim() : inBrowser ? t : "";
+    if (!base || base === "chrome" || base === "safari" || base === "browser") return null;
+    return WEB_APPS[base] || "https://www.google.com/search?q=" + encodeURIComponent(web ? `${base} website` : base);
+}
+const MAC_APP_MISSING = /couldn'?t find an app called/i;
+add("mac_open_app", "Mac", "Open an app on the Mac (text: app name, e.g. Spotify, Safari, VS Code)", async (c) => {
+    const app = String(c.args.text || "").trim();
+    if (!app) return "Which app should I open on the Mac?";
+    const site = siteOf(app);
+    if (site) return macDo(c, "open_url", { url: site }, /google\.com\/search/.test(site) ? `Searching for ${app.replace(BROWSER_TAIL, "")} on your Mac.` : `Opening ${site.replace(/^https:\/\/(www\.)?/, "")} on your Mac.`);
+    const out = await macDo(c, "open_app", { app }, `Opening ${app} on your Mac.`);
+    // Not an app there, but a known site by that name: open the site instead of failing.
+    if (MAC_APP_MISSING.test(out) && WEB_APPS[app.toLowerCase()]) return macDo(c, "open_url", { url: WEB_APPS[app.toLowerCase()] }, `${app} isn't an app on your Mac, so I opened its website.`);
+    return out;
+});
 add("mac_quit_app", "Mac", "Quit an app on the Mac (text: app name)", (c) => { const app = String(c.args.text || "").trim(); return app ? macDo(c, "quit_app", { app }, `Closed ${app} on your Mac.`) : "Which app should I close?"; });
 add("mac_open_url", "Mac", "Open a link or website on the Mac (text: the address)", (c) => { let url = String(c.args.text || "").trim(); if (url && !/^https?:\/\//.test(url)) url = "https://" + url.replace(/\s+/g, ""); return /^https:\/\/[^ ]+\.[a-z]{2,}/i.test(url) ? macDo(c, "open_url", { url }, `Opening ${url.replace(/^https:\/\//, "")} on your Mac.`) : "Which website should I open?"; });
 add("mac_volume", "Mac", "Mac volume (value: 0-100, or up, down, mute, unmute)", (c) => {
@@ -282,10 +332,22 @@ add("mac_volume", "Mac", "Mac volume (value: 0-100, or up, down, mute, unmute)",
     const args = /\bunmute/.test(v) ? { action: "unmute" } : /\bmute|silent|chup/.test(v) ? { action: "mute" } : /\b(up|increase|louder|badhao|tez)\b/.test(v) ? { action: "up" } : /\b(down|decrease|lower|quieter|kam|dheere)\b/.test(v) ? { action: "down" } : Number.isFinite(n) && String(v).match(/\d/) ? { level: Math.max(0, Math.min(100, n)) } : null;
     return args ? macDo(c, "volume", args, "Done.") : "Volume up, down, mute, or a number from 0 to 100?";
 });
-add("mac_media", "Mac", "Music on the Mac (Spotify or Apple Music): play, pause, next, previous (value)", (c) => {
+/** What to play from "play guzarish on my macbook" ("guzarish"), or "" for plain "play". Pure. */
+const songOf = (v) => macWord(v).replace(/\b(play|plays|playing|bajao|baja do|chalao|chala do|lagao|laga do|start|resume|please|a|the|some|song|songs|gaana|gana|music|track|on|in|my|mere|meri|mac|macbook|laptop|computer|pe|par|mein|me|jarvis|spotify|apple music)\b/g, " ").replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim();
+const NO_PLAYER = /neither spotify nor music is open/i;
+add("mac_media", "Mac", "Music on the Mac (Spotify or Apple Music): play, pause, next, previous (value)", async (c) => {
     const v = macWord(c.args.value || c.args.text);
     const action = /\b(next|skip|agla)\b/.test(v) ? "next" : /\b(previous|prev|back|pichla)\b/.test(v) ? "previous" : /\b(pause|stop|ruko|band)\b/.test(v) ? "pause" : "play";
-    return macDo(c, "media", { action }, { next: "Next track.", previous: "Previous track.", pause: "Paused.", play: "Playing." }[action]);
+    const out = await macDo(c, "media", { action }, { next: "Next track.", previous: "Previous track.", pause: "Paused.", play: "Playing." }[action]);
+    // A song asked for with no music app open (the live log: "play guzarish on macbook" failed): YouTube on the Mac instead.
+    const song = action === "play" ? songOf(v) : "";
+    if (song && NO_PLAYER.test(out)) {
+        const url = "https://www.youtube.com/results?search_query=" + encodeURIComponent(song);
+        const yt = await macDo(c, "open_url", { url }, "ok");
+        return /^(the mac couldn'?t|your mac)/i.test(yt) ? yt : `Spotify and Music aren't open on your Mac, so I opened YouTube for “${song}” there.`;
+    }
+    if (action === "pause" && NO_PLAYER.test(out)) return "Nothing is playing in Spotify or Music on your Mac. If it's playing in the browser, pause it there.";
+    return out;
 });
 add("mac_lock", "Mac", "Lock the Mac's screen", (c) => macDo(c, "lock", {}, "Your Mac is locked."));
 add("mac_sleep", "Mac", "Put the Mac to sleep", (c) => macDo(c, "sleep", {}, "Putting your Mac to sleep."), { confirm: true });
@@ -569,4 +631,4 @@ async function run(owner, args, { confirmed = false, self = require("./stashrSel
     } catch (e) { return { reply: `That did not work: ${e.message || "error"}.`, failed: true, area: a.area }; }
 }
 
-module.exports = { pinModeOf, ACTIONS: A, ACTION, TOOL, AREA_WORDS, run, phoneOf, compact, actionsFor, schemaFor, appName };
+module.exports = { pinModeOf, ACTIONS: A, ACTION, TOOL, AREA_WORDS, run, phoneOf, compact, actionsFor, schemaFor, appName, siteOf, songOf, replyLangOf };

@@ -36,7 +36,10 @@ import kotlin.concurrent.thread
  * (quick rules first, then Jarvis's model on the Oracle server) and is spoken in the owner's own voice once it is trained.
  * "Lock / message / reminder" answers show Yes and No buttons. After an answer the microphone stays open for ONE follow-up, then
  * closes by itself (the header shows MIC ON / WAKE WORD ONLY / MIC OFF). While Jarvis speaks, only "ruko / pause", "stop / bas",
- * "continue" and "Jarvis, …" count; the TV and other voices in the room no longer cut it off.
+ * "continue", "Jarvis, …" and a sentence that starts by interrupting ("wait, no, tell me the second point") count; the TV and
+ * other voices in the room no longer cut it off. Cut off, the answer's request to the server is closed, so the server stops too.
+ * After a "Hey Jarvis" (voice/WakeGate.kt) the one command is held to the stricter follow-up rule (voice/TalkWords.accept).
+ * The Summaries button shows the Quick Look tables (read-only Stashr summaries); "Back to Jarvis" returns here.
  */
 class JarvisActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
@@ -58,6 +61,14 @@ class JarvisActivity : Activity() {
     private var quickLookRecognizer: SpeechRecognizer? = null
     private var quickLookMic: TextView? = null
     private var quickLookListening = false
+    private var quickLookShown = false
+    // The answer being fetched now (closing it tells the server to stop) and the turn it belongs to.
+    private var talkCall: Api.TalkCall? = null
+    private var talkTurn = -1
+    // Jarvis went quiet because someone started talking over it: the rest of the sentence decides (ask, pause, stop or carry on).
+    private var bargeHeld = false
+    // Opened by "Hey Jarvis" (not a tap): the command after it must be clearly said (TalkWords.accept's follow-up rule).
+    private var strictListen = false
     // Talk mode, like a voice chat: after "conversation" starts, Jarvis listens, answers out loud and listens again until ended.
     private var conversation = false
     private var busy = false
@@ -107,8 +118,6 @@ class JarvisActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        showQuickLook()
-        return
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ui = Ui(this, dark = true)
         val root = FrameLayout(this).apply { setBackgroundColor(Hud.BG) }
@@ -131,6 +140,8 @@ class JarvisActivity : Activity() {
         handsPill = Hud.button(this, "Start talking") { toggleConversation() }
         top.addView(handsPill)
         top.addView(Hud.button(this, "Apps", Hud.CYAN) { startActivity(Intent(this, LauncherActivity::class.java)) })
+        // The Quick Look tables (today, home and devices, rooms, servers): read-only summaries.
+        top.addView(Hud.button(this, "Summaries", Hud.DIM) { showQuickLook() })
         // Tablet mode: Stashr off, the tablet's own launcher back (asks first).
         top.addView(Hud.button(this, "Tablet mode", Hud.DIM) { TabletModeActivity.confirmEnter(this) })
         // SET PIN (no PIN yet) / LOCK (open) / LOCKED. Press and hold while open: change or remove the PIN.
@@ -217,6 +228,7 @@ class JarvisActivity : Activity() {
             if (orbBox.visibility != v) { orbBox.visibility = v; state.visibility = v }
         }
         bubble("Good ${greeting()}. All systems are online. How can I help?", mine = false)
+        strictListen = intent?.getBooleanExtra(EXTRA_WAKE, false) == true
         intent?.getStringExtra(EXTRA_ASK)?.let { if (it.isNotBlank()) {
             if (intent?.getBooleanExtra(EXTRA_LISTEN, false) == true) { conversation = true; handsPill.text = "END"; wakeLoop(false) }
             ask(it)
@@ -225,10 +237,16 @@ class JarvisActivity : Activity() {
         if (intent?.getBooleanExtra(EXTRA_PIN, false) == true && PinGate.locked(this)) main.post { showPin(PIN_UNLOCK) }
     }
 
-    // "Hey Jarvis" while this screen is open (or anywhere on the tablet) brings it here: start talking, with the question if one was said.
-
-    /** Read-only Jarvis quick-look: no microphone, no command execution, no speech output. */
+    /**
+     * Quick Look: read-only Stashr summaries in tables, and one typed-out command at a time (tap its Jarvis button; the reply is shown
+     * as text, never spoken). Opened with the Summaries button; "Back to Jarvis" (or "Hey Jarvis") returns to the voice screen.
+     */
     private fun showQuickLook() {
+        if (quickLookShown) return
+        if (pinPad != null || PinGate.locked(this)) return            // locked: the PIN pad stays in front
+        if (conversation) endConversation()
+        turn++; busy = false; talkCall?.cancel(); interruptSpeech(); stopListening()
+        quickLookShown = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -292,6 +310,15 @@ class JarvisActivity : Activity() {
             }
         }
         quickLookMic = mic
+        val back = TextView(this).apply {
+            text = "  BACK TO JARVIS  "
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(16, 12, 16, 12)
+            setBackgroundColor(Color.rgb(20, 60, 90))
+            setOnClickListener { leaveQuickLook() }
+        }
+        controls.addView(back)
         controls.addView(mic)
         controls.addView(refresh)
         controls.addView(home)
@@ -382,6 +409,7 @@ class JarvisActivity : Activity() {
                 quickLookListening = false
                 mic.text = "  TAP JARVIS TO SPEAK  "
                 status.text = "Listening cancelled. Tap Jarvis when ready."
+                wakeLoop(true)
                 return@setOnClickListener
             }
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -395,6 +423,7 @@ class JarvisActivity : Activity() {
             }
             try {
                 quickLookRecognizer?.destroy()
+                VoiceListener.stop()                        // the "Hey Jarvis" detector lets go of the microphone while this one listens
                 val rec = SpeechRecognizer.createSpeechRecognizer(this)
                 quickLookRecognizer = rec
                 quickLookListening = true
@@ -418,6 +447,7 @@ class JarvisActivity : Activity() {
                         quickLookRecognizer = null
                         mic.text = "  TAP JARVIS TO SPEAK  "
                         status.text = "I couldn't catch that (error $error). Tap Jarvis and retry."
+                        wakeLoop(true)
                     }
                     override fun onResults(results: Bundle?) {
                         if (quickLookRecognizer !== rec) return
@@ -426,6 +456,7 @@ class JarvisActivity : Activity() {
                         try { rec.destroy() } catch (_: Exception) {}
                         quickLookRecognizer = null
                         mic.text = "  TAP JARVIS TO SPEAK  "
+                        wakeLoop(true)
                         if (command.isBlank()) {
                             status.text = "No clear command detected. Tap Jarvis to retry."
                             return
@@ -470,28 +501,44 @@ class JarvisActivity : Activity() {
         load()
     }
 
-    private fun statusQuickLook(message: String) { quickLookMic?.text = "  ${message.take(36)}  " }
+    /** Back from Quick Look to the voice screen (its one-command microphone is closed first). */
+    private fun leaveQuickLook() {
+        if (!quickLookShown) return
+        val rec = quickLookRecognizer
+        quickLookRecognizer = null
+        quickLookListening = false
+        try { rec?.cancel(); rec?.destroy() } catch (_: Exception) {}
+        quickLookMic = null
+        quickLookShown = false
+        setContentView(rootView)
+        setState(IDLE_TEXT, Reactor.IDLE)
+        if (!conversation) wakeLoop(true)
+    }
 
+    // "Hey Jarvis" while this screen is open (or anywhere on the tablet) brings it here: start talking, with the question if one was said.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // The tablet Jarvis is the Quick Look screen; incoming intents must never start a background/continuous mic session.
-        if (intent.getBooleanExtra(EXTRA_PIN, false) && PinGate.locked(this)) {
-            statusQuickLook("Tablet is locked. Unlock it from the tablet dashboard.")
-        } else {
-            showQuickLook()
-        }
+        leaveQuickLook()
+        // A person opened another app while the tablet is locked: the PIN pad.
+        if (intent.getBooleanExtra(EXTRA_PIN, false)) { if (PinGate.locked(this)) showPin(PIN_UNLOCK); return }
+        val q = intent.getStringExtra(EXTRA_ASK)
+        if (intent.getBooleanExtra(EXTRA_WAKE, false)) strictListen = true
+        if (!q.isNullOrBlank()) { if (!conversation) { conversation = true; handsPill.text = "END" ; VoiceListener.stop() }; ask(q) }
+        else if (intent.getBooleanExtra(EXTRA_LISTEN, false)) { if (conversation) { turn++; busy = false; talkCall?.cancel(); interruptSpeech(); followUpListen = false; emptyListens = 0; listenSoon() } else startConversation() }
     }
 
     override fun onResume() {
         super.onResume()
-        // No ambient listener, no automatic recognition. Quick Look is idle until the user taps its mic control.
-        VoiceListener.stop()
+        // Standby: the on-device "Hey Jarvis" detector listens while this screen is idle; it rests while talk mode has the microphone.
+        if (jarvisOff()) setState(OFF_TEXT, Reactor.IDLE) else if (state.text == OFF_TEXT.uppercase()) setState(IDLE_TEXT, Reactor.IDLE)
+        if (!conversation && !quickLookListening) wakeLoop(true)
     }
 
     override fun onPause() {
         // Leaving the screen ends the conversation: the microphone goes back to waiting for "Hey Jarvis" only.
         if (conversation) endConversation()
         turn++
+        talkCall?.cancel()
         stopListening()
         val activeQuickLookRecognizer = quickLookRecognizer
         quickLookRecognizer = null
@@ -499,14 +546,14 @@ class JarvisActivity : Activity() {
         try { activeQuickLookRecognizer?.cancel(); activeQuickLookRecognizer?.destroy() } catch (_: Exception) {}
         quickLookMic?.text = "  TAP JARVIS TO SPEAK  "
         JarvisVoice.stop()
-        VoiceListener.stop()
+        wakeLoop(true)
         super.onPause()
     }
 
     /** The background "Hey Jarvis" listener on or off (it and talk mode cannot both hold the microphone). */
     private fun wakeLoop(on: Boolean) {
         val prefs = com.tanush.stashr.hub.core.Prefs(this)
-        if (on && prefs.voiceOn && prefs.jarvisOn) VoiceListener.start(this) else if (!on) VoiceListener.stop()
+        if (on && prefs.wakeOn && prefs.jarvisOn) VoiceListener.start(this) else if (!on) VoiceListener.stop()
     }
 
     /** Listen after the wake listener has let go of the microphone. */
@@ -516,9 +563,9 @@ class JarvisActivity : Activity() {
     @Deprecated("Back handling for API 26+")
     override fun onBackPressed() { if (pinPad != null) hidePin() else if (conversation) endConversation() else if (!com.tanush.stashr.hub.core.Prefs(this).jarvisHome) super.onBackPressed() }
 
-    override fun onDestroy() { main.removeCallbacksAndMessages(null); stopListening(); try { quickLookRecognizer?.destroy() } catch (_: Exception) {}; quickLookRecognizer = null; stopBarge(); fetcher.shutdownNow(); if (::orb.isInitialized) orb.stop(); super.onDestroy() }
+    override fun onDestroy() { main.removeCallbacksAndMessages(null); talkCall?.cancel(); stopListening(); try { quickLookRecognizer?.destroy() } catch (_: Exception) {}; quickLookRecognizer = null; stopBarge(); fetcher.shutdownNow(); if (::orb.isInitialized) orb.stop(); super.onDestroy() }
 
-    private fun toggleConversation() { if (conversation) endConversation() else startConversation() }
+    private fun toggleConversation() { if (conversation) endConversation() else { strictListen = false; startConversation() } }
 
     private fun jarvisOff() = !com.tanush.stashr.hub.core.Prefs(this).jarvisOn
 
@@ -538,6 +585,8 @@ class JarvisActivity : Activity() {
 
     private fun endConversation(note: String = IDLE_TEXT) {
         conversation = false
+        strictListen = false
+        bargeHeld = false
         handsPill.text = "START TALKING"
         handsPill.alpha = 0.8f
         stopListening()
@@ -550,20 +599,20 @@ class JarvisActivity : Activity() {
     private fun tapOrb() {
         when {
             paused.isNotEmpty() && !speakingNow && !busy -> resumeSpeech()
-            speakingNow || busy -> { turn++; busy = false; replyDone = true; interruptSpeech(); if (conversation) listen() else setState(IDLE_TEXT, Reactor.IDLE) }
+            speakingNow || busy -> { turn++; busy = false; replyDone = true; talkCall?.cancel(); interruptSpeech(); if (conversation) listen() else setState(IDLE_TEXT, Reactor.IDLE) }
             recognizer != null -> endConversation()
-            else -> startConversation()
+            else -> { strictListen = false; startConversation() }
         }
     }
 
-    private fun interruptSpeech() {
+    /** Jarvis stops talking. `keepBarge`: the microphone that heard someone talk over it keeps listening to the end of the sentence. */
+    private fun interruptSpeech(keepBarge: Boolean = false) {
         // Cut off: the rest of the answer is still shown, so nothing is lost on screen.
         liveText?.let { tv -> if (liveFull.isNotEmpty() && tv.text.length < liveFull.length) tv.text = liveFull.toString().trim() }
         speakQueue.forEach { it.second.cancel(true) }
         speakQueue.clear()
         speakingNow = false
-        spokenNow = ""
-        stopBarge()
+        if (!keepBarge) { spokenNow = ""; stopBarge() }
         JarvisVoice.stop()
     }
 
@@ -635,31 +684,46 @@ class JarvisActivity : Activity() {
             override fun onEndOfSpeech() {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onPartialResults(partial: Bundle?) {
+                if (bargeRecognizer !== rec || bargeHeld) return
                 val heard = partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                // Only "ruko / pause", "stop / bas" or the wake word cut Jarvis off; anything else (the TV, the room) is ignored.
-                when (TalkWords.control(heard)) {
-                    "pause" -> { if (bargeRecognizer === rec) pauseSpeech(); return }
-                    "stop" -> { if (bargeRecognizer === rec) stopSpeechAndListen(); return }
+                // Someone starts talking over Jarvis ("ruko", "wait, no…", "Jarvis, …"): it goes quiet at once and keeps listening;
+                // the whole sentence decides. Anything else (the TV, the room, its own voice) is ignored.
+                val ctl = TalkWords.control(heard)
+                if (ctl == "pause" || ctl == "stop" || ((TalkWords.startsBarge(heard) || VoiceListener.afterWake(heard) != null) && isOwner(heard))) {
+                    holdForBarge(); setState("\u201C$heard\u201D", Reactor.LISTENING)
                 }
-                if (VoiceListener.afterWake(heard) != null && isOwner(heard)) { JarvisVoice.stop(); setState("“$heard”", Reactor.LISTENING) }
             }
             override fun onError(error: Int) {
                 if (bargeRecognizer !== rec) return
                 stopBarge()
+                // Went quiet for a sentence that never came (no match): carry on where it stopped.
+                if (bargeHeld) { bargeHeld = false; resumeSpeech(); return }
                 if (speakingNow && conversation) main.postDelayed({ if (speakingNow && conversation && bargeRecognizer == null) bargeListen() }, 200)
             }
             override fun onResults(results: Bundle?) {
                 if (bargeRecognizer !== rec) return
                 stopBarge()
                 val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                when (TalkWords.control(heard)) {
-                    "pause" -> { pauseSpeech(); return }
-                    "stop" -> { stopSpeechAndListen(); return }
-                }
+                val held = bargeHeld
+                bargeHeld = false
+                val ctl = TalkWords.control(heard)
+                val b = TalkWords.barge(heard)
                 val after = VoiceListener.afterWake(heard)
-                if (after != null && isOwner(heard)) {
-                    if (after.isEmpty()) stopSpeechAndListen() else if (isEnd(after)) sayBye() else ask(after)
-                } else if (speakingNow && conversation) bargeListen()
+                val wakeCmd = after?.takeIf { it.isNotEmpty() }
+                when {
+                    ctl == "stop" -> stopSpeechAndListen()
+                    ctl == "pause" -> if (held) pausedToListen() else pauseSpeech()
+                    // Not the owner (the TV, the room, Jarvis's own voice coming back): carry on.
+                    !isOwner(heard) -> if (held) resumeSpeech() else if (speakingNow && conversation) bargeListen()
+                    wakeCmd != null && isEnd(wakeCmd) -> sayBye()
+                    b.kind == "ask" -> ask(b.rest)                            // "wait, no, tell me the second point"
+                    wakeCmd != null -> ask(wakeCmd)                           // "Jervis, what about tomorrow"
+                    after != null -> stopSpeechAndListen()                    // "Jarvis" alone
+                    b.kind == "stop" -> stopSpeechAndListen()
+                    b.kind == "pause" -> if (held) pausedToListen() else pauseSpeech()
+                    held -> resumeSpeech()
+                    speakingNow && conversation -> bargeListen()
+                }
             }
         })
         rec.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -687,18 +751,51 @@ class JarvisActivity : Activity() {
         if (conversation) main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 300)
     }
 
-    private fun resumeSpeech() {
-        val left = paused.toList()
-        paused.clear(); pausedTurn = -1
-        if (left.isEmpty()) return
+    /**
+     * Someone started talking over Jarvis: it goes quiet now, keeps what was left to say (like "ruko"), and the barge microphone
+     * listens to the end of the sentence, which then asks, pauses, stops, or (not for Jarvis after all) carries on.
+     */
+    private fun holdForBarge() {
+        if (bargeHeld || !speakingNow) return
+        bargeHeld = true
+        val left = ArrayList<String>()
+        if (currentSentence.isNotEmpty()) left.add(currentSentence)
+        left.addAll(speakQueue.map { it.first })
+        pausedTurn = turn
         turn++
         busy = false; replyDone = true
+        interruptSpeech(keepBarge = true)
+        paused.clear(); paused.addAll(left)
+    }
+
+    /** Held, and it was "wait" / "ruko": stay paused and listen for "continue" or a new question. */
+    private fun pausedToListen() {
+        setState("Paused · say \u201Ccontinue\u201D", Reactor.IDLE)
+        followUpListen = false; emptyListens = 0
+        if (conversation) main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 300)
+    }
+
+    /**
+     * "Continue" (or a talk-over that was not for Jarvis): the same answer carries on from the sentence it stopped in, and the
+     * sentences still on their way from the server follow (they used to be lost when the pause came before the answer was complete).
+     */
+    private fun resumeSpeech() {
+        val left = paused.toList()
+        val t = pausedTurn
+        paused.clear(); pausedTurn = -1
+        val streaming = t >= 0 && talkTurn == t && talkCall?.finished == false
+        if (left.isEmpty() && !streaming) { if (conversation) afterAnswer() else setState(IDLE_TEXT, Reactor.IDLE); return }
+        if (t >= 0) turn = t else turn++
+        busy = streaming; replyDone = !streaming
+        if (left.isEmpty()) { setState("Thinking…", Reactor.THINKING); return }
         left.forEach { enqueue(it) }
     }
 
     /** "Stop / bas" while Jarvis talks: it stops and listens for what comes next (once). */
     private fun stopSpeechAndListen() {
         paused.clear(); pausedTurn = -1
+        bargeHeld = false
+        talkCall?.cancel()
         turn++; busy = false; replyDone = true
         interruptSpeech()
         if (conversation) { followUpListen = true; emptyListens = 0; listenSoon() } else setState(IDLE_TEXT, Reactor.IDLE)
@@ -746,7 +843,7 @@ class JarvisActivity : Activity() {
     private fun isGoodNight(cmd: String) = Regex("""\b(good ?night|shubh ratri|so ja(?:o)?|sleep mode|night mode)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cmd)
 
     private fun goodNight() {
-        turn++; busy = false; interruptSpeech(); stopListening()
+        turn++; busy = false; talkCall?.cancel(); interruptSpeech(); stopListening()
         conversation = false; handsPill.text = "START TALKING"
         bubble("Good night. Turning the screen off.", mine = false)
         setState("Good night", Reactor.IDLE)
@@ -992,8 +1089,14 @@ class JarvisActivity : Activity() {
         val t = raw.trim()
         if (t.isEmpty()) return
         paused.clear(); pausedTurn = -1
+        bargeHeld = false
         turn++
         val myTurn = turn
+        // A new question: the answer still coming for the last one is closed, so the server stops it (and runs nothing more for it).
+        talkCall?.cancel()
+        val call = Api.TalkCall()
+        talkCall = call
+        talkTurn = myTurn
         busy = true
         turnPrivate = false
         replyDone = false
@@ -1024,7 +1127,7 @@ class JarvisActivity : Activity() {
         thread {
             var streamed = false
             val done = try {
-                Api(this).jarvisTalk(t, alts) { line ->
+                Api(this).jarvisTalk(t, alts, call) { line ->
                     if (line.optString("t") == "text") {
                         val piece = line.optString("text")
                         streamed = true
@@ -1032,6 +1135,8 @@ class JarvisActivity : Activity() {
                         split.push(piece)
                     }
                 }
+            } catch (e: Api.TalkCancelled) {
+                return@thread                                   // cut off on purpose: nothing to say or show
             } catch (e: com.tanush.stashr.hub.core.ApiError) {
                 JSONObject().put("reply", if (e.status in 502..504) "Stashr's server is restarting. Ask me again in a minute." else e.message ?: "Could not reach Stashr.")
             } catch (e: java.io.IOException) { JSONObject().put("reply", "I can't reach Stashr right now. Check the Wi-Fi, or ask again in a minute.") }
@@ -1127,7 +1232,7 @@ class JarvisActivity : Activity() {
                 errorsInRow = 0
                 val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                 val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
-                val said = TalkWords.accept(heard, scores, followUpListen).orEmpty()
+                val said = TalkWords.accept(heard, scores, followUpListen || strictListen).orEmpty()
                 val cmd = VoiceListener.afterWake(said)?.ifEmpty { null } ?: said
                 if (cmd.isBlank()) {
                     // Background talk (low confidence) after an answer counts as silence: the microphone closes.
@@ -1140,6 +1245,7 @@ class JarvisActivity : Activity() {
                     "stop" -> { paused.clear(); pausedTurn = -1; endConversation("Okay."); return }
                 }
                 emptyListens = 0
+                strictListen = false
                 ask(cmd, TalkWords.alternatives(heard).map { VoiceListener.afterWake(it)?.ifEmpty { null } ?: it })
             }
         })
@@ -1169,6 +1275,8 @@ class JarvisActivity : Activity() {
     companion object {
         const val EXTRA_ASK = "ask"
         const val EXTRA_LISTEN = "listen"
+        /** Opened by the "Hey Jarvis" detector (not a tap): the command after it is held to the stricter rule. */
+        const val EXTRA_WAKE = "wake"
         const val FOLLOW_UP_TRIES = 1                 // one quiet (or background-noise) listen after an answer: the microphone closes
         const val WAKE_TRIES = 2                      // right after "Hey Jarvis" or a tap: two quiet listens before it closes
         const val EXTRA_PIN = "pin"
@@ -1186,10 +1294,10 @@ class JarvisActivity : Activity() {
          * used to open it on top of the LinkedIn form or WhatsApp mid-way, so the run lost its screen and failed or timed out.
          * Returns false when it was not opened.
          */
-        fun open(ctx: Context, listen: Boolean = false, ask: String? = null): Boolean {
+        fun open(ctx: Context, listen: Boolean = false, ask: String? = null, byVoice: Boolean = false): Boolean {
             if (screenTaken()) { android.util.Log.i("StashrJarvis", "not opening Jarvis: the tablet is applying or sending WhatsApp"); return false }
             ctx.startActivity(Intent(ctx, JarvisActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(EXTRA_LISTEN, listen).apply { if (ask != null) putExtra(EXTRA_ASK, ask) })
+                .putExtra(EXTRA_LISTEN, listen).putExtra(EXTRA_WAKE, byVoice).apply { if (ask != null) putExtra(EXTRA_ASK, ask) })
             return true
         }
     }

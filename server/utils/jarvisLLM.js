@@ -19,8 +19,12 @@ const LOCAL_TIMEOUT = 60000;
  */
 const BUDGET = { chat: 160, tools: 320, complex: 750 };
 
-// The keys Jarvis may use: the Groq page (utils/groqPool.js) decides which keys and how much; [] when Jarvis is off or over its limit.
-function groqKeys() { return require("./groqPool").keysFor("jarvis"); }
+// The keys Jarvis may use: the Groq page (utils/groqPool.js) decides which keys and how much; [] when Jarvis is off or over its limit,
+// and [] whenever the global Groq switch (AI Infrastructure → "Enable Groq API", utils/groqSwitch.js) is off: it is never bypassed.
+function groqKeys() { return require("./groqSwitch").enabled() ? require("./groqPool").keysFor("jarvis") : []; }
+
+/** The turn was cancelled (the person talked over Jarvis, or closed the page): nothing more is asked of any model. */
+const cancelled = (signal) => Object.assign(new Error("cancelled"), { name: "AbortError", aborted: true, reason: signal && signal.reason });
 let turnAt = 0;
 function keyOrder() {
     const ks = groqKeys();
@@ -91,7 +95,7 @@ async function readStream(body, onText, onFirstChunk = null) {
     return { content, toolCalls: toolCallsOf({ tool_calls: calls.filter(Boolean) }) };
 }
 
-async function callGroq(key, model, { messages, tools, finalRound, onText, maxTokens, fetchImpl, firstByteMs = FIRST_BYTE_MS }) {
+async function callGroq(key, model, { messages, tools, finalRound, onText, maxTokens, fetchImpl, firstByteMs = FIRST_BYTE_MS, signal = null }) {
     // The last round: tools stay listed (a conversation that already has tool calls needs them) but may not be called.
     const toolPart = tools && tools.length ? { tools, tool_choice: finalRound ? "none" : "auto" } : {};
     // gpt-oss models think before answering: "low" keeps a spoken answer quick.
@@ -102,19 +106,27 @@ async function callGroq(key, model, { messages, tools, finalRound, onText, maxTo
     const ctl = new AbortController();
     const slow = setTimeout(() => ctl.abort(Object.assign(new Error("no first token"), { slow: true })), firstByteMs);
     const whole = setTimeout(() => ctl.abort(new Error("too slow")), TIMEOUT);
+    const stop = () => ctl.abort(cancelled(signal));
+    if (signal) signal.addEventListener("abort", stop, { once: true });
     let r;
     try {
         r = await fetchImpl(GROQ_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body), signal: ctl.signal });
     } catch (e) {
         clearTimeout(slow); clearTimeout(whole);
+        if (signal) signal.removeEventListener("abort", stop);
+        if (signal && signal.aborted) throw cancelled(signal);
         throw Object.assign(new Error(`Groq ${model}: ${e.message}`), { network: true, slow: Boolean(e && e.slow) });
     }
     if (!onText) clearTimeout(slow); // non-stream callers treat response headers as the first-byte signal
     try {
         return await readGroq(r, model, onText, () => clearTimeout(slow));
+    } catch (e) {
+        if (signal && signal.aborted) throw cancelled(signal);
+        throw e;
     } finally {
         clearTimeout(slow);
         clearTimeout(whole);
+        if (signal) signal.removeEventListener("abort", stop);
     }
 }
 
@@ -161,7 +173,7 @@ async function readOllamaStream(body, onText) {
     return { content, toolCalls: toolCallsOf(finalMessage) };
 }
 
-async function callLocal({ messages: given, tools: offered, finalRound, onText, maxTokens, fetchImpl, timeoutMs = LOCAL_TIMEOUT }) {
+async function callLocal({ messages: given, tools: offered, finalRound, onText, maxTokens, fetchImpl, timeoutMs = LOCAL_TIMEOUT, signal = null }) {
     // The in-house model always gets its fixed prompt form (utils/jarvis.js localForm): the same system message and the same
     // full tool list every time, so Ollama keeps them read and only reads the new words (seconds instead of ~40 s on the CPU).
     // Even the last round keeps the tools (a different prompt would be re-read); a tool call there is ignored by the agent.
@@ -179,7 +191,8 @@ async function callLocal({ messages: given, tools: offered, finalRound, onText, 
         options: { temperature: 0.3, num_predict: maxTokens, num_thread: threads, num_ctx: Number(process.env.JARVIS_CONTEXT) || 6144 },
         ...(tools && tools.length ? { tools } : {})
     };
-    const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    const limit = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
+    const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: limit });
     if (!r.ok) throw Object.assign(new Error(`Local model answered HTTP ${r.status}`), { status: r.status });
     // Ollama streams newline-delimited JSON (not OpenAI SSE). Emit text as each token arrives so voice can start early.
     if (streaming && r.body && typeof r.body[Symbol.asyncIterator] === "function") {
@@ -193,8 +206,10 @@ async function callLocal({ messages: given, tools: offered, finalRound, onText, 
 }
 
 /** One model turn, trying the brains in order. Throws only when none answered. `tier` (chat / tools / complex) sets the budget. */
-async function chat({ messages, tools = [], finalRound = false, privateOnly = false, onText = null, maxTokens = 0, tier = "", fetchImpl = fetch, mode = "auto", graduated = false, log = null, now = Date.now } = {}) {
+async function chat({ messages, tools = [], finalRound = false, privateOnly = false, onText = null, maxTokens = 0, tier = "", fetchImpl = fetch, mode = "auto", graduated = false, log = null, now = Date.now, signal = null } = {}) {
     maxTokens = maxTokens || BUDGET[tier] || BUDGET.tools;
+    if (signal && signal.aborted) throw cancelled(signal);
+    await require("./groqSwitch").refresh();
     let last = null;
     const list = brains({ privateOnly, mode, graduated });
     const groqDeadline = Date.now() + GROQ_BUDGET_MS;
@@ -210,11 +225,12 @@ async function chat({ messages, tools = [], finalRound = false, privateOnly = fa
             for (const model of groqModels()) {
                 if (Date.now() >= groqDeadline) break;
                 for (const key of keyOrder()) {
+                    if (signal && signal.aborted) throw cancelled(signal);
                     if (Date.now() >= groqDeadline) break;
                     const k = key.slice(-6) + "|" + model;
                     if ((cooling.get(k) || 0) > now()) continue;
                     try {
-                        const out = await callGroq(key, model, { messages, tools, finalRound, onText: onT, maxTokens, fetchImpl });
+                        const out = await callGroq(key, model, { messages, tools, finalRound, onText: onT, maxTokens, fetchImpl, signal });
                         // streamed answers carry no usage: about 4 characters a token, the question plus the answer
                         require("./groqPool").record("jarvis", { requests: 1, tokens: out.tokens || Math.ceil((JSON.stringify(messages).length + String(out.content || "").length) / 4) });
                         return done({ ...out, provider: "groq", model }, t0);
@@ -222,6 +238,7 @@ async function chat({ messages, tools = [], finalRound = false, privateOnly = fa
                     catch (e) {
                         last = e;
                         require("./groqPool").record("jarvis", { requests: 1 });       // a refused / limited call is still a call
+                        if (e.aborted) throw e;                    // cancelled: no other key or model is tried
                         if (wrote) throw e;                       // half an answer was already spoken: never start it again
                         // Limited: rest this key for this model (Groq says how long), and try the next key / model at once.
                         if (e.status === 429) { cooling.set(k, now() + Math.min(Math.max(e.retryAfter || 20, 5), 120) * 1000); continue; }
@@ -235,8 +252,9 @@ async function chat({ messages, tools = [], finalRound = false, privateOnly = fa
         } else {
             // In front of Groq (a graduated "auto"), the in-house model gets a short wait; Groq answers if it is slow right now.
             const timeoutMs = list.length > 1 && list[0] === b ? 15000 : LOCAL_TIMEOUT;
-            try { return done({ ...(await callLocal({ messages, tools, finalRound, onText, maxTokens, fetchImpl, timeoutMs })), provider: "local", model: b.model }, t0); }
-            catch (e) { last = e; }
+            if (signal && signal.aborted) throw cancelled(signal);
+            try { return done({ ...(await callLocal({ messages, tools, finalRound, onText, maxTokens, fetchImpl, timeoutMs, signal })), provider: "local", model: b.model }, t0); }
+            catch (e) { if (signal && signal.aborted) throw cancelled(signal); last = e; }
         }
     }
     throw Object.assign(new Error((last && last.message) || "No AI brain is set up (GROQ_API_KEY or OLLAMA_URL)."), { status: 503 });
@@ -259,16 +277,18 @@ async function warm({ fetchImpl = fetch } = {}) {
  * gpt-oss-120b with Groq's built-in browser search, keys rotated. The answer is streamed to onText with markdown taken out.
  * -> { content, provider: "groq-research" } ; throws when every key failed (the caller falls back to the normal agent).
  */
-async function research({ messages, onText = null, fetchImpl = fetch }) {
+async function research({ messages, onText = null, fetchImpl = fetch, signal = null }) {
+    await require("./groqSwitch").refresh();
     const keys = groqKeys();
     if (!keys.length) throw new Error("no Groq key");
     const start = Math.floor(Math.random() * keys.length);
     const clean = (t) => String(t).replace(/\*\*|__|`/g, "").replace(/^\s*[-*•]\s+/gm, "").replace(/^#+\s*/gm, "");
     let last = null;
     for (let i = 0; i < keys.length; i++) {
+        if (signal && signal.aborted) throw cancelled(signal);
         const key = keys[(start + i) % keys.length];
         try {
-            const r = await fetchImpl(GROQ_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30000),
+            const r = await fetchImpl(GROQ_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
                 body: JSON.stringify({ model: process.env.JARVIS_RESEARCH_MODEL || "openai/gpt-oss-120b", reasoning_effort: "low", temperature: 0.3, max_tokens: 900, stream: Boolean(onText), tools: [{ type: "browser_search" }], messages }) });
             require("./groqPool").record("jarvis", { requests: 1 });
             if (!r.ok) { last = new Error(`research HTTP ${r.status}`); if (r.status === 429 || r.status >= 500) continue; throw last; }
@@ -276,9 +296,9 @@ async function research({ messages, onText = null, fetchImpl = fetch }) {
             const j = await r.json();
             require("./groqPool").record("jarvis", { requests: 0, tokens: (j.usage && j.usage.total_tokens) || 0 });
             return { content: clean((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || ""), provider: "groq-research" };
-        } catch (e) { last = e; }
+        } catch (e) { if (signal && signal.aborted) throw cancelled(signal); last = e; }
     }
     throw last || new Error("research failed");
 }
 
-module.exports = { research, warm, cooling, groqModels, chat, brains, groqKeys, toolCallsOf, readStream, readOllamaStream, localModel, groqModel, BUDGET };
+module.exports = { cancelled, research, warm, cooling, groqModels, chat, brains, groqKeys, toolCallsOf, readStream, readOllamaStream, localModel, groqModel, BUDGET };

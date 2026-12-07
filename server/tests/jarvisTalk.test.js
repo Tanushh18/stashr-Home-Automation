@@ -47,7 +47,7 @@ describe("jarvis talk: the streamed turn and the memory routes", () => {
         await mem.remember(me._id, "Office is in Gurgaon");
         expect((await mem.remember(me._id, "my bank PIN is 1234")).error).toContain("don't keep passwords");
         await mem.addTurns(me._id, [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }]);
-        expect((await request(app).get("/home/jarvis/memory").set(auth)).body).toEqual({ facts: ["Office is in Gurgaon"], turns: 2 });
+        expect((await request(app).get("/home/jarvis/memory").set(auth)).body).toEqual({ facts: ["Office is in Gurgaon"], suggested: [], turns: 2 });
         await request(app).post("/home/jarvis/new").set(auth).send({});
         expect((await request(app).get("/home/jarvis/memory").set(auth)).body.turns).toBe(0);
         expect((await request(app).post("/home/jarvis/memory/forget").set(auth).send({ what: "office" })).body.forgotten).toBe(1);

@@ -86,7 +86,8 @@ const publicSettings = (s) => ({
     timezone: s.timezone, alerts: s.alerts, weather: { city: (s.weather && s.weather.city) || "" }, brief: { enabled: s.brief.enabled, time: s.brief.time },
     weekly: { enabled: s.weekly.enabled }, tvLimit: { minutes: s.tvLimit.minutes, action: s.tvLimit.action, lateNight: s.tvLimit.lateNight !== false },
     schedules: s.schedules || [], scenes: (s.scenes && s.scenes.length ? s.scenes : automation.DEFAULT_SCENES),
-    places: s.places || [], history: { enabled: Boolean(s.history && s.history.enabled) }, tvLive: { enabled: !(s.tvLive && s.tvLive.enabled === false) }, news: { enabled: true, lang: "en", count: 6, ...(s.news || {}) }, rain: s.rain !== false, homeSpot: s.homeSpot && Number.isFinite(s.homeSpot.lat) ? { lat: s.homeSpot.lat, lon: s.homeSpot.lon, radius: s.homeSpot.radius || 200 } : null, eta: { enabled: true, maxKm: 40, notifyMinutes: 15, routing: true, ...(s.eta || {}) }, camera: { sensitivity: 5, video: true, auto: false, ...(s.camera || {}), autoState: undefined }
+    places: s.places || [], history: { enabled: Boolean(s.history && s.history.enabled) }, tvLive: { enabled: !(s.tvLive && s.tvLive.enabled === false) }, news: { enabled: true, lang: "en", count: 6, ...(s.news || {}) }, rain: s.rain !== false, homeSpot: s.homeSpot && Number.isFinite(s.homeSpot.lat) ? { lat: s.homeSpot.lat, lon: s.homeSpot.lon, radius: s.homeSpot.radius || 200 } : null, eta: { enabled: true, maxKm: 40, notifyMinutes: 15, routing: true, ...(s.eta || {}) }, camera: { sensitivity: 5, video: true, auto: false, ...(s.camera || {}), autoState: undefined },
+    jarvis: { enabled: !(s.jarvis && s.jarvis.enabled === false) }          // the master switch (PUT /home/jarvis/enabled changes it)
 });
 
 router.get("/home/settings", authenticate, async (req, res) => {
@@ -565,7 +566,7 @@ router.post("/home/agent/scene/:id", agentLimiter, agentAuth, async (req, res) =
 router.post("/home/agent/jarvis/talk", agentLimiter, agentAuth, (req, res) => {
     if (req.device.kind !== "hub") return res.status(403).json({ error: "Only the tablet can do that." });
     require("../utils/jarvisTts").warm();
-    return homeRouter.talkStream(res, req.device.owner, req.body && req.body.text, { fromHub: true, alts: homeRouter.altsOf(req.body) });
+    return homeRouter.talkStream(res, req.device.owner, req.body && req.body.text, { fromHub: true, spoken: true, alts: homeRouter.altsOf(req.body) });
 });
 
 // The floating Jarvis bubble on the tablet (Hub 1.20+): one step of controlling the app in front (utils/screenAgent.js).
