@@ -184,7 +184,7 @@ async function chatHandler(req, res) {
   const id = "chatcmpl-" + crypto.randomBytes(12).toString("hex"), created = Math.floor(Date.now() / 1000);
   let started_stream = false, result = null, provider = "ollama", fallback = false;
   const send = (obj) => res.write("data: " + JSON.stringify(obj) + "\n\n");
-  const openStream = () => { if (started_stream) return; started_stream = true; res.status(200).set({ "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no", "X-Stashr-Provider": "ollama" }); res.flushHeaders && res.flushHeaders(); send(chunk(id, created, wanted, { role: "assistant", content: "" })); };
+  const openStream = (streamProvider = "ollama") => { if (started_stream) return; started_stream = true; res.status(200).set({ "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no", "X-Stashr-Provider": streamProvider }); res.flushHeaders && res.flushHeaders(); send(chunk(id, created, wanted, { role: "assistant", content: "" })); };
 
   try {
     try {
@@ -207,7 +207,7 @@ async function chatHandler(req, res) {
     if (v.conversationId) await AiConversation.updateOne({ userId: user.userId, conversationId: v.conversationId }, { $set: { messages: [...history, ...v.messages.filter((m) => m.role !== "system"), { role: "assistant", content: result.text }].slice(-40), updatedAt: new Date() } }, { upsert: true }).catch(() => {});
     if (!res.headersSent) res.set("X-Stashr-Provider", provider);   // a stream announces its provider (always the local model) when it opens
     if (v.stream) {
-      if (!started_stream) { openStream(); send(chunk(id, created, wanted, { content: result.text })); }
+      if (!started_stream) { openStream(provider); send(chunk(id, created, wanted, { content: result.text })); }
       send(chunk(id, created, wanted, {}, result.finish));
       if (v.includeUsage) send({ id, object: "chat.completion.chunk", created, model: wanted, choices: [], usage: usageOf(result) });
       res.write("data: [DONE]\n\n"); res.end();
