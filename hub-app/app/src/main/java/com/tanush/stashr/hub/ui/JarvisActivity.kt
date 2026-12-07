@@ -243,7 +243,7 @@ class JarvisActivity : Activity() {
         }
         root.addView(title)
         val subtitle = TextView(this).apply {
-            text = "Read-only system summaries · voice and actions disabled"
+            text = "Live Stashr summaries · tap Jarvis for one command · text replies only"
             textSize = 13f
             setTextColor(Color.LTGRAY)
             setPadding(0, 8, 0, 16)
@@ -264,7 +264,14 @@ class JarvisActivity : Activity() {
             textSize = 14f
             setTextColor(Color.WHITE)
             setPadding(16, 12, 16, 12)
-            setBackgroundColor(Color.rgb(20, 100, 125))
+            gravity = Gravity.CENTER
+            text = "J.A.R.V.I.S.\nTAP TO SPEAK"
+            setBackground(android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.rgb(12, 62, 82))
+                setStroke(3, Color.rgb(75, 220, 245))
+            })
+            layoutParams = LinearLayout.LayoutParams(112, 112)
         }
         val refresh = TextView(this).apply {
             text = "  REFRESH  "
@@ -361,7 +368,7 @@ class JarvisActivity : Activity() {
                     results["SERVER MANAGER · LIVE SPECS"] = api.get("/home/agent/jarvis/hud").optJSONObject("servers") ?: JSONObject()
                 } catch (e: Exception) { error = e.message ?: "Could not reach Stashr" }
                 main.post {
-                    status.text = if (error == null) "Updated just now · read-only" else "Some summaries unavailable: $error"
+                    status.text = if (error == null) "Updated just now · microphone off" else "Some summaries unavailable: $error"
                     results.forEach { (name, data) -> table(name, data) }
                     if (results.isEmpty()) row("Connection", error ?: "No data")
                 }
@@ -1043,7 +1050,7 @@ class JarvisActivity : Activity() {
                 // What the answer does on this tablet happens even when the talking was paused: the music, the Mac's screen.
                 if (myTurn == turn || myTurn == pausedTurn) {
                     done?.optJSONObject("local")?.let { l ->
-                        try { com.tanush.stashr.hub.core.TabletActions.run(this, l.optString("type"), l.optJSONObject("args")?.optString("action").orEmpty()) } catch (e: Exception) { bubble(e.message ?: "That didn't work on the tablet.", mine = false); JarvisVoice.say(this, e.message ?: "That didn't work.") }
+                        try { com.tanush.stashr.hub.core.TabletActions.run(this, l.optString("type"), l.optJSONObject("args")?.optString("action").orEmpty()) } catch (e: Exception) { bubble(e.message ?: "That didn't work on the tablet.", mine = false) }
                     }
                     if (done?.optJSONObject("show")?.optString("kind") == "mac_screen") showMacScreen()
                 }
