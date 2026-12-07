@@ -110,7 +110,7 @@ function QuestionRow({ q, onSaved }) {
       </td>
       <td>
         {q.status === "pending" ? <span className="wa-pill is-warn">waiting</span> : SOURCE[q.source] || q.source}
-        {q.status === "pending" ? <div><button className="rd-btn" disabled={suggesting || busy} onClick={suggest}>{suggesting ? "Thinking…" : "Suggest answer with AI"}</button></div> : null}
+        {q.status === "pending" ? <div><button className="rd-btn" disabled={suggesting || busy} onClick={suggest}>{suggesting ? "Preparing suggestion…" : suggestionSource && v ? "Regenerate suggestion" : "Try AI suggestion"}</button><div className="wa-muted">AI drafts from your resume and saved answers. Review or edit the answer before saving.</div></div> : null}
         {suggestionSource ? <div className="wa-muted">{suggestionSource}</div> : null}
         {q.sentUses ? <div className="wa-muted">in {q.sentUses} sent</div> : null}
       </td>
@@ -329,7 +329,7 @@ export default function LinkedInApply() {
 
   return (
     <div className="rd-page wa-page">
-      <header className="rd-pagehead"><h1>Job auto-apply: LinkedIn and Naukri</h1><p>The tablet searches LinkedIn (and Naukri) for jobs that fit your resume and fills their Easy Apply forms. Questions it cannot answer come to you in Telegram; the job waits, not sent, until you answer, and is then filled again. It learns every night.</p></header>
+      <header className="rd-pagehead"><h1>Job auto-apply: LinkedIn and Naukri</h1><p>The tablet searches LinkedIn (and Naukri) for jobs that fit your resume and fills their Easy Apply forms. Unknown questions get an AI draft from your saved resume and answer bank when it can. Review or edit each draft before saving; personal details it cannot verify are still left for you. It learns every night.</p></header>
       {error ? <p className="wa-error">{error}</p> : null}
 
       <Section title={!s.enabled ? "Off" : s.submit ? "On: applying" : "On: dry run (fills forms, never submits)"}
@@ -354,7 +354,7 @@ export default function LinkedInApply() {
         ready: nk.ready || 0 }} /> : null}
 
       {pending.length ? (
-        <Section title="Questions waiting for you" subtitle="Answer here or in Telegram. Each answer is kept and used for every job that asks it.">
+        <Section title="Questions waiting for you" subtitle="Each unanswered field gets a resume-grounded AI draft when possible (Groq/cloud first, your trained local model as fallback). Review or edit before saving; personal or unknown facts are never guessed.">
           <div className="wa-table-wrap"><table className="wa-table"><tbody>{pendingPg.rows.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} />)}</tbody></table></div>
           <Pager page={pendingPg.page} pages={pendingPg.pages} total={pending.length} pageSize={pendSize} shown={pendingPg.rows.length} onPage={setPendPage} onSize={(n) => { setPendSize(n); setPendPage(1); }} />
         </Section>
