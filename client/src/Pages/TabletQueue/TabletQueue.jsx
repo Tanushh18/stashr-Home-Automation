@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { getHomeDevices, getReminderQueue } from "../../api/client";
+import { getHomeDevices, getReminderQueue, setHomeTabletStandby } from "../../api/client";
+import { toast } from "react-toastify";
 import { Section, Skeleton } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
 import "../Render/RenderDashboard.css";
@@ -39,6 +40,7 @@ export default function TabletQueue() {
   const [error, setError] = useState("");
   const [updatedAt, setUpdatedAt] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [modeBusy, setModeBusy] = useState({});
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setBusy(true);
     try {
@@ -64,6 +66,18 @@ export default function TabletQueue() {
   const waiting = q?.dueReminders || [];
   const groupCommands = q?.commands || [];
   const tabletOnline = hubs.some((d) => d.online);
+  const setTabletMode = async (device, enabled) => {
+    setModeBusy((old) => ({ ...old, [device.id]: true }));
+    try {
+      await setHomeTabletStandby(device.id, !enabled);
+      toast.success(enabled ? "Stashr mode ON requested. The tablet will resume on its next check-in." : "Stashr mode OFF requested. Tablet automations will wait on the server.");
+      await load(true);
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not change the tablet mode."));
+    } finally {
+      setModeBusy((old) => ({ ...old, [device.id]: false }));
+    }
+  };
 
   return (
     <main className="bl-page ltq-page">
