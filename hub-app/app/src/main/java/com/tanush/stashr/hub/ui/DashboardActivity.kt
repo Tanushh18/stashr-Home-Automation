@@ -372,18 +372,16 @@ class DashboardActivity : Activity() {
         cameraSwitch = switch("Camera alerts: send a photo when someone comes into view", prefs.cameraArmed) { on ->
             if (on) CameraWatch.arm() else CameraWatch.disarm()
         }
-        voiceSwitch = switch("Listen for “Hey Jarvis” (always on, on this tablet)", prefs.voiceOn) { on ->
-            prefs.voiceOn = on
-            if (on) VoiceListener.start(this@DashboardActivity) else VoiceListener.stop()
-        }
-        val wakeScreenSwitch = switch("“Hey Jarvis” only while the screen is on (the microphone is off when the screen is)", prefs.wakeScreenOnly) { on ->
-            prefs.wakeScreenOnly = on
-            VoiceListener.stop(); if (prefs.voiceOn) VoiceListener.start(this@DashboardActivity)
-        }
-        val wakeLoopSwitch = switch("Fallback listening when the wake-word detector cannot run here (keeps the microphone busy; some tablets beep)", prefs.wakeLoopFallback) { on ->
-            prefs.wakeLoopFallback = on
-            VoiceListener.stop(); if (prefs.voiceOn) VoiceListener.start(this@DashboardActivity)
-        }
+        // Ambient wake-word listening is intentionally off. Jarvis listens only after a deliberate tap.
+        prefs.voiceOn = false
+        prefs.wakeLoopFallback = false
+        prefs.wakeScreenOnly = false
+        voiceSwitch = switch("Background wake listening disabled · tap Jarvis for one command", false) { _ ->
+            prefs.voiceOn = false
+            VoiceListener.stop()
+        }.apply { isEnabled = false }
+        val wakeScreenSwitch = switch("Background microphone: disabled", false) { _ -> prefs.wakeScreenOnly = false }.apply { visibility = View.GONE }
+        val wakeLoopSwitch = switch("Wake fallback: disabled", false) { _ -> prefs.wakeLoopFallback = false }.apply { visibility = View.GONE }
         val homeSwitch = switch("Jarvis is the main screen (the Home button opens it)", prefs.jarvisHome) { on -> prefs.jarvisHome = on }
         val darkSwitch = switch("Keep the screen off (saves battery): it sleeps by itself and goes back to sleep after a WhatsApp message or announcement. Camera, voice and live view keep working.", prefs.screenOffAfter) { on ->
             prefs.screenOffAfter = on
@@ -393,7 +391,7 @@ class DashboardActivity : Activity() {
             prefs.batterySaver = on
             applyPower()
         }
-        sw.addView(cameraSwitch); sw.addView(voiceSwitch); sw.addView(wakeScreenSwitch); sw.addView(wakeLoopSwitch); sw.addView(homeSwitch); sw.addView(darkSwitch); sw.addView(saverSwitch)
+        sw.addView(cameraSwitch); sw.addView(voiceSwitch); sw.addView(homeSwitch); sw.addView(darkSwitch); sw.addView(saverSwitch)
         r.addView(sw)
 
         two.addView(l, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f))
@@ -751,7 +749,7 @@ class DashboardActivity : Activity() {
             val r = if (LocalMode.offline) LocalMode.answer(this, t) else try { Api(this).assistant(t).optString("reply", "Done.") }
                 catch (e: java.io.IOException) { if (e is com.tanush.stashr.hub.core.ApiError) (e.message ?: "Could not reach Stashr.") else LocalMode.answer(this, t) }
                 catch (e: Exception) { e.message ?: "Could not reach Stashr." }
-            main.post { showReply(t, r); com.tanush.stashr.hub.voice.JarvisVoice.say(this, r) }
+            main.post { showReply(t, r) }
         }
     }
 
