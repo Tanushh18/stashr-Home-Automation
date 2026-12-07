@@ -140,6 +140,9 @@ class Api(ctx: Context) {
     /** POST /home/agent/report: status in, { commands: [{ id, type, args }], childCommands } out. */
     fun report(body: JSONObject): JSONObject = post("/home/agent/report", body, timeoutMs = 45000)
 
+    /** Control-only check-in while Stashr is in tablet mode; sends no battery, location or Wi-Fi details. */
+    fun tabletControl(): JSONObject = post("/home/agent/control", JSONObject(), timeoutMs = 12000)
+
     fun dashboard(): JSONObject = get("/home/agent/dashboard")
     /** Jarvis on the server may take up to ~50 s on its small CPU: `wait` tells it how long this request waits before it answers later instead. */
     fun assistant(text: String): JSONObject = post("/home/agent/assistant", JSONObject().put("text", text).put("wait", 50), timeoutMs = 60000)
