@@ -497,15 +497,17 @@ describe("Naukri", () => {
     afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
     test("its jobs are kept apart from LinkedIn's, experience above yours is skipped, and it shares the tablet", async () => {
         await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", lastSearchAt: new Date(NOW) });
-        await NkSettings.create({ owner, enabled: true, lastSearchAt: new Date(NOW) });
+        await NkSettings.create({ owner, enabled: true, lastSearchAt: new Date(NOW), from: "11:30", to: "12:00", dailyLimit: 15, gapMin: 5, gapMax: 10 });
         await HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW), commands: [] });
         await li.saveFound(owner, { platform: "naukri", keywords: "python developer", location: "Gurugram", jobs: [{ title: "Python Developer", company: "Legistify", experience: "0-2 Yrs" }, { title: "Python Developer", company: "Bigco", experience: "4-8 Yrs" }] });
         const jobs = await LiJob.find({ owner, platform: "naukri" }).lean();
         assert.equal(jobs.find((j) => j.company === "Legistify").status, "found");
         assert.equal(jobs.find((j) => j.company === "Bigco").status, "skipped");
         assert.equal((await li.tickOwner(owner, NOW)).idle, "searched recently");        // LinkedIn has nothing of its own in line
-        const r = await nk.tickOwner(owner, NOW);
+        const r = await nk.tickOwner(owner, NOW, () => 1); // ask for the longest configured gap; the short window must cap it
         assert.ok(r.applying, JSON.stringify(r));
+        const nkSettings = await NkSettings.findOne({ owner }).lean();
+        assert.equal(new Date(nkSettings.nextAt).getTime() - NOW, Math.trunc(30 * 60000 / 14));
         const dev = await HomeDevice.findOne({ owner }).lean();
         assert.equal(dev.commands[0].type, "nk_apply");
         assert.equal(dev.commands[0].args.submit, false);
