@@ -57,6 +57,7 @@ class JarvisActivity : Activity() {
     private var recognizer: SpeechRecognizer? = null
     private var quickLookRecognizer: SpeechRecognizer? = null
     private var quickLookMic: TextView? = null
+    private var quickLookListening = false
     // Talk mode, like a voice chat: after "conversation" starts, Jarvis listens, answers out loud and listens again until ended.
     private var conversation = false
     private var busy = false
@@ -249,7 +250,6 @@ class JarvisActivity : Activity() {
         }
         root.addView(subtitle)
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        var listening = false
         var commandBusy = false
         var oneShotRecognizer: SpeechRecognizer? = null
         val answer = TextView(this).apply {
@@ -370,10 +370,11 @@ class JarvisActivity : Activity() {
         refresh.setOnClickListener { load() }
         mic.setOnClickListener {
             if (commandBusy) return@setOnClickListener
-            if (listening) {
+            if (quickLookListening) {
                 try { oneShotRecognizer?.cancel(); oneShotRecognizer?.destroy() } catch (_: Exception) {}
                 oneShotRecognizer = null
-                listening = false
+                quickLookRecognizer = null
+                quickLookListening = false
                 mic.text = "  TAP JARVIS TO SPEAK  "
                 status.text = "Listening cancelled. Tap Jarvis when ready."
                 return@setOnClickListener
@@ -392,7 +393,7 @@ class JarvisActivity : Activity() {
                 val rec = SpeechRecognizer.createSpeechRecognizer(this)
                 oneShotRecognizer = rec
                 quickLookRecognizer = rec
-                listening = true
+                quickLookListening = true
                 mic.text = "  LISTENING… TAP TO CANCEL  "
                 status.text = "Listening for one complete command…"
                 rec.setRecognitionListener(object : RecognitionListener {
@@ -408,7 +409,7 @@ class JarvisActivity : Activity() {
                     }
                     override fun onError(error: Int) {
                         if (oneShotRecognizer !== rec) return
-                        listening = false
+                        quickLookListening = false
                         try { rec.destroy() } catch (_: Exception) {}
                         oneShotRecognizer = null
                         quickLookRecognizer = null
@@ -418,7 +419,7 @@ class JarvisActivity : Activity() {
                     override fun onResults(results: Bundle?) {
                         if (oneShotRecognizer !== rec) return
                         val command = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                        listening = false
+                        quickLookListening = false
                         try { rec.destroy() } catch (_: Exception) {}
                         oneShotRecognizer = null
                         quickLookRecognizer = null
@@ -460,13 +461,15 @@ class JarvisActivity : Activity() {
             } catch (e: Exception) {
                 listening = false
                 mic.text = "  TAP JARVIS TO SPEAK  "
+                quickLookListening = false
+                quickLookRecognizer = null
                 status.text = "Couldn't start microphone: ${e.message ?: "unknown error"}"
             }
         }
         load()
     }
 
-    private fun statusQuickLook(message: String) { quickLookMic?.text = "  TAP JARVIS TO SPEAK  " }
+    private fun statusQuickLook(message: String) { quickLookMic?.text = "  ${message.take(36)}  " }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -491,6 +494,7 @@ class JarvisActivity : Activity() {
         stopListening()
         try { quickLookRecognizer?.cancel(); quickLookRecognizer?.destroy() } catch (_: Exception) {}
         quickLookRecognizer = null
+        quickLookListening = false
         quickLookMic?.text = "  TAP JARVIS TO SPEAK  "
         JarvisVoice.stop()
         VoiceListener.stop()
@@ -510,7 +514,7 @@ class JarvisActivity : Activity() {
     @Deprecated("Back handling for API 26+")
     override fun onBackPressed() { if (pinPad != null) hidePin() else if (conversation) endConversation() else if (!com.tanush.stashr.hub.core.Prefs(this).jarvisHome) super.onBackPressed() }
 
-    override fun onDestroy() { main.removeCallbacksAndMessages(null); stopBarge(); fetcher.shutdownNow(); orb.stop(); super.onDestroy() }
+    override fun onDestroy() { main.removeCallbacksAndMessages(null); stopListening(); try { quickLookRecognizer?.destroy() } catch (_: Exception) {}; quickLookRecognizer = null; stopBarge(); fetcher.shutdownNow(); if (::orb.isInitialized) orb.stop(); super.onDestroy() }
 
     private fun toggleConversation() { if (conversation) endConversation() else startConversation() }
 
