@@ -324,7 +324,7 @@ describe("salary units and the gap", () => {
     test("a roomy window keeps the configured gap and an overnight window is measured correctly", () => {
         const s = { from: "09:30", to: "21:30", gapMin: 5, gapMax: 10 };
         assert.equal(li.nextApplicationGapMs(s, () => 0, 720, 15), 5 * 60000);
-        assert.equal(li.windowRemainingMinutes({ from: "21:00", to: "02:00" }, 1380), 300);
+        assert.equal(li.windowRemainingMinutes({ from: "21:00", to: "02:00" }, 1380), 180);
     });
 });
 function DEFAULT_PROFILE_FOR_UNITS() { return { ...require("../utils/liSeed").DEFAULT_PROFILE }; }
