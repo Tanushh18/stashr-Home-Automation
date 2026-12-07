@@ -28,7 +28,6 @@ const Services = lazy(() => import("./Pages/Services/Services"));
 const ServiceMap = lazy(() => import("./Pages/Services/ServiceMap"));
 const Cron = lazy(() => import("./Pages/Cron/Cron"));
 const SmartHome = lazy(() => import("./Pages/SmartHome/SmartHome"));
-const JarvisPage = lazy(() => import("./Pages/Jarvis/JarvisPage"));
 const ChatPage = lazy(() => import("./Pages/Chat/ChatPage"));
 const DealModel = lazy(() => import("./Pages/DealModel/DealModel"));
 const AIInfra = lazy(() => import("./Pages/AIInfra/AIInfra"));
@@ -198,7 +197,7 @@ export default function App() {
           <Route path="/deal-model" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><DealModel /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/project-servers" element={<RequireVault><Suspense fallback={<Splash />}><ProjectServers /></Suspense></RequireVault>} />
           <Route path="/chat" element={<Suspense fallback={<Splash />}><ChatPage /></Suspense>} />{/* open: no sign-in needed (guest chat) */}
-          <Route path="/jarvis" element={<RequireVault><Suspense fallback={<Splash />}><JarvisPage /></Suspense></RequireVault>} />
+          <Route path="/jarvis" element={<Navigate to="/smart-home" replace />} />
           <Route path="/linkedin" element={<RequireVault><Suspense fallback={<Splash />}><LinkedInApply /></Suspense></RequireVault>} />
           <Route path="/linkedin/company-sites" element={<RequireVault><Suspense fallback={<Splash />}><CompanySiteJobs /></Suspense></RequireVault>} />
           <Route path="/job-agent-test" element={<RequireVault><Suspense fallback={<Splash />}><JobAgentTest /></Suspense></RequireVault>} />
