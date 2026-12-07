@@ -103,12 +103,20 @@ class HubService : LifecycleService() {
         stopped = false
         wakeLock = getSystemService(PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "stashr:hub")?.apply { setReferenceCounted(false); acquire() }
         val powerFilter = android.content.IntentFilter().apply { addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED) }
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(powerReceiver, powerFilter, Context.RECEIVER_NOT_EXPORTED)
-        else { @Suppress("UnspecifiedRegisterReceiverFlag"); registerReceiver(powerReceiver, powerFilter) }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(powerReceiver, powerFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(powerReceiver, powerFilter)
+        }
         CameraWatch.start(this)
         val screenFilter = android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) }
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
-        else { @Suppress("UnspecifiedRegisterReceiverFlag"); registerReceiver(screenReceiver, screenFilter) }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(screenReceiver, screenFilter)
+        }
         VoiceListener.screen(this, getSystemService(PowerManager::class.java)?.isInteractive != false)
         VoiceListener.start(this)
         LocalServer.ensureStarted(this)
@@ -168,6 +176,9 @@ class HubService : LifecycleService() {
                     if (!control.optBoolean("standby", true)) {
                         TabletMode.applyRemoteExit(this@HubService)
                         startInForeground(false)
+                    } else {
+                        // Poll only every 15 seconds while Stashr is off; never spin the control endpoint.
+                        withTimeoutOrNull(15_000L) { wake.receive() }
                     }
                     continue
                 }
