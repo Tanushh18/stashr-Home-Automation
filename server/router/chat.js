@@ -253,7 +253,7 @@ router.get("/models", maybeAuth, async (req, res) => {
         let models = [];
         try { models = await listModels(c); } catch (e) { if (e.status !== 502 && e.status !== 400) throw e; }   // a key without the "models" permission still chats
         const view = publicView(c.s);
-        if (module.exports.teacher.groqReady() && !models.includes("groq")) models.unshift("groq");   // Groq first, by hand
+        if (module.exports.(groqEnabled && teacher.groqReady()) && !models.includes("groq")) models.unshift("groq");   // Groq first, by hand
         if (!models.includes("auto")) models.unshift("auto");
         if (view.defaultModel && !models.includes(view.defaultModel)) models.unshift(view.defaultModel);
         return res.json({ models, defaultModel: view.defaultModel });
@@ -329,7 +329,7 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
         // 1. about today: search the web first
         if (fresh) {
             sse(res, { stashr: { status: "Searching the web…" } }); flush();
-            hits = await teacher.liveSearch(text).catch(() => []);
+            hits = await teacher.liveSearch(text, { allowGroq: groqEnabled }).catch(() => []);
             if (ctrl.signal.aborted) return res.end();
         }
 
@@ -351,7 +351,7 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
         // no word from the local model within the wait (a cold or busy model on the CPU): Groq answers instead
         const gw = new AbortController();
         ctrl.signal.addEventListener("abort", () => gw.abort());
-        const canSkip = mayAsk && teacher.groqReady() && route !== "groq";
+        const canSkip = mayAsk && (groqEnabled && teacher.groqReady()) && route !== "groq";
         const waitMs = Math.max(1000, Number(process.env.CHAT_LOCAL_WAIT_MS) || LOCAL_WAIT_MS);
         const timer = canSkip ? setTimeout(() => { if (!local) { slow = true; gw.abort(); } }, waitMs) : null;
         sse(res, { stashr: { status: "Thinking…" } }); flush();
@@ -397,8 +397,8 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
         } finally { clearTimeout(timer); }
         if (slow && !local) failed = "The local model was slow, so Groq answered.";
 
-        if ((failed || teacher.dontKnow(local)) && mayAsk && teacher.groqReady() && route !== "groq") {
-            if (!fresh && !failed) hits = await teacher.liveSearch(text).catch(() => []);   // it did not know: today's web may
+        if ((failed || teacher.dontKnow(local)) && mayAsk && (groqEnabled && teacher.groqReady()) && route !== "groq") {
+            if (!fresh && !failed) hits = await teacher.liveSearch(text, { allowGroq: groqEnabled }).catch(() => []);   // it did not know: today's web may
             const g = await fromGroq({ replace: true });
             if (!g) sse(res, { error: { message: failed || "The local model did not know, and Groq could not answer right now." } });
         } else if (failed) sse(res, { error: { message: failed } });
