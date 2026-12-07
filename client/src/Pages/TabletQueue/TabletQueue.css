@@ -84,3 +84,8 @@
 .ltq-footnote{font-size:.7rem;color:var(--text-faint);margin:0;line-height:1.5}
 @media(max-width:1050px){.ltq-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:680px){.ltq-page{padding:12px}.ltq-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.ltq-head-actions{width:100%;justify-content:space-between}.ltq-panel{padding:.75rem;border-radius:14px}.ltq-tabs{max-width:100%;overflow-x:auto;flex-wrap:nowrap}.ltq-tabs button{white-space:nowrap}.ltq-task-main,.ltq-job-main{padding:.7rem;gap:.55rem}.ltq-task-top{flex-direction:column;align-items:flex-start}.ltq-task-top>.ltq-pill{align-self:flex-start}.ltq-scheduled-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ltq-device-control{align-items:flex-start;flex-direction:column}.ltq-switch{align-self:flex-end}}
+
+.ltq-device-state{display:inline-block;width:.48rem;height:.48rem;flex:0 0 .48rem;border-radius:50%;background:#89919c;box-shadow:0 0 0 3px color-mix(in srgb,#89919c 14%,transparent)}
+.ltq-device-state.is-online{background:#29a878;box-shadow:0 0 0 3px color-mix(in srgb,#29a878 15%,transparent)}
+.ltq-device-state.is-standby{background:#d69b25;box-shadow:0 0 0 3px color-mix(in srgb,#d69b25 15%,transparent)}
+.ltq-device-state.is-offline{background:var(--danger);box-shadow:0 0 0 3px color-mix(in srgb,var(--danger) 14%,transparent)}
