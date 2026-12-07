@@ -23,6 +23,19 @@
         } catch (e) { document.documentElement.setAttribute("data-theme", "dark"); }
       })();
     </script>
+    <script>
+      // Select the Chat-only install manifest before the browser evaluates PWA metadata.
+      (function () {
+        if (!window.location.pathname.startsWith("/chat-app")) return;
+        var manifest = document.querySelector('link[rel="manifest"]');
+        if (manifest) manifest.href = "/chat-app.webmanifest";
+        document.title = "Stashr Chat";
+        var appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+        if (appleTitle) appleTitle.content = "Stashr Chat";
+        var appName = document.querySelector('meta[name="application-name"]');
+        if (appName) appName.content = "Stashr Chat";
+      })();
+    </script>
     <link rel="manifest" href="/manifest.json" />
 
     <!-- Icons -->
