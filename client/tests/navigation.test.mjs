@@ -11,7 +11,7 @@ test("signed-in users always see the vault group", () => {
 });
 
 test("feature flags hide their entries and empty groups disappear", () => {
-  const groups = navGroups({ features: { photos: false, projects: false, smartHome: false, money: false, servers: false, services: false, cron: false } });
+  const groups = navGroups({ features: { photos: false, chat: false, projects: false, smartHome: false, money: false, servers: false, services: false, cron: false } });
   assert.deepEqual(groups.map((g) => g.id), ["vault"]);
 });
 
