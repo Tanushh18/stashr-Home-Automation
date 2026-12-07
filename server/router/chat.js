@@ -353,7 +353,7 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
         const waitMs = Math.max(1000, Number(process.env.CHAT_LOCAL_WAIT_MS) || LOCAL_WAIT_MS);
         const timer = canSkip ? setTimeout(() => { if (!local) { slow = true; gw.abort(); } }, waitMs) : null;
         sse(res, { stashr: { status: "Thinking…" } }); flush();
-        let r = null;
+        let r = null, gatewayProvider = "ollama";
         try {
             const body = { model: gatewayModel, stream: true, messages: convo, ...(gatewayModel === "auto" ? { task } : {}) };
             try { r = await fetchImpl(c.base + "/chat/completions", { method: "POST", headers: headersFor(c), body: JSON.stringify(body), signal: gw.signal }); }
@@ -364,6 +364,7 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
                 failed = err.message;
             }
             if (r && r.ok && r.body) {
+                gatewayProvider = String(r.headers && r.headers.get && r.headers.get("x-stashr-provider") || "ollama").toLowerCase();
                 // pass the stream through, keep its text, and hold back its [DONE] until we know whether Groq must answer
                 const dec = new TextDecoder();
                 let buf = "";
@@ -399,7 +400,10 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
             const g = await fromGroq({ replace: true });
             if (!g) sse(res, { error: { message: failed || "The local model did not know, and Groq could not answer right now." } });
         } else if (failed) sse(res, { error: { message: failed } });
-        else if (local.trim() && !teacher.dontKnow(local)) await recordChatAnswer("model");
+        else if (local.trim() && !teacher.dontKnow(local)) {
+            await recordChatAnswer(gatewayProvider === "groq" ? "groq" : "model");
+            if (gatewayProvider === "groq" && learner) await teacher.teach(learner, question, local, "gateway-fallback").catch(() => false);
+        }
         sse(res, "[DONE]");
         return res.end();
     } catch (e) {
