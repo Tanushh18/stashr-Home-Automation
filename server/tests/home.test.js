@@ -47,6 +47,25 @@ describe("home: pure rules", () => {
         expect(home.cleanCommand("tv", "open_url", { url: "https://user:pw@www.youtube.com/x" })).toBe(null);
     });
 
+    test("tablet handout follows reminders/tasks, LinkedIn, then routine WhatsApp sender", () => {
+        const commands = [
+            { id: "sender", type: "send_wa", args: { sendId: "sender" }, status: "pending", createdAt: new Date(1) },
+            { id: "job", type: "li_apply", args: {}, status: "pending", createdAt: new Date(1) },
+            { id: "task", type: "announce", args: { text: "reminder" }, status: "pending", createdAt: new Date(3) },
+            { id: "reminder", type: "send_wa", args: { sendId: "reminder", archive: false }, status: "pending", createdAt: new Date(2) }
+        ];
+        expect(home.priorityOfCommand(commands[2])).toBe(0);
+        expect(home.priorityOfCommand(commands[3])).toBe(0);
+        expect(home.priorityOfCommand(commands[1])).toBe(1);
+        expect(home.priorityOfCommand(commands[0])).toBe(2);
+        expect(home.handOut(commands, { now: 10000 }).map((c) => c.id)).toEqual(["reminder", "task"]);
+
+        commands.find((c) => c.id === "reminder").status = "done";
+        expect(home.handOut(commands, { now: 10000 }).map((c) => c.id)).toEqual(["task", "job"]);
+        commands.find((c) => c.id === "job").status = "done";
+        expect(home.handOut(commands, { now: 10000 }).map((c) => c.id)).toEqual(["task", "sender"]);
+    });
+
     test("a status with operator-looking keys or an oversized body is cleaned or refused", () => {
         const s = home.cleanStatus({ ok: 1, "$where": "x", "a.b": 2, nested: { "$set": 1, keep: "y" } });
         expect(s.ok).toBe(1);
