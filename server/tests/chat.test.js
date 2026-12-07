@@ -10,6 +10,7 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
 const app = require("../app");
 const User = require("../models/schema");
 const ChatSettings = require("../models/chatSettings");
+const ChatAnswerStat = require("../models/chatAnswerStat");
 const chat = require("../router/chat");
 const AiLearningExample = require("../models/aiLearningExample");
 const { unseal } = require("../models/EncDecManager");
@@ -26,7 +27,7 @@ describe("Stashr Chat (own Stashr AI key)", () => {
     const HITS = [{ source: "news", title: "Panchayat Season 5 streaming now", url: "https://example.com/p5", host: "GQ India", snippet: "Season 5 arrived on 2 December", date: "2026-12-02" }];
     afterAll(async () => { chat.fetch = realFetch; chat.describePhoto = realDescribe; chat.teacher = realTeacher; await mongoose.disconnect(); await mongo.stop(); });
     beforeEach(async () => {
-        for (const M of [User, ChatSettings]) await M.deleteMany({});
+        for (const M of [User, ChatSettings, ChatAnswerStat]) await M.deleteMany({});
         calls = []; described = []; groqAsked = []; searched = []; webHits = []; groqUp = false;   // Groq on only where a test says so
         await AiLearningExample.deleteMany({});
         // Groq is "set up" and answers in the user's own style; everything else is the real teacher
@@ -260,7 +261,8 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
             const r = await request(app).post("/api/chat/completions").set(auth).send({ model: "qwen3.5:9b", messages: [{ role: "user", content: "what is a CPU" }] });
             expect(Date.now() - t0 < 5000).toBe(true);
             expect(r.text).toContain('"status":"Thinking…"');
-            expect(r.text).toContain("Groq · local was slow");
+            expect(r.text).toContain("Checking a backup answer…");
+            expect(r.text).not.toContain("Groq");
             expect(r.text).toContain("Season 6");                              // the fake Groq's answer
             expect(r.text.trim().endsWith("data: [DONE]")).toBe(true);
             // without Groq it just waits for the local model (here: the user stops it)
@@ -306,12 +308,14 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
         const taught = await AiLearningExample.find({}).lean();
         expect(taught.length).toBe(1);
         expect(taught[0]).toMatchObject({ scope: "general", source: "groq-teacher", provider: "groq", status: "pending", prompt: "who painted the mural in the old fort" });
-        // the same question again, on auto: answered from Stashr memory at once, with no model at all
+        // The previously taught Groq answer is now passed to the local model as a lesson, not replayed without inference.
         calls = []; groqAsked = [];
         const again = await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "who painted the mural in the old fort" }] });
-        expect(again.text).toContain("Season 6 is not announced yet");
-        expect(again.text).toContain('"label":"Stashr memory"');
-        expect(calls.length + groqAsked.length).toBe(0);
+        expect(again.text).toContain("Season 6 is not announced yet");       // local declined again; Groq remains the backup
+        expect(calls.some((c) => c.url.endsWith("/chat/completions"))).toBe(true);
+        expect(groqAsked.length).toBe(1);
+        expect(again.text).not.toContain("Stashr memory");
+        expect(again.text).not.toContain('"label":"Groq"');
         // a picked local model gets the lesson in its instructions instead ("learned")
         await request(app).post("/api/chat/completions").set(auth).send({ model: "qwen3.5:9b", messages: [{ role: "user", content: "who painted the mural in the old fort" }] });
         expect(JSON.parse(calls[0].opts.body).messages[0].content).toContain("Season 6 is not announced yet");
@@ -329,6 +333,9 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
         expect(r.text).not.toContain("replace");
         expect(groqAsked.length).toBe(0);
         expect(await AiLearningExample.countDocuments({})).toBe(0);
+        const counts = await ChatAnswerStat.findOne({ key: "global" }).lean();
+        expect(counts.modelAnswers).toBe(1);
+        expect(counts.groqAnswers).toBe(0);
     });
 
     test("the gateway down: Groq answers instead", async () => {
@@ -339,6 +346,9 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
         expect(r.status).toBe(200);
         expect(r.text).toContain("Season 6");
         expect(groqAsked.length).toBe(1);
+        const counts = await ChatAnswerStat.findOne({ key: "global" }).lean();
+        expect(counts.modelAnswers).toBe(0);
+        expect(counts.groqAnswers).toBe(1);
     });
 
     test("a message with a secret or personal data never goes to Groq and is never kept", async () => {
