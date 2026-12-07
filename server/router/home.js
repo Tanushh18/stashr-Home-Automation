@@ -48,6 +48,8 @@ function publicDevice(d, now = Date.now()) {
         online: d.syncPaused ? false : d.kind === "phone" ? Boolean(d.lastSeen) && now - new Date(d.lastSeen).getTime() < PHONE_ONLINE_MS : Boolean(d.online) && home.isOnline(d, now),
         // Syncing off: no last-seen time, no location, battery or Wi-Fi anywhere (the stored copies are erased too, see PUT /sync).
         lastSeen: d.syncPaused ? null : d.lastSeen || null, onlineSince: d.syncPaused ? null : d.onlineSince || null, syncPaused: Boolean(d.syncPaused),
+        standby: d.kind === "hub" && Boolean(d.standby), controlSeenAt: d.kind === "hub" ? d.controlSeenAt || null : null,
+        standbyReachable: d.kind === "hub" && Boolean(d.controlSeenAt) && now - new Date(d.controlSeenAt).getTime() < 45 * 1000,
         status: d.syncPaused ? (d.status && d.status.agent ? { agent: d.status.agent } : {}) : d.status || {},
         ...(d.kind === "phone" ? { roomOn: Boolean(d.roomOn) } : {}),
         ...(d.kind === "phone" ? { push: { on: Boolean(d.fcmSet), seenAt: d.fcmSeenAt || null, askedAt: d.fcmPushedAt || null, misses: d.fcmMisses || 0 } } : {}),
@@ -137,6 +139,20 @@ router.put("/home/devices/:id", authenticate, writeLimiter, async (req, res) => 
 });
 
 // Pause or resume syncing for one device (a phone's location, the tablet, the TV): it stays linked, but nothing it sends is stored and it is shown offline until resumed.
+router.put("/home/devices/:id/standby", authenticate, writeLimiter, async (req, res) => {
+    try {
+        if (!validId(req.params.id) || typeof (req.body && req.body.standby) !== "boolean") return res.status(400).json({ error: "Say whether Stashr should be in standby." });
+        const standby = req.body.standby;
+        const d = await HomeDevice.findOne({ _id: req.params.id, owner: req.rootUser._id, kind: "hub", parent: { $exists: false } });
+        if (!d) return res.status(404).json({ error: "Tablet not found." });
+        if (d.syncPaused) return res.status(409).json({ error: "Resume syncing before changing tablet mode." });
+        if (Boolean(d.standby) === standby) return res.json({ ok: true, standby, online: Boolean(d.online) && home.isOnline(d) });
+        await HomeDevice.updateOne({ _id: d._id }, { $set: { standby, ...(standby ? { online: false } : {}) } });
+        await record({ owner: d.owner, device: d._id, deviceName: d.name, kind: standby ? "standby_on" : "standby_off", text: standby ? `📴 ${d.name}: Stashr mode switched off from the website` : `✅ ${d.name}: Stashr mode switched on from the website` }).catch(() => {});
+        return res.json({ ok: true, standby, online: false, applied: Boolean(d.controlSeenAt) && Date.now() - new Date(d.controlSeenAt).getTime() < 45 * 1000 });
+    } catch (e) { return fail(res, e, "Could not change tablet mode."); }
+});
+
 router.put("/home/devices/:id/sync", authenticate, writeLimiter, async (req, res) => {
     try {
         if (!validId(req.params.id) || typeof (req.body && req.body.paused) !== "boolean") return res.status(400).json({ error: "Say whether syncing is paused." });
@@ -784,13 +800,22 @@ router.post("/home/agent/reminders", agentLimiter, (req, res, next) => agentAuth
 
 // Tablet mode, switched on the tablet: it goes quiet (shown offline, no "disconnected" alert) and its commands wait. Switching it back
 // off restarts the 10-minute clock of every waiting command, so nothing queued meanwhile is given up on before the tablet takes it.
+router.post("/home/agent/control", agentLimiter, (req, res, next) => agentAuth(req, res, next), async (req, res) => {
+    try {
+        const d = req.device;
+        if (d.kind !== "hub") return res.status(403).json({ error: "Control polling is only for the home tablet." });
+        const now = new Date();
+        await HomeDevice.updateOne({ _id: d._id }, { $set: { controlSeenAt: now, ...(d.standby ? { online: false } : {}) } });
+        res.set("Cache-Control", "no-store");
+        return res.json({ ok: true, standby: Boolean(d.standby), syncPaused: Boolean(d.syncPaused), serverTime: now.toISOString() });
+    } catch (e) { return fail(res, e, "Could not check tablet mode."); }
+});
+
 router.post("/home/agent/standby", agentLimiter, (req, res, next) => agentAuth(req, res, next), async (req, res) => {
     try {
         const d = req.device, on = Boolean(req.body && req.body.on);
-        if (on) {
-            await HomeDevice.updateOne({ _id: d._id }, { $set: { standby: true, online: false } });
-        } else {
-            await HomeDevice.updateOne({ _id: d._id }, { $set: { standby: false } });
+        await HomeDevice.updateOne({ _id: d._id }, { $set: { standby: on, controlSeenAt: new Date(), ...(on ? { online: false } : {}) } });
+        if (!on) {
             await HomeDevice.updateOne({ _id: d._id }, { $set: { "commands.$[c].createdAt": new Date(), "commands.$[c].status": "pending" } }, { arrayFilters: [{ "c.status": { $in: ["pending", "sent"] } }] });
         }
         if (Boolean(d.standby) !== on) await record({ owner: d.owner, device: d._id, deviceName: d.name, kind: on ? "standby_on" : "standby_off", text: on ? `📴 ${d.name} is in tablet mode: Stashr work waits until it is back` : `✅ ${d.name} is back on Stashr: waiting work runs now` }).catch(() => {});
@@ -801,10 +826,14 @@ router.post("/home/agent/standby", agentLimiter, (req, res, next) => agentAuth(r
 router.post("/home/agent/report", agentLimiter, (req, res, next) => agentAuth(req, res, next), async (req, res) => {
     try {
         const d = req.device, body = req.body || {};
+        // A web-requested standby is authoritative: switch to control-only polling and keep all work queued on the server.
+        if (d.kind === "hub" && d.standby) {
+            const now = new Date();
+            await HomeDevice.updateOne({ _id: d._id }, { $set: { online: false, controlSeenAt: now } });
+            return res.json({ ok: true, standby: true, commands: [], childCommands: {}, serverTime: now.toISOString() });
+        }
         // Paused from the website: nothing is stored and no commands go out. The device keeps asking now and then, so it notices when syncing is back on.
         if (d.syncPaused) return res.json({ ok: true, paused: true, commands: [], childCommands: {}, serverTime: new Date().toISOString() });
-        // A report means the tablet left tablet mode (even if its "back on" call was lost).
-        if (d.standby) await HomeDevice.updateOne({ _id: d._id }, { $set: { standby: false } });
         const own = await ingest(d, body);
         if (own.error) return res.status(400).json({ error: own.error });
 
