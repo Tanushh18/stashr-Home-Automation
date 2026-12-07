@@ -167,13 +167,14 @@ function gapMs(s, random = Math.random) {
     return Math.round((lo + random() * (hi - lo)) * 60000);
 }
 
-/** Minutes left before today's configured window closes (also supports a window crossing midnight). */
+/** Minutes left in the current local calendar day's allowed apply time. */
 function windowRemainingMinutes(s, minutes) {
     const a = automation.toMinutes(s.from), b = automation.toMinutes(s.to);
     if (a === null || b === null) return Infinity;
     if (a === b) return 0;
     if (a < b) return minutes >= a && minutes < b ? b - minutes : 0;
-    if (minutes >= a) return 1440 - minutes + b;
+    // The daily counter resets at midnight even when the allowed window continues into tomorrow.
+    if (minutes >= a) return 1440 - minutes;
     return minutes < b ? b - minutes : 0;
 }
 
