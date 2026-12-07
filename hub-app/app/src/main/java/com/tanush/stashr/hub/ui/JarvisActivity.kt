@@ -251,7 +251,6 @@ class JarvisActivity : Activity() {
         root.addView(subtitle)
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         var commandBusy = false
-        var oneShotRecognizer: SpeechRecognizer? = null
         val answer = TextView(this).apply {
             text = "Tap the Jarvis orb to speak. Replies appear here as text only."
             textSize = 16f
@@ -378,8 +377,8 @@ class JarvisActivity : Activity() {
         mic.setOnClickListener {
             if (commandBusy) return@setOnClickListener
             if (quickLookListening) {
-                try { oneShotRecognizer?.cancel(); oneShotRecognizer?.destroy() } catch (_: Exception) {}
-                oneShotRecognizer = null
+                try { activeQuickLookRecognizer?.cancel(); activeQuickLookRecognizer?.destroy() } catch (_: Exception) {}
+                quickLookRecognizer = null
                 quickLookRecognizer = null
                 quickLookListening = false
                 mic.text = "  TAP JARVIS TO SPEAK  "
@@ -396,9 +395,8 @@ class JarvisActivity : Activity() {
                 return@setOnClickListener
             }
             try {
-                oneShotRecognizer?.destroy()
+                quickLookRecognizer?.destroy()
                 val rec = SpeechRecognizer.createSpeechRecognizer(this)
-                oneShotRecognizer = rec
                 quickLookRecognizer = rec
                 quickLookListening = true
                 mic.text = "  LISTENING… TAP TO CANCEL  "
@@ -415,20 +413,20 @@ class JarvisActivity : Activity() {
                         if (partialText.isNotBlank()) answer.text = "YOU SAID\n$partialText"
                     }
                     override fun onError(error: Int) {
-                        if (oneShotRecognizer !== rec) return
+                        if (quickLookRecognizer !== rec) return
                         quickLookListening = false
                         try { rec.destroy() } catch (_: Exception) {}
-                        oneShotRecognizer = null
+                        quickLookRecognizer = null
                         quickLookRecognizer = null
                         mic.text = "  TAP JARVIS TO SPEAK  "
                         status.text = "I couldn't catch that (error $error). Tap Jarvis and retry."
                     }
                     override fun onResults(results: Bundle?) {
-                        if (oneShotRecognizer !== rec) return
+                        if (quickLookRecognizer !== rec) return
                         val command = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                         quickLookListening = false
                         try { rec.destroy() } catch (_: Exception) {}
-                        oneShotRecognizer = null
+                        quickLookRecognizer = null
                         quickLookRecognizer = null
                         mic.text = "  TAP JARVIS TO SPEAK  "
                         if (command.isBlank()) {
@@ -500,6 +498,7 @@ class JarvisActivity : Activity() {
         turn++
         stopListening()
         try { quickLookRecognizer?.cancel(); quickLookRecognizer?.destroy() } catch (_: Exception) {}
+        val activeQuickLookRecognizer = quickLookRecognizer
         quickLookRecognizer = null
         quickLookListening = false
         quickLookMic?.text = "  TAP JARVIS TO SPEAK  "
