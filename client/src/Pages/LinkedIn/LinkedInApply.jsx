@@ -61,7 +61,28 @@ function QuestionRow({ q, onSaved }) {
     } catch (e) { toast.error(errorMessage(e, "Could not suggest an answer.")); }
     finally { setSuggesting(false); }
   };
-  useEffect(() => { setV(q.answer || ""); setSuggestionSource(""); }, [q.answer]);
+  useEffect(() => {
+    setV(q.answer || "");
+    setSuggestionSource("");
+  }, [q.answer]);
+  // Automatically prepare a model suggestion for each unanswered question; the user reviews/edits it before saving.
+  useEffect(() => {
+    if (q.status !== "pending" || q.answer) return undefined;
+    let live = true;
+    setSuggesting(true);
+    suggestLinkedInQuestion(q.id).then((r) => {
+      if (!live) return;
+      if (r.suggestion) {
+        setV(r.suggestion);
+        setSuggestionSource(r.provider ? `AI suggestion · ${r.provider} · review/edit before saving` : "AI suggestion · review/edit before saving");
+      } else {
+        setSuggestionSource(r.reason || "No confident AI suggestion yet · retry when ready");
+      }
+    }).catch((e) => {
+      if (live) setSuggestionSource(errorMessage(e, "AI suggestion unavailable · you can retry"));
+    }).finally(() => { if (live) setSuggesting(false); });
+    return () => { live = false; };
+  }, [q.id, q.status, q.answer]);
   const save = async (value) => {
     setBusy(true);
     try { const r = await answerLinkedInQuestion(q.id, value); toast.success(r.released ? `Saved. ${r.released} job(s) go back in line.` : "Saved."); await onSaved(); }
