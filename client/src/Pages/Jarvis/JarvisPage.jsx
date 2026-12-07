@@ -3,7 +3,7 @@ import { toast } from "react-toastify";
 import {
   getJarvis, getJarvisInstall, getJarvisDisk, cleanJarvisDisk, saveJarvisPhones, saveJarvisBrain, saveJarvisProactive, getJarvisMac, pairJarvisMac, saveJarvisEnabled, getJarvisTraining, downloadJarvisTrainingFile, uploadJarvisTraining, newJarvisTalk, getJarvisVoice, saveJarvisClip, getJarvisClip, deleteJarvisClip, downloadJarvisDataset,
   uploadJarvisVoice, uploadJarvisVoiceConfig, deleteJarvisVoiceModel, deleteJarvisVoiceAll, getJarvisVoices, saveJarvisVoiceChoice, speakJarvis,
-  unpairJarvisMac, getJarvisDevices, getJarvisPermissions, saveJarvisPermissions, getJarvisActivity, getJarvisMacScreen
+  unpairJarvisMac, getJarvisDevices, getJarvisPermissions, saveJarvisPermissions, getJarvisActivity, getJarvisMacScreen, sendHomeCommand
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
@@ -486,8 +486,29 @@ const KIND = { hub: "Tablet", tv: "TV", phone: "Phone", mac: "Mac", laptop: "Lap
 
 function Devices() {
   const [list, setList] = useState(null);
+  const [waking, setWaking] = useState("");
   const load = useCallback(() => getJarvisDevices().then((r) => setList(r.devices || [])).catch(() => setList([])), []);
   useEffect(() => { load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, [load]);
+  const wakeScreen = async (device) => {
+    if (!device?.id || device.kind !== "hub" || !device.online || waking) return;
+    setWaking(device.id);
+    try {
+      // Reuse the tablet's existing announcement activity: it has TURN_SCREEN_ON /
+      // setTurnScreenOn and falls back to a high-priority notification if Android blocks
+      // launching an activity from the background.
+      await sendHomeCommand(device.id, "announce", {
+        text: "Screen activated from Web Jarvis",
+        speak: false,
+        urgent: false
+      });
+      toast.success("Wake request sent to the tablet. Android may show the fallback notification instead.");
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not send the tablet wake request."));
+    } finally {
+      setWaking("");
+      load();
+    }
+  };
   return (
     <Section title="Your devices" subtitle="Everything Jarvis can reach, live. Say “play it on my laptop”, “pause the tablet”, “ring Papa's phone” from any of them.">
       {!list ? <Skeleton /> : !list.length ? <p className="sh-dim">No devices are connected yet.</p> : (
@@ -500,6 +521,11 @@ function Devices() {
               {d.battery != null ? <span>{d.battery}%{d.charging ? " ⚡" : ""}</span> : null}
               {d.kind === "phone" && !d.jarvis ? <span className="sh-dim">not ticked for Jarvis</span> : null}
               {d.front ? <span className="sh-dim">{d.front} in front</span> : null}
+              {d.kind === "hub" ? (
+                <button type="button" className="rd-btn rd-btn--quiet" disabled={!d.online || Boolean(waking)} onClick={() => wakeScreen(d)}>
+                  {waking === d.id ? "Sending…" : "☀ Wake screen"}
+                </button>
+              ) : null}
             </li>
           ))}
         </ul>
