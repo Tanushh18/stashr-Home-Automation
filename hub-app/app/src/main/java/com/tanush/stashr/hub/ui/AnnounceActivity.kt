@@ -11,6 +11,8 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.LinearLayout
@@ -32,10 +34,12 @@ class AnnounceActivity : Activity() {
     private lateinit var ui: Ui
     private lateinit var list: LinearLayout
     private val close = Runnable { finish() }
+    private var screenWakeLock: PowerManager.WakeLock? = null
     private val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        acquireScreenWakeLock()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
             WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD)
         if (android.os.Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
@@ -53,7 +57,21 @@ class AnnounceActivity : Activity() {
         handle(intent)
     }
 
-    override fun onNewIntent(intent: Intent?) { super.onNewIntent(intent); setIntent(intent); handle(intent) }
+    override fun onNewIntent(intent: Intent?) { super.onNewIntent(intent); acquireScreenWakeLock(); setIntent(intent); handle(intent) }
+
+    @Suppress("DEPRECATION")
+    private fun acquireScreenWakeLock() {
+        try {
+            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (screenWakeLock == null) {
+                screenWakeLock = power.newWakeLock(
+                    PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                    "stashr:announce"
+                ).apply { setReferenceCounted(false) }
+            }
+            if (screenWakeLock?.isHeld != true) screenWakeLock?.acquire(70_000L)
+        } catch (e: Exception) { Log.w("StashrAnnounce", "Could not wake the display: ${e.message}") }
+    }
 
     private fun handle(i: Intent?) {
         i ?: return
@@ -88,6 +106,8 @@ class AnnounceActivity : Activity() {
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         if (isFinishing) { showing = false; com.tanush.stashr.hub.core.ScreenGuard.restore(applicationContext, offBefore) }
+        try { if (screenWakeLock?.isHeld == true) screenWakeLock?.release() } catch (e: Exception) { }
+        screenWakeLock = null
         super.onDestroy()
     }
 
@@ -107,7 +127,24 @@ class AnnounceActivity : Activity() {
             val intent = Intent(ctx, AnnounceActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(EXTRA_TEXT, text).putExtra(EXTRA_SPEAK, speak).putExtra(EXTRA_URGENT, urgent)
-            try { ctx.startActivity(intent) } catch (e: Exception) { /* the notification below still shows it */ }
+            // Acquire before asking Android to launch from the foreground service. The Activity takes over a
+            // longer wake lock; this short one also wakes the display when Android delays that launch.
+            var launchWake: PowerManager.WakeLock? = null
+            try {
+                val power = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+                launchWake = power.newWakeLock(
+                    PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                    "stashr:announce-launch"
+                ).apply { setReferenceCounted(false); acquire(15_000L) }
+                ctx.startActivity(intent)
+            } catch (e: Exception) {
+                Log.w("StashrAnnounce", "Activity launch was blocked; keeping the notification fallback: ${e.message}")
+            } finally {
+                val pendingWake = launchWake
+                if (pendingWake != null) Handler(Looper.getMainLooper()).postDelayed({
+                    try { if (pendingWake.isHeld) pendingWake.release() } catch (_: Exception) { }
+                }, 12_000L)
+            }
             val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Announcements", NotificationManager.IMPORTANCE_HIGH))
             val open = PendingIntent.getActivity(ctx, NOTE_ID, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
