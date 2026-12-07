@@ -55,6 +55,8 @@ class JarvisActivity : Activity() {
     private lateinit var confirmRow: LinearLayout
     private lateinit var handsPill: TextView
     private var recognizer: SpeechRecognizer? = null
+    private var quickLookRecognizer: SpeechRecognizer? = null
+    private var quickLookMic: TextView? = null
     // Talk mode, like a voice chat: after "conversation" starts, Jarvis listens, answers out loud and listens again until ended.
     private var conversation = false
     private var busy = false
@@ -283,6 +285,7 @@ class JarvisActivity : Activity() {
                 text = "  HOME SCREEN: FIXED  "
             }
         }
+        quickLookMic = mic
         controls.addView(mic)
         controls.addView(refresh)
         controls.addView(home)
@@ -388,6 +391,7 @@ class JarvisActivity : Activity() {
                 oneShotRecognizer?.destroy()
                 val rec = SpeechRecognizer.createSpeechRecognizer(this)
                 oneShotRecognizer = rec
+                quickLookRecognizer = rec
                 listening = true
                 mic.text = "  LISTENING… TAP TO CANCEL  "
                 status.text = "Listening for one complete command…"
@@ -407,6 +411,7 @@ class JarvisActivity : Activity() {
                         listening = false
                         try { rec.destroy() } catch (_: Exception) {}
                         oneShotRecognizer = null
+                        quickLookRecognizer = null
                         mic.text = "  TAP JARVIS TO SPEAK  "
                         status.text = "I couldn't catch that (error $error). Tap Jarvis and retry."
                     }
@@ -416,6 +421,7 @@ class JarvisActivity : Activity() {
                         listening = false
                         try { rec.destroy() } catch (_: Exception) {}
                         oneShotRecognizer = null
+                        quickLookRecognizer = null
                         mic.text = "  TAP JARVIS TO SPEAK  "
                         if (command.isBlank()) {
                             status.text = "No clear command detected. Tap Jarvis to retry."
@@ -460,19 +466,21 @@ class JarvisActivity : Activity() {
         load()
     }
 
+    private fun statusQuickLook(message: String) { quickLookMic?.text = "  TAP JARVIS TO SPEAK  " }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // A person opened another app while the tablet is locked: the PIN pad.
-        if (intent.getBooleanExtra(EXTRA_PIN, false)) { if (PinGate.locked(this)) showPin(PIN_UNLOCK); return }
-        val q = intent.getStringExtra(EXTRA_ASK)
-        if (!q.isNullOrBlank()) { if (!conversation) { conversation = true; handsPill.text = "END" ; VoiceListener.stop() }; ask(q) }
-        else if (intent.getBooleanExtra(EXTRA_LISTEN, false)) { if (conversation) { turn++; busy = false; interruptSpeech(); followUpListen = false; emptyListens = 0; listenSoon() } else startConversation() }
+        // The tablet Jarvis is the Quick Look screen; incoming intents must never start a background/continuous mic session.
+        if (intent.getBooleanExtra(EXTRA_PIN, false) && PinGate.locked(this)) {
+            statusQuickLook("Tablet is locked. Unlock it from the tablet dashboard.")
+        } else {
+            showQuickLook()
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        // The "Hey Jarvis" loop keeps running while this screen is idle; it rests only while talk mode has the microphone.
-        if (jarvisOff()) setState(OFF_TEXT, Reactor.IDLE) else if (state.text == OFF_TEXT.uppercase()) setState(IDLE_TEXT, Reactor.IDLE)
+        // No ambient listener, no automatic recognition. Quick Look is idle until the user taps its mic control.
         VoiceListener.stop()
     }
 
@@ -481,6 +489,9 @@ class JarvisActivity : Activity() {
         if (conversation) endConversation()
         turn++
         stopListening()
+        try { quickLookRecognizer?.cancel(); quickLookRecognizer?.destroy() } catch (_: Exception) {}
+        quickLookRecognizer = null
+        quickLookMic?.text = "  TAP JARVIS TO SPEAK  "
         JarvisVoice.stop()
         VoiceListener.stop()
         super.onPause()
