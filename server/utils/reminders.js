@@ -12,6 +12,7 @@
 const Reminder = require("../models/reminder");
 const WaSend = require("../models/waSend");
 const sender = require("./waSender");
+const home = require("./home");
 
 const DEFAULT_TZ = "Asia/Kolkata";
 const MIN_GAP_MS = 60 * 1000;                // at least a minute between two sends from the tablet
@@ -537,11 +538,14 @@ async function reconcile(now = Date.now()) {
 
 /** Sends the next due reminder of one account, if the tablet is free and online. Returns the send, or null. */
 async function dispatchDue(owner, now = Date.now()) {
-    if (await WaSend.exists({ owner, status: "queued" })) return null;               // one WhatsApp message at a time on the tablet
-    const last = await WaSend.findOne({ owner, status: "sent" }).sort({ doneAt: -1 }).select("doneAt").lean();
-    if (last && last.doneAt && now - new Date(last.doneAt).getTime() < MIN_GAP_MS) return null;
+    if (await WaSend.exists({ owner, status: "queued", kind: "reminder" })) return null;
     const tablet = await sender.tabletOf(owner, now);
     if (!tablet) return null;
+    const screenBusy = (tablet.commands || []).some((c) => home.HEAVY.has(c.type) && c.status === "sent"
+        && now - new Date(c.sentAt || c.createdAt).getTime() < home.HEAVY_STUCK_MS);
+    if (screenBusy) return null; // finish an active action, then the reminder gets first place
+    const last = await WaSend.findOne({ owner, status: "sent" }).sort({ doneAt: -1 }).select("doneAt").lean();
+    if (last && last.doneAt && now - new Date(last.doneAt).getTime() < MIN_GAP_MS) return null;
     const r = await Reminder.findOneAndUpdate({ owner, status: "scheduled", contact: { $nin: telegramKeys() }, dueAt: { $lte: new Date(now) } },
         { $set: { status: "sending" }, $inc: { attempts: 1 } }, { sort: { dueAt: 1 }, returnDocument: "after" });
     if (!r) return null;
