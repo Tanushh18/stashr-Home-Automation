@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { getLinkedIn, saveLinkedInSettings, saveNaukriSettings, answerLinkedInQuestion, deleteLinkedInQuestion, linkedInJobAction, runLinkedInLearning, runLinkedInSearchNow, getLinkedInLogs, getLinkedInJobs } from "../../api/client";
+import { getLinkedIn, saveLinkedInSettings, saveNaukriSettings, answerLinkedInQuestion, suggestLinkedInQuestion, deleteLinkedInQuestion, linkedInJobAction, runLinkedInLearning, runLinkedInSearchNow, getLinkedInLogs, getLinkedInJobs } from "../../api/client";
 import { Section, Skeleton } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import Pager from "../../Components/UI/Pager";
@@ -49,7 +49,19 @@ function pageOf(list, page, size) {
 function QuestionRow({ q, onSaved }) {
   const [v, setV] = useState(q.answer || "");
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setV(q.answer || ""); }, [q.answer]);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestionSource, setSuggestionSource] = useState("");
+  const suggest = async () => {
+    setSuggesting(true);
+    try {
+      const r = await suggestLinkedInQuestion(q.id);
+      if (!r.suggestion) { toast.info(r.reason || "No confident AI suggestion available."); return; }
+      setV(r.suggestion);
+      setSuggestionSource(r.provider ? `AI suggestion · ${r.provider} · review/edit before saving` : "AI suggestion · review/edit before saving");
+    } catch (e) { toast.error(errorMessage(e, "Could not suggest an answer.")); }
+    finally { setSuggesting(false); }
+  };
+  useEffect(() => { setV(q.answer || ""); setSuggestionSource(""); }, [q.answer]);
   const save = async (value) => {
     setBusy(true);
     try { const r = await answerLinkedInQuestion(q.id, value); toast.success(r.released ? `Saved. ${r.released} job(s) go back in line.` : "Saved."); await onSaved(); }
@@ -75,7 +87,12 @@ function QuestionRow({ q, onSaved }) {
           </span>
         )}
       </td>
-      <td>{q.status === "pending" ? <span className="wa-pill is-warn">waiting</span> : SOURCE[q.source] || q.source}{q.sentUses ? <div className="wa-muted">in {q.sentUses} sent</div> : null}</td>
+      <td>
+        {q.status === "pending" ? <span className="wa-pill is-warn">waiting</span> : SOURCE[q.source] || q.source}
+        {q.status === "pending" ? <div><button className="rd-btn" disabled={suggesting || busy} onClick={suggest}>{suggesting ? "Thinking…" : "Suggest answer with AI"}</button></div> : null}
+        {suggestionSource ? <div className="wa-muted">{suggestionSource}</div> : null}
+        {q.sentUses ? <div className="wa-muted">in {q.sentUses} sent</div> : null}
+      </td>
       <td><button className="rd-btn" onClick={forget}>Forget</button></td>
     </tr>
   );
