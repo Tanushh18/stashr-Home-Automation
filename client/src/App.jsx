@@ -63,7 +63,6 @@ import JungleScene from "./Components/Jungle/JungleScene";
 import InfraTabs from "./Components/InfraTabs/InfraTabs";
 import BillBanner from "./Components/BillBanner/BillBanner";
 import NetBar from "./Components/NetBar/NetBar";
-import LaptopLink from "./Components/LaptopLink/LaptopLink";
 import Splash from "./Components/Splash/Splash";
 import BottomNav from "./Components/BottomNav/BottomNav";
 import Sidebar from "./Components/AppShell/Sidebar";
@@ -154,7 +153,6 @@ export default function App() {
         <a className="skip-link" href="#main">Skip to content</a>
         <ScrollToTop />
         <BillBanner />
-        <LaptopLink />
         <NetBar />
         <CommandPalette />
         <PageEnvironment />
