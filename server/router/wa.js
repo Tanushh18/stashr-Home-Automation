@@ -24,6 +24,8 @@ const WaLink = require("../models/waLink");
 const sender = require("../utils/waSender");
 const waLeads = require("../utils/waLeads");
 const automation = require("../utils/homeAutomation");
+const HomeDevice = require("../models/homeDevice");
+const home = require("../utils/home");
 
 const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, message: "Too many changes. Slow down." });
 const imageLimiter = rateLimit({ windowMs: 60 * 1000, max: 120, message: "Too many requests." });
@@ -45,6 +47,12 @@ function cleanImage(dataUrl) {
     if (!m) { const e = new Error("The picture must be a PNG, JPEG or WebP."); e.status = 400; throw e; }
     if (Math.floor((m[2].length * 3) / 4) > MAX_IMAGE_BYTES) { const e = new Error("The picture is over 2 MB."); e.status = 400; throw e; }
     return { image: dataUrl, imageType: m[1] };
+}
+
+async function tabletForOverview(owner, now = Date.now()) {
+    // The page only needs the tablet's name and online state, not its command queue or LAN history.
+    const hubs = await HomeDevice.find({ owner, kind: "hub", online: true }).select("name status lastSeen").lean();
+    return hubs.find((d) => (d.status || {}).agent === "stashr-hub" && home.isOnline(d, now)) || null;
 }
 
 async function countsFor(owner, day) {
@@ -105,7 +113,7 @@ router.get("/wa/overview", authenticate, async (req, res) => {
             WaSheet.find({ owner }).select("-image -images").sort({ name: 1 }).lean(),
             WaSheet.aggregate([{ $match: { owner } }, { $project: { n: { $cond: [{ $gt: [{ $size: { $ifNull: ["$images", []] } }, 0] }, { $size: "$images" }, { $cond: [{ $ne: ["$image", ""] }, 1, 0] }] } } }]),
             countsFor(owner, local.date),
-            sender.tabletOf(owner),
+            tabletForOverview(owner),
             WaSend.countDocuments({ owner, day: local.date, kind: "scheduled", status: { $in: ["queued", "sent"] } }),
             WaSend.exists({ owner, status: "queued" })
         ]);
