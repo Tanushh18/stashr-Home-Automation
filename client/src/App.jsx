@@ -131,12 +131,15 @@ function usePointerSpotlight() {
 
 export default function App() {
   usePointerSpotlight();
-  // The Leads app (/leads-app) is its own installable app: none of Stashr's navbar, sidebar, scenes or vault around it.
-  // Stashr Chat installed as its own app (/chat-app): the chat alone, full window, its own manifest.
-  if (typeof window !== "undefined" && window.location.pathname.startsWith("/chat-app")) {
+  // Stashr Chat is a focused, app-like experience on both its web route and installable route:
+  // no Stashr marketing header, login/signup navbar, sidebar, scenes, or bottom navigation around it.
+  if (typeof window !== "undefined" && (window.location.pathname === "/chat" || window.location.pathname.startsWith("/chat-app"))) {
     return (
       <BrowserRouter>
-        <Routes><Route path="/chat-app/*" element={<Suspense fallback={<Splash />}><ChatPage standalone /></Suspense>} /></Routes>
+        <Routes>
+          <Route path="/chat" element={<Suspense fallback={<Splash />}><ChatPage standalone /></Suspense>} />
+          <Route path="/chat-app/*" element={<Suspense fallback={<Splash />}><ChatPage standalone /></Suspense>} />
+        </Routes>
       </BrowserRouter>
     );
   }
