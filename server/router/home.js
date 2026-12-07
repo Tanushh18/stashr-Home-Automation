@@ -138,7 +138,7 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
         const HomeTask = require("../models/tabletTask");
         const taskLog = require("../utils/tabletTaskLog");
         const devices = await HomeDevice.find({ owner, kind: { $ne: "phone" } })
-            .select("name kind online standby lastSeen controlSeenAt syncPaused commands").lean();
+            .select("owner name kind online standby lastSeen controlSeenAt syncPaused commands").lean();
         await Promise.all(devices.map((d) => taskLog.backfillDevice(d)));
 
         const status = String(req.query.status || "all");
