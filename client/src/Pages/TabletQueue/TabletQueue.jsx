@@ -179,7 +179,7 @@ export default function TabletQueue() {
         <div className="ltq-kpi"><span>Upcoming in queue</span><b>{summary.queued || 0}</b><small>Waiting to be sent to tablet</small></div>
         <div className="ltq-kpi"><span>Out to tablet</span><b>{summary.sent || 0}</b><small>Sent · waiting for its receipt/result</small></div>
         <div className="ltq-kpi"><span>LinkedIn applied today</span><b>{summary.linkedinTodayApplied || 0}</b><small>{summary.linkedinTodayReady || 0} dry-run forms filled</small></div>
-        <div className="ltq-kpi"><span>Tablet connectivity</span><b>{devices.filter((d) => d.online).length}/{devices.filter((d) => d.kind === "hub").length}</b><small>{devices.some((d) => d.online) ? "Tablet connected" : "No tablet reporting online"}</small></div>
+        <div className="ltq-kpi"><span>Tablet connectivity</span><b>{devices.filter((d) => d.kind === "hub" && d.online).length}/{devices.filter((d) => d.kind === "hub").length}</b><small>{devices.some((d) => d.kind === "hub" && d.online) ? "Tablet connected" : "No tablet reporting online"}</small></div>
       </section>
 
       {devices.filter((d) => d.kind === "hub").length > 0 && <section className="ltq-panel">
