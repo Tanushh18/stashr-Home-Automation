@@ -140,6 +140,15 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
         const devices = await HomeDevice.find({ owner, kind: { $ne: "phone" } })
             .select("owner name kind online standby lastSeen controlSeenAt syncPaused commands").lean();
         await Promise.all(devices.map((d) => taskLog.backfillDevice(d)));
+        // Fill priority on retained audit records created before this policy existed.
+        if (await HomeTask.exists({ owner, priority: { $exists: false } })) {
+            const missing = { owner, priority: { $exists: false } };
+            await HomeTask.updateMany({ ...missing, type: { $in: ["li_apply", "li_search", "nk_apply", "nk_search"] } }, { $set: { priority: 1 } });
+            await HomeTask.updateMany({ ...missing, type: "send_wa", "args.archive": false }, { $set: { priority: 0 } });
+            await HomeTask.updateMany({ ...missing, type: "send_whatsapp" }, { $set: { priority: 0 } });
+            await HomeTask.updateMany({ ...missing, type: "send_wa" }, { $set: { priority: 2 } });
+            await HomeTask.updateMany(missing, { $set: { priority: 0 } });
+        }
 
         const status = String(req.query.status || "all");
         const validStatuses = new Set(["all", "queued", "sent", "done", "failed"]);
@@ -147,21 +156,26 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
         const taskQuery = { owner, ...(status === "all" ? {} : { status }) };
         const { pageParams, windowOf } = require("../utils/paging");
         const w = windowOf(await HomeTask.countDocuments(taskQuery), pageParams(req.query, { size: 20, max: 100 }));
-        const rawTasks = await HomeTask.find(taskQuery).sort({ createdAt: -1, _id: -1 }).skip(w.skip).limit(w.pageSize).lean();
+        const taskSort = status === "queued" || status === "sent"
+            ? { priority: 1, createdAt: 1, _id: 1 }
+            : { createdAt: -1, _id: -1 };
+        const rawTasks = await HomeTask.find(taskQuery).sort(taskSort).skip(w.skip).limit(w.pageSize).lean();
         const commandIds = rawTasks.filter((t) => ["li_apply", "nk_apply", "li_search", "nk_search"].includes(t.type)).map((t) => t.commandId);
         const linkedJobs = commandIds.length ? await require("../models/liJob").find({ owner, commandId: { $in: commandIds } })
-            .select("commandId title company location platform status result score scoreWhy events updatedAt appliedAt").lean() : [];
+            .select("commandId title company location platform status result score scoreWhy posted postedAt events updatedAt appliedAt").lean() : [];
         const byCommand = new Map(linkedJobs.map((j) => [j.commandId, j]));
         const tasks = rawTasks.map((t) => {
             const job = byCommand.get(t.commandId);
             return {
                 id: String(t._id), commandId: t.commandId, type: t.type, args: t.args || {},
+                priority: home.priorityOfCommand({ type: t.type, args: t.args || {}, priority: t.priority }),
                 title: job ? job.title : "", company: job ? job.company : "",
                 device: t.deviceName, status: t.status, result: t.result || "",
                 source: t.source, createdAt: t.createdAt, sentAt: t.sentAt || null, doneAt: t.doneAt || null,
                 events: (t.events || []).slice(-12), linkedIn: job ? {
                     title: job.title, company: job.company, location: job.location, platform: job.platform,
                     status: job.status, result: job.result, score: job.score, scoreWhy: job.scoreWhy,
+                    posted: job.posted || "", postedAt: job.postedAt || null,
                     updatedAt: job.updatedAt, appliedAt: job.appliedAt || null, events: (job.events || []).slice(-12)
                 } : null
             };
@@ -179,24 +193,32 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
         else if (liPlatform === "naukri") liQuery.platform = "naukri";
         const liW = windowOf(await LiJob.countDocuments(liQuery), pageParams({ page: req.query.liPage, pageSize: req.query.liPageSize }, { size: 10, max: 50 }));
         const liRows = await LiJob.find(liQuery).sort({ updatedAt: -1, _id: -1 }).skip(liW.skip).limit(liW.pageSize)
-            .select("title company location platform status result score scoreWhy attempts events createdAt updatedAt appliedAt day").lean();
+            .select("title company location platform status result score scoreWhy posted postedAt attempts events createdAt updatedAt appliedAt day").lean();
         const liJobs = liRows.map((j) => ({
             id: String(j._id), title: j.title, company: j.company, location: j.location, platform: j.platform,
-            status: j.status, result: j.result, score: j.score, scoreWhy: j.scoreWhy, attempts: j.attempts,
+            status: j.status, result: j.result, score: j.score, scoreWhy: j.scoreWhy, posted: j.posted || "", postedAt: j.postedAt || null, attempts: j.attempts,
             createdAt: j.createdAt, updatedAt: j.updatedAt, appliedAt: j.appliedAt || null, day: j.day,
             events: (j.events || []).slice(-16)
         }));
 
-        const [queued, sent, doneToday, failedToday, liTodayApplied, liTodayReady, liCounts] = await Promise.all([
+        const [queued, sent, doneToday, failedToday, liTodayApplied, liTodayReady, liCounts, priorityRows] = await Promise.all([
             HomeTask.countDocuments({ owner, status: "queued" }),
             HomeTask.countDocuments({ owner, status: "sent" }),
             HomeTask.countDocuments({ owner, status: "done", doneAt: { $gte: day.start, $lt: day.end } }),
             HomeTask.countDocuments({ owner, status: "failed", doneAt: { $gte: day.start, $lt: day.end } }),
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: day.date, status: "applied" }),
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: day.date, status: "ready" }),
-            LiJob.aggregate([{ $match: { owner } }, { $group: { _id: "$status", count: { $sum: 1 } } }])
+            LiJob.aggregate([{ $match: { owner } }, { $group: { _id: "$status", count: { $sum: 1 } } }]),
+            HomeTask.aggregate([{ $match: { owner, status: "queued" } }, { $group: { _id: "$priority", count: { $sum: 1 } } }])
         ]);
         const linkedin = Object.fromEntries(liCounts.map((x) => [x._id, x.count]));
+        const priorityQueue = { tasks: 0, linkedin: 0, whatsapp: 0 };
+        for (const row of priorityRows) {
+            const p = Number(row._id);
+            if (p === 0) priorityQueue.tasks = row.count;
+            else if (p === 1) priorityQueue.linkedin = row.count;
+            else if (p === 2) priorityQueue.whatsapp = row.count;
+        }
         return res.json({
             generatedAt: new Date(now).toISOString(), today: day.date, timeZone: tz,
             devices: devices.map((d) => ({
@@ -205,7 +227,7 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
                 standbyReachable: Boolean(d.controlSeenAt) && now - new Date(d.controlSeenAt).getTime() < 45000,
                 syncPaused: Boolean(d.syncPaused), lastSeen: d.lastSeen || null, controlSeenAt: d.controlSeenAt || null
             })),
-            summary: { queued, sent, doneToday, failedToday, completedToday: doneToday, linkedinTodayApplied: liTodayApplied, linkedinTodayReady: liTodayReady, linkedin },
+            summary: { queued, sent, doneToday, failedToday, completedToday: doneToday, linkedinTodayApplied: liTodayApplied, linkedinTodayReady: liTodayReady, linkedin, priorityQueue },
             tasks: { items: tasks, total: w.total, page: w.page, pages: w.pages, pageSize: w.pageSize, status },
             linkedinJobs: { items: liJobs, total: liW.total, page: liW.page, pages: liW.pages, pageSize: liW.pageSize, status: liStatus, platform: liPlatform }
         });
@@ -324,7 +346,7 @@ router.post("/home/devices/:id/commands", authenticate, writeLimiter, async (req
         if (twin) return res.status(202).json({ id: twin.id, queued: true, online: home.isOnline(device) });
         const waiting = (device.commands || []).filter((c) => (c.status === "pending" || c.status === "sent") && !home.DURABLE.has(c.type)).length;
         if (waiting >= home.MAX_COMMANDS) return res.status(429).json({ error: "Too many commands are waiting. Wait for the device to catch up." });
-        const entry = { id: new mongoose.Types.ObjectId().toString(), ...command, status: "pending", result: "", createdAt: new Date() };
+        const entry = { id: new mongoose.Types.ObjectId().toString(), ...command, priority: home.priorityOfCommand(command), status: "pending", result: "", createdAt: new Date() };
         await HomeDevice.updateOne({ _id: device._id }, { $push: { commands: { $each: [entry], $slice: -50 } } });
         await require("../utils/tabletTaskLog").queued(device, entry, "website", `Added ${command.type.replace(/_/g, " ")} from Stashr`).catch((e) => console.warn("[tablet-queue] website enqueue audit failed:", e.message));
         await record({ owner: req.rootUser._id, device: device._id, deviceName: device.name, kind: "command", text: `Sent to ${device.name}: ${command.type}${command.args.name ? " " + command.args.name : ""}` });
