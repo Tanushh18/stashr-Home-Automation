@@ -364,7 +364,7 @@ class JarvisActivity : Activity() {
                     results["TODAY"] = api.today()
                     results["HOME & DEVICES"] = api.dashboard()
                     results["ROOM STATUS"] = api.roomLive()
-                    results["SERVER MANAGER · LIVE SPECS"] = api.get("/home/agent/jarvis/hud").optJSONObject("servers") ?: JSONObject()
+                    results["SERVER MANAGER · LIVE SPECS"] = api.get("/home/agent/jarvis/hud").optJSONObject("servers")?.optJSONObject("oracleSpecs") ?: JSONObject()
                 } catch (e: Exception) { error = e.message ?: "Could not reach Stashr" }
                 main.post {
                     status.text = if (error == null) "Updated just now · microphone off" else "Some summaries unavailable: $error"
