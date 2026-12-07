@@ -454,7 +454,7 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         const posted = String(raw.posted || "").slice(0, 60);
         const postedAt = postedAtOf(posted);
         const r = await LiJob.updateOne({ owner, key }, {
-            $setOnInsert: { owner, key, platform, expMin, title, company, location: placeOf(raw.location), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), status: sc.score >= minScore ? "found" : "skipped", events: [event("found", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] },
+            $setOnInsert: { owner, key, platform, title, company, location: placeOf(raw.location), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), status: sc.score >= minScore ? "found" : "skipped", events: [event("found", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] },
             $set: { score: sc.score, scoreWhy: sc.why, easyApply: raw.easyApply !== false, expMin, posted, ...(postedAt ? { postedAt: new Date(postedAt) } : {}) }
         }, { upsert: true });
         if (r.upsertedCount) { added++; if (sc.score >= minScore) fresh++; }
