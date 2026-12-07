@@ -37,6 +37,7 @@ function Overview() {
         <Kpi label="Avg latency" value={n(t.avgLatencyMs) + " ms"} note={`last 24 h: ${n(t.avgLatencyMs24h)} ms`} />
         <Kpi label="Active users today" value={n(d.activeUsersToday)} note={`${d.enabledUsers} enabled · ${d.activeKeys} live keys`} />
         <Kpi label="Groq fallback" value={n(d.fallback.requests)} note={"mode: " + d.fallback.mode} />
+        <Kpi label="Total chat answers" value={n(d.chatAnswers?.total)} note="All completed chat answers" />
         <Kpi label="Chat answers · Stashr models" value={n(d.chatAnswers?.model)} note="Answered by your own Ollama models" />
         <Kpi label="Chat answers · Groq" value={n(d.chatAnswers?.groq)} note="Answered by the backup" />
       </div>
