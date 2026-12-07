@@ -44,6 +44,23 @@ function commandDetail(task) {
   return a.text || a.message || a.query || a.name || a.url || a.mac || a.location || "";
 }
 function Pill({ value }) { return <span className={`ltq-pill ${statusClass(value)}`}>{statusName(value)}</span>; }
+const PRIORITY = {
+  0: { label: "P1 · Reminders & tasks", className: "is-priority-1" },
+  1: { label: "P2 · LinkedIn / Naukri", className: "is-priority-2" },
+  2: { label: "P3 · WhatsApp sender", className: "is-priority-3" }
+};
+function taskPriority(task) {
+  const p = Number(task.priority);
+  if (Number.isInteger(p) && PRIORITY[p]) return p;
+  if ([ "li_apply", "li_search", "nk_apply", "nk_search" ].includes(task.type)) return 1;
+  if (task.type === "send_whatsapp" || (task.type === "send_wa" && task.args?.archive === false)) return 0;
+  if (task.type === "send_wa") return 2;
+  return 0;
+}
+function PriorityBadge({ priority }) {
+  const p = PRIORITY[priority] || PRIORITY[0];
+  return <span className={`ltq-priority-badge ${p.className}`}>{p.label}</span>;
+}
 
 function Pager({ page, pages, total, onPage }) {
   return <div className="ltq-pager">
@@ -69,7 +86,7 @@ function TaskCard({ task }) {
       <div className="ltq-task-content">
         <div className="ltq-task-top">
           <div><h3>{commandTitle(task)}</h3><p>{detail || `${task.device || "Home tablet"} · ${task.type}`}</p></div>
-          <Pill value={task.status} />
+          <div className="ltq-task-badges"><PriorityBadge priority={taskPriority(task)} /><Pill value={task.status} /></div>
         </div>
         <div className="ltq-task-meta">
           <span>{task.device || "Tablet"}</span><span>{stamp(task.createdAt)}</span>
@@ -100,8 +117,8 @@ function LinkedInCard({ job }) {
     <div className="ltq-job-main">
       <div className="ltq-platform-mark">{job.platform === "naukri" ? "N" : "in"}</div>
       <div className="ltq-job-content">
-        <div className="ltq-task-top"><div><h3>{job.title}</h3><p>{[job.company, job.location].filter(Boolean).join(" · ")}</p></div><Pill value={job.status} /></div>
-        <div className="ltq-task-meta"><span>{job.platform === "naukri" ? "Naukri" : "LinkedIn"}</span><span>Match {Math.round((job.score || 0) * 100)}%</span><span>Updated {ago(job.updatedAt)}</span>{job.attempts > 0 && <span>Attempt {job.attempts}</span>}</div>
+        <div className="ltq-task-top"><div><h3>{job.title}</h3><p>{[job.company, job.location].filter(Boolean).join(" · ")}</p></div><div className="ltq-task-badges"><span className="ltq-priority-badge is-priority-2">P2 · Job apply</span><Pill value={job.status} /></div></div>
+        <div className="ltq-task-meta"><span>{job.platform === "naukri" ? "Naukri" : "LinkedIn"}</span><span>Resume match {Math.round((job.score || 0) * 100)}%</span>{job.posted && <span>Posted {job.posted}</span>}<span>Updated {ago(job.updatedAt)}</span>{job.attempts > 0 && <span>Attempt {job.attempts}</span>}</div>
         {job.result && <p className={`ltq-task-result ${job.status === "failed" ? "is-error" : ""}`}>{job.result}</p>}
         {job.scoreWhy && <small className="ltq-muted">{job.scoreWhy}</small>}
         <button className="ltq-expand" type="button" onClick={() => setExpanded((v) => !v)}>{expanded ? "Hide job updates ↑" : "Show job updates ↓"}</button>
@@ -191,17 +208,22 @@ export default function TabletQueue() {
       </section>}
 
       <section className="ltq-panel">
-        <div className="ltq-section-head"><div><h2>Tablet work queue</h2><p>Upcoming → sent → acknowledged. Every status transition is saved, not just the tablet's last 50 commands.</p></div><span className="ltq-updated">Updated {updatedAt?.toLocaleTimeString("en-IN") || "—"}</span></div>
+        <div className="ltq-section-head"><div><h2>Tablet work queue</h2><p>Dispatch order: reminders and tasks first, LinkedIn / Naukri second, routine WhatsApp sender last. Any running tablet action is allowed to finish.</p></div><span className="ltq-updated">Updated {updatedAt?.toLocaleTimeString("en-IN") || "—"}</span></div>
         <div className="ltq-toolbar">
           <div className="ltq-tabs">{[["all","All"],["queued","Upcoming"],["sent","Out to tablet"],["done","Completed"],["failed","Failed"]].map(([value,label]) => <button key={value} className={status === value ? "is-active" : ""} onClick={() => { setStatus(value); setPage(1); }}>{label}</button>)}</div>
           <span className="ltq-total">{tasks.total || 0} task records</span>
+        </div>
+        <div className="ltq-priority-order" aria-label="Tablet queue priority">
+          <div><b>1</b><span>Reminders & tasks<small>{summary.priorityQueue?.tasks || 0} waiting</small></span></div>
+          <div><b>2</b><span>LinkedIn / Naukri<small>{summary.priorityQueue?.linkedin || 0} waiting</small></span></div>
+          <div><b>3</b><span>WhatsApp sender<small>{summary.priorityQueue?.whatsapp || 0} waiting</small></span></div>
         </div>
         <div className="ltq-queue">{tasks.items?.length ? tasks.items.map((task) => <TaskCard key={task.id} task={task} />) : <div className="ltq-empty"><b>Queue is clear</b><p>No tablet tasks match this view right now.</p></div>}</div>
         <Pager page={tasks.page || 1} pages={tasks.pages || 1} total={tasks.total || 0} onPage={setPage} />
       </section>
 
       <section className="ltq-panel">
-        <div className="ltq-section-head"><div><h2>LinkedIn & Naukri live job pipeline</h2><p>Search results, applications sent to tablet, forms being filled, waiting answers, applied and failed—refreshed with each tablet update.</p></div><span className="ltq-total">{li.total || 0} jobs</span></div>
+        <div className="ltq-section-head"><div><h2>LinkedIn & Naukri live job pipeline</h2><p>Priority 2: jobs run after reminders and tasks, but before the routine WhatsApp sender. The strongest recent resume matches are picked first.</p></div><span className="ltq-total">{li.total || 0} jobs</span></div>
         <div className="ltq-toolbar">
           <div className="ltq-tabs ltq-tabs--compact">{[["all","All"],["found","Upcoming"],["applying","Applying"],["needs_answer","Needs answer"],["applied","Applied"],["failed","Failed"]].map(([value,label]) => <button key={value} className={liStatus === value ? "is-active" : ""} onClick={() => { setLiStatus(value); setLiPage(1); }}>{label}</button>)}</div>
           <select className="ltq-select" value={liPlatform} onChange={(e) => { setLiPlatform(e.target.value); setLiPage(1); }}><option value="all">All platforms</option><option value="linkedin">LinkedIn</option><option value="naukri">Naukri</option></select>
