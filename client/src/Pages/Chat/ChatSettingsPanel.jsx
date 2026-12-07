@@ -41,14 +41,14 @@ export default function ChatSettingsPanel({ onSaved, compact = false }) {
   };
   const test = async () => {
     setBusy("test"); setMsg(null);
-    try { const r = await chatApi.test(); setMsg({ text: `The key works: ${r.models} model${r.models === 1 ? "" : "s"} available.` }); loadModels(); }
+    try { const r = await chatApi.test(); setMsg({ text: `The key works: ${r.models} model${r.models === 1 ? "" : "s"} available.` }); }
     catch (e) { setMsg({ bad: true, text: errText(e) }); }
     setBusy("");
   };
   const removeKey = async () => {
     if (!window.confirm("Remove the saved Stashr AI key?")) return;
     setBusy("remove");
-    try { const d = await chatApi.removeKey(); load(d); setModels([]); setMsg({ text: "Key removed." }); onSaved?.(d); }
+    try { const d = await chatApi.removeKey(); load(d); setMsg({ text: "Key removed." }); onSaved?.(d); }
     catch (e) { setMsg({ bad: true, text: errText(e) }); }
     setBusy("");
   };

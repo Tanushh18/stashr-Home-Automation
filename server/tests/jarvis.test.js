@@ -100,7 +100,11 @@ describe("jarvis: doing things", () => {
 
     test("ring and refresh go straight to the phone", async () => {
         const w = world('{"tool":"ring_phone","args":{"person":"mukta"}}');
-        expect((await jarvis.think("o1", "mukta ka phone bajao", w.deps)).reply).toContain("Ringing Mukta");
+        // Ringing asks first (a phone ringing loudly by mistake is not harmless); "yes" rings it at once.
+        const ask = await jarvis.think("o1", "mukta ka phone bajao", w.deps);
+        expect(ask.reply).toContain("Ring Mukta's phone now?");
+        expect(w.log.find((l) => l[0] === "push")).toBe(undefined);
+        expect((await jarvis.think("o1", "yes", w.deps)).reply).toContain("Ringing Mukta");
         expect(w.log.find((l) => l[0] === "push")).toEqual(["push", "b2", "ring"]);
         const r = world('{"tool":"refresh_location","args":{"person":"papa"}}');
         await jarvis.think("o1", "papa ki location refresh karo", r.deps);

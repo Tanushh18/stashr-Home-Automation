@@ -237,7 +237,8 @@ describe("jarvis upgrade: devices, permissions, activity", () => {
     test("actions are logged with where they came from; questions are not", async () => {
         const w = world("x");
         await jarvis.think("o1", "lock my mac", w.deps, { source: "tablet" });
-        await jarvis.think("o1", "papa ka phone bajao", w.deps, { source: "website" });
+        await jarvis.think("o1", "papa ka phone bajao", w.deps, { source: "website" });     // ringing asks first (8adfb7b3)
+        await jarvis.think("o1", "yes", w.deps, { source: "website" });
         await jarvis.think("o1", "what time is it", w.deps);
         await new Promise((r) => setImmediate(r));
         const logged = w.log.filter((l) => l[0] === "logged");
