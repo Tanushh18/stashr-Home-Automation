@@ -114,7 +114,7 @@ const TOOLS = [
     { name: "where_is", phone: true, use: "Where a family member is now, their battery, Wi-Fi and when their phone was last seen. Leave person empty for everyone.", params: { person: str("name, or papa / mummy; empty for everyone") } },
     { name: "family_status", use: "Everything at home in one go: every family phone (place, battery), the home tablet and TV, who is home.", params: {} },
     { name: "refresh_location", phone: true, final: true, use: "Ask a family phone for a fresh location now.", params: { person: str("whose phone") } },
-    { name: "ring_phone", phone: true, final: true, use: "Ring a family phone loudly so it can be found.", params: { person: str("whose phone") } },
+    { name: "ring_phone", phone: true, confirm: true, final: true, use: "Ring a family phone loudly so it can be found, but always ask for confirmation first.", params: { person: str("whose phone") } },
     { name: "message_phone", phone: true, confirm: true, final: true, use: "Show a message on a family member's phone (asks the owner first).", params: { person: str("whose phone"), text: str("the message") } },
     { name: "lock_phone", phone: true, confirm: true, final: true, use: "Lock a family member's phone screen (asks the owner first).", params: { person: str("whose phone") } },
     { name: "call_from_phone", phone: true, confirm: true, final: true, use: "Make a family phone start a call: it shows a notification that opens the dialer with the number (asks the owner first).", params: { who: str("whose phone makes the call"), to: str("whom to call: mummy, papa, me, or a phone number") } },
@@ -622,7 +622,7 @@ async function runToolInner(owner, call, ctx, deps, { confirmed = false, now = D
     if (def.confirm && !confirmed) {
         const text = call.tool === "message_phone" ? String(args.text || args.message || "").trim().slice(0, 200) : "";
         if (call.tool === "message_phone" && !text) return { reply: `What should the message to ${labelOf(phone)} say?` };
-        const ask = call.tool === "lock_phone" ? `Lock ${labelOf(phone)}'s phone? Say “yes” to confirm.` : `Send “${text}” to ${labelOf(phone)}'s phone? Say “yes” to confirm.`;
+        const ask = call.tool === "lock_phone" ? `Lock ${labelOf(phone)}'s phone? Say “yes” to confirm.` : call.tool === "ring_phone" ? `Ring ${labelOf(phone)}'s phone now? Say “yes” to confirm.` : `Send “${text}” to ${labelOf(phone)}'s phone? Say “yes” to confirm.`;
         pending.set(String(owner), { tool: call.tool, args: { ...args, text }, phoneId: String(phone._id), at: now, ask });
         return { reply: ask, confirm: { tool: call.tool, person: labelOf(phone) } };
     }
