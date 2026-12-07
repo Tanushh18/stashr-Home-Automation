@@ -1,0 +1,92 @@
+name: Stashr Chat Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "chat-mobile/**"
+      - ".github/workflows/stashr-chat-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stashr-chat-android
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Stashr Chat APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: chat-mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Stamp unique Android build number
+        run: |
+          node - <<'NODE'
+          const fs = require("fs");
+          const p = JSON.parse(fs.readFileSync("app.json", "utf8"));
+          p.expo.android.versionCode = 1000 + Number(process.env.GITHUB_RUN_NUMBER);
+          fs.writeFileSync("app.json", JSON.stringify(p, null, 2) + "\n");
+          NODE
+
+      - name: Generate native Android project
+        run: npx expo prebuild --platform android --non-interactive --clean
+
+      - name: Build release APK
+        working-directory: chat-mobile/android
+        run: |
+          printf '\norg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g\n' >> gradle.properties
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+
+      - name: Verify APK package and signature
+        id: apk
+        run: |
+          APK=$(find android/app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)
+          test -n "$APK" || { echo "::error::APK was not generated"; exit 1; }
+          cp "$APK" stashr-chat.apk
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose stashr-chat.apk
+          "$AAPT" dump badging stashr-chat.apk | grep -F "package: name='com.tanush.stashr.chat'"
+          "$AAPT" dump badging stashr-chat.apk | grep -F "application-label:'Stashr Chat'"
+          echo "sha256=$(sha256sum stashr-chat.apk | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stashr-chat-android
+          path: chat-mobile/stashr-chat.apk
+          retention-days: 30
+
+      - name: Publish APK release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: stashr-chat-v1.0.0-build-${{ github.run_number }}
+          name: Stashr Chat Android 1.0.0 (build ${{ github.run_number }})
+          body: |
+            Standalone Stashr Chat Android app.
+            - App name: Stashr Chat
+            - Package: `com.tanush.stashr.chat`
+            - Opens directly to guest chat; no Stashr account sign-in screen.
+            - SHA-256: ${{ steps.apk.outputs.sha256 }}
+          files: chat-mobile/stashr-chat.apk
+          make_latest: false
+          fail_on_unmatched_files: true
