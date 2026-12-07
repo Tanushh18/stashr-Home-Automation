@@ -59,7 +59,7 @@ const readAs = (file, how) => new Promise((resolve, reject) => { const r = new F
 
 /* The conversation as the provider reads it: the last 40 turns, photos as image parts, attached files inlined. */
 function toApi(messages) {
-  return messages.filter((m) => !m.error && (m.text || m.images?.length || m.files?.length)).slice(-40).map((m) => {
+  return messages.filter((m) => !m.error && (m.text || m.images?.length || m.files?.length)).slice(-24).map((m) => {
     if (m.role !== "user") return { role: m.role, content: m.text };
     const files = (m.files || []).map((f) => `\n\n[File: ${f.name}]\n\`\`\`\n${f.text}\n\`\`\``).join("");
     const text = (m.text || "") + files;
