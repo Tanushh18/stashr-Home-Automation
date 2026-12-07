@@ -378,8 +378,7 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
         const said = parsed.filter((j) => j.choices).map((j) => j.choices[0].delta.content).join("");
         expect(said).toContain("Season 6 is not announced");                    // streamed in pieces
         expect(said).toContain("**Sources:** [GQ India](https://example.com/p5)");
-        expect(parsed.find((j) => j.choices).stashr.label).toBe("Groq · web");
-        expect(calls.filter((c) => c.url.endsWith("/chat/completions")).length).toBe(0);   // the local model was not needed
+        expect(calls.filter((c) => c.url.endsWith("/chat/completions")).length).toBe(1);   // local model tried first and declined; Groq was backup
         expect(ev.at(-1)).toBe("[DONE]");
         expect(await AiLearningExample.countDocuments({})).toBe(1);
     });
@@ -404,7 +403,7 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
         webHits = HITS;
         await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "write a haiku about rain" }] });
         expect(searched.length).toBe(0);
-        expect(groqAsked.length).toBe(1);                                      // Groq answered the haiku
+        expect(groqAsked.length).toBe(0);                                      // the local model answered the haiku
         await request(app).post("/api/chat/completions").set(auth).send({ messages: [{ role: "user", content: "latest news? my password: hunter2hunter2" }] });
         expect(searched.length).toBe(0);
         expect(groqAsked.length).toBe(1);                                      // the secret did not go to Groq
@@ -429,15 +428,16 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
         expect(JSON.parse(calls[0].opts.body).messages[0].content).toMatch(/Today is \d{1,2} \w+ 20\d\d\./);
     });
 
-    test("who answers first: Groq streams; local for secrets, extraction, a picked model, or no Groq", async () => {
+    test("auto starts with Stashr models; Groq is the backup", async () => {
         groqUp = true;
         const auth = await signUp();
         await saveKey(auth);
         const ask = async (content, extra = {}) => { calls = []; groqAsked = []; const r = await request(app).post("/api/chat/completions").set(auth).send({ ...extra, messages: [{ role: "user", content }] }); return { r, local: calls.some((c) => c.url.endsWith("/chat/completions")), groq: groqAsked.length > 0 }; };
         for (const q of ["hi", "thanks bhai", "explain how a mutual fund works", "refactor this javascript function to use async await"]) {
             const a = await ask(q);
-            expect([q, a.local, a.groq]).toEqual([q, false, true]);
-            expect(a.r.text).toContain('"label":"Groq"');
+            expect([q, a.local, a.groq]).toEqual([q, true, false]);
+            expect(a.r.text).not.toContain('"label":"Groq"');
+            expect(a.r.text).not.toContain("llama3.2:1b");
         }
         for (const q of ["extract the dates as json: met on 3 May", "my password: hunter2hunter2, keep it safe"]) {
             const a = await ask(q);
@@ -445,7 +445,7 @@ process.env.REGISTRY_ADMINS = "boss@example.com"; delete process.env.CHAT_GUEST_
         }
         const own = await ask("write a poem about the sea", { model: "llama3.2:3b" });
         expect([own.local, own.groq]).toEqual([true, false]);                     // a local model picked by hand
-        expect(own.r.text).toContain('"label":"llama3.2:1b"');                    // the browser is told which model answered
+        expect(own.r.text).not.toContain("llama3.2:1b");                          // chat does not expose model names
         process.env.CHAT_LOCAL_SMALLTALK = "on";
         try { expect((await ask("hi")).local).toBe(true); } finally { delete process.env.CHAT_LOCAL_SMALLTALK; }
         groqUp = false;

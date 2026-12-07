@@ -12,14 +12,12 @@ export default function ChatSettingsPanel({ onSaved, compact = false }) {
   const [s, setS] = useState(null);
   const [form, setForm] = useState({});
   const [key, setKey] = useState("");
-  const [models, setModels] = useState([]);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState(null);
 
-  const load = (data) => { setS(data); setForm({ defaultModel: data.defaultModel, systemPrompt: data.systemPrompt }); };
-  const loadModels = () => chatApi.models().then((m) => setModels(m.models || [])).catch(() => {});
+  const load = (data) => { setS(data); setForm({ defaultModel: "auto", systemPrompt: data.systemPrompt }); };
   useEffect(() => {
-    chatApi.settings().then((d) => { load(d); if (d.hasKey) loadModels(); })
+    chatApi.settings().then((d) => { load(d); })
       .catch((e) => setMsg({ bad: true, text: e?.response?.status === 401 ? "Sign in to Stashr first." : errText(e) }));
   }, []);
 
@@ -32,11 +30,11 @@ export default function ChatSettingsPanel({ onSaved, compact = false }) {
     setBusy("save"); setMsg(null);
     try {
       const body = { ...form };
+      body.defaultModel = "auto";
       if (key.trim()) body.apiKey = key.trim();
       const d = await chatApi.save(body);
       load(d); setKey("");
       setMsg({ text: "Saved." });
-      if (d.hasKey) loadModels();
       onSaved?.(d);
     } catch (e) { setMsg({ bad: true, text: errText(e) }); }
     setBusy("");
@@ -64,12 +62,10 @@ export default function ChatSettingsPanel({ onSaved, compact = false }) {
           {keyLooksWrong ? "A Stashr AI key starts with sk-stashr_." : <>Make one on the <Link to="/ai">AI API</Link> page. It is stored encrypted on the Stashr server and never shown again.</>}
         </small>
       </label>
-      <label className="sc-set__field">
-        <span>Model</span>
-        <input list="sc-models" value={form.defaultModel || ""} onChange={set("defaultModel")} placeholder="auto" />
-        <datalist id="sc-models">{models.map((m) => <option key={m} value={m} />)}</datalist>
-        <small className="sc-set__muted">“auto” lets the gateway pick the best model for each question.</small>
-      </label>
+      <div className="sc-set__field">
+        <span>Answer routing</span>
+        <div className="sc-set__muted">Automatic — Stashr's own models answer first. A backup is used only if the local model is unavailable or does not know.</div>
+      </div>
       {!compact && (
         <label className="sc-set__field">
           <span>Custom instructions</span>

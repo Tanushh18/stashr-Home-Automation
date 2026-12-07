@@ -26,6 +26,7 @@ const express = require("express");
 const authenticate = require("../middlewares/authenticate");
 const rateLimit = require("../middlewares/rateLimit");
 const ChatSettings = require("../models/chatSettings");
+const ChatAnswerStat = require("../models/chatAnswerStat");
 const { seal, unseal } = require("../models/EncDecManager");
 const { FORMAT } = require("../aiGateway/lib/keys");
 const routing = require("../aiGateway/lib/routing");
@@ -34,11 +35,15 @@ const router = express.Router();
 router.use(express.json({ limit: "20mb" }));   // photos travel as data URLs; the rest of the API keeps its 1 MB limit
 
 const DEFAULT_GATEWAY = "https://ai.130-210-11-74.sslip.io";
-const LOCAL_WAIT_MS = 2500;                  // how long the chat waits for the local model's first words before Groq answers
+const LOCAL_WAIT_MS = 6500;                  // let local models start; Groq backs up cold/slow runs
 const LEARNED_SCORE = 0.6;                   // a lesson this close to the question: the local model answers it from what it was taught
 const MAX_MESSAGES = 200;
 const MAX_TEXT = 200000;
 const MAX_IMAGE_CHARS = 8 * 1024 * 1024;     // one image as a data URL (~6 MB file)
+async function recordChatAnswer(provider) {
+    const field = provider === "groq" ? "groqAnswers" : "modelAnswers";
+    await ChatAnswerStat.updateOne({ key: "global" }, { $inc: { [field]: 1 }, $set: { updatedAt: new Date() } }, { upsert: true }).catch(() => {});
+}
 
 const chatLimiter = rateLimit({ windowMs: 60 * 1000, max: 40, message: "Too many messages. Slow down." });
 const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, message: "Too many changes. Slow down." });
@@ -270,9 +275,8 @@ const openSse = (res, model) => {
 };
 
 /*
- * The local model answers first and streams. If it said it does not know, or the gateway failed, the browser is told to clear
- * that answer ({ stashr: { replace: true } }) and Groq's answer follows; the question and Groq's answer are kept so the local
- * model is taught (utils/chatTeacher.js). A message with a secret or personal data never leaves the server.
+ * Stashr's local model answers first and streams. If it times out, fails or does not know, a backup answer is streamed and
+ * the question / answer are saved as a lesson for the local model. Personal or sensitive messages never leave the server.
  */
 router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res) => {
     let c;
@@ -283,7 +287,9 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
         const learner = req.guest ? (c.owner ? { _id: c.owner._id, email: c.owner.email } : null) : req.rootUser;
         const view = publicView(c.s);
         const { messages, images } = cleanMessages((req.body || {}).messages);
-        const model = modelId((req.body || {}).model) || view.defaultModel || "auto";
+        // A legacy browser/account default of "groq" must not bypass local-first routing.
+        const requestedModel = modelId((req.body || {}).model) || view.defaultModel || "auto";
+        const model = requestedModel === "groq" ? "auto" : requestedModel;
         const text = images ? await textOnly(messages) : messages;
         const question = teacher.lastUserText(text);
         const mayAsk = !teacher.sensitive(text.filter((m) => m.role !== "system"));
@@ -293,8 +299,8 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
         const task = routing.classify(question || "hi");
         // lessons about today go stale: for those, only ones taught in the last two days
         const lessons = (learner ? await teacher.lessonsFor(learner._id, question, fresh ? { maxAgeDays: 2 } : {}).catch(() => []) : []);
-        // who answers first: the local models (small talk, code, extraction, anything taught before) or Groq (the rest)
-        const route = teacher.plan({ model, question, mayAsk, task, groqUp: teacher.groqReady() });
+        // All automatic chat traffic starts on Stashr's own models. Groq is the bounded fallback.
+        const route = teacher.plan({ model, mayAsk });
         const gatewayModel = model === "groq" ? "auto" : model;
         const sys = (view.systemPrompt.trim() ? view.systemPrompt.trim() + "\n\n" + SYSTEM : SYSTEM) + ` Today is ${teacher.today()}. ` + teacher.langRule(question) + teacher.lessonText(lessons);
         let convo = text[0].role === "system" ? text : [{ role: "system", content: sys }, ...text];
@@ -306,25 +312,17 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
 
         // Groq streams its answer straight to the browser; replace clears what the local model said first
         let hits = [];
-        const fromGroq = async ({ label, note = "", replace = false }) => {
-            if (replace) { sse(res, { stashr: { replace: true, by: "groq", status: "Asking Groq…", note } }); flush(); }
-            let first = true;
+        const fromGroq = async ({ replace = false } = {}) => {
+            if (replace) { sse(res, { stashr: { replace: true, status: "Checking a backup answer…" } }); flush(); }
             const g = await teacher.streamGroq(text, { hits, custom: view.systemPrompt, task, signal: ctrl.signal, onText: (piece) => {
-                sse(res, { choices: [{ delta: { content: piece } }], ...(first ? { stashr: { model: "groq", label, note, status: "" } } : {}) });
-                first = false; flush();
+                sse(res, { choices: [{ delta: { content: piece } }] });
+                flush();
             } });
             if (g && hits.length) sse(res, { choices: [{ delta: { content: teacher.sourceList(hits) } }] });
-            if (g && learner) await teacher.teach(learner, question, g.text, g.model).catch(() => false);   // the local model learns it
+            if (g) await recordChatAnswer("groq");
+            if (g && learner) await teacher.teach(learner, question, g.text, g.model).catch(() => false);
             return g;
         };
-
-        // 0. asked before, word for word: the answer Groq gave then, at once, with no model at all
-        const remembered = teacher.memoryFor({ lessons, messages: text, question, fresh, model });
-        if (remembered) {
-            sse(res, { choices: [{ delta: { content: remembered.target } }], stashr: { status: "", label: "Stashr memory", note: "Answered from what Groq taught before." } });
-            sse(res, "[DONE]");
-            return res.end();
-        }
 
         // 1. about today: search the web first
         if (fresh) {
@@ -336,7 +334,7 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
         // 2. Groq first, for what the local models answer slowly or poorly on this server's CPU
         if (route === "groq") {
             sse(res, { stashr: { status: hits.length ? "Reading " + hits.length + " results…" : "Thinking…" } }); flush();
-            const g = await fromGroq({ label: hits.length ? "Groq · web" : "Groq", note: hits.length ? "Answered from today's web results." : "" });
+            const g = await fromGroq();
             if (g) { sse(res, "[DONE]"); return res.end(); }
             // no Groq key answered (limit reached, all busy): the local model takes it
         }
@@ -384,7 +382,7 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
                         if (piece) local += piece;
                         if (!named && j.model) {   // say which local model answers, and when it answers from what it was taught
                             named = true;
-                            sse(res, { stashr: { status: "", label: String(j.model).slice(0, 60) + (learned ? " · learned" : hits.length ? " · web" : "") } });
+                            sse(res, { stashr: { status: "" } });
                         }
                         sse(res, data);
                         flush();
@@ -398,11 +396,10 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
 
         if ((failed || teacher.dontKnow(local)) && mayAsk && teacher.groqReady() && route !== "groq") {
             if (!fresh && !failed) hits = await teacher.liveSearch(text).catch(() => []);   // it did not know: today's web may
-            const g = await fromGroq({ replace: true,
-                label: slow ? "Groq · local was slow" : failed ? "Groq" : "Groq · taught the local model",
-                note: slow ? "The local model was slow, so Groq answered." : failed ? "The local model failed, so Groq answered." : "The local model did not know, so Groq answered and taught it." });
+            const g = await fromGroq({ replace: true });
             if (!g) sse(res, { error: { message: failed || "The local model did not know, and Groq could not answer right now." } });
         } else if (failed) sse(res, { error: { message: failed } });
+        else if (local.trim() && !teacher.dontKnow(local)) await recordChatAnswer("model");
         sse(res, "[DONE]");
         return res.end();
     } catch (e) {

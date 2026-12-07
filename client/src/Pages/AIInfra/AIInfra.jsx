@@ -37,6 +37,8 @@ function Overview() {
         <Kpi label="Avg latency" value={n(t.avgLatencyMs) + " ms"} note={`last 24 h: ${n(t.avgLatencyMs24h)} ms`} />
         <Kpi label="Active users today" value={n(d.activeUsersToday)} note={`${d.enabledUsers} enabled · ${d.activeKeys} live keys`} />
         <Kpi label="Groq fallback" value={n(d.fallback.requests)} note={"mode: " + d.fallback.mode} />
+        <Kpi label="Chat answers · Stashr models" value={n(d.chatAnswers?.model)} note="Answered by your own Ollama models" />
+        <Kpi label="Chat answers · Groq" value={n(d.chatAnswers?.groq)} note="Answered by the backup" />
       </div>
       <Card title="Installed models" hint={`Default for API users: ${d.models.defaultModel}`}>
         <Table head={["Model", "Size", "State"]} rows={d.models.installed.map((m) => ({ key: m.name, cells: [m.name, gb(m.size), d.models.loaded.some((l) => l.name === m.name) ? <Tone v="loaded" /> : "on disk"] }))} empty="No models reported (is Ollama running?)." />

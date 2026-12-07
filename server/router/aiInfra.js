@@ -8,6 +8,7 @@ const mongoose = require("mongoose");
 const authenticate = require("../middlewares/authenticate");
 const rateLimit = require("../middlewares/rateLimit");
 const User = require("../models/schema");
+const ChatAnswerStat = require("../models/chatAnswerStat");
 const { isAdminEmail } = require("../utils/registryDefaults");
 const M = require("../aiGateway/models");
 const keysLib = require("../aiGateway/lib/keys");
@@ -101,14 +102,15 @@ async function ollamaState() {
 /* ================================================================== ADMIN ================================================================== */
 router.get("/admin/overview", adminOnly, wrap(async (req, res) => {
   const today = acct.dayOf(), since = new Date(Date.now() - 86400000);
-  const [host, gw, oll, settings, totalsAll, todayRows, perUser, activeKeys, users, lat] = await Promise.all([
+  const [host, gw, oll, settings, totalsAll, todayRows, perUser, activeKeys, users, lat, chatAnswers] = await Promise.all([
     sys.snapshot(), gatewayState(), ollamaState(), settingsLib.getSettings(true),
     M.AiUsage.aggregate([{ $group: { _id: null, requests: { $sum: "$requests" }, success: { $sum: "$success" }, failed: { $sum: "$failed" }, tokens: { $sum: { $add: ["$inputTokens", "$outputTokens"] } }, fallback: { $sum: "$fallback" }, latencyMs: { $sum: "$latencyMs" } } }]),
     M.AiUsage.aggregate([{ $match: { day: today } }, { $group: { _id: "$userId", requests: { $sum: "$requests" }, tokens: { $sum: { $add: ["$inputTokens", "$outputTokens"] } } } }, { $sort: { requests: -1 } }]),
     M.AiUsage.aggregate([{ $match: { day: { $gte: acct.monthStart() } } }, { $group: { _id: "$userId", requests: { $sum: "$requests" }, tokens: { $sum: { $add: ["$inputTokens", "$outputTokens"] } } } }, { $sort: { requests: -1 } }, { $limit: 20 }]),
     M.AiApiKey.countDocuments({ enabled: true, revokedAt: null, $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] }),
     M.AiUser.find({ enabled: true, suspended: false }).select("userId email name").lean(),
-    M.AiRequest.aggregate([{ $match: { createdAt: { $gte: since }, success: true } }, { $group: { _id: null, avg: { $avg: "$latencyMs" }, n: { $sum: 1 } } }])
+    M.AiRequest.aggregate([{ $match: { createdAt: { $gte: since }, success: true } }, { $group: { _id: null, avg: { $avg: "$latencyMs" }, n: { $sum: 1 } } }]),
+    ChatAnswerStat.findOne({ key: "global" }).lean()
   ]);
   const t = totalsAll[0] || { requests: 0, success: 0, failed: 0, tokens: 0, fallback: 0, latencyMs: 0 };
   const names = new Map(users.map((u) => [u.userId, u.email || u.name || u.userId]));
@@ -123,7 +125,8 @@ router.get("/admin/overview", adminOnly, wrap(async (req, res) => {
     activeUsersToday: todayRows.length, activeKeys, enabledUsers: users.length,
     requestsPerUserToday: todayRows.map((r) => ({ userId: r._id, label: names.get(r._id) || r._id, requests: r.requests, tokens: r.tokens })),
     requestsPerUserMonth: perUser.map((r) => ({ userId: r._id, label: names.get(r._id) || r._id, requests: r.requests, tokens: r.tokens })),
-    fallback: { mode: settings.fallback.mode, requests: t.fallback }
+    fallback: { mode: settings.fallback.mode, requests: t.fallback },
+    chatAnswers: { model: chatAnswers ? chatAnswers.modelAnswers : 0, groq: chatAnswers ? chatAnswers.groqAnswers : 0, total: chatAnswers ? chatAnswers.modelAnswers + chatAnswers.groqAnswers : 0 }
   });
 }));
 

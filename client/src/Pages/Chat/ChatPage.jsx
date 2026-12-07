@@ -180,7 +180,7 @@ function Message({ m, last, busy, onRegenerate, onEdit, onSpeak, speaking }) {
             {m.text && <button type="button" className="sc-act" onClick={copy} title="Copy"><Icon d={copied ? I.check : I.copy} size={15} /></button>}
             {m.text && <button type="button" className={"sc-act" + (speaking ? " is-on" : "")} onClick={() => onSpeak(m)} title={speaking ? "Stop reading" : "Read aloud"}><Icon d={speaking ? I.stop : I.speaker} size={15} /></button>}
             {last && !busy && <button type="button" className="sc-act" onClick={onRegenerate} title="Regenerate"><Icon d={I.redo} size={15} /></button>}
-            {m.model && <span className="sc-model-tag" title={m.note || ""}>{m.model}</span>}
+
           </div>
         )}
       </div>
@@ -207,8 +207,7 @@ function TalkOverlay({ talk, level, onTap, onEnd, onStart }) {
 export default function ChatPage({ standalone = false }) {
   const [settings, setSettings] = useState(null);
   const [authError, setAuthError] = useState("");
-  const [models, setModels] = useState([]);
-  const [model, setModel] = useState(() => { try { return localStorage.getItem("sc_model") || ""; } catch (e) { return ""; } });
+
   const [chats, setChats] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const [draft, setDraft] = useState("");
@@ -240,12 +239,11 @@ export default function ChatPage({ standalone = false }) {
 
   const active = chats.find((c) => c.id === activeId) || null;
   const messages = useMemo(() => active?.messages || [], [active]);
-  const currentModel = model || settings?.defaultModel || "";
+
 
   /* ---------- load ---------- */
   const refreshSettings = useCallback(() => chatApi.settings().then((s) => {
     setSettings(s); setAuthError("");
-    if (s.hasKey) chatApi.models().then((m) => setModels(m.models || [])).catch(() => setModels([s.defaultModel]));
     return s;
   }).catch((e) => setAuthError(e?.response?.status === 401 ? "signin" : errText(e))), []);
   useEffect(() => { refreshSettings(); }, [refreshSettings]);
@@ -258,9 +256,6 @@ export default function ChatPage({ standalone = false }) {
     });
   }, []);
   useEffect(() => { const f = (e) => setInstall(e); installWatchers.add(f); return () => installWatchers.delete(f); }, []);
-  useEffect(() => { try { if (model) localStorage.setItem("sc_model", model); } catch (e) { /* private mode */ } }, [model]);
-  useEffect(() => { if (models.length && model && !models.includes(model)) setModel(""); }, [models, model]);
-
   /* The installed app (/chat-app) has its own manifest, title and colour, like the Leads app. */
   useEffect(() => {
     if (!standalone) return undefined;
@@ -315,14 +310,10 @@ export default function ChatPage({ standalone = false }) {
     let text = "", raf = 0;
     const flush = () => { raf = 0; updateChat(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === botId ? { ...m, text } : m)) })); };
     try {
-      const res = await chatApi.stream({ model: currentModel || undefined, messages: toApi(history) }, ctrl.signal);
-      const used = res.headers.get("X-Chat-Model") || currentModel;
-      updateChat(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === botId ? { ...m, model: used } : m)) }));
+      const res = await chatApi.stream({ model: "auto", messages: toApi(history) }, ctrl.signal);
       text = await readStream(res, (t) => { text = t; if (t) speaker?.feed(t); if (!raf) raf = requestAnimationFrame(flush); }, (meta) => {
         if (meta.replace && speaker) speaker.restart();
         updateChat(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === botId ? { ...m,
-          ...(meta.note ? { note: meta.note } : {}),
-          ...(meta.label ? { model: meta.label } : meta.by || meta.model ? { model: "Groq" } : {}),
           ...("status" in meta ? { status: meta.status } : {}) } : m)) }));
       });
       cancelAnimationFrame(raf);
@@ -340,7 +331,7 @@ export default function ChatPage({ standalone = false }) {
     }
     if (spoken) { await spoken; setSpeakingId((id) => (id === botId ? null : id)); speakerRef.current = null; }
     return text;
-  }, [currentModel, settings, updateChat]);
+  }, [settings, updateChat]);
 
   /* Sends a user message (from the composer or from Talk mode) and waits for the answer. */
   const send = useCallback(async (text, opts = {}) => {
@@ -563,12 +554,7 @@ export default function ChatPage({ standalone = false }) {
       <section className="sc-main">
         <header className="sc-top">
           {!side && <button type="button" className="sc-iconbtn" onClick={() => setSide(true)} aria-label="Open sidebar"><Icon d={I.menu} /></button>}
-          <label className="sc-modelpick">
-            <span className="sr-only">Model</span>
-            <select value={currentModel} onChange={(e) => setModel(e.target.value)} disabled={!settings?.hasKey}>
-              {[...new Set([currentModel, ...models].filter(Boolean))].map((m) => <option key={m} value={m}>{m}</option>)}
-            </select>
-          </label>
+          <span className="sc-auto-mode" title="Stashr's own models answer first; a backup is used only when needed.">Automatic</span>
           <span className="sc-top__spacer" />
           <button type="button" className="sc-iconbtn" onClick={newChat} aria-label="New chat" title="New chat (Ctrl+Shift+O)"><Icon d={I.plus} /></button>
           <button type="button" className="sc-talkbtn" onClick={() => setTalk({ state: "idle" })} title="Hands-free Talk mode"><Icon d={I.wave} size={16} /> Talk</button>

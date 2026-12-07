@@ -198,21 +198,14 @@ const TRIVIAL = /^\s*(?:(?:hi+|hello+|hey+|hii+|yo|hola|namaste|namaskar|thanks?
 const trivial = (question) => TRIVIAL.test(String(question || "")) && String(question || "").length <= 60;
 
 /**
- * Who answers first, decided at once by rules (no model call):
- *   - "local" (the Stashr AI gateway): a message with a secret or personal data (it never leaves the server), extraction,
- *     a local model picked by hand, no Groq key, or CHAT_ROUTE=local-first; small talk too with CHAT_LOCAL_SMALLTALK=on
- *     (worth it once a good small model stays loaded on the server; llama3.2:1b answers small talk badly);
- *   - "groq": everything else, streamed (first words in about a second, the best answers).
- * Before either, a question Groq already answered word for word is answered from memory (memoryFor), with no model at all.
+ * Routing policy: "auto" always asks the Stashr AI gateway / local Ollama models first. Groq is a fallback when the local
+ * model times out, fails, or clearly does not know. Personal or sensitive questions stay local and are never sent to Groq.
+ * The Chat interface uses automatic routing; no provider name is exposed in the conversation.
  */
-const LOCAL_TASKS = new Set(["extract"]);
-function plan({ model = "auto", question = "", mayAsk = true, task = "general", groqUp = groqReady() } = {}) {
-    if (!mayAsk || !groqUp) return "local";
+function plan({ model = "auto", mayAsk = true } = {}) {
+    if (!mayAsk) return "local";
     if (model === "groq") return "groq";
-    if (model !== "auto" || /^local/i.test(process.env.CHAT_ROUTE || "")) return "local";
-    if (LOCAL_TASKS.has(task)) return "local";
-    if (trivial(question) && /^(on|1|true|yes)$/i.test(process.env.CHAT_LOCAL_SMALLTALK || "")) return "local";
-    return "groq";
+    return "local";
 }
 
 /**
