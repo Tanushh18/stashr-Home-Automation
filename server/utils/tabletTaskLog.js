@@ -1,4 +1,5 @@
 const TabletTask = require("../models/tabletTask");
+const home = require("./home");
 
 const stateOf = (status) => status === "pending" ? "queued" : status;
 const asDate = (value, fallback = new Date()) => value ? new Date(value) : fallback;
@@ -12,6 +13,7 @@ async function queued(device, entry, source = "automation", note = "Added to the
         { $setOnInsert: {
             owner: device.owner, device: device._id, deviceName: device.name || "Tablet",
             commandId: String(entry.id), type: String(entry.type || "task"), args: entry.args || {},
+            priority: home.priorityOfCommand(entry),
             source, status: "queued", result: "", createdAt: at,
             events: [{ status: "queued", note: String(note).slice(0, 240), at }]
         } },
@@ -58,6 +60,7 @@ async function backfillDevice(device) {
                 update: { $setOnInsert: {
                     owner: device.owner, device: device._id, deviceName: device.name || "Tablet",
                     commandId: String(c.id), type: String(c.type), args: c.args || {},
+                    priority: home.priorityOfCommand(c),
                     source: "legacy-import", status, result: String(c.result || "").slice(0, 1200),
                     createdAt, sentAt: c.sentAt || undefined, doneAt: c.doneAt || undefined, events
                 } },
