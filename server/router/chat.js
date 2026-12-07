@@ -253,7 +253,8 @@ router.get("/models", maybeAuth, async (req, res) => {
         let models = [];
         try { models = await listModels(c); } catch (e) { if (e.status !== 502 && e.status !== 400) throw e; }   // a key without the "models" permission still chats
         const view = publicView(c.s);
-        if (module.exports.teacher.groqReady() && !models.includes("groq")) models.unshift("groq");   // Groq first, by hand
+        const groqEnabled = (await settingsLib.getSettings()).fallback.enabled !== false;
+        if (groqEnabled && module.exports.teacher.groqReady() && !models.includes("groq")) models.unshift("groq");   // Groq first, by hand
         if (!models.includes("auto")) models.unshift("auto");
         if (view.defaultModel && !models.includes(view.defaultModel)) models.unshift(view.defaultModel);
         return res.json({ models, defaultModel: view.defaultModel });
