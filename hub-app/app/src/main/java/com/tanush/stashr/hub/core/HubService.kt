@@ -150,7 +150,7 @@ class HubService : LifecycleService() {
             .setContentText(if (standby) "Waiting for a remote Stashr ON command" else "Wi-Fi, camera and voice")
             .setContentIntent(open).setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= 29) {
-            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             if (!standby && Build.VERSION.SDK_INT >= 30) {
                 if (granted(android.Manifest.permission.CAMERA)) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
                 if (granted(android.Manifest.permission.RECORD_AUDIO)) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
