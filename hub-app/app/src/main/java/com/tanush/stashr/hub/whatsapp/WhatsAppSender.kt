@@ -69,7 +69,8 @@ object WhatsAppSender {
             job = null
             if (wl.isHeld) wl.release()
             if (j.done) try { ctx.startActivity(Intent(ctx, com.tanush.stashr.hub.ui.DashboardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
-            com.tanush.stashr.hub.core.ScreenGuard.restore(ctx, wasOff)
+            // On failure HubService immediately shows a wake-screen alert. Do not re-lock the screen over that alert.
+            if (j.done) com.tanush.stashr.hub.core.ScreenGuard.restore(ctx, wasOff)
         }
     }
 
