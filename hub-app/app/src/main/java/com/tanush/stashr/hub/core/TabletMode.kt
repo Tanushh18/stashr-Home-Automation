@@ -7,16 +7,12 @@ import android.content.pm.PackageManager
 import android.util.Log
 import com.tanush.stashr.hub.voice.VoiceListener
 import org.json.JSONObject
-import kotlin.concurrent.thread
 
 /**
- * Tablet mode: the tablet is used as a plain tablet. While it is on, nothing of Stashr runs here:
- *  - the hub service stops (no reports, no commands, no camera, no "Hey Jarvis", no local server, no update checks);
- *  - the floating Jarvis and the PIN cover are gone;
- *  - the Home button goes back to the tablet's own launcher (the dashboard, Stashr's Home activity, is disabled);
- *  - the server is told (POST /home/agent/standby): it shows the tablet offline without a "disconnected" alert and keeps every
- *    command, WhatsApp message, LinkedIn job and reminder waiting. Switching Stashr back on runs them.
- * Open "Stashr Hub" from the tablet's app list to switch it back on.
+ * Tablet mode: camera, voice, Wi-Fi scans, local server and automation stop.
+ * A tiny foreground control loop remains so a web request can switch Stashr back on; it sends no battery, location or Wi-Fi data.
+ * The floating Jarvis and PIN cover are gone and the Home button goes back to the tablet's own launcher.
+ * All queued work waits on the server. Open "Stashr Hub" from the app list to switch it back on manually.
  */
 object TabletMode {
     private const val TAG = "StashrTabletMode"
@@ -25,21 +21,20 @@ object TabletMode {
 
     fun on(ctx: Context): Boolean = Prefs(ctx).tabletMode
 
-    /** Stashr off: a normal tablet. */
+    /** Stashr off: keep only the low-data remote-control loop alive. */
     fun enter(ctx: Context) {
         val c = ctx.applicationContext
         val prefs = Prefs(c)
         prefs.tabletMode = true
-        prefs.standbyResumePending = false
+        prefs.standbyResumePending = true
         VoiceListener.stop()
         com.tanush.stashr.hub.ui.JarvisBubble.onFront()
         PinGate.lock()
-        try { c.stopService(Intent(c, HubService::class.java)) } catch (e: Exception) { }
         setHome(c, false)
-        tellServer(c, true)
+        HubService.start(c)
     }
 
-    /** Stashr on again: the hub service starts, its first call tells the server, and the queued work arrives with the next report. */
+    /** Stashr on again: the control loop switches back to the full hub and queued work resumes. */
     fun exit(ctx: Context) {
         val c = ctx.applicationContext
         val prefs = Prefs(c)
@@ -49,22 +44,36 @@ object TabletMode {
         HubService.start(c)
     }
 
-    /** Called by the hub service before its first report after tablet mode: the server restarts the clock of everything waiting. */
+    /** Syncs the local switch position; the pending flag remains set after network errors so it can retry. */
     fun resumeOnServer(ctx: Context) {
         val prefs = Prefs(ctx)
         if (!prefs.standbyResumePending) return
-        try { Api(ctx).post("/home/agent/standby", JSONObject().put("on", false)); prefs.standbyResumePending = false }
-        catch (e: Exception) { Log.w(TAG, "standby off not sent yet: ${e.message}") }
+        val desired = prefs.tabletMode
+        try {
+            Api(ctx).post("/home/agent/standby", JSONObject().put("on", desired))
+            prefs.standbyResumePending = false
+        } catch (e: ApiError) {
+            if (e.status in 400..499) prefs.standbyResumePending = false
+            else Log.w(TAG, "tablet mode update not sent yet: ${e.message}")
+        } catch (e: Exception) {
+            Log.w(TAG, "tablet mode update not sent yet: ${e.message}")
+        }
     }
 
-    private fun tellServer(c: Context, on: Boolean) = thread(name = "stashr-standby") {
-        for (attempt in 1..5) {
-            if (Prefs(c).tabletMode != on) return@thread
-            try { Api(c).post("/home/agent/standby", JSONObject().put("on", on)); return@thread }
-            catch (e: ApiError) { if (e.status in 400..499) return@thread }
-            catch (e: Exception) { }
-            try { Thread.sleep(attempt * 5_000L) } catch (e: InterruptedException) { return@thread }
-        }
+    /** Applies a server-requested mode change without restarting the control service that received it. */
+    fun applyRemoteStandby(ctx: Context) {
+        val c = ctx.applicationContext
+        Prefs(c).apply { tabletMode = true; standbyResumePending = false }
+        VoiceListener.stop()
+        com.tanush.stashr.hub.ui.JarvisBubble.onFront()
+        PinGate.lock()
+        setHome(c, false)
+    }
+
+    fun applyRemoteExit(ctx: Context) {
+        val c = ctx.applicationContext
+        Prefs(ctx).apply { tabletMode = false; standbyResumePending = false }
+        setHome(c, true)
     }
 
     /** Stashr as the Home app (the dashboard alias) or not: off hands the Home button back to the tablet's own launcher. */
