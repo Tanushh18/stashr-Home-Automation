@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "Stashr Chat",
+    "slug": "stashr-chat",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#08121a",
+    "icon": "../client/public/icons/icon-512.png",
+    "android": {
+      "package": "com.tanush.stashr.chat",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "../client/public/icons/maskable-512.png",
+        "backgroundColor": "#08121a"
+      },
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "extra": {
+      "chatUrl": "https://stashr.tanush.qd.je/chat?new=1"
+    }
+  }
+}
