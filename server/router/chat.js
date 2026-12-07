@@ -23,6 +23,7 @@
  * and speech synthesis). Conversations stay in the browser (IndexedDB): the server keeps only the settings.
  */
 const express = require("express");
+const settingsLib = require("../aiGateway/lib/settings");
 const authenticate = require("../middlewares/authenticate");
 const rateLimit = require("../middlewares/rateLimit");
 const ChatSettings = require("../models/chatSettings");
@@ -283,6 +284,7 @@ router.post("/completions", maybeAuth, chatLimiter, limitGuests, async (req, res
     const teacher = module.exports.teacher;
     try {
         c = await connectionFor(req);
+        const groqEnabled = (await settingsLib.getSettings()).fallback.enabled !== false;
         // whose lessons the model is given and who its new lessons are kept for: the visitor's are the admin's
         const learner = req.guest ? (c.owner ? { _id: c.owner._id, email: c.owner.email } : null) : req.rootUser;
         const view = publicView(c.s);
