@@ -10,9 +10,10 @@ test("signed-in users always see the vault group", () => {
   assert.deepEqual(groups[0].items.map((i) => i.to), ["/dashboard", "/passwords", "/security-center"]);
 });
 
-test("feature flags hide their entries and empty groups disappear", () => {
+test("feature flags hide their entries; the personal AI API keeps Workspace visible", () => {
   const groups = navGroups({ features: { photos: false, chat: false, projects: false, smartHome: false, money: false, servers: false, services: false, cron: false } });
-  assert.deepEqual(groups.map((g) => g.id), ["vault"]);
+  assert.deepEqual(groups.map((g) => g.id), ["vault", "workspace"]);
+  assert.deepEqual(groups[1].items.map((item) => item.to), ["/ai"]);
 });
 
 test("Money sits in Workspace by default and follows its feature flag", () => {
