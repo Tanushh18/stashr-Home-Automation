@@ -26,7 +26,6 @@ export function navGroups(profile) {
         // Stashr Chat: a ChatGPT-style chat on the account's own API key (also installable on its own at /chat-app)
         ...(on(f, "chat") ? [{ to: "/chat", label: "Chat", icon: "chat" }] : []),
         ...(on(f, "projects") ? [{ to: "/projects", label: "Projects", icon: "folder" }] : []),
-        ...(on(f, "smartHome") ? [{ to: "/jarvis", label: "Jarvis", icon: "jarvis" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/smart-home", label: "Smart home", icon: "tv" }, { to: "/places", label: "Places by phone", icon: "pin" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/services", label: "Services", icon: "send", children: [
           { to: "/whatsapp", label: "WhatsApp sender", icon: "send" },
