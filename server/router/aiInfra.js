@@ -125,7 +125,7 @@ router.get("/admin/overview", adminOnly, wrap(async (req, res) => {
     activeUsersToday: todayRows.length, activeKeys, enabledUsers: users.length,
     requestsPerUserToday: todayRows.map((r) => ({ userId: r._id, label: names.get(r._id) || r._id, requests: r.requests, tokens: r.tokens })),
     requestsPerUserMonth: perUser.map((r) => ({ userId: r._id, label: names.get(r._id) || r._id, requests: r.requests, tokens: r.tokens })),
-    fallback: { mode: settings.fallback.mode, requests: t.fallback },
+    fallback: { mode: settings.fallback.mode, enabled: settings.fallback.enabled !== false, requests: t.fallback },
     chatAnswers: { model: chatAnswers ? chatAnswers.modelAnswers : 0, groq: chatAnswers ? chatAnswers.groqAnswers : 0, total: chatAnswers ? chatAnswers.modelAnswers + chatAnswers.groqAnswers : 0 }
   });
 }));
