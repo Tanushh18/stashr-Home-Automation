@@ -82,6 +82,18 @@ async function serversData(owner, { deps = {} } = {}) {
         at: Date.now(),
         own: { up: live.filter((s) => s.up).length, total: live.length, parked: own.length - live.length, down: live.filter((s) => !s.up).map(serverName) },
         oracle: oracle ? { cpu: Math.round(oracle.sys.cpu || 0), mem: Math.round((oracle.sys.mem && oracle.sys.mem.pct) || 0) } : null,
+        oracleSpecs: oracle ? {
+            server: serverName(oracle.s), status: oracle.s.up ? "UP" : "DOWN",
+            cpuPercent: oracle.sys.cpu ?? null,
+            memory: oracle.sys.mem || null,
+            disk: oracle.sys.disk || null,
+            uptimeSeconds: oracle.s.uptimeSeconds ?? null,
+            cores: oracle.s.stats && oracle.s.stats.system && oracle.s.stats.system.machine ? oracle.s.stats.system.machine.cores : null,
+            cpuModel: oracle.s.stats && oracle.s.stats.system && oracle.s.stats.system.machine ? oracle.s.stats.system.machine.cpuModel : "",
+            platform: oracle.s.stats && oracle.s.stats.system && oracle.s.stats.system.machine ? oracle.s.stats.system.machine.platform : "",
+            architecture: oracle.s.stats && oracle.s.stats.system && oracle.s.stats.system.machine ? oracle.s.stats.system.machine.arch : "",
+            requestsPerMinute: oracle.sys.reqPerMin ?? null
+        } : null,
         hot: loads.filter((x) => x !== oracle && ((x.sys.cpu || 0) > 85 || ((x.sys.mem || {}).pct || 0) > 90)).map((x) => serverName(x.s)),
         sites: {
             up: checks.filter((c) => c.ok).length, total: checks.length,
