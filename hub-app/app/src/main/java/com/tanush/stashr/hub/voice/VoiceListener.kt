@@ -49,26 +49,15 @@ object VoiceListener {
     private var failures = 0
     @Volatile private var lastStatus = "off"
 
+    /** Ambient wake listening is disabled: Jarvis must never activate from background speech. */
     fun start(ctx: Context) {
-        val c = ctx.applicationContext
+        active = false
         main.post {
-            app = c
-            if (Prefs(c).tabletMode) { lastStatus = "tablet mode"; return@post }
-            if (!Prefs(c).voiceOn) { lastStatus = "off"; return@post }
-            if (!Prefs(c).jarvisOn) { lastStatus = "Jarvis is switched off"; return@post }
-            if (ContextCompat.checkSelfPermission(c, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { lastStatus = "no microphone permission"; return@post }
-            if (!SpeechRecognizer.isRecognitionAvailable(c)) { lastStatus = "not available"; return@post }
-            if (Prefs(c).wakeScreenOnly && !screenOn) { lastStatus = "resting (screen off)"; return@post }
-            if (active) return@post
-            active = true
-            // The on-device "Hey Jarvis" detector first. Android's recognizer loop (always busy, beeps on some tablets) only when the
-            // detector cannot run here AND it was switched on in the dashboard; otherwise the core is tapped to talk.
-            val w = wake ?: try { WakeWord(c) { main.post { onWakeWord() } }.also { wake = it } } catch (e: Throwable) { null }
-            w?.stop()           // a detector that stopped itself on a wake is started fresh
-            if (w != null && w.start()) { lastStatus = "on"; watchdog(); return@post }
-            if (!Prefs(c).wakeLoopFallback) { active = false; lastStatus = "wake word unavailable (tap the core to talk)"; return@post }
-            lastStatus = "on"
-            listen()
+            wake?.stop()
+            main.removeCallbacksAndMessages(null)
+            try { recognizer?.cancel(); recognizer?.destroy() } catch (_: Exception) { }
+            recognizer = null
+            lastStatus = "disabled for safety — open Jarvis manually"
         }
     }
 
