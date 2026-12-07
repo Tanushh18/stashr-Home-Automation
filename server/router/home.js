@@ -148,6 +148,9 @@ router.put("/home/devices/:id/standby", authenticate, writeLimiter, async (req, 
         if (d.syncPaused) return res.status(409).json({ error: "Resume syncing before changing tablet mode." });
         if (Boolean(d.standby) === standby) return res.json({ ok: true, standby, online: Boolean(d.online) && home.isOnline(d) });
         await HomeDevice.updateOne({ _id: d._id }, { $set: { standby, ...(standby ? { online: false } : {}) } });
+        if (!standby) {
+            await HomeDevice.updateOne({ _id: d._id }, { $set: { "commands.$[c].createdAt": new Date(), "commands.$[c].status": "pending" } }, { arrayFilters: [{ "c.status": { $in: ["pending", "sent"] } }] });
+        }
         await record({ owner: d.owner, device: d._id, deviceName: d.name, kind: standby ? "standby_on" : "standby_off", text: standby ? `📴 ${d.name}: Stashr mode switched off from the website` : `✅ ${d.name}: Stashr mode switched on from the website` }).catch(() => {});
         return res.json({ ok: true, standby, online: false, applied: Boolean(d.controlSeenAt) && Date.now() - new Date(d.controlSeenAt).getTime() < 45 * 1000 });
     } catch (e) { return fail(res, e, "Could not change tablet mode."); }
