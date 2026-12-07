@@ -8,6 +8,7 @@ const sensitive = (messages) => messages.some((m) => SECRET.test(m.content) || P
 /** May this request be sent off the VM? Returns { ok } or { ok:false, reason }. */
 function eligible({ settings, user, key, messages }) {
   const f = settings.fallback;
+  if (f.enabled === false) return { ok: false, reason: "groq_disabled" };
   if (f.mode !== "groq-fallback") return { ok: false, reason: "fallback_off" };
   if (!apiKey()) return { ok: false, reason: "no_groq_key" };
   if (!user.allowFallback) return { ok: false, reason: "user_not_allowed" };
