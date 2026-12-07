@@ -148,7 +148,7 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
         const rawTasks = await HomeTask.find(taskQuery).sort({ createdAt: -1, _id: -1 }).skip(w.skip).limit(w.pageSize).lean();
         const commandIds = rawTasks.filter((t) => ["li_apply", "nk_apply", "li_search", "nk_search"].includes(t.type)).map((t) => t.commandId);
         const linkedJobs = commandIds.length ? await require("../models/liJob").find({ owner, commandId: { $in: commandIds } })
-            .select("title company location platform status result score scoreWhy events updatedAt appliedAt").lean() : [];
+            .select("commandId title company location platform status result score scoreWhy events updatedAt appliedAt").lean() : [];
         const byCommand = new Map(linkedJobs.map((j) => [j.commandId, j]));
         const tasks = rawTasks.map((t) => {
             const job = byCommand.get(t.commandId);
