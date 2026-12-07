@@ -105,7 +105,7 @@ hub("show_room", "show_room", {}, "Show who is in which room on the tablet", "Sh
 hub("camera_snapshot", "camera", { action: "snapshot" }, "Take a photo with the tablet camera", "Taking a photo with the tablet camera.");
 hub("camera_arm", "camera", { action: "arm" }, "Arm the tablet camera (motion alerts)", "The tablet camera is armed.", { confirm: true });
 hub("camera_disarm", "camera", { action: "disarm" }, "Disarm the tablet camera", "The tablet camera is disarmed.", { confirm: true });
-hub("announce", "announce", (c) => ({ text: String(c.args.text || "").slice(0, 200), speak: true }), "Say a message out loud on the home tablet (text)", "Announcing it on the tablet.");
+hub("announce", "announce", (c) => ({ text: String(c.args.text || "").slice(0, 200), speak: false }), "Show a message on the home tablet (text)", "Announcing it on the tablet.");
 
 /* ── TV ── */
 add("tv_message", "TV", "Show a short message on the TV screen (text)", (c) => deviceCommand(c, "tv", "notify", { text: String(c.args.text || "").slice(0, 200) }, "Showing it on the TV."));
