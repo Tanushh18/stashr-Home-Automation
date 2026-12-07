@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
   getReminders, addReminder, saveReminder, cancelReminder, doneReminder, sendReminderNow,
-  getReminderBoard, getReminderQueue, findReminderLeads
+  getReminderBoard, findReminderLeads
 } from "../../api/client";
 import { Section, Skeleton, useConfirm } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
