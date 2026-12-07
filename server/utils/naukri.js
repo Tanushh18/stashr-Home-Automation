@@ -30,7 +30,10 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     const local = automation.localParts(now, s.timezone);
     if (!li.inWindow(s, local.minutes)) return { idle: "outside the time window" };
     const done = await LiJob.countDocuments({ owner, ...NK, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
-    if (done >= (Number(s.dailyLimit) || 15)) return { idle: "daily limit reached" };
+    const dailyLimit = Math.max(1, Number(s.dailyLimit) || 15);
+    if (done >= dailyLimit) return { idle: "daily limit reached" };
+    const applicationsLeft = dailyLimit - done;
+    const minutesLeft = li.windowRemainingMinutes(s, local.minutes);
     const inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
     // Few jobs in line (LOW_LINE or fewer): the tablet searches again during the gap, so the line does not run dry.
     const inLine = await LiJob.countDocuments({ owner, ...NK, status: { $in: ["found", "queued"] } });
@@ -74,7 +77,7 @@ async function applyNext(owner, s, tablet, next, now, random) {
     const entry = await automation.queue(tablet, "nk_apply", { jobId: String(next._id), title: next.title, company: next.company, search: next.search || next.title, location: next.searchLocation || "", submit: s.submit === true, myYears });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { at: new Date(now), step: "sent_to_tablet", note: s.submit ? "Opening it in Naukri" : "Opening it in Naukri (dry run: Apply is not pressed)" } } });
-    await NkSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + li.gapMs(s, random)) } });
+    await NkSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + li.nextApplicationGapMs(s, random, minutesLeft, applicationsLeft)) } });
     return { applying: String(next._id) };
 }
 
