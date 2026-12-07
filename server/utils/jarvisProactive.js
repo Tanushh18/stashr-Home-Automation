@@ -117,7 +117,7 @@ async function hud(owner) {
     ]);
     return {
         at: Date.now(),
-        servers: srv ? { up: srv.own.up + srv.sites.up, total: srv.own.total + srv.sites.total, down: [...srv.own.down, ...srv.sites.down.map((d) => d.name)].slice(0, 4), oracle: srv.oracle, checkedAt: srv.at } : null,
+        servers: srv ? { up: srv.own.up + srv.sites.up, total: srv.own.total + srv.sites.total, down: [...srv.own.down, ...srv.sites.down.map((d) => d.name)].slice(0, 4), oracle: srv.oracle, oracleSpecs: srv.oracleSpecs || null, checkedAt: srv.at } : null,
         phones: phones.filter((x) => x.state !== "paused").map((x) => ({ person: x.person, state: x.state, place: x.place || "", km: x.distanceKm ?? null, battery: x.battery ? x.battery.pct : null, charging: Boolean(x.battery && x.battery.charging), doing: x.doingText || "" })),
         money: money ? { month: money.month, out: Math.round(money.totals.debit || 0), in: Math.round(money.totals.credit || 0) } : null,
         bills: bills ? bills.text : "",
