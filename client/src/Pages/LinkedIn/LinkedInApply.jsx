@@ -96,17 +96,17 @@ function QuestionRow({ q, onSaved }) {
     <tr>
       <td>{q.text}{q.status === "pending" ? <div className="wa-muted">{q.jobs} job(s) waiting{q.askedAt ? ` · asked in Telegram ${ago(q.askedAt)}` : ""}</div> : null}</td>
       <td>
-        {q.options.length ? (
-          <select className="wa-input is-short" value={v} disabled={busy} onChange={(e) => { setV(e.target.value); save(e.target.value); }}>
-            <option value="">—</option>
-            {q.options.map((o) => <option key={o} value={o}>{o}</option>)}
-          </select>
-        ) : (
-          <span className="wa-row" style={{ margin: 0 }}>
+        <span className="wa-row" style={{ margin: 0 }}>
+          {q.options.length ? (
+            <select className="wa-input is-short" value={v} disabled={busy} onChange={(e) => setV(e.target.value)}>
+              <option value="">—</option>
+              {q.options.map((o) => <option key={o} value={o}>{o}</option>)}
+            </select>
+          ) : (
             <input className="wa-input is-short" value={v} disabled={busy} inputMode={q.kind === "number" ? "decimal" : "text"} placeholder={q.kind === "number" ? "a number" : "answer"} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && v.trim()) save(v.trim()); }} />
-            <button className="rd-btn" disabled={busy || !v.trim() || v === q.answer} onClick={() => save(v.trim())}>Save</button>
-          </span>
-        )}
+          )}
+          <button className="rd-btn" disabled={busy || !v.trim() || v === q.answer} onClick={() => save(v.trim())}>{busy ? "Saving…" : "Save"}</button>
+        </span>
       </td>
       <td>
         {q.status === "pending" ? <span className="wa-pill is-warn">waiting</span> : SOURCE[q.source] || q.source}
