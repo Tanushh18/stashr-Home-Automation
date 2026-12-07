@@ -167,6 +167,28 @@ function gapMs(s, random = Math.random) {
     return Math.round((lo + random() * (hi - lo)) * 60000);
 }
 
+/** Minutes left before today's configured window closes (also supports a window crossing midnight). */
+function windowRemainingMinutes(s, minutes) {
+    const a = automation.toMinutes(s.from), b = automation.toMinutes(s.to);
+    if (a === null || b === null) return Infinity;
+    if (a === b) return 0;
+    if (a < b) return minutes >= a && minutes < b ? b - minutes : 0;
+    if (minutes >= a) return 1440 - minutes + b;
+    return minutes < b ? b - minutes : 0;
+}
+
+/** Keep the configured random gap whenever it fits. When the remaining window is tight,
+ * cap the wait so the remaining daily target is not lost just because the configured gap is long.
+ * The next job can start now; only the waits after it are spread across the remaining window.
+ */
+function nextApplicationGapMs(s, random = Math.random, minutesLeft = Infinity, applicationsLeft = 1) {
+    const configured = gapMs(s, random);
+    const remaining = Math.max(1, Math.floor(Number(applicationsLeft) || 1));
+    if (remaining <= 1 || !Number.isFinite(minutesLeft)) return configured;
+    const fairShareMs = Math.max(0, Number(minutesLeft)) * 60000 / (remaining - 1);
+    return Math.min(configured, fairShareMs);
+}
+
 /** Jobs that waited for answers and now have them all go back in line. Returns how many. */
 async function releaseAnswered(owner) {
     const waiting = await LiJob.find({ owner, status: "needs_answer" }).lean();
@@ -210,7 +232,10 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
 
     // Real sending counts only applications really sent today; a dry run counts its filled forms (so it never runs all day).
     const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
-    if (done >= (Number(s.dailyLimit) || 15)) return { idle: "daily limit reached" };
+    const dailyLimit = Math.max(1, Number(s.dailyLimit) || 15);
+    if (done >= dailyLimit) return { idle: "daily limit reached" };
+    const applicationsLeft = dailyLimit - done;
+    const minutesLeft = windowRemainingMinutes(s, local.minutes);
     const inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
     // Few jobs in line (LOW_LINE or fewer): the tablet searches again during the gap, so the line is not left to run dry.
     const inLine = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } });
@@ -246,7 +271,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: next.search || next.title, location: next.searchLocation || "", submit: s.submit === true });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", s.submit ? "Opening it on the tablet" : "Opening it on the tablet (dry run: it stops before Submit)")], $slice: -MAX_EVENTS } } });
-    await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + gapMs(s, random)) } });
+    await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + nextApplicationGapMs(s, random, minutesLeft, applicationsLeft)) } });
     return { applying: String(next._id) };
 }
 
@@ -659,4 +684,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
