@@ -32,6 +32,8 @@ const homeDeviceSchema = new mongoose.Schema({
     syncPaused: { type: Boolean, default: false },
     // Tablet mode, switched on the tablet itself: it is used as a plain tablet, nothing of Stashr runs on it, and every command waits for it.
     standby: { type: Boolean, default: false },
+    // Last lightweight control-only check-in while the tablet is in Stashr standby mode.
+    controlSeenAt: { type: Date },
     onlineSince: { type: Date },
     warmUntil: { type: Date },          // safe mode: no screen jobs until then (it just came back after being away)
     // Hub only: every device the tablet has seen on the Wi-Fi, keyed by address, with first/last seen.
