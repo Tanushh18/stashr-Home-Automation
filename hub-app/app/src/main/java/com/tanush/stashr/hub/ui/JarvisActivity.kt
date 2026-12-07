@@ -104,6 +104,8 @@ class JarvisActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        showQuickLook()
+        return
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ui = Ui(this, dark = true)
         val root = FrameLayout(this).apply { setBackgroundColor(Hud.BG) }
@@ -221,6 +223,131 @@ class JarvisActivity : Activity() {
     }
 
     // "Hey Jarvis" while this screen is open (or anywhere on the tablet) brings it here: start talking, with the question if one was said.
+
+    /** Read-only Jarvis quick-look: no microphone, no command execution, no speech output. */
+    private fun showQuickLook() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 24, 24, 24)
+            setBackgroundColor(Color.rgb(5, 13, 22))
+        }
+        val title = TextView(this).apply {
+            text = "J.A.R.V.I.S.  //  STASHR QUICK LOOK"
+            textSize = 24f
+            setTextColor(Color.rgb(75, 220, 245))
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        root.addView(title)
+        val subtitle = TextView(this).apply {
+            text = "Read-only system summaries · voice and actions disabled"
+            textSize = 13f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, 8, 0, 16)
+        }
+        root.addView(subtitle)
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val refresh = TextView(this).apply {
+            text = "  REFRESH  "
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(16, 12, 16, 12)
+            setBackgroundColor(Color.rgb(20, 80, 105))
+        }
+        val home = TextView(this).apply {
+            text = if (com.tanush.stashr.hub.core.Prefs(this@JarvisActivity).jarvisHome) "  HOME SCREEN: FIXED  " else "  FIX AS HOME SCREEN  "
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(16, 12, 16, 12)
+            setBackgroundColor(Color.rgb(30, 75, 65))
+            setOnClickListener {
+                val p = com.tanush.stashr.hub.core.Prefs(this@JarvisActivity)
+                p.jarvisHome = !p.jarvisHome
+                text = if (p.jarvisHome) "  HOME SCREEN: FIXED  " else "  FIX AS HOME SCREEN  "
+            }
+        }
+        controls.addView(refresh)
+        controls.addView(home)
+        root.addView(controls)
+        val status = TextView(this).apply {
+            text = "Loading Stashr summaries…"
+            textSize = 14f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, 16, 0, 16)
+        }
+        root.addView(status)
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        }
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+
+        fun row(label: String, value: String) {
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(8, 8, 8, 8) }
+            line.addView(TextView(this).apply {
+                text = label
+                textSize = 13f
+                setTextColor(Color.rgb(80, 210, 230))
+            }, LinearLayout.LayoutParams(0, -2, 0.38f))
+            line.addView(TextView(this).apply {
+                text = value
+                textSize = 13f
+                setTextColor(Color.WHITE)
+            }, LinearLayout.LayoutParams(0, -2, 0.62f))
+            content.addView(line)
+            val divider = View(this).apply { setBackgroundColor(Color.rgb(35, 55, 70)) }
+            content.addView(divider, LinearLayout.LayoutParams(-1, 1))
+        }
+        fun table(name: String, data: JSONObject) {
+            val heading = TextView(this).apply {
+                text = name.uppercase()
+                textSize = 16f
+                setTextColor(Color.rgb(75, 220, 245))
+                setPadding(0, 22, 0, 8)
+                typeface = android.graphics.Typeface.MONOSPACE
+            }
+            content.addView(heading)
+            val keys = data.keys()
+            var any = false
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = data.opt(key)
+                val shown = when (value) {
+                    null, JSONObject.NULL -> "—"
+                    is JSONObject -> value.toString()
+                    is org.json.JSONArray -> value.toString()
+                    else -> value.toString()
+                }
+                row(key.replace(Regex("([a-z])([A-Z])"), "$1 $2"), shown.take(500))
+                any = true
+            }
+            if (!any) row("Status", "No summary data returned")
+        }
+        fun load() {
+            status.text = "Refreshing…"
+            content.removeAllViews()
+            thread {
+                val results = linkedMapOf<String, JSONObject>()
+                var error: String? = null
+                try {
+                    val api = Api(applicationContext)
+                    results["TODAY"] = api.today()
+                    results["HOME & DEVICES"] = api.dashboard()
+                    results["ROOM STATUS"] = api.roomLive()
+                } catch (e: Exception) { error = e.message ?: "Could not reach Stashr" }
+                main.post {
+                    status.text = if (error == null) "Updated just now · read-only" else "Some summaries unavailable: $error"
+                    results.forEach { (name, data) -> table(name, data) }
+                    if (results.isEmpty()) row("Connection", error ?: "No data")
+                }
+            }
+        }
+        refresh.setOnClickListener { load() }
+        load()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // A person opened another app while the tablet is locked: the PIN pad.
@@ -234,7 +361,7 @@ class JarvisActivity : Activity() {
         super.onResume()
         // The "Hey Jarvis" loop keeps running while this screen is idle; it rests only while talk mode has the microphone.
         if (jarvisOff()) setState(OFF_TEXT, Reactor.IDLE) else if (state.text == OFF_TEXT.uppercase()) setState(IDLE_TEXT, Reactor.IDLE)
-        if (!conversation) wakeLoop(true)
+        VoiceListener.stop()
     }
 
     override fun onPause() {
@@ -243,7 +370,7 @@ class JarvisActivity : Activity() {
         turn++
         stopListening()
         JarvisVoice.stop()
-        wakeLoop(true)
+        VoiceListener.stop()
         super.onPause()
     }
 
