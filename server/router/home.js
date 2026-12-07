@@ -156,9 +156,9 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
         const taskQuery = { owner, ...(status === "all" ? {} : { status }) };
         const { pageParams, windowOf } = require("../utils/paging");
         const w = windowOf(await HomeTask.countDocuments(taskQuery), pageParams(req.query, { size: 20, max: 100 }));
-        const taskSort = status === "queued" || status === "sent"
-            ? { priority: 1, createdAt: 1, _id: 1 }
-            : { createdAt: -1, _id: -1 };
+        const taskSort = status === "done" || status === "failed"
+            ? { createdAt: -1, _id: -1 }
+            : { priority: 1, createdAt: 1, _id: 1 }; // All / Upcoming / Sent: P1 reminders, P2 job applications, P3 WhatsApp sender
         const rawTasks = await HomeTask.find(taskQuery).sort(taskSort).skip(w.skip).limit(w.pageSize).lean();
         const commandIds = rawTasks.filter((t) => ["li_apply", "nk_apply", "li_search", "nk_search"].includes(t.type)).map((t) => t.commandId);
         const linkedJobs = commandIds.length ? await require("../models/liJob").find({ owner, commandId: { $in: commandIds } })
