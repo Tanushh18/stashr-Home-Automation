@@ -500,6 +500,7 @@ export const saveTelegram = (patch) => instance.put("/telegram/settings", patch)
 export const testTelegramBot = () => instance.post("/telegram/test", {}, { timeout: 60000 }).then((r) => r.data);
 /* Stashr Home: the TV, the tablet hub and the assistant. */
 export const getHomeDevices = () => instance.get("/home/devices").then((r) => r.data);
+export const getHomeTabletQueue = (params = {}) => instance.get("/home/tablet-queue", { params, timeout: 30000 }).then((r) => r.data);
 export const renameHomeDevice = (id, name) => instance.put(`/home/devices/${id}`, { name }).then((r) => r.data);
 export const setHomeSyncPaused = (id, paused) => instance.put(`/home/devices/${id}/sync`, { paused }).then((r) => r.data);
 export const setHomeTabletStandby = (id, standby) => instance.put(`/home/devices/${id}/standby`, { standby }).then((r) => r.data);
