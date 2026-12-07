@@ -256,6 +256,13 @@ export default function ChatPage({ standalone = false }) {
     });
   }, []);
   useEffect(() => { const f = (e) => setInstall(e); installWatchers.add(f); return () => installWatchers.delete(f); }, []);
+  useEffect(() => {
+    if (!standalone || !window.location.pathname.startsWith("/chat-app") || !("serviceWorker" in navigator)) return undefined;
+    let active = true;
+    navigator.serviceWorker.register("/chat-app/service-worker.js", { scope: "/chat-app/" })
+      .catch((error) => { if (active) console.warn("Stashr Chat install support could not register:", error); });
+    return () => { active = false; };
+  }, [standalone]);
   /* The installed app (/chat-app) has its own manifest, title and colour, like the Leads app. */
   useEffect(() => {
     if (!standalone) return undefined;
