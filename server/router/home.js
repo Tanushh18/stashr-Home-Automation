@@ -105,6 +105,8 @@ router.get("/home/devices", authenticate, async (req, res) => {
  * TabletTask is the paged audit trail for every queued, delivered and acknowledged task.
  */
 function localDayBounds(date, timeZone) {
+    try { new Intl.DateTimeFormat("en", { timeZone }).format(new Date(date)); }
+    catch { timeZone = "Asia/Kolkata"; }
     const dateText = automation.localParts(date, timeZone).date;
     const [year, month, day] = dateText.split("-").map(Number);
     const wall = Date.UTC(year, month - 1, day);
@@ -190,8 +192,8 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
             HomeTask.countDocuments({ owner, status: "sent" }),
             HomeTask.countDocuments({ owner, status: "done", doneAt: { $gte: day.start, $lt: day.end } }),
             HomeTask.countDocuments({ owner, status: "failed", doneAt: { $gte: day.start, $lt: day.end } }),
-            LiJob.countDocuments({ owner, day: day.date, status: "applied" }),
-            LiJob.countDocuments({ owner, day: day.date, status: "ready" }),
+            LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: day.date, status: "applied" }),
+            LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: day.date, status: "ready" }),
             LiJob.aggregate([{ $match: { owner } }, { $group: { _id: "$status", count: { $sum: 1 } } }])
         ]);
         const linkedin = Object.fromEntries(liCounts.map((x) => [x._id, x.count]));
