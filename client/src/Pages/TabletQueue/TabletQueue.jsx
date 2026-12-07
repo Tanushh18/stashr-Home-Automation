@@ -219,7 +219,7 @@ export default function TabletQueue() {
           <div><b>{reminders.leadBatches?.length || 0}</b><span>Lead batches active</span></div>
         </div>
       </section>}
-      <p className="ltq-footnote">Task totals count tablet commands acknowledged as completed or failed today in your account time zone. LinkedIn applications are also broken out separately, so the same application is not double-counted in the headline total.</p>
+      <p className="ltq-footnote">The headline counts each tablet command once (completed + failed) in your account time zone. LinkedIn figures are a separate breakdown, not added again. New tasks keep a 60-day audit trail; the one-time import can recover only the last 50 commands still retained on each device.</p>
     </>}
   </main>;
 }
