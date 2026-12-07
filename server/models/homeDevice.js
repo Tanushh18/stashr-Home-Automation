@@ -6,6 +6,7 @@ const commandSchema = new mongoose.Schema({
     id: { type: String, required: true },
     type: { type: String, required: true },
     args: { type: mongoose.Schema.Types.Mixed, default: {} },
+    priority: { type: Number, min: 0, max: 2 },
     status: { type: String, enum: ["pending", "sent", "done", "failed"], default: "pending" },
     result: { type: String, default: "" },
     createdAt: { type: Date, default: Date.now },
