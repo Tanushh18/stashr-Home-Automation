@@ -27,7 +27,7 @@ async function transition(device, commandId, status, { result, note, at = new Da
     const row = await TabletTask.findOne({ device, commandId: String(commandId) }).lean();
     if (!row) return null;
     const changed = row.status !== next || (result !== undefined && String(result || "") !== String(row.result || ""));
-    if (!changed && !note) return row;
+    if (!changed) return row;
     const set = { status: next };
     if (result !== undefined) set.result = String(result || "").slice(0, 1200);
     if (next === "sent" && !row.sentAt) set.sentAt = at;
@@ -41,8 +41,11 @@ async function transition(device, commandId, status, { result, note, at = new Da
 }
 
 /** Import the currently retained device records once, so the new queue is useful immediately after deployment. */
+const backfilledDevices = new Set();
 async function backfillDevice(device) {
     if (!device || !Array.isArray(device.commands) || !device.commands.length) return;
+    const deviceKey = String(device._id);
+    if (backfilledDevices.has(deviceKey)) return;
     const ops = device.commands.filter((c) => c && c.id && c.type).map((c) => {
         const status = stateOf(c.status || "pending");
         const createdAt = asDate(c.createdAt);
@@ -63,6 +66,7 @@ async function backfillDevice(device) {
         };
     });
     if (ops.length) await TabletTask.bulkWrite(ops, { ordered: false });
+    backfilledDevices.add(deviceKey);
 }
 
 module.exports = { queued, transition, backfillDevice, stateOf };
