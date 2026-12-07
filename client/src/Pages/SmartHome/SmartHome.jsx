@@ -14,7 +14,6 @@ import { RoomLabCard } from "./RoomLab";
 import { TrailCard } from "./TrailMap";
 import { TelegramCheckCard } from "./TelegramCheck";
 import LearnedPlacesCard from "./LearnedPlacesCard";
-import JarvisCard from "./Jarvis";
 import { HealthCard, healthCounts, AppCostCard, InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, AlertsCard, TvTimeCard, ScenesCard, SchedulesCard, PlacesCard, SpeedCard, CameraCard, SlideshowCard, useHomeSettings } from "./HomeExtras";
 import "../Render/RenderDashboard.css";
 import "./SmartHome.css";
@@ -450,7 +449,6 @@ export default function SmartHome() {
       </nav>
       {tab === "overview" ? (<CardBoundary key="overview"><>
         {(() => { const c = healthCounts(list); return c.bad ? <p className="sh-bad" role="status">{c.bad} thing{c.bad > 1 ? "s" : ""} on your devices need{c.bad > 1 ? "" : "s"} fixing. <button type="button" className="rd-btn rd-btn--quiet" onClick={() => goTo("health")}>Open the health check</button></p> : null; })()}
-        <JarvisCard onDone={load} />
         <HomeScreenCard />
         <FeaturesCard home={home} devices={list} goTo={goTo} />
         <Section title="What happened" subtitle="The last 60 days are kept">
