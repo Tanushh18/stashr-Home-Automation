@@ -33,7 +33,7 @@ async function say(owner, text, { urgent = false } = {}) {
     const automation = require("./homeAutomation");
     const hub = (await HomeDevice.find({ owner, kind: "hub" }).sort({ lastSeen: -1 }).limit(1).lean())[0];
     if (!hub) return false;
-    await automation.queue(hub, "announce", { text: String(text).slice(0, 200), speak: true, urgent }, { note: "Jarvis" }).catch(() => null);
+    await automation.queue(hub, "announce", { text: String(text).slice(0, 200), speak: false, urgent }, { note: "Jarvis" }).catch(() => null);
     return true;
 }
 
