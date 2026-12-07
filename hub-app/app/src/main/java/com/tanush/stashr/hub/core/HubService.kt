@@ -66,6 +66,7 @@ class HubService : LifecycleService() {
     }
     private fun receivedIds(): JSONArray = synchronized(received) { JSONArray(received.keys.toList()) }
     private var wakeLock: PowerManager.WakeLock? = null
+    private var controlWakeLock: PowerManager.WakeLock? = null
     private var firstFailAt = 0L
     private var lastDashboardAt = 0L
     private var lastScanAt = 0L
@@ -77,7 +78,7 @@ class HubService : LifecycleService() {
         running = this
         stopped = true
         startInForeground(Prefs(this).tabletMode)
-        if (!Prefs(this).tabletMode) startActiveComponents()
+        if (!Prefs(this).tabletMode) startActiveComponents() else startControlPolling()
         lifecycleScope.launch { loop() }
     }
 
@@ -122,6 +123,19 @@ class HubService : LifecycleService() {
         LocalServer.ensureStarted(this)
     }
 
+    /** Keeps CPU time for the small control poll; no sensors or scans run in this mode. */
+    private fun startControlPolling() {
+        if (controlWakeLock?.isHeld == true) return
+        controlWakeLock = getSystemService(PowerManager::class.java)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "stashr:tablet-control")
+            ?.apply { setReferenceCounted(false); acquire() }
+    }
+
+    private fun stopControlPolling() {
+        try { if (controlWakeLock?.isHeld == true) controlWakeLock?.release() } catch (e: Exception) { }
+        controlWakeLock = null
+    }
+
     /** Stops every active feature before entering remote-control-only standby. */
     private fun stopActiveComponents() {
         if (stopped) return
@@ -137,6 +151,7 @@ class HubService : LifecycleService() {
 
     override fun onDestroy() {
         if (!stopped) stopActiveComponents()
+        stopControlPolling()
         running = null
         super.onDestroy()
     }
@@ -168,12 +183,14 @@ class HubService : LifecycleService() {
                 if (!Prefs(this).paired) { stopSelf(); return }
                 if (Prefs(this).tabletMode) {
                     if (!stopped) { stopActiveComponents(); startInForeground(true) }
+                    startControlPolling()
                     withContext(Dispatchers.IO) { TabletMode.resumeOnServer(this@HubService) }
                     val control = withContext(Dispatchers.IO) { api.tabletControl() }
                     lastReport = System.currentTimeMillis()
                     lastError = ""
                     Health.success("tablet-control")
                     if (!control.optBoolean("standby", true)) {
+                        stopControlPolling()
                         TabletMode.applyRemoteExit(this@HubService)
                         startInForeground(false)
                     } else {
@@ -182,6 +199,7 @@ class HubService : LifecycleService() {
                     }
                     continue
                 }
+                stopControlPolling()
                 if (stopped) { startActiveComponents(); startInForeground(false) }
                 withContext(Dispatchers.IO) { TabletMode.resumeOnServer(this@HubService) }
                 val now = System.currentTimeMillis()
