@@ -359,8 +359,6 @@ function ThreeLink({ onChanged }) {
     setBusy("origins");
     try { setOrigins((await getWaOrigins()).origins); } catch (e) { toast.error(errorMessage(e)); } finally { setBusy(""); }
   }, []);
-  useEffect(() => { if (link && link.connected) loadOrigins(); }, [link, loadOrigins]);
-
   const connect = async () => {
     setBusy("connect");
     try { const r = await connectWaLink(mobile, mpin); setMpin(""); toast.success(`Connected as ${r.name || r.mobile}.`); await loadLink(); }
@@ -387,8 +385,8 @@ function ThreeLink({ onChanged }) {
         </div>
       ) : (
         <>
-          <div className="wa-row"><span className="wa-pill">Connected as {link.name || link.mobile}</span><button className="rd-btn is-quiet" disabled={busy !== ""} onClick={loadOrigins}>Refresh</button><button className="rd-btn is-quiet" onClick={async () => { if (window.confirm("Disconnect We Three? Sheets already imported stay.")) { await disconnectWaLink(); setOrigins(null); await loadLink(); } }}>Disconnect</button></div>
-          {!origins ? <Skeleton /> : (
+          <div className="wa-row"><span className="wa-pill">Connected as {link.name || link.mobile}</span><button className="rd-btn is-quiet" disabled={busy !== ""} onClick={loadOrigins}>{origins ? "Refresh sheets" : "Load sheets"}</button><button className="rd-btn is-quiet" onClick={async () => { if (window.confirm("Disconnect We Three? Sheets already imported stay.")) { await disconnectWaLink(); setOrigins(null); await loadLink(); } }}>Disconnect</button></div>
+          {!origins ? <p className="wa-muted">Load the We Three sheet names only when you need to import leads.</p> : (
             <table className="wa-table"><thead><tr><th>Sheet</th><th>Leads</th><th>Messaged</th><th /></tr></thead><tbody>
               {origins.map((o) => (
                 <tr key={o.name}><td>{o.name}</td><td>{o.count}</td><td>{o.sent}</td><td><button className="rd-btn" disabled={busy !== ""} onClick={() => importOne(o.name)}>{busy === "import:" + o.name ? "Importing..." : "Import unsent leads"}</button></td></tr>
@@ -581,14 +579,22 @@ function LatestMessages() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [openRow, setOpenRow] = useState("");
+  const requestInFlight = useRef(false);
   const load = useCallback(async () => {
+    if (requestInFlight.current) return;
+    requestInFlight.current = true;
     try {
       const r = await getWaSends({ page, pageSize, status });
       setRes(r);
       if (r.page !== page) setPage(r.page);                // the list shrank under the page: the server gave the last one
     } catch (e) { /* the overview above shows a lost connection; the last page stays */ }
+    finally { requestInFlight.current = false; }
   }, [page, pageSize, status]);
-  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
+  useEffect(() => {
+    load();
+    const t = setInterval(() => { if (document.visibilityState !== "hidden") load(); }, 15000);
+    return () => clearInterval(t);
+  }, [load]);
   const rows = (res && res.sends) || [];
   return (
     <Section title="Latest messages" subtitle="Every message the server handed to the tablet, and what the tablet answered."
@@ -624,15 +630,23 @@ export default function WhatsAppSender() {
   const [cAcct, setCAcct] = useState("business");
   const [split, setSplit] = useState(null);
   const editing = useRef(false);
+  const overviewInFlight = useRef(false);
 
   const load = useCallback(async () => {
+    if (overviewInFlight.current) return;
+    overviewInFlight.current = true;
     try {
       const d = await getWaOverview();
       setData(d); setError("");
       if (!editing.current) setSettings((cur) => cur || { dailyLimit: d.settings.dailyLimit, from: d.settings.from, to: d.settings.to, gapMin: d.settings.gapMin, gapMax: d.settings.gapMax });
     } catch (e) { setError(errorMessage(e)); }
+    finally { overviewInFlight.current = false; }
   }, []);
-  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
+  useEffect(() => {
+    load();
+    const t = setInterval(() => { if (document.visibilityState !== "hidden") load(); }, 15000);
+    return () => clearInterval(t);
+  }, [load]);
 
   const set = async (body, ok) => {
     try { await saveWaSettings(body); if (ok) toast.success(ok); await load(); } catch (e) { toast.error(errorMessage(e)); }
