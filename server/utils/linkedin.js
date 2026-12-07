@@ -106,7 +106,54 @@ const profileOf = (s) => {
     return { ...seed.DEFAULT_PROFILE, ...saved, skillYears: { ...seed.DEFAULT_PROFILE.skillYears, ...(saved.skillYears || {}) } };
 };
 
-/** How well a job title fits the resume: 0..1, and why. A title with a word from `avoid` (senior, lead...) scores 0. Pure. */
+/** Parse posting times such as "3 hours ago", "2 days ago", "1 week ago", or an absolute date. Pure. */
+function postedAtOf(value, now = now0()) {
+    if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : null;
+    if (typeof value === "number" && Number.isFinite(value)) return value < 1e12 ? value * 1000 : value;
+    const raw = String(value || "").trim();
+    if (!raw) return null;
+    const t = raw.toLowerCase().replace(/^reposted\\s+/, "").replace(/^posted\\s+/, "").replace(/^about\\s+/, "");
+    if (/^(just now|just posted|moments ago|today|new)$/.test(t)) return now;
+    if (/^yesterday$/.test(t)) return now - 86400000;
+    const rel = /(\\d+(?:\\.\\d+)?)\\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|mo|mos|month|months|y|yr|yrs|year|years)\\s*(?:ago)?/i.exec(t);
+    if (rel) {
+        const amount = Number(rel[1]), unit = rel[2].toLowerCase();
+        const factor = /^(m|min|mins|minute)/.test(unit) ? 60000
+            : /^(h|hr|hrs|hour)/.test(unit) ? 3600000
+            : /^(d|day)/.test(unit) ? 86400000
+            : /^(w|wk|wks|week)/.test(unit) ? 7 * 86400000
+            : /^(mo|mos|month)/.test(unit) ? 30 * 86400000 : 365 * 86400000;
+        return now - amount * factor;
+    }
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? parsed : null;
+}
+const RECENT_DAY_MS = 86400000;
+const RECENT_WEEK_MS = 7 * RECENT_DAY_MS;
+function recencyTier(job, now = now0()) {
+    const at = job && job.postedAt ? new Date(job.postedAt).getTime() : postedAtOf(job && job.posted, now);
+    if (!Number.isFinite(at)) return 2;
+    const age = Math.max(0, now - at);
+    return age <= RECENT_DAY_MS ? 0 : age <= RECENT_WEEK_MS ? 1 : 2;
+}
+function rankJobsForApply(jobs, now = now0()) {
+    return [...(jobs || [])].sort((a, b) => {
+        const recent = recencyTier(a, now) - recencyTier(b, now);
+        if (recent) return recent;
+        const match = (Number(b.score) || 0) - (Number(a.score) || 0);
+        if (match) return match;
+        const atA = a.postedAt ? new Date(a.postedAt).getTime() : postedAtOf(a.posted, now) || 0;
+        const atB = b.postedAt ? new Date(b.postedAt).getTime() : postedAtOf(b.posted, now) || 0;
+        return atB - atA
+            || (a.status === "queued" ? -1 : 0) - (b.status === "queued" ? -1 : 0)
+            || new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+    });
+}
+/** Match title + job requirements against skills and experience in the saved resume. Returns a 0..1 score and explanation. */
+function scoreJob(job, s) {
+    const title = String(job.title || "").toLowerCase();
+    // "sr." also matches "Sr.Data Analyst"; levels III/IV and "3/4" are senior grades.
+    const bad = [...(s.avoid || []), ...(s.learnedAvoid || [])].find((w) => w && new RegExp(`(^|[^a-z])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\/** How well a job title fits the resume: 0..1, and why. A title with a word from `avoid` (senior, lead...) scores 0. Pure. */
 function scoreJob(job, s) {
     const t = String(job.title || "").toLowerCase();
     // "sr." also matches "Sr.Data Analyst"; levels III/IV and "3/4" are senior grades.
@@ -123,6 +170,56 @@ function scoreJob(job, s) {
     const learned = words.reduce((n, w) => n + (Number(tw[w]) || 0), 0);
     if (hits.length) score = Math.min(1, Math.max(0, score + 0.15 * learned));
     const why = (hits.length ? `matches ${[...new Set(hits)].join(", ")}` : "no resume words in the title") + (learned ? ` · learned ${learned > 0 ? "+" : ""}${Math.round(learned * 100) / 100}` : "");
+    return { score: Math.round(score * 100) / 100, why };
+}")}${w.endsWith(".") ? "" : "([^a-z]|$)"}`).test(title))
+        || (/\b(iii|iv|v)\b|\b[3-9]\/[3-9]\b|\b(sde|engineer|analyst|developer)[ -]?(3|4|5)\b/.test(title) ? "a senior level" : null);
+    if (bad) return { score: 0, why: `title says “${bad}”` };
+    if (job.easyApply === false) return { score: 0, why: "not Easy Apply" };
+    const words = title.split(/[^a-z0-9.+#-]+/).filter(Boolean);
+    if (!words.length) return { score: 0, why: "no title" };
+    const roleHits = words.filter((w) => TARGET.includes(w));
+    const profile = profileOf(s || {});
+    const evidence = [job.title, job.description, Array.isArray(job.skills) ? job.skills.join(" ") : job.skills]
+        .filter(Boolean).join(" ").toLowerCase();
+    const skillList = Object.entries(profile.skillYears || {})
+        .filter(([skill, years]) => skill.length > 1 && Number(years) > 0)
+        .sort((a, b) => b[0].length - a[0].length);
+    const matched = [];
+    for (const [skill] of skillList) {
+        const escaped = skill.replace(/[.*+?^${}()|[\]\\]/g, "\\/** How well a job title fits the resume: 0..1, and why. A title with a word from `avoid` (senior, lead...) scores 0. Pure. */
+function scoreJob(job, s) {
+    const t = String(job.title || "").toLowerCase();
+    // "sr." also matches "Sr.Data Analyst"; levels III/IV and "3/4" are senior grades.
+    const bad = [...(s.avoid || []), ...(s.learnedAvoid || [])].find((w) => w && new RegExp(`(^|[^a-z])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${w.endsWith(".") ? "" : "([^a-z]|$)"}`).test(t))
+        || (/\b(iii|iv|v)\b|\b[3-9]\/[3-9]\b|\b(sde|engineer|analyst|developer)[ -]?(3|4|5)\b/.test(t) ? "a senior level" : null);
+    if (bad) return { score: 0, why: `title says “${bad}”` };
+    if (job.easyApply === false) return { score: 0, why: "not Easy Apply" };
+    const words = t.split(/[^a-z0-9.+#-]+/).filter(Boolean);
+    if (!words.length) return { score: 0, why: "no title" };
+    const hits = words.filter((w) => TARGET.includes(w));
+    let score = Math.min(1, hits.length / Math.max(2, Math.min(words.length, 4)));
+    // What the nightly learning saw: titles like those you applied to rise, titles like those you skipped fall.
+    const tw = s.titleWeights || {};
+    const learned = words.reduce((n, w) => n + (Number(tw[w]) || 0), 0);
+    if (hits.length) score = Math.min(1, Math.max(0, score + 0.15 * learned));
+    const why = (hits.length ? `matches ${[...new Set(hits)].join(", ")}` : "no resume words in the title") + (learned ? ` · learned ${learned > 0 ? "+" : ""}${Math.round(learned * 100) / 100}` : "");
+    return { score: Math.round(score * 100) / 100, why };
+}");
+        if (new RegExp(`(^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`, "i").test(evidence)
+            && !matched.some((x) => x === skill || x.includes(skill) || skill.includes(x))) matched.push(skill);
+    }
+    const roleScore = Math.min(1, roleHits.length / Math.max(2, Math.min(words.length, 4)));
+    const skillScore = Math.min(1, matched.length / 5);
+    let score = Math.min(1, 0.55 * roleScore + 0.45 * skillScore);
+    const expMin = job.expMin !== undefined && job.expMin !== null ? Number(job.expMin) : expMinOf(job.experience);
+    const totalYears = Number(profile.totalExperienceYears) || 0;
+    if (expMin !== null && Number.isFinite(expMin) && expMin > totalYears + 1) score = Math.max(0, score - 0.25);
+    const tw = s.titleWeights || {};
+    const learned = words.reduce((n, w) => n + (Number(tw[w]) || 0), 0);
+    if (roleHits.length) score = Math.min(1, Math.max(0, score + 0.15 * learned));
+    const why = (matched.length ? `resume skills: ${matched.slice(0, 7).join(", ")}` : roleHits.length ? `role match: ${[...new Set(roleHits)].join(", ")}` : "weak resume match")
+        + (expMin !== null && Number.isFinite(expMin) && expMin > totalYears + 1 ? ` · asks ${expMin}+ years (resume: ${totalYears})` : "")
+        + (learned ? ` · learned ${learned > 0 ? "+" : ""}${Math.round(learned * 100) / 100}` : "");
     return { score: Math.round(score * 100) / 100, why };
 }
 
@@ -253,8 +350,11 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
 
     const minScore = Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.25;
     const LI = { platform: { $ne: "naukri" } };
-    const next = await LiJob.findOne({ owner, ...LI, status: "queued" }).sort({ updatedAt: 1 }).lean()
-        || await LiJob.findOne({ owner, ...LI, status: "found", score: { $gte: minScore } }).sort({ score: -1, createdAt: 1 }).lean();
+    const candidates = await LiJob.find({
+        owner, ...LI,
+        $or: [{ status: "queued" }, { status: "found", score: { $gte: minScore } }]
+    }).sort({ postedAt: -1, score: -1, createdAt: -1 }).limit(300).lean();
+    const next = rankJobsForApply(candidates, now)[0] || null;
     // A gap with few jobs in line: search (every few minutes) instead of idling. Nothing to apply to: search, every 25 minutes.
     if (inGap) {
         const r = await searchStep(owner, s, tablet, now, LOW_LINE_SEARCH_MS);
@@ -373,10 +473,10 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
     for (const raw of (Array.isArray(jobs) ? jobs : []).slice(0, 60)) {
         const title = String(raw.title || "").trim().slice(0, 200), company = String(raw.company || "").trim().slice(0, 200);
         if (!title || !company) continue;
-        let sc = scoreJob({ title, easyApply: raw.easyApply !== false }, s);
+        const expMin = expMinOf(raw.experience);
+        let sc = scoreJob({ title, description: raw.description, skills: raw.skills, experience: raw.experience, expMin, easyApply: raw.easyApply !== false }, s);
         // Naukri says the experience it wants ("3-6 Yrs"): more than a year above yours is skipped.
-        const expMin = naukri ? expMinOf(raw.experience) : null;
-        if (expMin !== null && expMin > years + 1) sc = { score: 0, why: `asks for ${expMin}+ years (you have ${years})` };
+        if (naukri && expMin !== null && expMin > years + 1) sc = { score: 0, why: `asks for ${expMin}+ years (you have ${years})` };
         // Naukri: companies in Gurgaon first (your choice). Other cities are not refused, they just wait behind.
         if (naukri && sc.score > 0) {
             const place = String(raw.location || "");
@@ -384,8 +484,11 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
             else if (place) sc = { score: Math.max(0.01, Math.round((sc.score - 0.15) * 100) / 100), why: `${sc.why}; not in Gurgaon (${place.slice(0, 40)})` };
         }
         const key = (naukri ? "nk|" : "") + keyOf(title, company);
+        const posted = String(raw.posted || "").slice(0, 60);
+        const postedAt = postedAtOf(posted);
         const r = await LiJob.updateOne({ owner, key }, {
-            $setOnInsert: { owner, key, platform, expMin, title, company, location: placeOf(raw.location), posted: String(raw.posted || "").slice(0, 60), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), easyApply: raw.easyApply !== false, score: sc.score, scoreWhy: sc.why, status: sc.score >= minScore ? "found" : "skipped", events: [event("found", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] }
+            $setOnInsert: { owner, key, platform, expMin, title, company, location: placeOf(raw.location), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), status: sc.score >= minScore ? "found" : "skipped", events: [event("found", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] },
+            $set: { score: sc.score, scoreWhy: sc.why, easyApply: raw.easyApply !== false, expMin, posted, ...(postedAt ? { postedAt: new Date(postedAt) } : {}) }
         }, { upsert: true });
         if (r.upsertedCount) { added++; if (sc.score >= minScore) fresh++; }
         if (raw.easyApply !== false) easy++;
@@ -680,4 +783,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
