@@ -326,7 +326,7 @@ router.post("/home/devices/:id/commands", authenticate, writeLimiter, async (req
         if (waiting >= home.MAX_COMMANDS) return res.status(429).json({ error: "Too many commands are waiting. Wait for the device to catch up." });
         const entry = { id: new mongoose.Types.ObjectId().toString(), ...command, status: "pending", result: "", createdAt: new Date() };
         await HomeDevice.updateOne({ _id: device._id }, { $push: { commands: { $each: [entry], $slice: -50 } } });
-        await require("../utils/tabletTaskLog").queued(device, entry, "website", `Added ${command.type.replace(/_/g, " ")} from Stashr`);
+        await require("../utils/tabletTaskLog").queued(device, entry, "website", `Added ${command.type.replace(/_/g, " ")} from Stashr`).catch((e) => console.warn("[tablet-queue] website enqueue audit failed:", e.message));
         await record({ owner: req.rootUser._id, device: device._id, deviceName: device.name, kind: "command", text: `Sent to ${device.name}: ${command.type}${command.args.name ? " " + command.args.name : ""}` });
         return res.status(202).json({ id: entry.id, queued: home.DURABLE.has(command.type), online: home.isOnline(device) });
     } catch (e) { return fail(res, e, "Could not send the command."); }
