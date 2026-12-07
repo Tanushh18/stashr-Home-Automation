@@ -173,12 +173,19 @@ router.post("/linkedin/questions/:id/suggest", authenticate, writeLimiter, async
             LiQuestion.find({ owner, status: "answered" }).select("text norm kind options answer source confidence").lean()
         ]);
         if (!question) return res.status(404).json({ error: "No such question." });
-        const suggestion = await brain.askModel(
-            { label: question.text, kind: question.kind, options: question.options || [], required: true, value: "" },
-            settings.profile || {}, bank, { local: false }
-        );
-        if (!suggestion || !suggestion.answer) return res.status(200).json({ ok: true, suggestion: null, reason: "No safe, confident suggestion is available. Personal questions are never suggested." });
-        res.json({ ok: true, suggestion: suggestion.answer, provider: suggestion.provider });
+        // Always use the merged resume profile (defaults + the facts saved from your resume), not only the sparse overrides.
+        const profile = li.profileOf(settings);
+        const field = { label: question.text, kind: question.kind, options: question.options || [], required: true, value: "" };
+        // Prefer the configured cloud/Groq pool for a quick answer. If it has no confident answer, use the trained local model,
+        // which can see the complete private resume profile. liBrain rejects personal/sensitive questions and UNKNOWN guesses.
+        let suggestion = await brain.askModel(field, profile, bank, { local: false });
+        if (!suggestion && question.suggestion) suggestion = { answer: question.suggestion, provider: "local" };
+        if (!suggestion) {
+            const localAnswer = await brain.suggest(field, profile, bank).catch(() => null);
+            if (localAnswer) suggestion = { answer: localAnswer, provider: "local" };
+        }
+        if (!suggestion || !suggestion.answer) return res.status(200).json({ ok: true, suggestion: null, reason: "No confident answer from the resume, Groq or the trained model. Personal/sensitive questions are never guessed." });
+        res.json({ ok: true, suggestion: suggestion.answer, provider: suggestion.provider, basedOn: "resume and saved answer bank", reviewRequired: true });
     } catch (e) { fail(res, e, "Could not generate an answer suggestion."); }
 });
 
