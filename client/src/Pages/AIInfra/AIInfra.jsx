@@ -18,11 +18,37 @@ const useLoad = (fn, deps = []) => {
 /* ---------------- Overview ---------------- */
 function Overview() {
   const [d, load] = useLoad(aiAdmin.overview);
+  const [settings, loadSettings, setSettings] = useLoad(aiAdmin.settings);
+  const [groqSaving, setGroqSaving] = useState(false);
   usePolling(load, 8000);
+  usePolling(loadSettings, 30000);
+  const groqEnabled = settings?.settings?.fallback?.enabled !== false;
+  const toggleGroq = async (enabled) => {
+    setGroqSaving(true);
+    try {
+      const saved = await aiAdmin.saveSettings({ fallback: { enabled } });
+      setSettings(saved);
+      toast.success(enabled ? "Groq API enabled" : "Groq API disabled");
+      load();
+    } catch (e) { fail(e); loadSettings(); }
+    finally { setGroqSaving(false); }
+  };
   if (!d) return <Empty>Loading real metrics…</Empty>;
   const s = d.service, h = d.host, t = d.totals;
   return (
     <>
+      <Card title="Groq API" hint="Global switch for Groq use in Stashr Chat and AI API fallback. When off, answers stay on local models; no Groq fallback is attempted.">
+        <div className="aii-row aii-between aii-wrap">
+          <div>
+            <strong>{groqEnabled ? "Groq is enabled" : "Groq is disabled"}</strong>
+            <div className="aii-dim">Current state is saved on the server and applies to all users.</div>
+          </div>
+          <label className="aii-check">
+            <input type="checkbox" checked={groqEnabled} disabled={!settings || groqSaving} onChange={(e) => toggleGroq(e.target.checked)} />
+            {groqSaving ? "Saving…" : "Enable Groq API"}
+          </label>
+        </div>
+      </Card>
       <div className="aii-kpis">
         <Kpi label="AI gateway" value={<Tone v={s.gatewayOnline ? "online" : "offline"} />} note={s.gatewayOnline ? `v${s.gatewayVersion} · ${s.gatewayRssMb} MB` : "last seen " + when(s.gatewayLastSeen)} />
         <Kpi label="Ollama" value={<Tone v={s.ollamaOnline ? "online" : "offline"} />} note={s.ollamaOnline ? "v" + s.ollamaVersion : s.ollamaError} />
