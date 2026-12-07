@@ -75,36 +75,15 @@ class HubService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         running = this
-        startInForeground()
-        // Tablet mode: nothing of Stashr runs (core/TabletMode.kt).
-        if (Prefs(this).tabletMode) { stopped = true; stopSelf(); return }
-        wakeLock = getSystemService(PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "stashr:hub")?.apply { setReferenceCounted(false); acquire() }
-        // Plugging in or unplugging changes the pace at once (fast on the charger), not after the next wait ends.
-        val powerFilter = android.content.IntentFilter().apply { addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED) }
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(powerReceiver, powerFilter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(powerReceiver, powerFilter)
-        }
-        CameraWatch.start(this)
-        // "Hey Jarvis" follows the screen: with the screen off the microphone is off (Prefs.wakeScreenOnly).
-        val screenFilter = android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) }
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(screenReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(screenReceiver, screenFilter)
-        }
-        VoiceListener.screen(this, getSystemService(PowerManager::class.java)?.isInteractive != false)
-        VoiceListener.start(this)
-        LocalServer.ensureStarted(this)
+        stopped = true
+        startInForeground(Prefs(this).tabletMode)
+        if (!Prefs(this).tabletMode) startActiveComponents()
         lifecycleScope.launch { loop() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        if (intent?.action == ACTION_REPORT_NOW) wake.trySend(Unit)
+        wake.trySend(Unit)
         return START_STICKY
     }
 
@@ -118,27 +97,53 @@ class HubService : LifecycleService() {
 
     private var stopped = false
 
-    override fun onDestroy() {
-        if (stopped) { running = null; super.onDestroy(); return }
-        try { unregisterReceiver(powerReceiver) } catch (e: Exception) { /* not registered */ }
-        try { unregisterReceiver(screenReceiver) } catch (e: Exception) { /* not registered */ }
+    /** Full tablet features; never started while the device is in the user's plain-tablet mode. */
+    private fun startActiveComponents() {
+        if (!stopped) return
+        stopped = false
+        wakeLock = getSystemService(PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "stashr:hub")?.apply { setReferenceCounted(false); acquire() }
+        val powerFilter = android.content.IntentFilter().apply { addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED) }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(powerReceiver, powerFilter, Context.RECEIVER_NOT_EXPORTED)
+        else { @Suppress("UnspecifiedRegisterReceiverFlag"); registerReceiver(powerReceiver, powerFilter) }
+        CameraWatch.start(this)
+        val screenFilter = android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
+        else { @Suppress("UnspecifiedRegisterReceiverFlag"); registerReceiver(screenReceiver, screenFilter) }
+        VoiceListener.screen(this, getSystemService(PowerManager::class.java)?.isInteractive != false)
+        VoiceListener.start(this)
+        LocalServer.ensureStarted(this)
+    }
+
+    /** Stops every active feature before entering remote-control-only standby. */
+    private fun stopActiveComponents() {
+        if (stopped) return
+        try { unregisterReceiver(powerReceiver) } catch (e: Exception) { }
+        try { unregisterReceiver(screenReceiver) } catch (e: Exception) { }
         CameraWatch.stop()
         VoiceListener.stop()
         LocalServer.stop()
-        wakeLock?.release()
+        try { wakeLock?.release() } catch (e: Exception) { }
+        wakeLock = null
+        stopped = true
+    }
+
+    override fun onDestroy() {
+        if (!stopped) stopActiveComponents()
         running = null
         super.onDestroy()
     }
 
-    private fun startInForeground() {
+    private fun startInForeground(standby: Boolean = Prefs(this).tabletMode) {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Stashr Hub", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, DashboardActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val n = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat).setContentTitle("Stashr Hub is looking after your home")
-            .setContentText("Wi-Fi, camera and voice").setContentIntent(open).setOngoing(true).build()
+        val n = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(if (standby) "Stashr tablet control is active" else "Stashr Hub is looking after your home")
+            .setContentText(if (standby) "Waiting for a remote Stashr ON command" else "Wi-Fi, camera and voice")
+            .setContentIntent(open).setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= 29) {
             var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            if (Build.VERSION.SDK_INT >= 30) {
+            if (!standby && Build.VERSION.SDK_INT >= 30) {
                 if (granted(android.Manifest.permission.CAMERA)) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
                 if (granted(android.Manifest.permission.RECORD_AUDIO)) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             }
@@ -153,7 +158,20 @@ class HubService : LifecycleService() {
         while (true) {
             try {
                 if (!Prefs(this).paired) { stopSelf(); return }
-                if (Prefs(this).tabletMode) { stopSelf(); return }
+                if (Prefs(this).tabletMode) {
+                    if (!stopped) { stopActiveComponents(); startInForeground(true) }
+                    withContext(Dispatchers.IO) { TabletMode.resumeOnServer(this@HubService) }
+                    val control = withContext(Dispatchers.IO) { api.tabletControl() }
+                    lastReport = System.currentTimeMillis()
+                    lastError = ""
+                    Health.success("tablet-control")
+                    if (!control.optBoolean("standby", true)) {
+                        TabletMode.applyRemoteExit(this@HubService)
+                        startInForeground(false)
+                    }
+                    continue
+                }
+                if (stopped) { startActiveComponents(); startInForeground(false) }
                 withContext(Dispatchers.IO) { TabletMode.resumeOnServer(this@HubService) }
                 val now = System.currentTimeMillis()
                 if (paused) {
@@ -177,6 +195,10 @@ class HubService : LifecycleService() {
                 val report = buildReport()
                 val sentEvents = report.optJSONArray("localEvents")?.length() ?: 0
                 val res = withContext(Dispatchers.IO) { api.report(report) }
+                if (res.optBoolean("standby", false)) {
+                    TabletMode.applyRemoteStandby(this@HubService)
+                    continue
+                }
                 if (res.optBoolean("paused", false)) {
                     // Paused from the website: stop scanning and reporting until it is switched back on (checked every 2 minutes).
                     paused = true; lastError = "Syncing is paused from the Stashr website"
@@ -216,7 +238,7 @@ class HubService : LifecycleService() {
                 Health.noteStreak("report", "Report to Stashr failed 3 times in a row: $lastError")
                 if (e is java.io.IOException) serverDown()
             }
-            withTimeoutOrNull(Power.reportEveryMs(this)) { wake.receive() }
+            withTimeoutOrNull(if (Prefs(this).tabletMode) 15_000L else Power.reportEveryMs(this)) { wake.receive() }
         }
     }
 
@@ -365,7 +387,7 @@ class HubService : LifecycleService() {
         @Volatile var lastReport = 0L
         @Volatile var lastError = ""
 
-        fun start(ctx: Context) { if (!Prefs(ctx).tabletMode) ContextCompat.startForegroundService(ctx, Intent(ctx, HubService::class.java)) }
+        fun start(ctx: Context) { if (Prefs(ctx).paired) ContextCompat.startForegroundService(ctx, Intent(ctx, HubService::class.java)) }
         fun reportNow(ctx: Context) { if (!Prefs(ctx).tabletMode) ContextCompat.startForegroundService(ctx, Intent(ctx, HubService::class.java).setAction(ACTION_REPORT_NOW)) }
     }
 }
