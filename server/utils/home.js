@@ -18,19 +18,33 @@ const DURABLE = new Set(["remove_movie"]);
  * WARMUP_MS after it comes back online. While it is offline they wait in its queue; when it is back they go one by one, never
  * all at once. Light commands (lights, announcements, volume...) are not held.
  */
+const LINKEDIN_COMMANDS = new Set(["li_search", "li_apply", "nk_search", "nk_apply"]);
 const HEAVY = new Set(["send_wa", "send_whatsapp", "li_search", "li_apply", "nk_search", "nk_apply", "visual_form_test"]);
 const WARMUP_MS = 60 * 1000;
 const AWAY_MS = 3 * 60 * 1000;                  // offline this long (or more) = "came back": WARMUP_MS before screen jobs
 const HEAVY_STUCK_MS = 10 * 60 * 1000;
-/** Which pending commands to hand out now. Pure: the device's commands, until when it is warming up (warmUntil), now. */
+/** 0 = reminders/tasks; 1 = LinkedIn/Naukri; 2 = routine WhatsApp sender. */
+function priorityOfCommand(command) {
+    const explicit = Number(command && command.priority);
+    if (Number.isInteger(explicit) && explicit >= 0 && explicit <= 2) return explicit;
+    const type = String((command && command.type) || "");
+    if (LINKEDIN_COMMANDS.has(type)) return 1;
+    if (type === "send_whatsapp") return 0; // task / group automation, not the scheduled sender
+    if (type === "send_wa") return command && command.args && command.args.archive === false ? 0 : 2; // reminders keep the chat open
+    return 0;
+}
+const commandOrder = (a, b) => priorityOfCommand(a) - priorityOfCommand(b)
+    || new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
+    || String(a.id || "").localeCompare(String(b.id || ""));
+/** Which pending commands to hand out now. A screen task is still sent one at a time. */
 function handOut(commands, { warmUntil = null, now = Date.now(), skip = new Set() } = {}) {
     const pending = (commands || []).filter((c) => c.status === "pending" && !skip.has(c.id));
-    const light = pending.filter((c) => !HEAVY.has(c.type));
+    const light = pending.filter((c) => !HEAVY.has(c.type)).sort(commandOrder);
     const busy = (commands || []).some((c) => HEAVY.has(c.type) && c.status === "sent" && c.sentAt && now - new Date(c.sentAt).getTime() < HEAVY_STUCK_MS);
     const warming = Boolean(warmUntil && new Date(warmUntil).getTime() > now);
     if (busy || warming) return light;
-    const next = pending.filter((c) => HEAVY.has(c.type)).sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))[0];
-    return next ? [...light, next].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)) : light;
+    const next = pending.filter((c) => HEAVY.has(c.type)).sort(commandOrder)[0];
+    return next ? [...light, next].sort(commandOrder) : light;
 }
 const DURABLE_MAX_MS = 90 * 24 * 3600 * 1000;
 
@@ -451,6 +465,7 @@ function inWindow(minutes, from, to) {
 }
 
 module.exports = {
-    ONLINE_MS, LAN_GONE_MS, MAX_COMMANDS, DURABLE, HEAVY, WARMUP_MS, AWAY_MS, handOut, PUSH_ONLY, okHttps, DURABLE_MAX_MS, COMMANDS, KINDS, TAGS, RISKY_PORTS, hashToken, newToken, cleanCommand, cleanStatus,
+    ONLINE_MS, LAN_GONE_MS, MAX_COMMANDS, DURABLE, HEAVY, HEAVY_STUCK_MS, WARMUP_MS, AWAY_MS,
+    LINKEDIN_COMMANDS, priorityOfCommand, handOut, PUSH_ONLY, okHttps, DURABLE_MAX_MS, COMMANDS, KINDS, TAGS, RISKY_PORTS, hashToken, newToken, cleanCommand, cleanStatus,
     cleanHealth, batteryOf, isOnline, onlineWindowMs, ONLINE_ON_BATTERY_MS, lanKey, mergeLan, diffMovies, risksOf, presence, distM, FIX_FRESH_MS, PHONE_WIFI_MS, inWindow, okMac, normMac, slug
 };
