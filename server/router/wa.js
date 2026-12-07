@@ -109,13 +109,14 @@ router.get("/wa/overview", authenticate, async (req, res) => {
         }
         // Sheet pictures are stored as base64 data URLs. The overview needs only counts, not the image bytes;
         // returning them here made the entire page payload grow with every saved picture.
-        const [sheets, imageRows, counts, tablet, sentToday, waitingRow] = await Promise.all([
+        const [sheets, imageRows, counts, tablet, sentToday, waitingRow, recent] = await Promise.all([
             WaSheet.find({ owner }).select("-image -images").sort({ name: 1 }).lean(),
             WaSheet.aggregate([{ $match: { owner } }, { $project: { n: { $cond: [{ $gt: [{ $size: { $ifNull: ["$images", []] } }, 0] }, { $size: "$images" }, { $cond: [{ $ne: ["$image", ""] }, 1, 0] }] } } }]),
             countsFor(owner, local.date),
             tabletForOverview(owner),
             WaSend.countDocuments({ owner, day: local.date, kind: "scheduled", status: { $in: ["queued", "sent"] } }),
-            WaSend.exists({ owner, status: "queued" })
+            WaSend.exists({ owner, status: "queued" }),
+            WaSend.find({ owner }).select("account phone name status kind result createdAt doneAt steps failedWhere").sort({ createdAt: -1 }).limit(20).lean()
         ]);
         const imageCounts = {};
         for (const row of imageRows) imageCounts[String(row._id)] = row.n;
@@ -131,6 +132,7 @@ router.get("/wa/overview", authenticate, async (req, res) => {
                 const c = bySheet[String(s._id)] || {};
                 return { ...s, hasImage: withImage.has(String(s._id)), imageCount: imageCounts[String(s._id)] || 0, counts: { pending: c.pending || 0, queued: c.queued || 0, sent: c.sent || 0, failed: c.failed || 0, skipped: c.skipped || 0 }, sentToday: today[String(s._id)] || 0, plan: schedule.sheets[String(s._id)] || null };
             }),
+            recent: recent.map(sendRow)
         });
     } catch (e) { fail(res, e, "Could not load the sender."); }
 });
