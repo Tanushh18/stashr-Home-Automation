@@ -242,7 +242,7 @@ async function dispatch({ owner, tablet, sheet, recipient, phone, name, text, ki
     const send = await WaSend.create({ owner, sheet: sheet && sheet._id, recipient: recipient && recipient._id, phone, name: name || "", text, kind, day, device: tablet._id, queuedAt: new Date(now), imageIndex, account });
     await addSteps(send._id, [steps.step("picked", "ok", `${account === "normal" ? "WhatsApp" : "WhatsApp Business"}: ${name || phone}${pictures.length ? `, picture ${imageIndex + 1} of ${pictures.length}` : ", no picture"}`)], now);
     // Lead sheets: a normal WhatsApp chat is archived after the message. Reminders keep the chat where it is (archive: false).
-    const entry = await automation.queue(tablet, "send_wa", { phone, text, sendId: String(send._id), image: pictures.length > 0, account, ...(archiveAfter ? {} : { archive: false }), ...(group ? { group } : {}) });
+    const entry = await automation.queue(tablet, "send_wa", { phone, text, sendId: String(send._id), image: pictures.length > 0, account, ...(archiveAfter ? {} : { archive: false }), ...(group ? { group } : {}) }, { priority: kind === "reminder" ? 0 : 2 });
     if (!entry) {
         await addSteps(send._id, [steps.step("queued", "failed", "The tablet's queue is full.")], now, "server");
         await WaSend.updateOne({ _id: send._id }, { $set: { status: "failed", result: "The tablet queue is full", doneAt: new Date(now) } });
@@ -262,15 +262,16 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     // Messages the tablet never answered are closed whether or not sending is on: one left "queued" when sending was switched
     // off would otherwise hold back every reminder and LinkedIn for good (they all wait for the WhatsApp line to be empty).
     await expireQueued(owner, now);
-    // The nightly report may go out even when sending was switched off in the evening.
-    if (!(await WaSend.exists({ owner, status: "queued" }))) {
-        const tab = await tabletOf(owner, now);
-        if (tab && (await automation.claim(`warep:${owner}:${Math.floor(now / 30000)}`))) {
-            const rep = await reportTick(owner, s, local, now, tab);
-            if (rep) return { did: "report", send: rep };
-        }
-    }
     const note = async (status, extra = {}) => { await WaSettings.updateOne({ owner }, { $set: { status, lastTickAt: new Date(now), ...extra } }); return { did: "wait", status }; };
+    const tablet = await tabletOf(owner, now);
+    if (tablet && (tablet.commands || []).some((c) => home.priorityOfCommand(c) <= 1
+        && (c.status === "pending" || c.status === "sent"))) return note("Waiting for reminders, tasks and LinkedIn priority work");
+    // The nightly report is part of P3 WhatsApp sender work and cannot jump ahead of tasks or applications.
+    if (!(await WaSend.exists({ owner, status: "queued" })) && tablet
+        && (await automation.claim(`warep:${owner}:${Math.floor(now / 30000)}`))) {
+        const rep = await reportTick(owner, s, local, now, tablet);
+        if (rep) return { did: "report", send: rep };
+    }
     if (!s.enabled) return note("Off");
     if (await WaSend.exists({ owner, status: "queued" })) return note("Waiting for the tablet to finish a message");
     if (!s.testMode) {
@@ -279,7 +280,6 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
         if (sent >= s.dailyLimit) return note(`Done for today (${sent} of ${s.dailyLimit})`);
         if (s.nextDueAt && new Date(s.nextDueAt).getTime() > now) return note(`Next message at ${new Date(s.nextDueAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: s.timezone })}`);
     }
-    const tablet = await tabletOf(owner, now);
     if (!tablet) return note("The tablet is offline");
     if (!(await automation.claim(`wa:${owner}:${Math.floor(now / 30000)}`))) return { did: "wait", status: "claimed elsewhere" };
     const picked = await pickRecipient(owner, local.date);
