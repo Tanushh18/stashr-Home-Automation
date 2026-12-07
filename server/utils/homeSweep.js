@@ -39,21 +39,36 @@ async function sweepOnce(now = Date.now()) {
     );
 }
 
+let tabletPriorityTickRunning = false;
+async function safePriorityStep(label, work) {
+    try { return await work(); }
+    catch (e) { console.log(`[home] ${label} failed:`, e.message); return null; }
+}
+
+/** Serialize tablet producers so higher-priority work is queued before job applications and sender batches. */
+async function tabletPriorityTick() {
+    if (tabletPriorityTickRunning) return false;
+    tabletPriorityTickRunning = true;
+    try {
+        await safePriorityStep("reminders", () => require("./reminders").tickAll());
+        await safePriorityStep("home tasks", () => automation.tickAll());
+        await safePriorityStep("tablet updates", () => require("./updatePush").tick());
+        await safePriorityStep("bill reminders", () => require("./billsWhatsapp").groupTick());
+        await safePriorityStep("vehicle reminders", () => require("./vehiclesWhatsapp").groupTick());
+        await safePriorityStep("LinkedIn", () => require("./linkedin").tickAll());
+        await safePriorityStep("Naukri", () => require("./naukri").tickAll());
+        await safePriorityStep("WhatsApp sender", () => require("./waSender").tickAll());
+        await safePriorityStep("lead WhatsApp sender", () => require("./leadWhatsApp").tickBatches());
+        return true;
+    } finally { tabletPriorityTickRunning = false; }
+}
+
 function startHomeSweep() {
     const timer = setInterval(() => {
         sweepOnce().catch((e) => console.log("[home] sweep failed:", e.message));
-        automation.tickAll().catch((e) => console.log("[home] automations failed:", e.message));
-        require("./waSender").tickAll().catch((e) => console.log("[wa] sender failed:", e.message));
-        require("./leadWhatsApp").tickBatches().catch((e) => console.log("[leads] batch tick failed:", e.message));
-        require("./reminders").tickAll().catch((e) => console.log("[reminders] tick failed:", e.message));
-        require("./updatePush").tick().catch((e) => console.log("[updates] push failed:", e.message));
-        // LinkedIn, then Naukri: one after the other, so they never both start a job on the tablet in the same minute.
-        require("./linkedin").tickAll().catch((e) => console.log("[linkedin] tick failed:", e.message))
-            .then(() => require("./naukri").tickAll()).catch((e) => console.log("[naukri] tick failed:", e.message));
+        tabletPriorityTick().catch((e) => console.log("[home] tablet priority tick failed:", e.message));
         require("./bills").dailyNote({ send: automation.sendTelegram }).catch((e) => console.log("[bills] note failed:", e.message));
-        require("./vehicles").dailyNote({ send: automation.sendTelegram }).catch((e) => console.log("[vehicles] note failed:", e.message))
-            .then(() => require("./vehiclesWhatsapp").groupTick()).catch((e) => console.log("[vehicles] whatsapp failed:", e.message));
-        require("./billsWhatsapp").groupTick().catch((e) => console.log("[bills] whatsapp note failed:", e.message));
+        require("./vehicles").dailyNote({ send: automation.sendTelegram }).catch((e) => console.log("[vehicles] note failed:", e.message));
         require("../router/expensesGmail").autoTick().catch((e) => console.log("[gmail] auto check failed:", e.message));
         phonePush.nudgeStale().catch((e) => console.log("[home] phone push failed:", e.message));
         require("./placeLearn").tickAll().catch((e) => console.log("[places] tick failed:", e.message));
@@ -65,5 +80,4 @@ function startHomeSweep() {
     }, 60 * 1000);
     if (typeof timer.unref === "function") timer.unref();
 }
-
-module.exports = { sweepOnce, startHomeSweep };
+module.exports = { sweepOnce, startHomeSweep, tabletPriorityTick };
