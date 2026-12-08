@@ -10,7 +10,36 @@ import { errorMessage } from "../Render/renderUtils";
 import { ago, fmtBytes, fmtMinutes, daysLabel, stepLabel, STEP_CHOICES } from "../../lib/smartHome";
 import { TvTimeChart, SpeedChart, CommuteChart, PlaceTrailChart } from "./HomeCharts";
 import { MapPicker, PlaceMap } from "./HomeMap";
-import { parseCoords, batteryOf, healthItems, healthReport, wakeState } from "../../lib/smartHome";
+import { parseCoords, batteryOf, healthItems, healthReport, wakeState, paginateItems } from "../../lib/smartHome";
+
+const HOME_PAGE_SIZES = [8, 12, 24, 48];
+
+/** Shared pagination state for Smart Home lists that can grow beyond a compact card. */
+export function useHomePagination(items = [], initialPageSize = 8) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(initialPageSize);
+  const result = paginateItems(items, page, pageSize);
+  useEffect(() => { if (page !== result.page) setPage(result.page); }, [page, result.page]);
+  return { ...result, setPage, setPageSize };
+}
+
+export function HomePagination({ pagination, label = "items" }) {
+  const { total, pageSize, page, pages, start, end, setPage, setPageSize } = pagination;
+  if (total <= pageSize) return null;
+  return (
+    <nav className="sh-pagination" aria-label={`${label} pagination`}>
+      <span className="sh-pagination__count">Showing <b>{start + 1}–{end}</b> of {total} {label}</span>
+      <div className="sh-pagination__controls">
+        <label className="sh-pagination__size">Rows <select value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }} aria-label={`Rows per page for ${label}`}>
+          {HOME_PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select></label>
+        <button type="button" className="rd-btn rd-btn--quiet" onClick={() => setPage(page - 1)} disabled={page <= 1}>Previous</button>
+        <span className="sh-pagination__page" aria-live="polite">Page {page} of {pages}</span>
+        <button type="button" className="rd-btn rd-btn--quiet" onClick={() => setPage(page + 1)} disabled={page >= pages}>Next</button>
+      </div>
+    </nav>
+  );
+}
 
 /** The settings every card here edits, loaded once. */
 export function useHomeSettings() {
@@ -34,6 +63,7 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
   const { ask, dialog } = useConfirm();
   const [merging, setMerging] = useState({ id: "", into: "" });
   const linked = devices.filter((d) => d.kind === "hub" || d.kind === "tv" || d.kind === "phone");
+  const linkedPage = useHomePagination(linked, 8);
   useEffect(() => { getHubCode().then((r) => setCode(r.code)).catch(() => {}); }, []);
   const copy = async () => { try { await navigator.clipboard.writeText(code); toast.success("Code copied."); } catch { toast.error("Could not copy. Select the code and copy it."); } };
   const renew = async () => {
@@ -70,7 +100,7 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
       <div className="sh-editor">
         <b>Linked now</b>
         {linked.length ? (
-          <ul className="sh-people sh-linked">{linked.map((d) => {
+          <ul className="sh-people sh-linked">{linkedPage.items.map((d) => {
             const others = linked.filter((x) => x.id !== d.id && x.kind === d.kind && !x.viaHub);
             const open = merging.id === d.id;
             return (
@@ -96,6 +126,7 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
               </li>
             );
           })}</ul>
+          <HomePagination pagination={linkedPage} label="linked devices" />
         ) : <p className="sh-dim">Nothing is linked yet. Type the code above on the tablet or TV.</p>}
       </div>
       <details className="sh-table"><summary>One-time code instead (15 minutes, works once)</summary>
@@ -117,10 +148,11 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
 /* ───────── who is home ───────── */
 
 export function PeopleCard({ people }) {
+  const peoplePage = useHomePagination(people || [], 8);
   return (
     <Section title="Who is home" subtitle="From the Wi-Fi: give a device a person in its Name / room, or pair that person's phone.">
       {people && people.length ? (
-        <ul className="sh-people">{people.map((p) => {
+        <ul className="sh-people">{peoplePage.items.map((p) => {
           // A location older than 12 minutes is where the phone last was, not where it is: it is worded and dimmed as "last known".
           const lastKnown = Boolean(p.stale) || (!p.home && p.fixAgeMin !== undefined && p.fixAgeMin > 12);
           const fixAge = p.fixAgeMin !== undefined ? ago(Date.now() - p.fixAgeMin * 60000) : "";
@@ -131,6 +163,7 @@ export function PeopleCard({ people }) {
             </li>
           );
         })}</ul>
+        <HomePagination pagination={peoplePage} label="people" />
       ) : <p className="sh-dim">Nobody is set up yet. Open a Wi-Fi device's Name / room and type whose it is.</p>}
     </Section>
   );
@@ -142,6 +175,7 @@ const pct = (s) => (s && s.total ? Math.round(100 * (1 - s.free / s.total)) : nu
 
 export function PhonesCard({ phones, onChanged }) {
   const confirm = useConfirm();
+  const phonesPage = useHomePagination(phones || [], 8);
   if (!phones.length) return null;
   const rename = async (p) => {
     const who = window.prompt("Whose phone is this?", p.person || p.name);
@@ -155,7 +189,7 @@ export function PhonesCard({ phones, onChanged }) {
   return (
     <Section title="Family phones" subtitle="Each phone with Stashr Hub reports its health about every 15 minutes, and when it joins the Wi-Fi.">
       {confirm.dialog}
-      <ul className="sh-phones">{phones.map((p) => {
+      <ul className="sh-phones">{phonesPage.items.map((p) => {
         const s = p.status || {}, used = pct(s.storage), bat = batteryOf(s);
         return (
           <li key={p.id}>
@@ -177,6 +211,7 @@ export function PhonesCard({ phones, onChanged }) {
           </li>
         );
       })}</ul>
+      <HomePagination pagination={phonesPage} label="family phones" />
     </Section>
   );
 }
