@@ -62,7 +62,7 @@ object LiScreen {
             val posted = inside.map { desc(it) }.firstOrNull { it.startsWith("Posted ") }?.removePrefix("Posted ").orEmpty()
             val experience = texts.firstOrNull { text ->
                 text != title && text != company && Regex(
-                    "\\b(entry[ -]?level|associate|mid[ -]?senior|mid[ -]?level|senior|internship|\\d+\\s*(?:-|to|–)\\s*\\d+\\s*(?:years?|yrs?))\\b",
+                    "\\b(entry[ -]?level|associate|mid[ -]?senior|mid[ -]?level|senior|internship|\\d+\\+?\\s*(?:(?:-|to|–)\\s*\\d+\\+?)?\\s*(?:years?|yrs?))\\b",
                     RegexOption.IGNORE_CASE
                 ).containsMatchIn(text)
             }.orEmpty()
