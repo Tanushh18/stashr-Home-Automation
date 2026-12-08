@@ -13,6 +13,14 @@ test("every React Router path is listed in the Stashr directory", () => {
   assert.deepEqual(missing, []);
 });
 
+test("large route directory paginates after global search and filters", async () => {
+  const source = await readFile(new URL("../src/Pages/AppIndex/AppIndex.jsx", import.meta.url), "utf8");
+  assert.match(source, /const pageSize = 36/);
+  assert.match(source, /visible\.slice\(\(page - 1\) \* pageSize, page \* pageSize\)/);
+  assert.match(source, /aria-label="Destination pages"/);
+  assert.match(source, /\[visible, page\]/);
+});
+
 test("route directory entries have unique path keys", () => {
   assert.equal(new Set(catalogPaths).size, catalogPaths.length);
 });
