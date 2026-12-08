@@ -349,7 +349,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
         const r = await searchStep(owner, s, tablet, now, LOW_LINE_SEARCH_MS);
         return r.searching ? r : { idle: "waiting for the gap" };
     }
-    if (!next) return searchStep(owner, s, tablet, now, SEARCH_EVERY_MS);
+    if (!next) return searchStep(owner, s, tablet, now, low ? LOW_LINE_SEARCH_MS : SEARCH_EVERY_MS);
 
     // One server per minute takes it ("Try again" sets attempts back to 0, so attempts alone would match an old claim for ever).
     if (!await automation.claim(`li-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
