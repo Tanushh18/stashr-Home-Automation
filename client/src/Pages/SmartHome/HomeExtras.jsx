@@ -100,6 +100,7 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
       <div className="sh-editor">
         <b>Linked now</b>
         {linked.length ? (
+          <>
           <ul className="sh-people sh-linked">{linkedPage.items.map((d) => {
             const others = linked.filter((x) => x.id !== d.id && x.kind === d.kind && !x.viaHub);
             const open = merging.id === d.id;
@@ -127,6 +128,7 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
             );
           })}</ul>
           <HomePagination pagination={linkedPage} label="linked devices" />
+          </>
         ) : <p className="sh-dim">Nothing is linked yet. Type the code above on the tablet or TV.</p>}
       </div>
       <details className="sh-table"><summary>One-time code instead (15 minutes, works once)</summary>
