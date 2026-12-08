@@ -126,7 +126,7 @@ function Overview({ data, onOpen, projectOf }) {
 
       <ServiceBots rows={rows} onOpen={onOpen} />
 
-      <section className="sv-panel">
+      <section id="services-projects" className="sv-panel">
         <header className="sv-panel__head"><h2>Projects</h2><span className="sv-dim">Click a project for its full breakdown</span></header>
         <div className="sv-tablewrap">
           <table className="sv-table sv-table--click">
@@ -187,7 +187,7 @@ function ProjectDetail({ project, onToggle, projectOf }) {
       </header>
 
       {(project.deployments || []).length > 1 && (
-        <section className="sv-panel">
+        <section id="services-deployments" className="sv-panel">
           <header className="sv-panel__head"><h2>Deployments</h2><span className="sv-dim">Render services built from this repository</span></header>
           <div className="sv-tablewrap">
             <table className="sv-table sv-table--compact">
@@ -215,7 +215,7 @@ function ProjectDetail({ project, onToggle, projectOf }) {
         <div><span>Runs out first</span><b>{soonest ? new Date(soonest.exhaustsAt).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "—"}</b><small>{soonest ? soonest.label : "Nothing projected"}</small></div>
       </div>
 
-      <section className="sv-panel">
+      <section id="services-usage-limits" className="sv-panel">
         <header className="sv-panel__head"><h2>Usage &amp; limits</h2><span className="sv-dim">Read live from each provider</span></header>
         {withData.length === 0 ? <p className="sv-empty">No provider usage could be read for this project yet.</p> : (
           <div className="sv-tablewrap">
@@ -261,7 +261,7 @@ function ProjectDetail({ project, onToggle, projectOf }) {
       </section>
 
       {without.length > 0 && (
-        <section className="sv-panel">
+        <section id="services-connected-services" className="sv-panel">
           <header className="sv-panel__head"><h2>Other connected services</h2><span className="sv-dim">Used by this project; usage can’t be read automatically</span></header>
           <div className="sv-tablewrap">
             <table className="sv-table">
@@ -291,7 +291,7 @@ function ProjectDetail({ project, onToggle, projectOf }) {
       )}
 
       {project.code && (
-        <section className="sv-panel">
+        <section id="services-code-scan" className="sv-panel">
           <header className="sv-panel__head"><h2>Code scan</h2><span className="sv-dim">{project.code.state === "scanned" ? "Read " + project.code.files + " files from the repository" + (project.code.truncated ? " (large repo: partial)" : "") : project.code.state === "pending" ? "Scanning the repository in the background…" : "The repository could not be read — check the GitHub connection"}</span></header>
           {project.code.missingEnv?.length > 0
             ? <p className="rd-note">The code reads these variables, but this Render service does not define them: <span className="sv-mono">{project.code.missingEnv.join(", ")}</span></p>
@@ -303,7 +303,7 @@ function ProjectDetail({ project, onToggle, projectOf }) {
         <div className="rd-alert"><span aria-hidden="true">i</span><div>{project.otherVars.length} variable(s) don’t match a known provider: <span className="sv-mono">{project.otherVars.map((v) => v.name).join(", ")}</span>. They’re listed under “Other / unrecognised” below.</div></div>
       )}
 
-      <section className="sv-panel">
+      <section id="services-environment-variables" className="sv-panel">
         <header className="sv-panel__head">
           <h2>Environment variables</h2>
           <button type="button" className="rd-btn rd-btn--quiet" aria-expanded={openVars} onClick={() => setOpenVars((v) => !v)}>{openVars ? "Hide" : "Show"} all ({varGroups(project).reduce((n, g) => n + g.vars.length, 0)})</button>
