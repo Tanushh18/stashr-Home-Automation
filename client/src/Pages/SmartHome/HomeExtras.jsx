@@ -153,7 +153,7 @@ export function PeopleCard({ people }) {
   const peoplePage = useHomePagination(people || [], 8);
   return (
     <Section id="sh-who-is-home" title="Who is home" subtitle="From the Wi-Fi: give a device a person in its Name / room, or pair that person's phone.">
-      {people && people.length ? (
+      {people && people.length ? (<>
         <ul className="sh-people">{peoplePage.items.map((p) => {
           // A location older than 12 minutes is where the phone last was, not where it is: it is worded and dimmed as "last known".
           const lastKnown = Boolean(p.stale) || (!p.home && p.fixAgeMin !== undefined && p.fixAgeMin > 12);
@@ -166,6 +166,7 @@ export function PeopleCard({ people }) {
           );
         })}</ul>
         <HomePagination pagination={peoplePage} label="people" />
+        </>
       ) : <p className="sh-dim">Nobody is set up yet. Open a Wi-Fi device's Name / room and type whose it is.</p>}
     </Section>
   );
@@ -393,7 +394,7 @@ export function SchedulesCard({ home }) {
   const blank = { name: "", time: "23:00", days: [], steps: [STEP_CHOICES[0].step, STEP_CHOICES[1].step], enabled: true };
   return (
     <Section id="sh-schedules" title="Schedules" subtitle={`Commands at a time of day, in ${s.timezone}. E.g. 23:00 pause the TV, 07:30 open the news.`}>
-      {s.schedules.length ? (
+      {s.schedules.length ? (<>
         <ul className="sh-lan">{schedulesPage.items.map((sc, pageIndex) => {
           const i = schedulesPage.start + pageIndex;
           return (
@@ -405,6 +406,7 @@ export function SchedulesCard({ home }) {
         );
         })}</ul>
         <HomePagination pagination={schedulesPage} label="schedules" />
+        </>
       ) : <p className="sh-dim">No schedules yet.</p>}
       {draft ? (
         <form className="sh-editor" onSubmit={(e) => { e.preventDefault(); store(draft.index === -1 ? [...s.schedules, draft.sc] : s.schedules.map((x, i) => (i === draft.index ? draft.sc : x))); }}>
@@ -525,7 +527,7 @@ export function PlacesCard({ home, phones, hasSmartHub }) {
       <HomeSpotBlock home={home} />
       {!phones.length ? <p className="sh-dim">Link a family phone first (Family locations card on the Devices tab).</p> : null}
       {!hasSmartHub ? <p className="sh-dim">The tablet needs Stashr Hub, with its Accessibility switch on (the WhatsApp card on the tablet’s dashboard).</p> : null}
-      {places.length ? (
+      {places.length ? (<>
         <ul className="sh-lan">{placesPage.items.map((pl, pageIndex) => {
           const i = placesPage.start + pageIndex;
           return (
@@ -539,6 +541,7 @@ export function PlacesCard({ home, phones, hasSmartHub }) {
         );
         })}</ul>
         <HomePagination pagination={placesPage} label="saved places" />
+        </>
       ) : <p className="sh-dim">No places yet.</p>}
       {draft ? (
         <form className="sh-editor" onSubmit={(e) => { e.preventDefault(); store(draft.index === -1 ? [...places, draft.p] : places.map((x, i) => (i === draft.index ? draft.p : x))); }}>
@@ -1019,7 +1022,7 @@ export function LocationsCard() {
       <LiveLinkCard people={data ? data.people : []} />
       {st ? <label className="sh-switch"><input type="checkbox" checked={st.tvLive?.enabled !== false} onChange={(e) => saveSettings({ tvLive: { enabled: e.target.checked } }, e.target.checked ? "The TV can show the live map." : "The live map on the TV is off.")} />Allow the live map on the TV (phones that are out then update every few seconds while it is open)</label> : null}
       {data && !data.homeSet ? <p className="sh-bad">Home location is not set yet. Set it under Automations → Places so distances and arrival times can be worked out.</p> : null}
-      {data && data.people.length ? (
+      {data && data.people.length ? (<>
         <ul className="sh-lan">{locationPage.items.map((p) => (
           <li key={p.id}>
             <div className="sh-lan__main"><b>{p.state === "coming" ? "🚗" : p.state === "home" ? "🏠" : "📍"} {p.name}</b><span>{whereText(p)}{p.battery?.pct != null ? ` · battery ${p.battery.pct}%${p.battery.charging ? " (charging)" : ""}` : ""}{p.lastSeen ? ` · updated ${ago(p.lastSeen)}` : ""}{p.app === "Stashr Hub" ? " · via Stashr Hub" : ""}</span></div>
@@ -1027,6 +1030,7 @@ export function LocationsCard() {
           </li>
         ))}</ul>
         <HomePagination pagination={locationPage} label="family phones" />
+        </>
       ) : <p className="sh-dim">No phone is linked yet.</p>}
       {confirm.dialog}
     </Section>
