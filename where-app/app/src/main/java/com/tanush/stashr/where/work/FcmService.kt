@@ -12,7 +12,11 @@ class FcmService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         if (!Prefs(applicationContext).linked) return
         val type = message.data["type"] ?: return
-        if (type == "locate" || type == "now") Scheduler.pushed(applicationContext, force = type == "now")
+        if (type == "locate" || type == "now") {
+            // Server wake-ups also check whether Android's device-wide Location switch was disabled.
+            LocationRecovery.check(applicationContext)
+            Scheduler.pushed(applicationContext, force = type == "now")
+        }
         // "lock": the Lock button in Stashr. RemoteLock checks that it is switched on, linked and fresh (see core/LockLogic.kt).
         if (type == "lock") RemoteLock.handle(applicationContext, message.sentTime)
         // "ring": Jarvis in Stashr was asked to find this phone (only for phones the owner ticked for Jarvis). Old pushes are ignored.
