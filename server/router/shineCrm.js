@@ -289,6 +289,16 @@ router.post("/shine/crm/ids/send", limiter, async (req, res) => {
     }
 });
 
+router.get("/shine/crm/ids/deliveries", async (req, res) => {
+    try {
+        const deliveries = await require("../utils/shineIdDelivery").recent(req.rootUser._id, 5);
+        res.set("Cache-Control", "private, no-store");
+        return res.json({ deliveries });
+    } catch (error) {
+        return res.status(500).json({ error: "Could not load recent document deliveries." });
+    }
+});
+
 router.get("/shine/crm/ids/deliveries/:id", async (req, res) => {
     try {
         if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "Delivery not found." });
