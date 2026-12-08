@@ -15,9 +15,11 @@ import { RoomLabCard } from "./RoomLab";
 import { TrailCard } from "./TrailMap";
 import { TelegramCheckCard } from "./TelegramCheck";
 import LearnedPlacesCard from "./LearnedPlacesCard";
-import { HealthCard, healthCounts, AppCostCard, InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, AlertsCard, TvTimeCard, ScenesCard, SchedulesCard, PlacesCard, SpeedCard, CameraCard, SlideshowCard, useHomeSettings } from "./HomeExtras";
+import { HealthCard, healthCounts, AppCostCard, InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, AlertsCard, TvTimeCard, ScenesCard, SchedulesCard, PlacesCard, SpeedCard, CameraCard, SlideshowCard, useHomeSettings, useHomePagination, HomePagination } from "./HomeExtras";
 import "../Render/RenderDashboard.css";
 import "./SmartHome.css";
+
+const SMART_HOME_TABS = [["overview", "Overview"], ["devices", "Devices"], ["security", "Camera & alerts"], ["automations", "Automations"], ["insights", "Insights"], ["media", "Media & network"], ["health", "Health"]];
 
 const APPS = [
   ["Netflix", "com.netflix.ninja"], ["Prime Video", "com.amazon.amazonvideo.livingroom"], ["JioHotstar", "in.startv.hotstar"],
@@ -211,7 +213,9 @@ function HubCard({ device, send, onChanged }) {
   const [showOld, setShowOld] = useState(false);
   const smart = s.agent === "stashr-hub";
   const { fresh, old } = splitStale(device.lan);
-  const groups = groupByRoom(fresh);
+  const freshPage = useHomePagination(fresh, 24);
+  const oldPage = useHomePagination(old, 16);
+  const groups = groupByRoom(freshPage.items);
   const up = (device.lan || []).filter((d) => d.up).length;
   const unnamed = fresh.filter((d) => !d.label && !d.tag).length;
   const sendHub = smart ? send : null;
@@ -245,10 +249,11 @@ function HubCard({ device, send, onChanged }) {
           <ul className="sh-lan">{rows.map((r) => <LanRow key={r.key} device={device} row={r} rows={device.lan} onChanged={onChanged} send={sendHub} />)}</ul>
         </div>
       )) : <p className="sh-dim">{live || !old.length ? "No devices seen yet. The first scan takes about a minute." : "No device was seen in the last day. They appear again when the tablet is on and has scanned."}</p>}
+      <HomePagination pagination={freshPage} label="Wi-Fi devices" />
       {old.length ? (
         <div className="sh-block">
           <button className="rd-btn rd-btn--quiet" onClick={() => setShowOld(!showOld)} aria-expanded={showOld}>{showOld ? "Hide" : "Show"} {old.length} device{old.length > 1 ? "s" : ""} not seen for a day</button>
-          {showOld ? <ul className="sh-lan">{old.map((r) => <LanRow key={r.key} device={device} row={r} rows={device.lan} onChanged={onChanged} send={sendHub} />)}</ul> : null}
+          {showOld ? <><ul className="sh-lan">{oldPage.items.map((r) => <LanRow key={r.key} device={device} row={r} rows={device.lan} onChanged={onChanged} send={sendHub} />)}</ul><HomePagination pagination={oldPage} label="older Wi-Fi devices" /></> : null}
         </div>
       ) : null}
       <Pending commands={device.commands} />
@@ -434,18 +439,18 @@ export default function SmartHome() {
   const list = devices || [];
   const smartHub = list.find((d) => d.kind === "hub" && d.status?.agent === "stashr-hub");
   const phones = list.filter((d) => d.kind === "phone");
+  const eventsPage = useHomePagination(events, 12);
 
-  const TABS = [["overview", "Overview"], ["devices", "Devices"], ["security", "Camera & alerts"], ["automations", "Automations"], ["insights", "Insights"], ["media", "Media & network"], ["health", "Health"]];
   const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTabState] = useState(() => {
     const fromUrl = searchParams.get("tab");
-    if (TABS.some(([key]) => key === fromUrl)) return fromUrl;
-    try { const stored = localStorage.getItem("smartHomeTab"); return TABS.some(([key]) => key === stored) ? stored : "overview"; }
+    if (SMART_HOME_TABS.some(([key]) => key === fromUrl)) return fromUrl;
+    try { const stored = localStorage.getItem("smartHomeTab"); return SMART_HOME_TABS.some(([key]) => key === stored) ? stored : "overview"; }
     catch { return "overview"; }
   });
   useEffect(() => {
     const fromUrl = searchParams.get("tab");
-    if (TABS.some(([key]) => key === fromUrl)) setTabState(fromUrl);
+    if (SMART_HOME_TABS.some(([key]) => key === fromUrl)) setTabState(fromUrl);
     else if (fromUrl) setTabState("overview");
   }, [searchParams]);
   const goTo = (t) => {
@@ -462,7 +467,7 @@ export default function SmartHome() {
       </header>
       {error ? <p className="sh-bad" role="alert">{error}</p> : null}
       <nav className="sh-tabs" aria-label="Smart home sections">
-        {TABS.map(([k, label]) => <button key={k} type="button" className={"sh-tab" + (tab === k ? " is-on" : "")} aria-current={tab === k ? "page" : undefined} onClick={() => goTo(k)}>{label}</button>)}
+        {SMART_HOME_TABS.map(([k, label]) => <button key={k} type="button" className={"sh-tab" + (tab === k ? " is-on" : "")} aria-current={tab === k ? "page" : undefined} onClick={() => goTo(k)}>{label}</button>)}
       </nav>
       {tab === "overview" ? (<CardBoundary key="overview"><>
         {(() => { const c = healthCounts(list); return c.bad ? <p className="sh-bad" role="status">{c.bad} thing{c.bad > 1 ? "s" : ""} on your devices need{c.bad > 1 ? "" : "s"} fixing. <button type="button" className="rd-btn rd-btn--quiet" onClick={() => goTo("health")}>Open the health check</button></p> : null; })()}
@@ -470,7 +475,8 @@ export default function SmartHome() {
         <FeaturesCard home={home} devices={list} goTo={goTo} />
         <Section title="What happened" subtitle="The last 60 days are kept">
           {events.length ? (
-            <ul className="sh-events">{events.map((e) => <li key={e.id}><span>{ago(e.at)}</span><b>{e.text}</b></li>)}</ul>
+            <ul className="sh-events">{eventsPage.items.map((e) => <li key={e.id}><span>{ago(e.at)}</span><b>{e.text}</b></li>)}</ul>
+            <HomePagination pagination={eventsPage} label="home events" />
           ) : <p className="sh-dim">Nothing yet.</p>}
         </Section>
       </></CardBoundary>) : null}
