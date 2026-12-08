@@ -81,7 +81,7 @@ object LinkedInRunner {
             delay(1_600)
         }
         val list = JSONArray()
-        for (c in found.values) list.put(JSONObject().put("title", c.title).put("company", c.company).put("location", c.location).put("posted", c.posted).put("easyApply", c.easyApply))
+        for (c in found.values) list.put(JSONObject().put("title", c.title).put("company", c.company).put("location", c.location).put("posted", c.posted).put("experience", c.experience).put("easyApply", c.easyApply))
         val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/jobs", JSONObject().put("keywords", keywords).put("location", location).put("window", window).put("jobs", list)) }
         "Found ${found.size} jobs for “$keywords”${if (window == "week") " (past week)" else if (window == "day") " (last 24 h)" else ""}, ${r.optInt("added")} new"
     }
