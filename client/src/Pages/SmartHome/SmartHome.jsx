@@ -359,6 +359,7 @@ function MoviesCard({ tvs }) {
   }, []);
   useEffect(() => { load(); }, [load]);
   usePolling(load, 20000);
+  const waitingPage = useHomePagination(data?.waiting || [], 8);
 
   const save = async (e) => {
     e.preventDefault();
@@ -413,7 +414,10 @@ function MoviesCard({ tvs }) {
       <DownloadsList tvs={tvs} />
       {data.waiting ? (
         data.waiting.length ? (
-          <ul className="sh-movies">{data.waiting.map((m) => <li key={m.name}><div><b>{m.name}</b><span>{fmtBytes(m.size)} · waiting in Drive for the TV</span></div></li>)}</ul>
+          <>
+            <ul className="sh-movies">{waitingPage.items.map((m) => <li key={m.name}><div><b>{m.name}</b><span>{fmtBytes(m.size)} · waiting in Drive for the TV</span></div></li>)}</ul>
+            <HomePagination pagination={waitingPage} label="movies waiting in Drive" />
+          </>
         ) : <p className="sh-dim">The Drive folder has no movies waiting.</p>
       ) : null}
     </Section>
