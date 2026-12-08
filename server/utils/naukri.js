@@ -15,7 +15,17 @@ const MAX_ATTEMPTS = 3;
 const NK = { platform: "naukri" };
 
 async function settingsOf(owner) {
-    return (await NkSettings.findOne({ owner }).lean()) || (await NkSettings.findOneAndUpdate({ owner }, { $setOnInsert: { owner } }, { upsert: true, returnDocument: "after" }).lean());
+    let s = await NkSettings.findOne({ owner }).lean();
+    if (!s) s = await NkSettings.findOneAndUpdate({ owner }, { $setOnInsert: { owner } }, { upsert: true, returnDocument: "after" }).lean();
+    if (s && Number(s.searchesVersion || 0) < 2) {
+        const have = new Set((s.searches || []).map(li.searchKey));
+        const defaults = NkSettings.schema.path("searches").defaultValue() || [];
+        const merged = [...(s.searches || []), ...defaults.filter((x) => !have.has(li.searchKey(x))).map((x) => ({ ...x, on: true }))];
+        await NkSettings.updateOne({ owner }, { $set: { searches: merged, searchesVersion: 2 } });
+        s.searches = merged;
+        s.searchesVersion = 2;
+    }
+    return s;
 }
 
 /** One dispatcher step for one account. -> { idle } | { applying } | { searching } */
@@ -36,8 +46,11 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     const minutesLeft = li.windowRemainingMinutes(s, local.minutes);
     const inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
     // Few jobs in line (LOW_LINE or fewer): the tablet searches again during the gap, so the line does not run dry.
-    const inLine = await LiJob.countDocuments({ owner, ...NK, status: { $in: ["found", "queued"] } });
-    const low = inLine <= li.LOW_LINE;
+    const minScore = Math.max(0.35, Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.35);
+    const inLineQuery = { owner, ...NK, status: { $in: ["found", "queued"] } };
+    const inLine = await LiJob.countDocuments(inLineQuery);
+    const goodInLine = await LiJob.countDocuments({ ...inLineQuery, score: { $gte: Math.max(minScore, li.GOOD_MATCH_SCORE) } });
+    const low = inLine <= li.LOW_LINE || goodInLine < li.MIN_GOOD_QUEUE;
     if (inGap && !low) return { idle: "waiting for the gap" };
     const tablet = await li.tabletOf(owner, now);
     if (!tablet) return { idle: "tablet offline" };
@@ -45,7 +58,6 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     const soon = await li.whatsappDueSoon(owner, now);
     if (soon) return { idle: soon };
 
-    const minScore = Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.25;
     const next = await LiJob.findOne({ owner, ...NK, status: "queued" }).sort({ updatedAt: 1 }).lean()
         || await LiJob.findOne({ owner, ...NK, status: "found", score: { $gte: minScore } }).sort({ score: -1, createdAt: 1 }).lean();
     // A gap with few jobs in line: search (every few minutes) instead of idling. Nothing to apply to: search, every 25 minutes.
