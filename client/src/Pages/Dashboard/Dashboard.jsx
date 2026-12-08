@@ -1,194 +1,540 @@
-import React, { useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useVault } from "../../state/vault";
-import { PageHeader, Panel, EmptyState, Badge, Stat } from "../../Components/UI/ui";
-import ItemAvatar from "../../Components/Item/ItemAvatar";
-import NavIcon from "../../Components/AppShell/NavIcon";
-import { openPalette } from "../../Components/CommandPalette/CommandPalette";
-import { Plus, Upload, KeyLine, Arrow, ShieldCheck, Folder } from "../../Components/Icons/Icons";
+import {
+  getHomeDevices, getHomeEvents, getHomeSettings, getJarvis,
+  getServerManager, getServerLive, getAiManager,
+  getWaOverview, getSmsOverview, getLinkedIn,
+  getExpenses, getBillsDue, getVehicles, getReminderBoard,
+  getTelegram, getShineCrmSummary, getPhotoCloudDashboard, getGmailStatements
+} from "../../api/client";
 import { sectionCounts } from "../../lib/vaultView";
-import { domainOf } from "../../lib/items";
-import { STATUS_LABEL } from "../../lib/projectItems";
-import { greeting, attentionItems, recentItems, favoriteItems, projectSummary, ago, boardRows } from "../../lib/dashboard";
-import DepartureBoard from "../../Components/DepartureBoard/DepartureBoard";
-import TransitCity from "../../Components/TransitCity/TransitCity";
-import VaultBackdrop from "../../Components/Vault/VaultBackdrop";
-import { securityStatus } from "../../lib/vaultView";
-import "../../Components/Vault/Vault.css";
+import { attentionItems, greeting } from "../../lib/dashboard";
+import {
+  Arrow, Refresh, Home as HomeIcon, ShieldCheck, Folder, Globe,
+  Clock, Alert, Grid, KeyLine, Star, User, Gear, LockLine
+} from "../../Components/Icons/Icons";
 import "./Dashboard.css";
 
-const PROJECT_TONE = { deployed: "ok", broken: "danger", in_progress: "info", paused: "warn", planning: "neutral", archived: "neutral" };
-const SCORE_TONE = (s) => (s >= 80 ? "ok" : s >= 55 ? "warn" : "danger");
+const number = (...values) => {
+  for (const value of values) {
+    if (value === null || value === undefined || value === "") continue;
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+};
+const safeArray = (value) => Array.isArray(value) ? value : [];
+const money = (value) => value === null ? "—" : new Intl.NumberFormat("en-IN", {
+  style: "currency", currency: "INR", maximumFractionDigits: 0
+}).format(value);
+const compact = (value) => value === null ? "—" : new Intl.NumberFormat("en-IN", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+const timeAgo = (value) => {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const mins = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
+  if (mins < 1) return "Just now";
+  if (mins < 60) return mins + "m ago";
+  if (mins < 1440) return Math.floor(mins / 60) + "h ago";
+  return Math.floor(mins / 1440) + "d ago";
+};
+const isOn = (value) => value === true || value === "online" || value === "connected" || value === "ok" || value === "healthy";
+const statusTone = (tone) => tone === "good" ? "is-good" : tone === "bad" ? "is-bad" : tone === "warn" ? "is-warn" : "is-muted";
 
-function ItemRow({ item, icons }) {
-  const sub = item.username || domainOf(item.url) || (item.type === "note" ? "Secure note" : "");
+function MetricCard({ icon: Icon, label, value, detail, tone = "neutral", to }) {
+  const content = (
+    <>
+      <span className={"ov-metric__icon " + statusTone(tone)}>{Icon ? <Icon size={19} /> : <Grid size={19} />}</span>
+      <span className="ov-metric__copy">
+        <span className="ov-metric__label">{label}</span>
+        <strong>{value}</strong>
+        <small>{detail}</small>
+      </span>
+      {to ? <Arrow size={15} /> : null}
+    </>
+  );
+  return to
+    ? <Link className={"ov-metric " + statusTone(tone)} to={to}>{content}</Link>
+    : <div className={"ov-metric " + statusTone(tone)}>{content}</div>;
+}
+
+function StatusPill({ children, tone = "neutral" }) {
+  return <span className={"ov-pill " + statusTone(tone)}><i />{children}</span>;
+}
+
+function SummaryRow({ label, value, detail, tone = "neutral", to }) {
+  const inner = (
+    <>
+      <span className="ov-row__main">
+        <strong>{label}</strong>
+        {detail ? <small>{detail}</small> : null}
+      </span>
+      <span className={"ov-row__value " + statusTone(tone)}>{value}</span>
+      {to ? <Arrow size={13} /> : null}
+    </>
+  );
+  return to ? <Link className="ov-summary-row" to={to}>{inner}</Link> : <div className="ov-summary-row">{inner}</div>;
+}
+
+function OverviewCard({ title, subtitle, icon: Icon, to, className = "", children }) {
   return (
-    <li>
-      <Link className="ui-row" to={"/passwords?q=" + encodeURIComponent(item.name || item.username || "")}>
-        <ItemAvatar name={item.name} url={item.url} icons={icons} size={32} />
-        <span className="ui-row__main">
-          <span className="ui-row__title">{item.name || "Untitled"}</span>
-          {sub ? <span className="ui-row__meta">{sub}</span> : null}
+    <section className={"ov-card " + className}>
+      <header className="ov-card__head">
+        <span className="ov-card__icon">{Icon ? <Icon size={18} /> : <Grid size={18} />}</span>
+        <span className="ov-card__heading">
+          <strong>{title}</strong>
+          {subtitle ? <small>{subtitle}</small> : null}
         </span>
-        <span className="ui-row__end">{ago(item.updatedAt || item.createdAt)}</span>
-      </Link>
-    </li>
+        {to ? <Link className="ov-card__link" to={to} aria-label={"Open " + title}><Arrow size={15} /></Link> : null}
+      </header>
+      <div className="ov-card__body">{children}</div>
+    </section>
   );
 }
 
-/** Signed-in home: what is saved, what needs attention, and where to go next. */
-export default function Dashboard() {
-  const { profile, items, trash, health, breaches, projects, prefs } = useVault();
-  const firstName = (profile?.name || "").trim().split(/\s+/)[0];
-  const counts = useMemo(() => sectionCounts(items, trash), [items, trash]);
-  const breachChecked = Object.keys(breaches || {}).length > 0;
-  const attention = useMemo(() => attentionItems(health, { breachChecked }), [health, breachChecked]);
-  const recent = useMemo(() => recentItems(items, 5), [items]);
-  const favorites = useMemo(() => favoriteItems(items, 6), [items]);
-  const projectsOn = profile?.features?.projects !== false;
-  const proj = useMemo(() => projectSummary(projects || []), [projects]);
-  const empty = items.length === 0;
-  const status = securityStatus(health, breachChecked);
-  const board = useMemo(() => boardRows({ health, breachChecked, favorites: items.filter((i) => i.favorite).length, proj: projectsOn ? proj : null }), [health, breachChecked, items, projectsOn, proj]);
+function EmptyModule({ label = "Summary unavailable" }) {
+  return <p className="ov-empty-module">{label}</p>;
+}
 
-  const subtitle = empty
-    ? "Your vault is ready. Add a login or import from another manager to get started."
-    : `${items.length} item${items.length === 1 ? "" : "s"} in your vault${projectsOn ? ` · ${proj.active} active project${proj.active === 1 ? "" : "s"}` : ""}`;
+/** Stashr-wide command centre. Queue records and tablet task counters intentionally do not belong on this page. */
+export default function Dashboard() {
+  const { profile, items = [], trash = [], health = {}, breaches = {}, projects = [], prefs = {} } = useVault();
+  const firstName = (profile?.name || "").trim().split(/\s+/)[0];
+  const isAdmin = Boolean(profile?.isAdmin);
+  const photosEnabled = profile?.features?.photos !== false;
+  const vaultCounts = useMemo(() => sectionCounts(items, trash), [items, trash]);
+  const breachChecked = Object.keys(breaches || {}).length > 0;
+  const vaultAttention = useMemo(() => attentionItems(health, { breachChecked }), [health, breachChecked]);
+
+  const [snapshot, setSnapshot] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const [clock, setClock] = useState(new Date());
+
+  const loadOverview = useCallback(async (silent = false) => {
+    if (silent) setRefreshing(true);
+    else setLoading(true);
+
+    const calls = [
+      ["home", () => getHomeDevices()],
+      ["homeEvents", () => getHomeEvents(12)],
+      ["homeSettings", () => getHomeSettings()],
+      ["jarvis", () => getJarvis()],
+      ["wa", () => getWaOverview()],
+      ["sms", () => getSmsOverview()],
+      ["jobs", () => getLinkedIn()],
+      ["expenses", () => getExpenses()],
+      ["bills", () => getBillsDue(30)],
+      ["vehicles", () => getVehicles()],
+      ["reminders", () => getReminderBoard()],
+      ["telegram", () => getTelegram()],
+      ["gmail", () => getGmailStatements()]
+    ];
+
+    if (isAdmin) {
+      calls.push(
+        ["servers", () => getServerManager()],
+        ["serverLive", () => getServerLive()],
+        ["ai", () => getAiManager()],
+        ["crm", () => getShineCrmSummary()]
+      );
+    }
+    if (photosEnabled) calls.push(["photos", () => getPhotoCloudDashboard()]);
+
+    const results = await Promise.all(calls.map(async ([key, request]) => {
+      try {
+        return [key, { ok: true, value: await request() }];
+      } catch (error) {
+        return [key, { ok: false, message: error?.response?.data?.error || error?.message || "Unavailable" }];
+      }
+    }));
+
+    setSnapshot(Object.fromEntries(results));
+    setUpdatedAt(new Date());
+    setLoading(false);
+    setRefreshing(false);
+  }, [isAdmin, photosEnabled]);
+
+  useEffect(() => {
+    void loadOverview(false);
+    const refreshTimer = window.setInterval(() => void loadOverview(true), 120000);
+    const clockTimer = window.setInterval(() => setClock(new Date()), 30000);
+    return () => {
+      window.clearInterval(refreshTimer);
+      window.clearInterval(clockTimer);
+    };
+  }, [loadOverview]);
+
+  const read = (key) => snapshot[key]?.ok ? snapshot[key].value : null;
+  const home = read("home");
+  const events = safeArray(read("homeEvents")?.events);
+  const rawSettings = read("homeSettings");
+  const homeSettings = rawSettings?.settings || rawSettings || {};
+  const jarvis = read("jarvis");
+  const wa = read("wa");
+  const sms = read("sms");
+  const jobs = read("jobs");
+  const expenses = read("expenses");
+  const bills = read("bills");
+  const vehicles = read("vehicles");
+  const reminders = read("reminders");
+  const telegram = read("telegram");
+  const gmail = read("gmail");
+  const servers = read("servers");
+  const serverLive = read("serverLive");
+  const ai = read("ai");
+  const crm = read("crm");
+  const photos = read("photos");
+
+  const devices = safeArray(home?.devices);
+  const people = safeArray(home?.people);
+  const onlineDevices = devices.filter((device) => device.online === true);
+  const atHome = people.filter((person) => person.home === true);
+  const away = people.filter((person) => person.home === false);
+  const hubs = devices.filter((device) => device.kind === "hub");
+  const tvs = devices.filter((device) => device.kind === "tv");
+  const phoneDevices = devices.filter((device) => device.kind === "phone");
+  const activeSchedules = safeArray(homeSettings.schedules).filter((entry) => entry && entry.enabled !== false);
+  const activeScenes = safeArray(homeSettings.scenes).filter((entry) => entry && entry.enabled !== false);
+  const automationFlags = [
+    homeSettings.brief?.enabled, homeSettings.weekly?.enabled,
+    homeSettings.camera?.auto, homeSettings.history?.enabled,
+    homeSettings.modelDriven?.on, homeSettings.eta?.enabled
+  ].filter(Boolean).length;
+  const automationCount = activeSchedules.length + activeScenes.length + automationFlags;
+
+  const waSheets = safeArray(wa?.sheets);
+  const waSentToday = number(wa?.sentToday, ...waSheets.map((sheet) => sheet.sentToday).filter((value) => value !== undefined));
+  const waPending = waSheets.reduce((total, sheet) => total + (number(sheet.counts?.pending) || 0), 0);
+  const waFailed = waSheets.reduce((total, sheet) => total + (number(sheet.counts?.failed) || 0), 0);
+  const smsDevices = safeArray(sms?.devices || sms?.phones || sms?.senders);
+  const smsSentToday = number(sms?.sentToday, sms?.todaySent, sms?.today?.sent, sms?.stats?.today?.sent, sms?.summary?.todaySent);
+  const smsOnline = smsDevices.filter((device) => device.online === true || device.status === "online" || device.status === "ready").length;
+
+  const liCounts = jobs?.counts || {};
+  const nkCounts = jobs?.naukriCounts || {};
+  const jobsApplied = (number(liCounts.applied) || 0) + (number(nkCounts.applied) || 0);
+  const jobsWaiting = (number(liCounts.needs_answer) || 0) + (number(nkCounts.needs_answer) || 0);
+  const jobsFailed = (number(liCounts.failed) || 0) + (number(nkCounts.failed) || 0);
+  const jobsFound = (number(liCounts.found) || 0) + (number(liCounts.queued) || 0) +
+    (number(nkCounts.found) || 0) + (number(nkCounts.queued) || 0);
+
+  const expenseTotals = expenses?.totals || {};
+  const spent = number(expenseTotals.debit);
+  const income = number(expenseTotals.credit);
+  const net = number(expenseTotals.net);
+  const flaggedExpenses = number(expenseTotals.flagged, expenses?.flaggedTotal);
+  const dueBills = safeArray(bills?.due);
+  const overdueBills = dueBills.filter((bill) => bill.state === "overdue");
+  const billsToday = dueBills.filter((bill) => bill.state === "today");
+  const dueAmount = dueBills.reduce((total, bill) => total + (number(bill.amount) || 0), 0);
+
+  const reminderRows = safeArray(reminders?.reminders);
+  const pendingReminders = reminderRows.filter((row) => ["scheduled", "sending"].includes(row.status));
+  const vehicleAttention = safeArray(vehicles?.attention);
+  const crmTotal = number(crm?.active, crm?.total);
+  const crmStages = safeArray(crm?.stages);
+  const crmNew = crmStages.filter((stage) => /new|inbox|fresh/i.test(stage.status || "")).reduce((n, stage) => n + (number(stage.count) || 0), 0);
+
+  const photoConnections = safeArray(photos?.connections);
+  const connectedPhotos = photoConnections.filter((connection) => connection.oauthMode === "connected" || connection.status === "connected");
+  const photoItems = safeArray(photos?.media || photos?.items);
+  const photoJobs = safeArray(photos?.jobs);
+  const photoFailed = photoJobs.filter((job) => job.status === "failed").length;
+
+  const serverRows = safeArray(servers?.servers);
+  const serverUp = serverRows.filter((server) =>
+    server.online === true || server.ok === true || server.healthy === true ||
+    server.status === "ok" || server.status === "healthy" ||
+    server.health?.status === "ok" || server.health?.status === "healthy"
+  ).length;
+  const modelInstalled = safeArray(ai?.local?.models);
+  const modelLoaded = safeArray(ai?.local?.loaded);
+  const activeGroq = safeArray(ai?.groq?.services).filter((service) => service.status === "ready" || service.status === "online" || service.status === "healthy").length;
+  const serverHealth = serverRows.length ? (serverUp === serverRows.length ? "Healthy" : serverUp > 0 ? "Partial" : "Attention") : "Unavailable";
+  const aiHealth = ai?.local?.reachable ? "Online" : "Unavailable";
+  const jarvisEnabled = jarvis ? jarvis.enabled !== false : null;
+  const telegramConnected = telegram?.connected === true || telegram?.status === "connected";
+
+  const attention = [];
+  if (health?.weak) attention.push({ id: "weak", label: health.weak + " weak vault password" + (health.weak === 1 ? "" : "s"), to: "/security-center", tone: "warn" });
+  if (health?.reused) attention.push({ id: "reused", label: health.reused + " reused vault password" + (health.reused === 1 ? "" : "s"), to: "/security-center", tone: "warn" });
+  if (health?.breached) attention.push({ id: "breached", label: health.breached + " password breach alert" + (health.breached === 1 ? "" : "s"), to: "/security-center", tone: "bad" });
+  if (overdueBills.length) attention.push({ id: "bills", label: overdueBills.length + " overdue bill" + (overdueBills.length === 1 ? "" : "s"), to: "/bills", tone: "bad" });
+  if (vehicleAttention.length) attention.push({ id: "vehicle", label: vehicleAttention.length + " vehicle document need attention", to: "/vehicles", tone: "warn" });
+  if (jobsWaiting) attention.push({ id: "jobs", label: jobsWaiting + " job application question" + (jobsWaiting === 1 ? "" : "s") + " need review", to: "/linkedin", tone: "warn" });
+  if (waFailed) attention.push({ id: "wa", label: waFailed + " WhatsApp send failure" + (waFailed === 1 ? "" : "s"), to: "/whatsapp", tone: "warn" });
+  if (flaggedExpenses) attention.push({ id: "expense", label: flaggedExpenses + " transaction" + (flaggedExpenses === 1 ? "" : "s") + " need review", to: "/money", tone: "warn" });
+  if (isAdmin && serverRows.length && serverUp < serverRows.length) attention.push({ id: "servers", label: (serverRows.length - serverUp) + " server" + (serverRows.length - serverUp === 1 ? "" : "s") + " not healthy", to: "/server-manager", tone: "bad" });
+  if (photoFailed) attention.push({ id: "photos", label: photoFailed + " Photo Cloud import issue" + (photoFailed === 1 ? "" : "s"), to: "/photos", tone: "warn" });
+
+  const totalMessagesToday = (waSentToday || 0) + (smsSentToday || 0);
+  const homeKpi = home ? onlineDevices.length + "/" + devices.length : "—";
+  const serverKpi = isAdmin && servers ? serverUp + "/" + serverRows.length : "—";
+  const automationKpi = rawSettings ? String(automationCount) : "—";
+  const messageKpi = wa || sms ? compact(totalMessagesToday) : "—";
+  const moneyKpi = spent === null ? "—" : money(spent);
+  const attentionKpi = attention.length ? String(attention.length) : "0";
+  const homeStateTone = home ? (onlineDevices.length === devices.length ? "good" : "warn") : "neutral";
+  const attentionTone = attention.length ? "warn" : "good";
+
+  const connectedPhoneSummary = phoneDevices.length
+    ? phoneDevices.slice(0, 3).map((device) => device.person || device.name).filter(Boolean).join(", ")
+    : "No family phones linked";
+  const nextReminder = [...pendingReminders].sort((a, b) => new Date(a.dueAt || 0) - new Date(b.dueAt || 0))[0];
+  const vm = serverLive?.vm || {};
+  const vmMachine = vm.machine || {};
+  const photoStorage = photos?.totals || {};
+  const moneyMonth = expenses?.month || new Date().toISOString().slice(0, 7);
+  const activeJobs = jobs ? number(liCounts.applied, 0) + number(liCounts.ready, 0) + number(liCounts.needs_answer, 0) + number(liCounts.failed, 0) : null;
+  const updateLabel = updatedAt ? "Updated " + updatedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Waiting for first sync";
+
+  const quickLinks = [
+    { label: "Smart Home", to: "/smart-home", icon: HomeIcon },
+    { label: "Servers", to: "/server-manager", icon: Globe, admin: true },
+    { label: "WhatsApp", to: "/whatsapp", icon: Star },
+    { label: "SMS", to: "/sms", icon: Clock },
+    { label: "Jobs", to: "/linkedin", icon: Folder },
+    { label: "Money", to: "/money", icon: Grid },
+    { label: "Reminders", to: "/reminders", icon: Alert },
+    { label: "Vault", to: "/passwords", icon: KeyLine },
+    { label: "Photos", to: "/photos", icon: User, feature: "photos" },
+    { label: "Chat", to: "/chat", icon: LockLine }
+  ].filter((item) => (!item.admin || isAdmin) && (!item.feature || profile?.features?.[item.feature] !== false));
 
   return (
-    <main className="page dash vx" aria-labelledby="dash-title">
+    <main className="page dash stashr-overview" aria-labelledby="dash-title">
       <div className="ui-page">
-        <div className="vx-head vx-head--v2 dash__hero">
-          <VaultBackdrop />
-          <p className="vx-board" aria-label={`Security status: ${status.label}`}>
-            <span className="vx-board__cell vx-hide-sm">Gate</span>
-            <span className="vx-board__cell vx-board__cell--strong">Home</span>
-            <span className={`vx-board__status is-${status.tone}`}><i aria-hidden="true" />{status.label}</span>
-            <span className="vx-board__cell">{items.length} item{items.length === 1 ? "" : "s"}</span>
-            {projectsOn ? <span className="vx-board__cell vx-hide-sm">{proj.active} project{proj.active === 1 ? "" : "s"}</span> : null}
-          </p>
-        <PageHeader
-          title={<span id="dash-title">{greeting()}{firstName ? `, ${firstName}` : ""}</span>}
-          subtitle={subtitle}
-          actions={
-            <>
-              <button type="button" className="btn btn--quiet" onClick={openPalette}><NavIcon name="search" size={16} /> Search</button>
-              <Link to="/passwords?new=1" className="btn btn--primary"><Plus size={15} /> Add password</Link>
-            </>
-          }
-        />
-        </div>
+        <header className="ov-hero">
+          <div className="ov-hero__copy">
+            <p className="ov-eyebrow"><span /> STASHR / OVERVIEW</p>
+            <h1 id="dash-title">{greeting(clock.getHours())}{firstName ? ", " + firstName : ""}</h1>
+            <p>One place for your home, automations, infrastructure and everyday operations.</p>
+            <div className="ov-clock">
+              <strong>{clock.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</strong>
+              <span>{clock.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</span>
+            </div>
+          </div>
+          <div className="ov-hero__actions">
+            <span className="ov-sync-state"><i className={loading ? "is-loading" : ""} />{loading ? "Syncing modules" : updateLabel}</span>
+            <button type="button" className="btn btn--quiet" onClick={() => void loadOverview(true)} disabled={refreshing || loading}>
+              <Refresh size={15} /> {refreshing ? "Refreshing" : "Refresh"}
+            </button>
+            <Link to="/apps" className="btn btn--primary"><Grid size={15} /> Apps</Link>
+          </div>
+        </header>
 
-        <DepartureBoard rows={board} title="Stashr departures" />
-        <TransitCity items={items} health={health} projects={projectsOn ? projects || [] : []} />
+        <section className="ov-metrics" aria-label="Stashr at a glance">
+          <MetricCard icon={HomeIcon} label="Home devices online" value={homeKpi} detail={home ? (atHome.length + " home · " + away.length + " away") : "Home status unavailable"} tone={homeStateTone} to="/smart-home" />
+          <MetricCard icon={Gear} label="Automations" value={automationKpi} detail={rawSettings ? (activeSchedules.length + " schedules · " + activeScenes.length + " scenes") : "Automation settings unavailable"} tone={automationCount ? "good" : "neutral"} to="/smart-home" />
+          {isAdmin ? <MetricCard icon={Globe} label="Infrastructure" value={serverKpi} detail={servers ? serverHealth + " · " + (serverRows.length || 0) + " registered" : "Admin server data unavailable"} tone={servers && serverUp < serverRows.length ? "warn" : servers ? "good" : "neutral"} to="/server-manager" /> : null}
+          <MetricCard icon={Star} label="Messages today" value={messageKpi} detail={"WhatsApp " + (waSentToday === null ? "—" : waSentToday) + " · SMS " + (smsSentToday === null ? "—" : smsSentToday)} tone="neutral" to="/whatsapp" />
+          <MetricCard icon={Grid} label="Spent this month" value={moneyKpi} detail={income === null ? "Income not available" : "Income " + money(income)} tone="neutral" to="/money" />
+          <MetricCard icon={Alert} label="Needs attention" value={attentionKpi} detail={attention.length ? "Items need your review" : "No flagged items found"} tone={attentionTone} to={attention.length ? "/security-center" : "/dashboard"} />
+        </section>
 
-        {empty ? (
-          <EmptyState
-            icon={<KeyLine size={24} />}
-            title="Start your vault"
-            actions={
-              <>
-                <Link to="/passwords?new=1" className="btn btn--primary"><Plus size={15} /> Add your first login</Link>
-                <Link to="/passwords?import=1" className="btn btn--ghost"><Upload size={15} /> Import from a CSV</Link>
-              </>
-            }
-          >
-            Each item is encrypted with AES-256-GCM before it is stored. Import works with exports from Chrome, Bitwarden, 1Password and LastPass.
-          </EmptyState>
-        ) : (
-          <div className="dash__grid">
-            <Panel
-              className="dash__health"
-              title="Vault health"
-              subtitle={health.total ? `${health.total} password${health.total === 1 ? "" : "s"} checked on this device` : "No logins with passwords yet"}
-              actions={<Link to="/security-center" className="btn btn--quiet btn--sm">Security center <Arrow size={13} /></Link>}
-            >
-              <div className="dash__score">
-                <div className={`dash__ring is-${SCORE_TONE(health.score)}`} style={{ "--p": health.score }} role="img" aria-label={`Security score ${health.score} out of 100`}>
-                  <strong>{health.score}</strong><small>/100</small>
-                </div>
-                {attention.length ? (
-                  <ul className="dash__issues">
-                    {attention.map((a) => (
-                      <li key={a.id}>
-                        <Link to={a.to} className="dash__issue">
-                          <Badge tone={a.tone === "neutral" ? "neutral" : a.tone} dot>{a.tone === "danger" ? "Fix" : a.tone === "warn" ? "Review" : "Info"}</Badge>
-                          <span><strong>{a.title}</strong><small>{a.hint}</small></span>
-                          <Arrow size={14} />
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <div className="dash__clear">
-                    <ShieldCheck size={20} />
-                    <span><strong>Nothing needs attention</strong><small>No weak, reused or breached passwords found.</small></span>
-                  </div>
-                )}
-              </div>
-            </Panel>
-
-            <div className="dash__stats" role="list" aria-label="Vault contents">
-              {[
-                ["Logins", counts.__logins, "__logins"],
-                ["Secure notes", counts.__note, "__note"],
-                ["Cards", counts.__card, "__card"],
-                ["Identities", counts.__identity, "__identity"],
-              ].map(([label, n, section]) => (
-                <Link key={section} role="listitem" to={`/passwords?section=${section}`} className="dash__statlink">
-                  <Stat label={label} value={n} />
+        {attention.length ? (
+          <section className="ov-attention" aria-label="Items needing attention">
+            <div className="ov-attention__title"><Alert size={17} /><strong>Needs your attention</strong><span>{attention.length} items</span></div>
+            <div className="ov-attention__items">
+              {attention.slice(0, 5).map((item) => (
+                <Link key={item.id} to={item.to} className={"ov-attention__item " + statusTone(item.tone)}>
+                  <i />{item.label}<Arrow size={13} />
                 </Link>
               ))}
             </div>
-
-            <Panel title="Recently updated" actions={<Link to="/passwords" className="btn btn--quiet btn--sm">All items <Arrow size={13} /></Link>}>
-              <ul className="ui-list">{recent.map((i) => <ItemRow key={i.id} item={i} icons={prefs.icons} />)}</ul>
-            </Panel>
-
-            <Panel title="Favourites" actions={favorites.length ? <Link to="/passwords?section=__fav" className="btn btn--quiet btn--sm">See all <Arrow size={13} /></Link> : null}>
-              {favorites.length ? (
-                <ul className="ui-list">{favorites.map((i) => <ItemRow key={i.id} item={i} icons={prefs.icons} />)}</ul>
-              ) : (
-                <p className="dash__muted">Star the logins you use most and they will appear here for one-click access.</p>
-              )}
-            </Panel>
-          </div>
-        )}
-
-        {projectsOn ? (
-          <Panel
-            className="dash__projects"
-            title="Projects"
-            subtitle={proj.total ? `${proj.active} active · ${proj.deployed} deployed${proj.broken ? ` · ${proj.broken} broken` : ""}` : "Hosting, databases and environment variables for the apps you run."}
-            actions={proj.total ? <Link to="/projects" className="btn btn--quiet btn--sm">All projects <Arrow size={13} /></Link> : <Link to="/projects/new" className="btn btn--ghost btn--sm"><Plus size={14} /> New project</Link>}
-          >
-            {proj.recent.length ? (
-              <ul className="dash__projlist">
-                {proj.recent.map((p) => (
-                  <li key={p.id}>
-                    <Link to={"/projects/" + p.id} className="dash__proj">
-                      <span className="dash__projicon" aria-hidden="true"><Folder size={16} /></span>
-                      <span className="ui-row__main">
-                        <span className="ui-row__title">{p.name || "Untitled"}</span>
-                        <span className="ui-row__meta">{[p.hostingProvider, p.liveUrl && domainOf(p.liveUrl)].filter(Boolean).join(" · ") || "No hosting linked"}</span>
-                      </span>
-                      <Badge tone={PROJECT_TONE[p.status] || "neutral"}>{STATUS_LABEL[p.status] || p.status}</Badge>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="dash__muted">No projects yet. Connect GitHub or Render on the Projects page to import them automatically.</p>
-            )}
-          </Panel>
+          </section>
         ) : null}
 
-        <section className="dash__quick" aria-label="Quick actions">
-          <Link to="/generator" className="dash__qa"><NavIcon name="wand" /><span><strong>Generate a password</strong><small>Random password or passphrase</small></span></Link>
-          <Link to="/passwords?import=1" className="dash__qa"><Upload size={18} /><span><strong>Import</strong><small>CSV from a browser or manager</small></span></Link>
-          <Link to="/security-center" className="dash__qa"><NavIcon name="shield" /><span><strong>Security check-up</strong><small>2FA, devices and breaches</small></span></Link>
-          <Link to="/apps" className="dash__qa"><NavIcon name="apps" /><span><strong>Get the apps</strong><small>Android autofill and Chrome</small></span></Link>
+        <div className="ov-grid">
+          <OverviewCard title="Home & Family" subtitle="Presence, connected devices and the latest home activity" icon={HomeIcon} to="/smart-home" className="ov-card--home">
+            {home ? (
+              <>
+                <div className="ov-big-stats">
+                  <div><strong>{atHome.length}</strong><small>At home</small></div>
+                  <div><strong>{away.length}</strong><small>Away</small></div>
+                  <div><strong>{onlineDevices.length}/{devices.length}</strong><small>Devices online</small></div>
+                </div>
+                <div className="ov-divider" />
+                <SummaryRow label="Home Hub" value={hubs.length ? (hubs.some((device) => device.online) ? "Online" : "Offline") : "Not paired"} tone={hubs.some((device) => device.online) ? "good" : "warn"} />
+                <SummaryRow label="TV devices" value={tvs.length ? (tvs.filter((device) => device.online).length + "/" + tvs.length + " online") : "None linked"} tone={tvs.length && tvs.every((device) => device.online) ? "good" : "neutral"} />
+                <SummaryRow label="Family phones" value={phoneDevices.length ? phoneDevices.length + " linked" : "Not linked"} detail={connectedPhoneSummary} />
+                {events[0] ? <div className="ov-latest-event"><span>Latest activity</span><strong>{events[0].text}</strong><small>{timeAgo(events[0].at)}</small></div> : null}
+              </>
+            ) : <EmptyModule label="Home status is currently unavailable." />}
+          </OverviewCard>
+
+          <OverviewCard title="Automation & Jarvis" subtitle="Schedules, routines and assistant availability" icon={Gear} to="/smart-home">
+            {rawSettings ? (
+              <>
+                <div className="ov-feature-line"><span>Configured routines</span><strong>{automationCount}</strong></div>
+                <SummaryRow label="Schedules" value={activeSchedules.length} />
+                <SummaryRow label="Scenes" value={activeScenes.length} />
+                <SummaryRow label="Arrival / ETA automation" value={homeSettings.eta?.enabled ? "Enabled" : "Off"} tone={homeSettings.eta?.enabled ? "good" : "neutral"} />
+              </>
+            ) : <EmptyModule label="Home automation settings unavailable." />}
+            <div className="ov-divider" />
+            {jarvis ? (
+              <>
+                <div className="ov-assistant-line">
+                  <span className="ov-assistant-orb"><Star size={17} /></span>
+                  <span><strong>Jarvis</strong><small>{jarvis.model?.name || jarvis.model?.model || jarvis.brain?.mode || "Personal assistant"}</small></span>
+                  <StatusPill tone={jarvisEnabled ? "good" : "warn"}>{jarvisEnabled ? "Enabled" : "Off"}</StatusPill>
+                </div>
+                <SummaryRow label="Voice assistant" value={jarvis.speed?.ready || jarvis.model?.ready ? "Ready" : "Status available"} tone={jarvis.speed?.ready || jarvis.model?.ready ? "good" : "neutral"} />
+              </>
+            ) : <EmptyModule label="Jarvis status unavailable." />}
+          </OverviewCard>
+
+          {isAdmin ? (
+            <OverviewCard title="Infrastructure" subtitle="Servers, runtime and AI capacity" icon={Globe} to="/server-manager">
+              {servers ? (
+                <>
+                  <div className="ov-big-stats">
+                    <div><strong>{serverUp}/{serverRows.length}</strong><small>Servers healthy</small></div>
+                    <div><strong>{ai ? modelInstalled.length : "—"}</strong><small>AI models</small></div>
+                    <div><strong>{ai ? modelLoaded.length : "—"}</strong><small>Loaded</small></div>
+                  </div>
+                  <div className="ov-divider" />
+                  <SummaryRow label="Server fleet" value={serverHealth} tone={serverHealth === "Healthy" ? "good" : serverHealth === "Partial" ? "warn" : "bad"} />
+                  <SummaryRow label="Local AI runtime" value={aiHealth} tone={ai?.local?.reachable ? "good" : "warn"} />
+                  <SummaryRow label="Groq services" value={ai ? activeGroq + "/" + safeArray(ai.groq?.services).length + " ready" : "—"} tone={ai && activeGroq ? "good" : "neutral"} />
+                  {serverLive?.vm?.machine ? <div className="ov-footnote">{vmMachine.name || vmMachine.hostname || "Primary VM"}{vmMachine.uptime ? " · uptime " + vmMachine.uptime : ""}</div> : null}
+                </>
+              ) : <EmptyModule label="Server monitoring is unavailable or restricted." />}
+            </OverviewCard>
+          ) : null}
+
+          <OverviewCard title="Messaging" subtitle="WhatsApp, SMS and notification integrations" icon={Star} to="/whatsapp">
+            <div className="ov-feature-line"><span>WhatsApp sender</span><StatusPill tone={wa ? (wa.settings?.enabled ? "good" : "warn") : "neutral"}>{wa ? (wa.settings?.enabled ? "Enabled" : "Paused") : "Unavailable"}</StatusPill></div>
+            <SummaryRow label="Scheduled today" value={waSentToday === null ? "—" : waSentToday} detail={waPending ? waPending + " waiting in recipient lists" : "Across configured sheets"} />
+            <SummaryRow label="Send failures" value={wa ? waFailed : "—"} tone={waFailed ? "warn" : "neutral"} />
+            <div className="ov-divider" />
+            <div className="ov-feature-line"><span>SMS service</span><StatusPill tone={sms ? "good" : "neutral"}>{sms ? "Connected" : "Unavailable"}</StatusPill></div>
+            <SummaryRow label="SMS phones online" value={sms ? (smsDevices.length ? smsOnline + "/" + smsDevices.length : "Connected") : "—"} />
+            <SummaryRow label="SMS sent today" value={smsSentToday === null ? "—" : smsSentToday} />
+            <SummaryRow label="Telegram alerts" value={telegram ? (telegramConnected ? "Connected" : "Not connected") : "—"} tone={telegramConnected ? "good" : "neutral"} />
+          </OverviewCard>
+
+          <OverviewCard title="Work & Leads" subtitle="Job automation and CRM performance" icon={Folder} to="/linkedin">
+            {jobs ? (
+              <>
+                <div className="ov-big-stats">
+                  <div><strong>{compact(jobsApplied)}</strong><small>Applied</small></div>
+                  <div><strong>{compact(jobsWaiting)}</strong><small>Need answers</small></div>
+                  <div><strong>{compact(jobsFailed)}</strong><small>Failed</small></div>
+                </div>
+                <div className="ov-divider" />
+                <SummaryRow label="LinkedIn" value={jobs.settings?.enabled ? "Enabled" : "Off"} tone={jobs.settings?.enabled ? "good" : "neutral"} />
+                <SummaryRow label="Naukri" value={jobs.naukri?.enabled ? "Enabled" : "Off"} tone={jobs.naukri?.enabled ? "good" : "neutral"} />
+                <SummaryRow label="Jobs discovered / queued" value={jobsFound} />
+              </>
+            ) : <EmptyModule label="Job automation summary unavailable." />}
+            {isAdmin ? (
+              <>
+                <div className="ov-divider" />
+                <div className="ov-feature-line"><span>CRM active leads</span><strong>{crm ? compact(crmTotal) : "—"}</strong></div>
+                <SummaryRow label="New leads" value={crm ? crmNew : "—"} />
+              </>
+            ) : null}
+          </OverviewCard>
+
+          <OverviewCard title="Money & Bills" subtitle={"Personal finances · " + moneyMonth} icon={Grid} to="/money">
+            {expenses ? (
+              <>
+                <div className="ov-big-stats ov-big-stats--money">
+                  <div><strong>{money(spent)}</strong><small>Spent</small></div>
+                  <div><strong>{money(income)}</strong><small>Income</small></div>
+                  <div><strong className={net !== null && net < 0 ? "is-negative" : ""}>{money(net)}</strong><small>Net</small></div>
+                </div>
+                <SummaryRow label="Transactions" value={number(expenses.totalRows, expenses.rows?.length) ?? "—"} />
+                <SummaryRow label="Items needing review" value={flaggedExpenses ?? "—"} tone={flaggedExpenses ? "warn" : "neutral"} />
+              </>
+            ) : <EmptyModule label="Money summary unavailable." />}
+            <div className="ov-divider" />
+            <SummaryRow label="Bills due within 30 days" value={bills ? dueBills.length : "—"} detail={bills ? (overdueBills.length + " overdue · " + billsToday.length + " due today · " + money(dueAmount)) : "Bill summary unavailable"} tone={overdueBills.length ? "bad" : dueBills.length ? "warn" : "neutral"} to="/bills" />
+            <SummaryRow label="Gmail statements" value={gmail ? (gmail.connected ? "Connected" : gmail.configured ? "Not connected" : "Not configured") : "—"} tone={gmail?.connected ? "good" : "neutral"} />
+          </OverviewCard>
+
+          <OverviewCard title="Reminders & Vehicles" subtitle="Upcoming personal actions and document renewals" icon={Clock} to="/reminders">
+            {reminders ? (
+              <>
+                <div className="ov-feature-line"><span>Pending reminders</span><strong>{pendingReminders.length}</strong></div>
+                <SummaryRow label="Next reminder" value={nextReminder ? new Date(nextReminder.dueAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "None scheduled"} />
+              </>
+            ) : <EmptyModule label="Reminder summary unavailable." />}
+            <div className="ov-divider" />
+            {vehicles ? (
+              <>
+                <div className="ov-feature-line"><span>Vehicles tracked</span><strong>{safeArray(vehicles.vehicles).length}</strong></div>
+                <SummaryRow label="Documents expiring / expired" value={vehicleAttention.length} tone={vehicleAttention.length ? "warn" : "good"} to="/vehicles" />
+                {vehicleAttention[0] ? <div className="ov-footnote">{vehicleAttention[0].vehicle || vehicleAttention[0].name} · {vehicleAttention[0].label || vehicleAttention[0].type || "Document"} · {vehicleAttention[0].state || vehicleAttention[0].expiresOn}</div> : null}
+              </>
+            ) : <EmptyModule label="Vehicle summary unavailable." />}
+          </OverviewCard>
+
+          <OverviewCard title="Vault & Security" subtitle="Credentials, security score and protection" icon={ShieldCheck} to="/security-center">
+            <div className="ov-security-score">
+              <div className={"ov-score-ring " + (health.score >= 80 ? "is-good" : health.score >= 55 ? "is-warn" : "is-bad")} style={{ "--score": number(health.score) || 0 }}>
+                <strong>{number(health.score) ?? "—"}</strong><small>/100</small>
+              </div>
+              <div><strong>{items.length} saved items</strong><small>{vaultAttention.length ? vaultAttention.length + " security items to review" : "No current vault flags"}</small></div>
+            </div>
+            <div className="ov-divider" />
+            <SummaryRow label="Logins" value={vaultCounts.__logins || 0} to="/passwords?section=__logins" />
+            <SummaryRow label="Secure notes" value={vaultCounts.__note || 0} to="/passwords?section=__note" />
+            <SummaryRow label="Weak / reused" value={(number(health.weak) || 0) + " / " + (number(health.reused) || 0)} tone={health.weak || health.reused ? "warn" : "good"} />
+            <SummaryRow label="Two-factor authentication" value={profile?.twoFactorEnabled ? "Enabled" : "Check security settings"} tone={profile?.twoFactorEnabled ? "good" : "neutral"} />
+            {profile?.twoFactorEnabled === undefined ? <div className="ov-footnote">Security controls and device sessions are available in Security Centre.</div> : null}
+          </OverviewCard>
+
+          {photosEnabled ? (
+            <OverviewCard title="Photo Cloud" subtitle="Connected storage and indexed media" icon={Folder} to="/photos">
+              {photos ? (
+                <>
+                  <div className="ov-big-stats">
+                    <div><strong>{connectedPhotos.length}</strong><small>Accounts linked</small></div>
+                    <div><strong>{compact(photoItems.length)}</strong><small>Indexed items</small></div>
+                    <div><strong>{photoFailed}</strong><small>Import issues</small></div>
+                  </div>
+                  <div className="ov-divider" />
+                  <SummaryRow label="Storage used" value={number(photoStorage.storageGb) === null ? "—" : number(photoStorage.storageGb) + " GB"} detail={number(photoStorage.freeGb) === null ? "" : number(photoStorage.freeGb) + " GB free"} />
+                  <SummaryRow label="Cloud accounts" value={photoConnections.length ? photoConnections.map((account) => account.label).slice(0, 2).join(", ") : "No accounts connected"} />
+                </>
+              ) : <EmptyModule label="Photo Cloud summary is unavailable." />}
+            </OverviewCard>
+          ) : null}
+        </div>
+
+        <OverviewCard title="Recent home activity" subtitle="Latest events reported by your connected home devices" icon={Clock} to="/smart-home" className="ov-activity">
+          {events.length ? (
+            <div className="ov-activity-list">
+              {events.slice(0, 5).map((event, index) => (
+                <div className="ov-activity-item" key={event.id || event.at || index}>
+                  <span className="ov-activity-dot" />
+                  <span className="ov-activity-copy"><strong>{event.text}</strong><small>{event.device || "Stashr Home"} · {timeAgo(event.at)}</small></span>
+                </div>
+              ))}
+            </div>
+          ) : <EmptyModule label="No recent home events were returned." />}
+        </OverviewCard>
+
+        <section className="ov-quick">
+          <div className="ov-quick__heading"><div><p className="ov-eyebrow">YOUR WORKSPACE</p><h2>Quick access</h2></div><Link to="/apps" className="ov-card__link">All apps <Arrow size={14} /></Link></div>
+          <div className="ov-quick__grid">
+            {quickLinks.map((item) => {
+              const Icon = item.icon;
+              return <Link className="ov-quick-link" to={item.to} key={item.label}><span><Icon size={17} /></span><strong>{item.label}</strong><Arrow size={13} /></Link>;
+            })}
+          </div>
         </section>
+
+        <footer className="ov-footer">
+          <span>Stashr · Personal Home & Services Command Centre</span>
+          <span>{loading ? "Loading summaries…" : updateLabel + " · auto-refreshes every 2 minutes"}</span>
+        </footer>
       </div>
     </main>
   );
