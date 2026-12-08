@@ -116,7 +116,7 @@ export default function SecurityCenter() {
 
   return (
     <main className="sc-page">
-      <section className="sc-hero" aria-labelledby="sc-title">
+      <section id="security-center-summary" className="sc-hero" aria-labelledby="sc-title">
         <div className="sc-scan" aria-hidden="true" />
         <div className="sc-hero-text">
           <p className="sc-eyebrow">Security checkpoint</p>
@@ -156,7 +156,7 @@ export default function SecurityCenter() {
         </section>
       )}
 
-      <section className="sc-board" aria-labelledby="sc-board-title">
+      <section id="security-center-checkpoints" className="sc-board" aria-labelledby="sc-board-title">
         <div className="sc-board-head">
           <h2 id="sc-board-title">Checkpoints</h2>
           <span>Status</span>
@@ -166,7 +166,7 @@ export default function SecurityCenter() {
         </ol>
       </section>
 
-      <section className="sc-board sc-sessions" aria-labelledby="sc-sess-title">
+      <section id="security-center-sessions" className="sc-board sc-sessions" aria-labelledby="sc-sess-title">
         <div className="sc-board-head">
           <h2 id="sc-sess-title">Sessions &amp; activity</h2>
           <span>{profile && Number.isFinite(profile.sessions) ? `${profile.sessions} active` : ""}</span>
@@ -175,7 +175,7 @@ export default function SecurityCenter() {
         <SessionsPanel />
       </section>
 
-      <section className="sc-board sc-account">
+      <section id="security-center-account" className="sc-board sc-account">
         <div>
           <h2>Account settings</h2>
           <p className="sc-note">Change your sign-in password, two-factor and recovery codes. Items are encrypted on the server with AES-256-GCM; your sign-in password is stored as a bcrypt hash.</p>
