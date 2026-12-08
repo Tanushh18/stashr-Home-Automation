@@ -109,7 +109,9 @@ test("function-index deep links match actual page anchors or supported tab route
     }
     const source = pages.get(route);
     assert.ok(source, `No source mapping for deep link: ${item.path}`);
-    assert.ok(source.includes(`id="${anchor}"`), `Missing page anchor: ${item.path}`);
+    const staticAnchor = source.includes(`id="${anchor}"`);
+    const generatedGgnAdminAnchor = route === "/ggnhome-admin" && /^ggnadmin-/.test(anchor) && source.includes("ggnadmin-${tab.id}");
+    assert.ok(staticAnchor || generatedGgnAdminAnchor, `Missing page anchor: ${item.path}`);
   }
 });
 
