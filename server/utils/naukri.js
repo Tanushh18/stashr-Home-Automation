@@ -69,7 +69,7 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
         const r = await searchStep(owner, s, tablet, now, li.LOW_LINE_SEARCH_MS);
         return r.searching ? r : { idle: "waiting for the gap" };
     }
-    if (!next) return searchStep(owner, s, tablet, now, SEARCH_EVERY_MS);
+    if (!next) return searchStep(owner, s, tablet, now, low ? li.LOW_LINE_SEARCH_MS : SEARCH_EVERY_MS);
     return applyNext(owner, s, tablet, next, now, random, minutesLeft, applicationsLeft);
 }
 
