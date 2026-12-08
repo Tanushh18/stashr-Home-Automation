@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import { ggnAdminHttp as instance } from "../../api/client";
+import { useSearchParams } from "react-router-dom";
 import { Section, Skeleton } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
 import "../Render/RenderDashboard.css";
@@ -87,7 +88,7 @@ function Panel({ tab }) {
   }, [tab.path]);
   useEffect(() => { load(); }, [load]);
   return (
-    <Section title={tab.label} actions={<button className="rd-btn is-quiet" onClick={load}>Refresh</button>}>
+    <Section id={`ggnadmin-${tab.id}`} title={tab.label} actions={<button className="rd-btn is-quiet" onClick={load}>Refresh</button>}>
       {err ? <p className="wa-error">{err}</p> : data ? <Data data={data} /> : <Skeleton />}
     </Section>
   );
@@ -95,8 +96,17 @@ function Panel({ tab }) {
 
 export default function GgnAdmin() {
   const [status, setStatus] = useState(null);
-  const [tabId, setTabId] = useState("overview");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const [tabId, setTabId] = useState(() => TABS.some((item) => item.id === requestedTab) ? requestedTab : "overview");
   const refresh = useCallback(() => instance.get("/ggnadmin/status").then((r) => setStatus(r.data)).catch(() => setStatus({ connected: false })), []);
+  useEffect(() => {
+    if (TABS.some((item) => item.id === requestedTab)) setTabId(requestedTab);
+  }, [requestedTab]);
+  const pickTab = (next) => {
+    setTabId(next);
+    setSearchParams((current) => { const updated = new URLSearchParams(current); updated.set("tab", next); return updated; });
+  };
   useEffect(() => { refresh(); }, [refresh]);
   if (!status) return <div className="rd-page"><Skeleton /></div>;
   const tab = TABS.find((t) => t.id === tabId) || TABS[0];
@@ -110,7 +120,7 @@ export default function GgnAdmin() {
             <button className="rd-btn is-quiet" onClick={async () => { await instance.post("/ggnadmin/logout"); refresh(); }}>Sign out</button>
           </div>
           <div className="wa-row" role="tablist">
-            {TABS.map((t) => <button key={t.id} role="tab" aria-selected={t.id === tabId} className={"rd-btn" + (t.id === tabId ? " is-primary" : " is-quiet")} onClick={() => setTabId(t.id)}>{t.label}</button>)}
+            {TABS.map((t) => <button key={t.id} role="tab" aria-selected={t.id === tabId} className={"rd-btn" + (t.id === tabId ? " is-primary" : " is-quiet")} onClick={() => pickTab(t.id)}>{t.label}</button>)}
           </div>
           <Panel key={tab.id} tab={tab} />
         </>
