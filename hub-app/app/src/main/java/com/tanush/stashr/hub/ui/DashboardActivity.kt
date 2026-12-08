@@ -136,7 +136,6 @@ class DashboardActivity : Activity() {
         ui = Ui(this, dark = true)
         HubService.start(this)
         setContentView(build())
-        if (openJarvisAsHome(intent)) { /* Jarvis is the main screen; this page stays underneath */ }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(voiceReceiver, IntentFilter(VoiceListener.ACTION_VOICE), Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -1146,10 +1145,7 @@ class DashboardActivity : Activity() {
         }
     }
     /** The Home button while this is the home app: back to the first page. */
-    override fun onNewIntent(intent: Intent?) { super.onNewIntent(intent); if (pages.isNotEmpty()) select(0); openJarvisAsHome(intent) }
-
-    /** The Command Centre is always the tablet home screen. Jarvis is an optional panel/voice activity, never a replacement for it. */
-    private fun openJarvisAsHome(i: Intent?): Boolean = false
+    override fun onNewIntent(intent: Intent?) { super.onNewIntent(intent); if (pages.isNotEmpty()) select(0) }
 
     /** A home screen has nowhere to go back to. */
     @Deprecated("Deprecated in Java")
