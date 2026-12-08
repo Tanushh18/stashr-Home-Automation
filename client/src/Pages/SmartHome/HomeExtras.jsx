@@ -91,7 +91,7 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
     catch (err) { toast.error(errorMessage(err, "Could not make a code.")); }
   };
   return (
-    <Section title="Link the home tablet or TV" subtitle="Install Stashr Hub on the always-on tablet, or Stashr TV on the TV (Apps page), then type this code and a name. No password is needed on them.">
+    <Section id="sh-link-home-device" title="Link the home tablet or TV" subtitle="Install Stashr Hub on the always-on tablet, or Stashr TV on the TV (Apps page), then type this code and a name. No password is needed on them.">
       <div className="sh-editor">
         <b>Home-device code (Stashr Hub and Stashr TV)</b>
         <div className="sh-row"><code className="sh-code" aria-label="Home-device code">{code || "…"}</code><button className="rd-btn rd-btn--quiet" onClick={copy} disabled={!code}>Copy</button><button className="rd-btn rd-btn--quiet" onClick={renew}>New code</button></div>
@@ -152,7 +152,7 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
 export function PeopleCard({ people }) {
   const peoplePage = useHomePagination(people || [], 8);
   return (
-    <Section title="Who is home" subtitle="From the Wi-Fi: give a device a person in its Name / room, or pair that person's phone.">
+    <Section id="sh-who-is-home" title="Who is home" subtitle="From the Wi-Fi: give a device a person in its Name / room, or pair that person's phone.">
       {people && people.length ? (
         <ul className="sh-people">{peoplePage.items.map((p) => {
           // A location older than 12 minutes is where the phone last was, not where it is: it is worded and dimmed as "last known".
@@ -189,7 +189,7 @@ export function PhonesCard({ phones, onChanged }) {
     try { await removeHomeDevice(p.id); onChanged(); } catch (e) { toast.error(errorMessage(e, "Could not remove it.")); }
   };
   return (
-    <Section title="Family phones" subtitle="Each phone with Stashr Hub reports its health about every 15 minutes, and when it joins the Wi-Fi.">
+    <Section id="sh-family-phones" title="Family phones" subtitle="Each phone with Stashr Hub reports its health about every 15 minutes, and when it joins the Wi-Fi.">
       {confirm.dialog}
       <ul className="sh-phones">{phonesPage.items.map((p) => {
         const s = p.status || {}, used = pct(s.storage), bat = batteryOf(s);
@@ -238,7 +238,7 @@ export function AlertsCard({ home }) {
     catch (e) { toast.error(errorMessage(e, "Could not make it.")); } finally { setBusy(false); }
   };
   return (
-    <Section title="Alerts and daily briefs" subtitle="Sent to your Telegram bot (connect it in Settings). Everything is also in “What happened”.">
+    <Section id="sh-alerts-daily-briefs" title="Alerts and daily briefs" subtitle="Sent to your Telegram bot (connect it in Settings). Everything is also in “What happened”.">
       <div className="sh-grid2">
         <div className="sh-controls">
           <h4 className="sh-h">Tell me when</h4>
@@ -310,7 +310,7 @@ export function TvTimeCard({ home }) {
   const today = data.days[data.days.length - 1];
   const week = data.days.slice(-7).reduce((a, d) => a + d.minutes, 0);
   return (
-    <Section title="TV time and daily limit" subtitle={`Today ${fmtMinutes(today.minutes)} · this week ${fmtMinutes(week)} (${fmtMinutes(week / 7)} a day)`}>
+    <Section id="sh-tv-time-limit" title="TV time and daily limit" subtitle={`Today ${fmtMinutes(today.minutes)} · this week ${fmtMinutes(week)} (${fmtMinutes(week / 7)} a day)`}>
       <TvTimeChart days={data.days} limit={s.tvLimit.minutes} />
       <form className="sh-row" onSubmit={(e) => { e.preventDefault(); save({ tvLimit: { minutes: Number(mins) || 0 } }, Number(mins) ? "Daily TV limit saved." : "No TV limit."); }}>
         <span className="sh-dim">Daily limit</span>
@@ -354,7 +354,7 @@ export function ScenesCard({ home }) {
     catch (e) { toast.error(errorMessage(e, "Could not save.")); }
   };
   return (
-    <Section title="Scenes" subtitle="One tap (or say its name to Ask Stashr or the tablet) runs several commands.">
+    <Section id="sh-scenes" title="Scenes" subtitle="One tap (or say its name to Ask Stashr or the tablet) runs several commands.">
       <div className="sh-row">{scenesPage.items.map((sc) => <button key={sc.id} className="rd-btn rd-btn--primary" onClick={() => run(sc)} title={sc.steps.map(stepLabel).join(" → ")}>{sc.name}</button>)}</div>
       <HomePagination pagination={scenesPage} label="scenes" />
       {draft ? (
@@ -392,7 +392,7 @@ export function SchedulesCard({ home }) {
   };
   const blank = { name: "", time: "23:00", days: [], steps: [STEP_CHOICES[0].step, STEP_CHOICES[1].step], enabled: true };
   return (
-    <Section title="Schedules" subtitle={`Commands at a time of day, in ${s.timezone}. E.g. 23:00 pause the TV, 07:30 open the news.`}>
+    <Section id="sh-schedules" title="Schedules" subtitle={`Commands at a time of day, in ${s.timezone}. E.g. 23:00 pause the TV, 07:30 open the news.`}>
       {s.schedules.length ? (
         <ul className="sh-lan">{schedulesPage.items.map((sc, pageIndex) => {
           const i = schedulesPage.start + pageIndex;
@@ -521,7 +521,7 @@ export function PlacesCard({ home, phones, hasSmartHub }) {
   };
   const phoneName = (id) => phones.find((p) => p.id === id)?.name || "phone";
   return (
-    <Section title="Places: work, school and more" subtitle="Pick a person's phone and a place (their office, school…). Stashr can tell you on Telegram when they leave or reach it, and the tablet can also send a WhatsApp message to a group. You can ask Telegram “Papa office se nikle ya nahi?” any time.">
+    <Section id="sh-saved-places" title="Places: work, school and more" subtitle="Pick a person's phone and a place (their office, school…). Stashr can tell you on Telegram when they leave or reach it, and the tablet can also send a WhatsApp message to a group. You can ask Telegram “Papa office se nikle ya nahi?” any time.">
       <HomeSpotBlock home={home} />
       {!phones.length ? <p className="sh-dim">Link a family phone first (Family locations card on the Devices tab).</p> : null}
       {!hasSmartHub ? <p className="sh-dim">The tablet needs Stashr Hub, with its Accessibility switch on (the WhatsApp card on the tablet’s dashboard).</p> : null}
@@ -689,7 +689,7 @@ export function SpeedCard({ hasSmartHub, send, hubId }) {
   if (!hasSmartHub && !(data && data.samples.length)) return null;
   const avg = data && data.samples.length ? Math.round(data.samples.reduce((a, x) => a + x.down, 0) / data.samples.length) : null;
   return (
-    <Section title="Internet speed" subtitle={avg != null ? `Average ${avg} Mbit/s down over ${days} days. Useful proof when the connection is slow.` : "The tablet tests the internet every hour."}
+    <Section id="sh-internet-speed" title="Internet speed" subtitle={avg != null ? `Average ${avg} Mbit/s down over ${days} days. Useful proof when the connection is slow.` : "The tablet tests the internet every hour."}
       actions={<div className="sh-row">
         <select value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Period"><option value={1}>Today</option><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option></select>
         {hubId ? <button className="rd-btn rd-btn--quiet" onClick={() => send(hubId, "speed_test", {}, "Speed test started. The result shows up in a minute.")}>Test now</button> : null}
@@ -764,7 +764,7 @@ export function CameraCard({ hub, send, home }) {
   const cam = (hub && hub.status && hub.status.camera) || {};
   const remove = async (item) => { try { await deleteHomeMedia(item.id); load(); } catch (e) { toast.error(errorMessage(e, "Could not delete.")); } };
   return (
-    <Section title="Security camera" subtitle={hub ? `${hub.name} · ${cam.armed ? "🔴 guarding: records and alerts on movement" : "off: the camera is closed"}${cam.lastMotion ? ` · last movement ${ago(cam.lastMotion)}` : ""}` : "Photos and clips from the tablet"}
+    <Section id="sh-security-camera" title="Security camera" subtitle={hub ? `${hub.name} · ${cam.armed ? "🔴 guarding: records and alerts on movement" : "off: the camera is closed"}${cam.lastMotion ? ` · last movement ${ago(cam.lastMotion)}` : ""}` : "Photos and clips from the tablet"}
       actions={hub ? (cam.armed
         ? <button className="rd-btn rd-btn--danger-quiet" onClick={() => send(hub.id, "camera", { action: "disarm" }, "Security camera stopped.")}>Stop security camera</button>
         : <button className="rd-btn rd-btn--primary" onClick={() => send(hub.id, "camera", { action: "arm" }, "Security camera started. You get a photo and a clip on Telegram when someone moves in view.")}>Start security camera</button>) : null}>
@@ -801,7 +801,7 @@ export function SlideshowCard({ home, hub, send }) {
   useEffect(() => { if (s) setFolder(s.slideshowFolder ? "https://drive.google.com/drive/folders/" + s.slideshowFolder : ""); }, [s]);
   if (!s || !hub) return null;
   return (
-    <Section title="Photo frame (tablet slideshow)" subtitle="Photos from a Google Drive folder, through the Google account connected in Photo Cloud.">
+    <Section id="sh-tablet-photo-frame" title="Photo frame (tablet slideshow)" subtitle="Photos from a Google Drive folder, through the Google account connected in Photo Cloud.">
       <form className="sh-row" onSubmit={(e) => { e.preventDefault(); save({ slideshowFolder: folder }, "Slideshow folder saved."); }}>
         <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Paste the Drive folder link" aria-label="Slideshow folder" style={{ flex: "1 1 18rem" }} />
         <button className="rd-btn rd-btn--quiet" type="submit">Save</button>
@@ -826,7 +826,7 @@ export function HomeScreenCard() {
   const w = d.weather;
   const comingText = (c) => (c.minutes <= 1 ? `${c.person} bas pahunchne wale hain` : `${c.person} ${c.minutes} minute mein aa rahe hain`);
   return (
-    <Section title="Home screen" subtitle="The same things the tablet shows, live.">
+    <Section id="sh-home-screen" title="Home screen" subtitle="The same things the tablet shows, live.">
       {(d.coming || []).map((c) => <p key={c.person} className="sh-ok" role="status">🚗 <b>{comingText(c)}</b> <span className="sh-dim">· {c.km} km door</span></p>)}
       <p><b>{new Date(d.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</b> · {w ? `${String(w.city || "").split(",")[0]} ${w.temp}°C · ${w.text} · ${w.min}–${w.max}°C${w.rainChance != null ? ` · ${w.rainChance}% rain` : ""}` : <span className="sh-dim">Set your city under Alerts and daily briefs to see the weather.</span>}</p>
       <div className="sh-row" role="list" aria-label="Who is home">
@@ -897,7 +897,7 @@ export function FeaturesCard({ home, devices, goTo }) {
     finally { setSwitching(false); }
   };
   return (
-    <Section title="What is switched on" subtitle="Everything you can turn on, and whether it is on right now.">
+    <Section id="sh-enabled-features" title="What is switched on" subtitle="Everything you can turn on, and whether it is on right now.">
       {rows.map(([group, items]) => (
         <div key={group} className="sh-feat">
           <h3>{group}</h3>
@@ -1006,7 +1006,7 @@ export function LocationsCard() {
   };
   const { settings: st, save: saveSettings } = useHomeSettings();
   return (
-    <Section title="Family locations" subtitle="Who is where, how far from home and when they will arrive. Phones run the separate Stashr Location app (it never sees your passwords).">
+    <Section id="sh-family-locations" title="Family locations" subtitle="Who is where, how far from home and when they will arrive. Phones run the separate Stashr Location app (it never sees your passwords).">
       <div className="sh-editor">
         <b>Link code for Stashr Location</b>
         <div className="sh-row"><code className="sh-code" aria-label="Link code">{code || "…"}</code><button className="rd-btn rd-btn--quiet" onClick={copy} disabled={!code}>Copy</button><button className="rd-btn rd-btn--quiet" onClick={renew}>New code</button></div>
@@ -1117,7 +1117,7 @@ export function AppCostCard() {
   const arrivals = acc && acc.people ? acc.people.filter((p) => p.arrivals && (p.arrivals.arrOk || p.arrivals.arrFalse || p.arrivals.arrUnsure)) : [];
   const dash = <span className="sh-dim">—</span>;
   return (
-    <Section title="Battery and accuracy" subtitle="What the Stashr Location app costs each phone (an estimate counted on the phone) and how right the times and alerts have been.">
+    <Section id="sh-battery-accuracy" title="Battery and accuracy" subtitle="What the Stashr Location app costs each phone (an estimate counted on the phone) and how right the times and alerts have been.">
       <h3 className="sh-h3">Battery cost per phone</h3>
       <div className="sh-cost-list">{cost.people.map((person) => <BatteryDaysTable key={person.id} person={person} batteryMah={cost.batteryMah} />)}</div>
       <p className="sh-dim">“App cost” is an estimate (share of a {cost.batteryMah} mAh battery); “Phone use” is the whole phone’s battery drop per hour while unplugged. Android’s own Settings → Battery → App usage is the check on the real number.</p>
@@ -1197,7 +1197,7 @@ export function InsightsCard() {
   };
   const dropSpot = async (id) => { try { await saveHomeSpots(d.spots.filter((x) => x.id !== id)); load(); } catch (e) { toast.error(errorMessage(e, "Could not save.")); } };
   return (
-    <Section title="Family insights" subtitle="Places, trips, the usual way home and a driving report, worked out from the phones’ locations. Shown only here and on the home tablet’s screen, never on a phone or the TV.">
+    <Section id="sh-family-insights" title="Family insights" subtitle="Places, trips, the usual way home and a driving report, worked out from the phones’ locations. Shown only here and on the home tablet’s screen, never on a phone or the TV.">
       <div className="sh-editor">
         <label className="sh-switch"><input type="checkbox" checked={d.enabled} onChange={(e) => toggle(e.target.checked)} />Keep a location history (60 days)</label>
         <p className="sh-dim">Off until you turn it on. When on, Stashr keeps a location about every 2 minutes or 150 m for each family phone (the phones send one every 1–30 minutes, so everything below is approximate). Hard braking cannot be measured. The Stashr Location app tells each person that their Stashr owner can turn a history on.</p>
@@ -1268,7 +1268,7 @@ export function HealthCard({ devices }) {
   const { bad, warn } = healthCounts(list);
   const copy = async () => { try { await navigator.clipboard.writeText(healthReport(list)); toast.success("Report copied. Paste it in the chat."); } catch { toast.error("Could not copy."); } };
   return (
-    <Section title="Health check" subtitle="Every device tells Stashr what it is allowed to do and its last error. Red stops a feature, yellow works but worse, grey means the app is too old to say.">
+    <Section id="sh-health-check" title="Health check" subtitle="Every device tells Stashr what it is allowed to do and its last error. Red stops a feature, yellow works but worse, grey means the app is too old to say.">
       <p className={bad ? "sh-bad" : "sh-ok"} role="status">{bad ? `${bad} thing${bad > 1 ? "s" : ""} need${bad > 1 ? "" : "s"} fixing${warn ? `, ${warn} could be better` : ""}.` : warn ? `Nothing is broken; ${warn} thing${warn > 1 ? "s" : ""} could be better.` : list.length ? "Everything looks fine." : "No devices yet."}</p>
       <div className="sh-row"><button className="rd-btn rd-btn--quiet" onClick={copy} disabled={!list.length}>Copy a report (to paste in the chat)</button></div>
       {devicePage.items.map((d) => {
