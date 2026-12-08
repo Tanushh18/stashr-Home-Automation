@@ -45,7 +45,7 @@ test("the directory indexes each Smart Home and Photo Cloud sub-view", () => {
 
 test("Settings deep links match the page's section IDs", async () => {
   const settingsSource = await readFile(new URL("../src/Pages/Settings/Settings.jsx", import.meta.url), "utf8");
-  const ids = [...settingsSource.matchAll(/\\["'](account|security|devices|appearance|integrations|chat|data|danger)\\["']/g)].map((m) => m[1]);
+  const ids = [...settingsSource.matchAll(/\\["(account|security|devices|appearance|integrations|chat|data|danger)"\\s*,/g)].map((match) => match[1]);
   const uniqueIds = new Set(ids);
   for (const id of ["account", "security", "devices", "appearance", "integrations", "chat", "data", "danger"]) {
     assert.ok(uniqueIds.has(id), `Missing Settings section: ${id}`);
