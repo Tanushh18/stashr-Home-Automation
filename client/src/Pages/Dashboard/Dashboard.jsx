@@ -77,9 +77,9 @@ function SummaryRow({ label, value, detail, tone = "neutral", to }) {
   return to ? <Link className="ov-summary-row" to={to}>{inner}</Link> : <div className="ov-summary-row">{inner}</div>;
 }
 
-function OverviewCard({ title, subtitle, icon: Icon, to, className = "", children }) {
+function OverviewCard({ id, title, subtitle, icon: Icon, to, className = "", children }) {
   return (
-    <section className={"ov-card " + className}>
+    <section id={id} className={"ov-card " + className}>
       <header className="ov-card__head">
         <span className="ov-card__icon">{Icon ? <Icon size={18} /> : <Grid size={18} />}</span>
         <span className="ov-card__heading">
@@ -378,7 +378,7 @@ export default function Dashboard() {
         </header>
 
         <section className="ov-section-heading"><div><p className="ov-eyebrow">01 / SYSTEM PULSE</p><h2>Stashr at a glance</h2></div><span>Live module snapshot</span></section>
-        <section className="ov-metrics" aria-label="Stashr at a glance">
+        <section id="dashboard-system-pulse" className="ov-metrics" aria-label="Stashr at a glance">
           <MetricCard icon={HomeIcon} label="Home devices online" value={homeKpi} detail={home ? (atHome.length + " home · " + away.length + " away") : "Home status unavailable"} tone={homeStateTone} to="/smart-home" />
           <MetricCard icon={Gear} label="Active automations" value={automationKpi} detail={rawSettings ? (activeSchedules.length + " schedules · " + activeScenes.length + " scenes") : "Automation settings unavailable"} tone={automationCount ? "good" : "neutral"} to="/smart-home" />
           {isAdmin
@@ -391,7 +391,7 @@ export default function Dashboard() {
         </section>
 
         {attention.length ? (
-          <section className="ov-attention" aria-label="Items needing attention">
+          <section id="dashboard-attention" className="ov-attention" aria-label="Items needing attention">
             <div className="ov-attention__title"><Alert size={17} /><strong>Needs your attention</strong><span>{attention.length} items</span></div>
             <div className="ov-attention__items">
               {attention.slice(0, 5).map((item) => (
@@ -403,7 +403,7 @@ export default function Dashboard() {
           </section>
         ) : null}
 
-        <section className="ov-focus">
+        <section id="dashboard-today-focus" className="ov-focus">
           <div className="ov-focus__heading"><div><p className="ov-eyebrow">02 / TODAY</p><h2>Today's focus</h2></div><span>{attention.length ? attention.length + " flagged items" : "No flagged issues"}</span></div>
           <div className="ov-focus__grid">
             <Link to={nextReminder ? "/reminders" : "/bills"} className="ov-focus-card">
@@ -429,7 +429,7 @@ export default function Dashboard() {
           </div>
         </section>
 
-        <section className="ov-quick">
+        <section id="dashboard-area-navigation" className="ov-quick">
           <div className="ov-quick__heading"><div><p className="ov-eyebrow">03 / NAVIGATION</p><h2>Stashr by area</h2><small>Related functions are grouped together. The route index contains every smaller destination.</small></div><Link to="/index" className="ov-card__link">Full index <Arrow size={14} /></Link></div>
           <div className="ov-quick__groups">
             {quickGroups.map((group) => (
@@ -444,7 +444,7 @@ export default function Dashboard() {
         </section>
 
         <section className="ov-section-heading"><div><p className="ov-eyebrow">04 / LIVE MODULES</p><h2>Operational breakdown</h2><p>Each area is grouped by what it manages. Open any card to go to its full screen.</p></div><Link to="/index" className="ov-section-link">Browse every route <Arrow size={14}/></Link></section>
-        <details className="ov-details">
+        <details id="dashboard-operational-breakdown" className="ov-details">
           <summary><span><strong>Detailed module breakdown</strong><small>Expand only when you need the full operational details</small></span><span className="ov-details__action">Expand <Arrow size={14}/></span></summary>
           <div className="ov-module-groups">
           <section className="ov-module-group"><header><span>01</span><div><h3>Home & automation</h3><p>Household state, presence and assistant routines</p></div></header><div className="ov-grid">
@@ -637,7 +637,7 @@ export default function Dashboard() {
           </div>
         </details>
 
-        <OverviewCard title="Recent home activity" subtitle="Latest events reported by your connected home devices" icon={Clock} to="/smart-home" className="ov-activity">
+        <OverviewCard id="dashboard-recent-activity" title="Recent home activity" subtitle="Latest events reported by your connected home devices" icon={Clock} to="/smart-home" className="ov-activity">
           {events.length ? (
             <div className="ov-activity-list">
               {events.slice(0, 5).map((event, index) => (
