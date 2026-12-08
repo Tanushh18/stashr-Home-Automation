@@ -211,3 +211,25 @@
 .ov-details[open] .ov-details__action svg { transform:rotate(90deg); }
 .ov-details > .ov-grid { padding:0 .75rem .75rem; }
 @media (max-width:760px) { .ov-details > summary { padding:.8rem; } .ov-details > .ov-grid { padding:0 .6rem .6rem; } }
+
+
+/* Overview density pass: four readable KPIs and a wider module launcher. */
+.ov-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ov-metric { min-height: 100px; }
+.ov-quick__grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.ov-quick-link { min-height: 50px; }
+@media (max-width: 1200px) {
+  .ov-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ov-quick__grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .ov-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ov-quick__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ov-quick { padding: .85rem; }
+  .ov-quick-link { min-height: 48px; }
+}
+@media (max-width: 360px) {
+  .ov-metrics { gap: .4rem; }
+  .ov-metric { padding: .6rem; gap: .45rem; }
+  .ov-metric__copy small { white-space: normal; }
+}
