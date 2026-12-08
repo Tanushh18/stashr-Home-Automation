@@ -201,7 +201,9 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
             events: (j.events || []).slice(-16)
         }));
 
-        const [queued, sent, doneToday, failedToday, liTodayApplied, liTodayReady, liCounts, priorityRows] = await Promise.all([
+        const LiSettings = require("../models/liSettings");
+        const NkSettings = require("../models/nkSettings");
+        const [queued, sent, doneToday, failedToday, liTodayApplied, liTodayReady, liCounts, priorityRows, liSettings, nkSettings] = await Promise.all([
             HomeTask.countDocuments({ owner, status: "queued" }),
             HomeTask.countDocuments({ owner, status: "sent" }),
             HomeTask.countDocuments({ owner, status: "done", doneAt: { $gte: day.start, $lt: day.end } }),
@@ -209,9 +211,31 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: day.date, status: "applied" }),
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: day.date, status: "ready" }),
             LiJob.aggregate([{ $match: { owner } }, { $group: { _id: "$status", count: { $sum: 1 } } }]),
-            HomeTask.aggregate([{ $match: { owner, status: "queued" } }, { $group: { _id: "$priority", count: { $sum: 1 } } }])
+            HomeTask.aggregate([{ $match: { owner, status: "queued" } }, { $group: { _id: "$priority", count: { $sum: 1 } } }]),
+            LiSettings.findOne({ owner }).select("enabled submit nextAt lastSearchAt").lean(),
+            NkSettings.findOne({ owner }).select("enabled submit nextAt lastSearchAt").lean()
         ]);
         const linkedin = Object.fromEntries(liCounts.map((x) => [x._id, x.count]));
+        const countJobs = (status) => Number(linkedin[status] || 0);
+        const nextCandidates = [liSettings, nkSettings]
+            .filter((x) => x && x.enabled && x.nextAt)
+            .map((x) => new Date(x.nextAt).getTime())
+            .filter(Number.isFinite);
+        const jobPipeline = {
+            total: Object.values(linkedin).reduce((sum, value) => sum + Number(value || 0), 0),
+            incoming: countJobs("found") + countJobs("queued"),
+            outgoing: countJobs("applying") + countJobs("acked"),
+            success: countJobs("applied"),
+            ready: countJobs("ready"),
+            failed: countJobs("failed"),
+            waiting: countJobs("needs_answer"),
+            nextAt: nextCandidates.length ? new Date(Math.min(...nextCandidates)).toISOString() : null,
+            enabled: Boolean((liSettings && liSettings.enabled) || (nkSettings && nkSettings.enabled)),
+            platforms: {
+                linkedin: Boolean(liSettings && liSettings.enabled),
+                naukri: Boolean(nkSettings && nkSettings.enabled)
+            }
+        };
         const priorityQueue = { tasks: 0, linkedin: 0, whatsapp: 0 };
         for (const row of priorityRows) {
             const p = Number(row._id);
@@ -227,7 +251,7 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
                 standbyReachable: Boolean(d.controlSeenAt) && now - new Date(d.controlSeenAt).getTime() < 45000,
                 syncPaused: Boolean(d.syncPaused), lastSeen: d.lastSeen || null, controlSeenAt: d.controlSeenAt || null
             })),
-            summary: { queued, sent, doneToday, failedToday, completedToday: doneToday, linkedinTodayApplied: liTodayApplied, linkedinTodayReady: liTodayReady, linkedin, priorityQueue },
+            summary: { queued, sent, doneToday, failedToday, completedToday: doneToday, linkedinTodayApplied: liTodayApplied, linkedinTodayReady: liTodayReady, linkedin, jobPipeline, priorityQueue },
             tasks: { items: tasks, total: w.total, page: w.page, pages: w.pages, pageSize: w.pageSize, status },
             linkedinJobs: { items: liJobs, total: liW.total, page: liW.page, pages: liW.pages, pageSize: liW.pageSize, status: liStatus, platform: liPlatform }
         });
