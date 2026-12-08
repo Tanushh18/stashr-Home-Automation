@@ -136,8 +136,8 @@
   .ltq-metric-detail { font-size: .64rem; }
 }
 @media (max-width: 360px) {
-  .ltq-metrics { grid-template-columns: 1fr; }
-  .ltq-metric { min-height: 112px; }
+  .ltq-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+  .ltq-metric { min-height: 116px; padding: .75rem .65rem; }
   .ltq-footer { flex-direction: column; align-items: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) {
