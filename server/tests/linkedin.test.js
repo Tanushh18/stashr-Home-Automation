@@ -96,6 +96,9 @@ describe("learning from job outcomes", () => {
         assert.equal(li.recencyTier({ posted: "12 hours ago" }, now), 0);
         assert.equal(li.recencyTier({ posted: "6 days ago" }, now), 1);
         assert.equal(li.recencyTier({ posted: "2 weeks ago" }, now), 2);
+        const query = { keywords: "AI Engineer", location: "Gurugram" };
+        assert.equal(li.windowFor({ searchStats: { [li.searchKey(query)]: { last: 2, window: "day" } } }, query), "week");
+        assert.equal(li.windowFor({ searchStats: { [li.searchKey(query)]: { last: 4, window: "day" } } }, query), "day");
         const ranked = li.rankJobsForApply([
             { key: "week-best", posted: "3 days ago", score: 0.99 },
             { key: "day-good", posted: "10 hours ago", score: 0.65 },
@@ -164,6 +167,9 @@ describe("job scoring", () => {
         assert.equal(li.scoreJob({ title: "Sr.Data Analyst" }, { avoid: ["sr."] }).score, 0);
         assert.equal(li.scoreJob({ title: "Analyst III" }, s).score, 0);
         assert.equal(li.scoreJob({ title: "Software Development Engineer - 3/4" }, s).score, 0);
+        assert.ok(li.scoreJob({ title: "Associate AI Engineer" }, s).score >= 0.55);
+        assert.equal(li.scoreJob({ title: "Machine Learning Engineer", experience: "3-5 years" }, s).score, 0);
+        assert.equal(li.scoreJob({ title: "Machine Learning Engineer", easyApply: false }, s).score, 0);
     });
 });
 
@@ -199,10 +205,10 @@ describe("the dispatcher shares the tablet", () => {
         const r = await li.tickOwner(owner, NOW);
         assert.ok(r.searching, JSON.stringify(r));
     });
-    test("with more than 3 in line, the gap is only waited out", async () => {
+    test("with more than six strong matches in line, the gap is only waited out", async () => {
         await setup(); await tablet();
         await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(NOW + 10 * 60000), lastSearchAt: new Date(NOW - 60 * 60000) } });
-        for (let i = 0; i < 4; i++) await LiJob.create({ owner, key: `many|${i}`, title: "Machine Learning Engineer", company: `Many ${i}`, status: "found", score: 1 });
+        for (let i = 0; i < 7; i++) await LiJob.create({ owner, key: `many|${i}`, title: "Machine Learning Engineer", company: `Many ${i}`, status: "found", score: 1 });
         assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "waiting for the gap" });
     });
 
