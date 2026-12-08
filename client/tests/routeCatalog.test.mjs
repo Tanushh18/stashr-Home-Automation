@@ -57,6 +57,10 @@ test("Smart Home card deep links point to real stable section anchors", async ()
   }
 });
 
+test("deep-link navigation opens collapsed Details ancestors before scrolling", () => {
+  assert.match(appSource, /if \(ancestor\.tagName === "DETAILS"\) ancestor\.open = true/);
+});
+
 test("function-index deep links match actual page anchors or supported tab routes", async () => {
   const pageFiles = {
     "/dashboard": "../src/Pages/Dashboard/Dashboard.jsx",
