@@ -139,6 +139,108 @@ export const ROUTE_CATALOG = [
   entry("/smart-home?tab=media#sh-google-drive-movies", "Smart Home · Google Drive movies", "Home & automation", "Configure TV movie sync from connected Google Drive storage.", "Sign in", "section", "/smart-home?tab=media#sh-google-drive-movies", "google drive tv movies"),
   entry("/smart-home?tab=overview#sh-home-events", "Smart Home · Home events", "Home & automation", "Browse and paginate the recent home activity event feed.", "Sign in", "section", "/smart-home?tab=overview#sh-home-events", "home events activity history"),
 
+
+  // Stashr Overview: first screen shortcuts, live system blocks and detailed breakdown.
+  entry("/dashboard#dashboard-system-pulse", "Overview · System pulse", "In-page destinations", "Jump to the live module snapshot for home, automations, infrastructure, messages, jobs, spending and attention.", "Sign in", "section", "/dashboard#dashboard-system-pulse", "overview metrics status snapshot"),
+  entry("/dashboard#dashboard-attention", "Overview · Needs attention", "In-page destinations", "Jump to loaded alerts and items that need review.", "Sign in", "section", "/dashboard#dashboard-attention", "overview attention alerts issues"),
+  entry("/dashboard#dashboard-today-focus", "Overview · Today's focus", "In-page destinations", "Jump to the reminder, bill, work and messaging focus cards.", "Sign in", "section", "/dashboard#dashboard-today-focus", "today focus reminder bills jobs"),
+  entry("/dashboard#dashboard-area-navigation", "Overview · Stashr by area", "In-page destinations", "Jump to the grouped area launcher and quick navigation links.", "Sign in", "section", "/dashboard#dashboard-area-navigation", "quick navigation workspaces"),
+  entry("/dashboard#dashboard-operational-breakdown", "Overview · Detailed module breakdown", "In-page destinations", "Expand the grouped operational details for home, infrastructure, messaging, personal operations, projects and storage.", "Sign in", "section", "/dashboard#dashboard-operational-breakdown", "overview modules breakdown details"),
+  entry("/dashboard#dashboard-recent-activity", "Overview · Recent home activity", "In-page destinations", "Jump to recent events reported by connected home devices.", "Sign in", "section", "/dashboard#dashboard-recent-activity", "home recent activity events"),
+
+  // Password Vault: search, folder navigation, sorting and bulk actions.
+  entry("/passwords#vault-tools", "Vault · Search and add tools", "In-page destinations", "Jump to vault search and the Add item action.", "Sign in", "section", "/passwords#vault-tools", "vault search add item"),
+  entry("/passwords#vault-search", "Vault · Search", "In-page destinations", "Search names, usernames, websites and notes in the current vault.", "Sign in", "section", "/passwords#vault-search", "search username website note"),
+  entry("/passwords#vault-folders", "Vault · Folder navigation", "In-page destinations", "Jump to built-in views, custom folders, favourites and trash navigation.", "Sign in", "section", "/passwords#vault-folders", "folders favourite trash"),
+  entry("/passwords#vault-items", "Vault · Current item list", "In-page destinations", "Jump to the current folder's saved items and item count.", "Sign in", "section", "/passwords#vault-items", "vault list records"),
+  entry("/passwords#vault-browse-controls", "Vault · Browse controls", "In-page destinations", "Jump to the selected folder title, health filter and item controls.", "Sign in", "section", "/passwords#vault-browse-controls", "filter browse controls"),
+  entry("/passwords#vault-sort", "Vault · Sort items", "In-page destinations", "Choose recently updated, alphabetical or weakest-first ordering.", "Sign in", "section", "/passwords#vault-sort", "sort az weakest recent"),
+  entry("/passwords#vault-bulk-actions", "Vault · Bulk actions", "In-page destinations", "When Select mode is on, favourite, move or delete several vault items together.", "Sign in", "section", "/passwords#vault-bulk-actions", "bulk select move delete favourite"),
+
+  // WhatsApp sender: controls, account routing, limits, imports and logs.
+  entry("/whatsapp#wa-send-control", "WhatsApp · Sending control", "In-page destinations", "Switch the sender on or off and check the tablet and next queued message.", "Sign in", "section", "/whatsapp#wa-send-control", "send switch queue tablet"),
+  entry("/whatsapp#wa-account-selection", "WhatsApp · Sending accounts", "In-page destinations", "Choose WhatsApp Business and normal WhatsApp and set their daily share.", "Sign in", "section", "/whatsapp#wa-account-selection", "business normal account split"),
+  entry("/whatsapp#wa-limits", "WhatsApp · Sending limits", "In-page destinations", "Set daily message limits, sending window and random gaps.", "Sign in", "section", "/whatsapp#wa-limits", "daily limit schedule gap"),
+  entry("/whatsapp#wa-nightly-report", "WhatsApp · Nightly report", "In-page destinations", "Configure report recipients and send a delivery summary now.", "Sign in", "section", "/whatsapp#wa-nightly-report", "report numbers summary"),
+  entry("/whatsapp#wa-test-flow", "WhatsApp · Test delivery", "In-page destinations", "Send a test message through the complete server-to-tablet delivery path.", "Sign in", "section", "/whatsapp#wa-test-flow", "test whatsapp tablet"),
+  entry("/whatsapp#wa-custom-message", "WhatsApp · Custom message", "In-page destinations", "Send a one-off custom message to a number from the selected WhatsApp account.", "Sign in", "section", "/whatsapp#wa-custom-message", "custom message one off"),
+  entry("/whatsapp#wa-sheets", "WhatsApp · Sending sheets", "In-page destinations", "Browse every sending sheet and its people, messages, media, status and per-sheet options.", "Sign in", "section", "/whatsapp#wa-sheets", "campaign sheets contacts messages"),
+  entry("/whatsapp#wa-new-sheet", "WhatsApp · Create or import a sheet", "In-page destinations", "Create an empty sending sheet or turn Excel tabs into individual sheets.", "Sign in", "section", "/whatsapp#wa-new-sheet", "new sheet excel import"),
+  entry("/whatsapp#wa-contacts-import", "WhatsApp · Import Google contacts", "In-page destinations", "Import a Google Contacts CSV or vCard and create a people sheet.", "Sign in", "section", "/whatsapp#wa-contacts-import", "google contacts csv vcard"),
+  entry("/whatsapp#wa-latest-messages", "WhatsApp · Latest messages", "In-page destinations", "Filter message delivery history and inspect the tablet's individual send steps.", "Sign in", "section", "/whatsapp#wa-latest-messages", "delivery log sent failed queue"),
+
+  // SMS sender: campaign settings, GGN Home login-code lane, phones and delivery history.
+  entry("/sms#sms-send-control", "SMS · Sending control", "In-page destinations", "Pause or resume Shine One SMS campaigns and review today's totals.", "Sign in", "section", "/sms#sms-send-control", "sms campaigns pause resume"),
+  entry("/sms#sms-limits-and-times", "SMS · Limits and sending times", "In-page destinations", "Set per-phone daily and hourly limits, gaps, allowed days and lunch/night windows.", "Sign in", "section", "/sms#sms-limits-and-times", "sms limits schedule"),
+  entry("/sms#sms-ggnhome-codes", "SMS · ggnHome login codes", "In-page destinations", "Review the separate SMS lane for ggnHome login verification codes.", "Sign in", "section", "/sms#sms-ggnhome-codes", "otp login verification"),
+  entry("/sms#sms-test-phone", "SMS · Test a phone", "In-page destinations", "Send a direct test SMS through a registered SIM phone.", "Sign in", "section", "/sms#sms-test-phone", "test phone sms"),
+  entry("/sms#sms-we-three-sheets", "SMS · We Three sheets", "In-page destinations", "Show and configure the imported We Three message campaigns.", "Sign in", "section", "/sms#sms-we-three-sheets", "we three leads campaign sheets"),
+  entry("/sms#sms-phones", "SMS · Registered phones", "In-page destinations", "Choose which SMS service each phone sends for and switch sending on or off.", "Sign in", "section", "/sms#sms-phones", "sim phones role enabled"),
+  entry("/sms#sms-latest-messages", "SMS · Latest messages", "In-page destinations", "Inspect recent SMS delivery, phone and failure results.", "Sign in", "section", "/sms#sms-latest-messages", "sms logs delivery failed"),
+
+  // Money: reconciliation, categorisation, SMS capture and searchable statements.
+  entry("/money#money-bills-to-pay", "Money · Bills to pay", "In-page destinations", "See unpaid bills and mark a bill paid; the Bills page is updated too.", "Sign in", "section", "/money#money-bills-to-pay", "bill payment unpaid"),
+  entry("/money#money-storage", "Money · Storage settings", "In-page destinations", "Choose encrypted Stashr storage or an optional Google Sheet copy.", "Sign in", "section", "/money#money-storage", "money storage google sheet"),
+  entry("/money#money-sms-start-date", "Money · SMS import start date", "In-page destinations", "Set the earliest date from which Stashr may read bank SMS on the phone.", "Sign in", "dynamic", "/money", "bank sms date import"),
+  entry("/money#money-needs-checking", "Money · Needs checking", "In-page destinations", "Review uncertain or unreconciled entries and mark genuine payments or remove mistakes.", "Sign in", "dynamic", "/money", "flagged suspicious unmatched payments"),
+  entry("/money#money-quick-categorise", "Money · Quick categorisation", "In-page destinations", "Assign categories to uncategorised payments and reuse a counterparty rule.", "Sign in", "dynamic", "/money", "quick sort category merchant upi"),
+  entry("/money#money-category-breakdown", "Money · Category breakdown", "In-page destinations", "Compare spending by category and switch between bars and a table.", "Sign in", "dynamic", "/money", "spend chart categories"),
+  entry("/money#money-transactions", "Money · Transactions", "In-page destinations", "Browse, filter and paginate incoming and outgoing payments.", "Sign in", "dynamic", "/money", "transactions payments debit credit"),
+  entry("/money#money-gmail-statements", "Money · Gmail statements", "In-page destinations", "Configure bank statement email reading and automatic PDF processing.", "Sign in", "dynamic", "/money", "gmail bank statement pdf"),
+  entry("/money#money-reconcile-statement", "Money · Reconcile a bank statement", "In-page destinations", "Upload a bank statement and reconcile its records against captured payments.", "Sign in", "dynamic", "/money", "reconciliation bank pdf csv excel"),
+  entry("/money#money-search-statements", "Money · Search saved statements", "In-page destinations", "Search stored statement records by merchant, amount or reference number.", "Sign in", "dynamic", "/money", "search archive statement reference"),
+  entry("/money#money-paste-sms", "Money · Paste a bank SMS", "In-page destinations", "Manually add a bank SMS that the phone could not capture.", "Sign in", "dynamic", "/money", "paste bank sms add transaction"),
+
+  // Bills and reminders.
+  entry("/bills#bills-whatsapp-reminders", "Bills · WhatsApp group reminders", "In-page destinations", "Choose a WhatsApp group and steps for reminders before a bill is due.", "Sign in", "section", "/bills#bills-whatsapp-reminders", "bill due whatsapp group"),
+  entry("/bills#bill-editor", "Bills · Add or edit a bill", "In-page destinations", "Open the bill editor directly to add a bill or update its provider, amount and due date.", "Sign in", "section", "/bills#bill-editor", "new bill edit consumer customer"),
+  entry("/bills#bills-unpaid", "Bills · To pay", "In-page destinations", "Review unpaid bills sorted by the soonest due date.", "Sign in", "section", "/bills#bills-unpaid", "unpaid bills upcoming due"),
+  entry("/bills#bills-paid", "Bills · Paid history", "In-page destinations", "Browse past paid bills and their dates.", "Sign in", "dynamic", "/bills", "paid history bills"),
+  entry("/reminders?tab=mine", "Reminders · My reminders", "In-page destinations", "Open your personal reminders and tasks.", "Sign in", "section", "/reminders?tab=mine", "personal task reminders"),
+  entry("/reminders?tab=all", "Reminders · All reminders", "In-page destinations", "Open the combined board for reminders, bills, vehicle expiry, place automations and shared leads.", "Sign in", "section", "/reminders?tab=all", "all board reminders"),
+  entry("/reminders?tab=mine#reminder-editor", "Reminders · Create a reminder", "In-page destinations", "Open the reminder editor directly to create a new one-off or repeating task.", "Sign in", "section", "/reminders?tab=mine#reminder-editor", "new reminder task create"),
+  entry("/reminders?tab=all#reminders-personal", "Reminders · Personal reminder records", "In-page destinations", "Browse delivery status for your own reminders and tasks.", "Sign in", "section", "/reminders?tab=all#reminders-personal", "my reminders delivery records"),
+  entry("/reminders?tab=all#reminders-bills", "Reminders · Bill reminders", "In-page destinations", "Review notifications scheduled before bill due dates.", "Sign in", "section", "/reminders?tab=all#reminders-bills", "bill reminders"),
+  entry("/reminders?tab=all#reminders-vehicles", "Reminders · Vehicle expiry reminders", "In-page destinations", "Review insurance, PUC and other vehicle document expiry reminders.", "Sign in", "section", "/reminders?tab=all#reminders-vehicles", "vehicle insurance puc expiry"),
+  entry("/reminders?tab=all#reminders-place-automations", "Reminders · Place automations", "In-page destinations", "Review arrival and departure messages sent by place automations.", "Sign in", "section", "/reminders?tab=all#reminders-place-automations", "geofence arrival departure"),
+  entry("/reminders?tab=all#reminders-leads-shared", "Reminders · Leads shared on WhatsApp", "In-page destinations", "Review reminders and follow-ups for leads shared from Shine CRM.", "Sign in", "dynamic", "/reminders?tab=all", "lead followup whatsapp share"),
+
+  // Job automation: live controls, questions, jobs, answer bank, log and settings.
+  entry("/linkedin#linkedin-send-control", "Job automation · Apply controls", "In-page destinations", "Switch the LinkedIn/Naukri automation on, choose dry-run or submit mode and trigger a search.", "Sign in", "section", "/linkedin#linkedin-send-control", "job apply automation dry run"),
+  entry("/linkedin#naukri-settings", "Job automation · Naukri settings", "In-page destinations", "Configure Naukri separately, including dry-run and real-apply controls.", "Sign in", "dynamic", "/linkedin", "naukri search settings apply"),
+  entry("/linkedin#linkedin-questions", "Job automation · Questions waiting", "In-page destinations", "Review AI-drafted answers to application questions before saving them.", "Sign in", "dynamic", "/linkedin", "job application questions review answers"),
+  entry("/linkedin#linkedin-jobs", "Job automation · Jobs", "In-page destinations", "Filter found jobs and inspect every step taken by the tablet.", "Sign in", "section", "/linkedin#linkedin-jobs", "jobs applications scoring status"),
+  entry("/linkedin#linkedin-answer-bank", "Job automation · Answer bank", "In-page destinations", "Review facts the model has learned from approved application answers.", "Sign in", "section", "/linkedin#linkedin-answer-bank", "ai answer bank learned questions"),
+  entry("/linkedin#linkedin-run-log", "Job automation · Run log", "In-page destinations", "Filter server and tablet execution logs, including problem-only entries.", "Sign in", "section", "/linkedin#linkedin-run-log", "job automation logs server tablet"),
+  entry("/linkedin#linkedin-settings", "Job automation · Settings", "In-page destinations", "Set job searches, locations, minimum match score, schedule, limits and exclusions.", "Sign in", "section", "/linkedin#linkedin-settings", "job search schedule filters"),
+
+  // Photo Cloud: search/filter tools and storage / sharing controls.
+  entry("/photos#photo-collection-tabs", "Photo Cloud · Collection views", "In-page destinations", "Switch between Photos, Videos, Drive files, All media and Sync monitor.", "Sign in · Photos", "section", "/photos#photo-collection-tabs", "photo video drive sync tabs"),
+  entry("/photos#photo-search", "Photo Cloud · Search", "In-page destinations", "Find media by filename, account, type or source.", "Sign in · Photos", "section", "/photos#photo-search", "media search"),
+  entry("/photos#photo-library-filters", "Photo Cloud · Library filters", "In-page destinations", "Filter screenshots and favourites, choose source and sort order.", "Sign in · Photos", "section", "/photos#photo-library-filters", "favorites screenshots sort source"),
+  entry("/photos#photo-bulk-actions", "Photo Cloud · Bulk actions", "In-page destinations", "Select visible media to favourite, share or remove it from the Stashr index.", "Sign in · Photos", "dynamic", "/photos", "bulk select favourite share remove"),
+  entry("/photos#photo-routing-policy", "Photo Cloud · Storage routing", "In-page destinations", "Manage connected Google accounts, upload priority and routing policy.", "Sign in · Photos", "section", "/photos#photo-routing-policy", "google drive capacity routing account"),
+  entry("/photos#photo-backup-queue", "Photo Cloud · Android backup queue", "In-page destinations", "Review Android upload handoff and backup job state.", "Sign in · Photos", "section", "/photos#photo-backup-queue", "android uploads backup jobs"),
+  entry("/photos#photo-folders", "Photo Cloud · Drive folders", "In-page destinations", "Create, share and remove folders in the Stashr Photos Drive structure.", "Sign in · Photos", "section", "/photos#photo-folders", "folders share create"),
+  entry("/photos#photo-shared-with-me", "Photo Cloud · Shared with me", "In-page destinations", "Open folders shared by another Stashr account. Only appears when someone has shared a folder with you.", "Sign in · Photos", "dynamic", "/photos", "shared folder received"),
+  entry("/photos#photo-active-links", "Photo Cloud · Active links", "In-page destinations", "Review and revoke public collection links.", "Sign in · Photos", "section", "/photos#photo-active-links", "share links revoke"),
+  entry("/photos#photo-connected-logins", "Photo Cloud · Connected Google logins", "In-page destinations", "Use a Google login already saved in the vault when connecting Drive storage.", "Sign in · Photos", "section", "/photos#photo-connected-logins", "google login vault connect"),
+
+  // Services and per-project details require choosing a project first.
+  entry("/services#services-projects", "Services · Project inventory", "In-page destinations", "Choose a project to inspect its providers, usage and runtime dependencies.", "Sign in", "section", "/services#services-projects", "services project inventory"),
+  entry("/services#services-deployments", "Services · Project deployments", "In-page destinations", "After selecting a project, inspect its Render deployments and service URLs.", "Sign in · select a project", "dynamic", "/services", "deployments render project"),
+  entry("/services#services-usage-limits", "Services · Usage and limits", "In-page destinations", "After selecting a project, compare provider usage against configured limits.", "Sign in · select a project", "dynamic", "/services", "usage quota limit provider"),
+  entry("/services#services-connected-services", "Services · Connected services", "In-page destinations", "After selecting a project, inspect connected services whose usage is not read automatically.", "Sign in · select a project", "dynamic", "/services", "connected dependencies integrations"),
+  entry("/services#services-code-scan", "Services · Code scan", "In-page destinations", "After selecting a project, inspect repository scanning, missing environment variables and code findings.", "Sign in · select a project", "dynamic", "/services", "repository scan missing env"),
+  entry("/services#services-environment-variables", "Services · Environment variables", "In-page destinations", "After selecting a project, inspect environment variable groups and deployment configuration.", "Sign in · select a project", "dynamic", "/services", "env vars configuration secrets"),
+
+  // Render has five first-class views controlled by the URL hash.
+  entry("/render#overview", "Render · Overview", "In-page destinations", "Fleet health, attention items, recent operations and connected Render accounts.", "Sign in", "section", "/render#overview", "render fleet overview"),
+  entry("/render#services", "Render · Servers and services", "In-page destinations", "Search, filter, group, select and operate the connected Render services.", "Sign in", "section", "/render#services", "render services servers filters"),
+  entry("/render#monitoring", "Render · Monitoring", "In-page destinations", "Review usage metrics and monitoring charts for selected services.", "Sign in", "section", "/render#monitoring", "render metrics monitoring charts"),
+  entry("/render#incidents", "Render · Incidents", "In-page destinations", "Review active and resolved service incidents.", "Sign in", "section", "/render#incidents", "render incidents alerts"),
+  entry("/render#settings", "Render · Settings", "In-page destinations", "Manage connected hosting provider accounts and service preferences.", "Sign in", "section", "/render#settings", "render settings connections"),
+
 ];
 
 export const DIRECTORY_CATEGORIES = [
