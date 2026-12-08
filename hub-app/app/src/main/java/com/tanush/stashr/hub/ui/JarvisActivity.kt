@@ -39,7 +39,7 @@ import kotlin.concurrent.thread
  * "continue", "Jarvis, …" and a sentence that starts by interrupting ("wait, no, tell me the second point") count; the TV and
  * other voices in the room no longer cut it off. Cut off, the answer's request to the server is closed, so the server stops too.
  * After a "Hey Jarvis" (voice/WakeGate.kt) the one command is held to the stricter follow-up rule (voice/TalkWords.accept).
- * The Summaries button shows the Quick Look tables (read-only Stashr summaries); "Back to Jarvis" returns here.
+ * The Summaries button shows read-only Stashr summaries; the Dashboard Command Centre remains the tablet home screen.
  */
 class JarvisActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
@@ -297,18 +297,7 @@ class JarvisActivity : Activity() {
             setPadding(16, 12, 16, 12)
             setBackgroundColor(Color.rgb(20, 80, 105))
         }
-        val home = TextView(this).apply {
-            text = if (com.tanush.stashr.hub.core.Prefs(this@JarvisActivity).jarvisHome) "  HOME SCREEN: FIXED  " else "  FIX AS HOME SCREEN  "
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setPadding(16, 12, 16, 12)
-            setBackgroundColor(Color.rgb(30, 75, 65))
-            setOnClickListener {
-                val p = com.tanush.stashr.hub.core.Prefs(this@JarvisActivity)
-                p.jarvisHome = true
-                text = "  HOME SCREEN: FIXED  "
-            }
-        }
+        // The Command Centre remains the tablet's home screen; Jarvis is an optional voice activity.
         quickLookMic = mic
         val back = TextView(this).apply {
             text = "  BACK TO JARVIS  "
@@ -321,7 +310,6 @@ class JarvisActivity : Activity() {
         controls.addView(back)
         controls.addView(mic)
         controls.addView(refresh)
-        controls.addView(home)
         root.addView(controls)
         root.addView(answer)
         val status = TextView(this).apply {
@@ -559,9 +547,9 @@ class JarvisActivity : Activity() {
     /** Listen after the wake listener has let go of the microphone. */
     private fun listenSoon() = main.postDelayed({ if (conversation && !busy && !speakingNow && !isFinishing) listen() }, 120)
 
-    /** Jarvis is the home screen: Back ends a conversation but never leaves it. */
+    /** Jarvis is an optional activity; Back returns to the Stashr Command Centre when no conversation is active. */
     @Deprecated("Back handling for API 26+")
-    override fun onBackPressed() { if (pinPad != null) hidePin() else if (conversation) endConversation() else if (!com.tanush.stashr.hub.core.Prefs(this).jarvisHome) super.onBackPressed() }
+    override fun onBackPressed() { if (pinPad != null) hidePin() else if (conversation) endConversation() else super.onBackPressed() }
 
     override fun onDestroy() { main.removeCallbacksAndMessages(null); talkCall?.cancel(); stopListening(); try { quickLookRecognizer?.destroy() } catch (_: Exception) {}; quickLookRecognizer = null; stopBarge(); fetcher.shutdownNow(); if (::orb.isInitialized) orb.stop(); super.onDestroy() }
 
