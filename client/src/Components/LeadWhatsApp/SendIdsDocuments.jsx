@@ -32,7 +32,8 @@ export default function SendIdsDocuments({ files = [], onClose, onQueued }) {
   const filesReady = files.filter((file) => file && file.id && !file.isFolder);
   const oversized = filesReady.filter((file) => Number(file.size) > MAX_BYTES);
   const tooManyFiles = filesReady.length > MAX_FILES;
-  const allSelected = contacts.length > 0 && contacts.every((contact) => selected.has(contact.id));
+  const selectableContacts = contacts.slice(0, MAX_PEOPLE);
+  const allSelected = selectableContacts.length > 0 && selectableContacts.every((contact) => selected.has(contact.id));
   const deliveries = filesReady.length * selected.size;
   const sizeWarning = oversized.length > 0;
   const canSend = !busy && !loading && selected.size > 0 && selected.size <= MAX_PEOPLE &&
@@ -47,7 +48,7 @@ export default function SendIdsDocuments({ files = [], onClose, onQueued }) {
 
   const selectAll = () => setSelected((previous) => allSelected
     ? new Set()
-    : new Set(contacts.slice(0, MAX_PEOPLE).map((contact) => contact.id)));
+    : new Set(selectableContacts.map((contact) => contact.id)));
 
   const send = async () => {
     if (!canSend) return;
