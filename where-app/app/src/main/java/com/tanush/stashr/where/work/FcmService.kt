@@ -13,8 +13,6 @@ class FcmService : FirebaseMessagingService() {
         if (!Prefs(applicationContext).linked) return
         val type = message.data["type"] ?: return
         if (type == "locate" || type == "now") {
-            // Server wake-ups also check whether Android's device-wide Location switch was disabled.
-            LocationRecovery.check(applicationContext)
             Scheduler.pushed(applicationContext, force = type == "now")
         }
         // "lock": the Lock button in Stashr. RemoteLock checks that it is switched on, linked and fresh (see core/LockLogic.kt).
