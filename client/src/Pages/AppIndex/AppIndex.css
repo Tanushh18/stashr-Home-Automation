@@ -45,3 +45,22 @@
 .app-index__footer a { color: var(--accent); text-decoration: none; font-weight: 700; }
 @media (max-width: 760px) { .app-index__hero { grid-template-columns: 1fr; } .app-index__stats { max-width: 520px; } }
 @media (max-width: 480px) { .app-index__stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } .app-index__stats span { font-size: .6rem; } .app-index__filters { margin-right: -.9rem; padding-right: .9rem; } .app-index__footer { align-items: flex-start; flex-direction: column; } }
+
+
+/* Type controls keep the large directory filterable without losing the category shortcuts. */
+.app-index__control-row { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem; }
+.app-index__type-filter { display:inline-flex; align-items:center; gap:.5rem; color:var(--text-faint); font-size:.7rem; font-weight:700; }
+.app-index__type-filter select { min-height:36px; max-width:min(100%, 260px); padding:.35rem 2rem .35rem .6rem; border:1px solid var(--line-strong); border-radius:10px; background:var(--surface-sunken); color:var(--text); font:inherit; font-weight:600; }
+.app-index__control-row .app-index__result { flex:1; min-width:120px; }
+.app-index__reset { min-height:32px; padding:.3rem .65rem; border:1px solid var(--line); border-radius:9px; background:var(--surface); color:var(--text-muted); font:inherit; font-size:.7rem; cursor:pointer; }
+.app-index__reset:hover { border-color:var(--accent); color:var(--heading); }
+.app-index__item { transition:transform var(--t, .18s) ease, border-color var(--t, .18s) ease, box-shadow var(--t, .18s) ease; }
+.app-index__item:hover { transform:translateY(-2px); border-color:rgba(var(--accent-rgb), .38); box-shadow:0 10px 26px rgba(0,0,0,.045); }
+.app-index__open { min-height:34px; }
+.app-index__search:focus-within,.app-index__type-filter select:focus-visible,.app-index__filters button:focus-visible,.app-index__open:focus-visible,.app-index__reset:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+@media (max-width:480px) {
+  .app-index__control-row { align-items:stretch; }
+  .app-index__type-filter { flex:1 1 100%; align-items:flex-start; flex-direction:column; }
+  .app-index__type-filter select { width:100%; max-width:none; }
+  .app-index__control-row .app-index__result { flex:1 1 100%; }
+}
