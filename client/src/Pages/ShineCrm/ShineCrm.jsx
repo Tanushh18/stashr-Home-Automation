@@ -159,6 +159,19 @@ export default function ShineCrm() {
     return () => clearTimeout(timer);
   }, [loadLeads]);
   useEffect(() => { if (tab === "ids") void loadIds(false); }, [tab, loadIds]);
+  useEffect(() => {
+    if (tab !== "ids") return undefined;
+    let active = true;
+    api.getRecentShineCrmIdsDeliveries()
+      .then((result) => {
+        if (!active) return;
+        const rows = Array.isArray(result.deliveries) ? result.deliveries : [];
+        setIdsDelivery((current) => current || rows.find((delivery) => !delivery.completed) || rows[0] || null);
+      })
+      .catch(() => { /* delivery history is optional while the Drive list loads */ });
+    return () => { active = false; };
+  }, [tab]);
+
 
   useEffect(() => {
     const deliveryId = idsDelivery?.id;
