@@ -267,7 +267,7 @@ export default function Dashboard() {
   const modelInstalled = safeArray(ai?.local?.models);
   const modelLoaded = safeArray(ai?.local?.loaded);
   const activeGroq = safeArray(ai?.groq?.services).filter((service) => service.status === "ready" || service.status === "online" || service.status === "healthy").length;
-  const serverHealth = serverRows.length ? (serverUp === serverRows.length ? "Healthy" : serverUp > 0 ? "Partial" : "Attention") : "Unavailable";
+  const serverHealth = serverRows.length ? (serverUp === serverRows.length ? "Healthy" : serverUp > 0 ? "Partial" : "Attention") : "Not configured";
   const aiHealth = ai?.local?.reachable ? "Online" : "Unavailable";
   const jarvisEnabled = jarvis ? jarvis.enabled !== false : null;
   const telegramConnected = telegram?.connected === true || telegram?.status === "connected";
@@ -284,14 +284,14 @@ export default function Dashboard() {
   if (isAdmin && serverRows.length && serverUp < serverRows.length) attention.push({ id: "servers", label: (serverRows.length - serverUp) + " server" + (serverRows.length - serverUp === 1 ? "" : "s") + " not healthy", to: "/server-manager", tone: "bad" });
   if (photoFailed) attention.push({ id: "photos", label: photoFailed + " Photo Cloud import issue" + (photoFailed === 1 ? "" : "s"), to: "/photos", tone: "warn" });
 
-  const homeKpi = home ? onlineDevices.length + "/" + devices.length : "—";
-  const serverKpi = isAdmin && servers ? serverUp + "/" + serverRows.length : "—";
+  const homeKpi = home ? (devices.length ? onlineDevices.length + "/" + devices.length : "Not linked") : "—";
+  const serverKpi = isAdmin && servers ? (serverRows.length ? serverUp + "/" + serverRows.length : "Not configured") : "—";
   const automationKpi = rawSettings ? String(automationCount) : "—";
   const messageKpi = waSentToday === null && smsSentToday === null ? "—" :
     (waSentToday === null ? "—" : compact(waSentToday)) + " / " + (smsSentToday === null ? "—" : compact(smsSentToday));
   const moneyKpi = spent === null ? "—" : money(spent);
   const attentionKpi = attention.length ? String(attention.length) : "0";
-  const homeStateTone = home ? (onlineDevices.length === devices.length ? "good" : "warn") : "neutral";
+  const homeStateTone = home ? (!devices.length ? "neutral" : onlineDevices.length === devices.length ? "good" : "warn") : "neutral";
   const attentionTone = attention.length ? "warn" : "good";
 
   const connectedPhoneSummary = phoneDevices.length
@@ -347,7 +347,7 @@ export default function Dashboard() {
         <section className="ov-metrics" aria-label="Stashr at a glance">
           <MetricCard icon={HomeIcon} label="Home devices online" value={homeKpi} detail={home ? (atHome.length + " home · " + away.length + " away") : "Home status unavailable"} tone={homeStateTone} to="/smart-home" />
           <MetricCard icon={Gear} label="Automations" value={automationKpi} detail={rawSettings ? (activeSchedules.length + " schedules · " + activeScenes.length + " scenes available") : "Automation settings unavailable"} tone={automationCount ? "good" : "neutral"} to="/smart-home" />
-          {isAdmin ? <MetricCard icon={Globe} label="Infrastructure" value={serverKpi} detail={servers ? serverHealth + " · " + (serverRows.length || 0) + " registered" : "Admin server data unavailable"} tone={servers && serverUp < serverRows.length ? "warn" : servers ? "good" : "neutral"} to="/server-manager" /> : null}
+          {isAdmin ? <MetricCard icon={Globe} label="Infrastructure" value={serverKpi} detail={servers ? serverHealth + " · " + (serverRows.length || 0) + " registered" : "Admin server data unavailable"} tone={servers && !serverRows.length ? "neutral" : servers && serverUp < serverRows.length ? "warn" : servers ? "good" : "neutral"} to="/server-manager" /> : null}
           <MetricCard icon={Star} label="WA / SMS today" value={messageKpi} detail="WA scheduled · SMS sent" tone="neutral" to="/whatsapp" />
           <MetricCard icon={Grid} label="Spent this month" value={moneyKpi} detail={income === null ? "Income not available" : "Income " + money(income)} tone="neutral" to="/money" />
           <MetricCard icon={Alert} label="Needs attention" value={attentionKpi} detail={attention.length ? "Items need your review" : "No flags in loaded summaries"} tone={attentionTone} to={attention[0]?.to || "/smart-home"} />
