@@ -241,6 +241,19 @@ export const ROUTE_CATALOG = [
   entry("/render#incidents", "Render · Incidents", "In-page destinations", "Review active and resolved service incidents.", "Sign in", "section", "/render#incidents", "render incidents alerts"),
   entry("/render#settings", "Render · Settings", "In-page destinations", "Manage connected hosting provider accounts and service preferences.", "Sign in", "section", "/render#settings", "render settings connections"),
 
+
+  // Overview module cards are individually addressable as well as grouped in the dashboard.
+  entry("/dashboard#dashboard-card-home-family", "Overview · Home & family", "In-page destinations", "Jump to device presence, linked tablets, TVs, family phones and recent home state.", "Sign in", "section", "/dashboard#dashboard-card-home-family", "overview home devices family"),
+  entry("/dashboard#dashboard-card-automation-jarvis", "Overview · Automation and Jarvis", "In-page destinations", "Jump to schedules, scenes, ETA automation and Jarvis assistant status.", "Sign in", "section", "/dashboard#dashboard-card-automation-jarvis", "jarvis scenes schedules automation"),
+  entry("/dashboard#dashboard-card-infrastructure", "Overview · Infrastructure", "In-page destinations", "Jump to server fleet health, local AI runtime, Groq services and background scheduler status.", "Admin", "section", "/dashboard#dashboard-card-infrastructure", "servers vm ai runtime groq"),
+  entry("/dashboard#dashboard-card-messaging", "Overview · Messaging", "In-page destinations", "Jump to WhatsApp, SMS and Telegram delivery status.", "Sign in", "section", "/dashboard#dashboard-card-messaging", "whatsapp sms telegram"),
+  entry("/dashboard#dashboard-card-work-leads", "Overview · Work and leads", "In-page destinations", "Jump to LinkedIn and Naukri application status plus CRM lead-source sync.", "Sign in", "section", "/dashboard#dashboard-card-work-leads", "linkedin naukri crm leads"),
+  entry("/dashboard#dashboard-card-money-bills", "Overview · Money and bills", "In-page destinations", "Jump to spending, income, net balance, payment review and due bills.", "Sign in", "section", "/dashboard#dashboard-card-money-bills", "money expenses income bill"),
+  entry("/dashboard#dashboard-card-reminders-vehicles", "Overview · Reminders and vehicles", "In-page destinations", "Jump to pending reminders, next reminder and vehicle document expiry status.", "Sign in", "section", "/dashboard#dashboard-card-reminders-vehicles", "reminders cars expiry documents"),
+  entry("/dashboard#dashboard-card-vault-security", "Overview · Vault and security", "In-page destinations", "Jump to vault security score, login and note counts, weak passwords and two-factor status.", "Sign in", "section", "/dashboard#dashboard-card-vault-security", "vault security score passwords 2fa"),
+  entry("/dashboard#dashboard-card-projects-hosting", "Overview · Projects and hosting", "In-page destinations", "Jump to project counts, deployment status and recently updated project links.", "Sign in", "section", "/dashboard#dashboard-card-projects-hosting", "projects hosting deployments"),
+  entry("/dashboard#dashboard-card-photo-cloud", "Overview · Photo Cloud", "In-page destinations", "Jump to connected Google storage accounts, media index and import status.", "Sign in · Photos", "section", "/dashboard#dashboard-card-photo-cloud", "photo cloud storage google drive"),
+
 ];
 
 export const DIRECTORY_CATEGORIES = [
