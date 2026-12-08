@@ -438,7 +438,7 @@ function ContactsGroup({ onChanged }) {
   };
 
   return (
-    <Section title="Group from Google contacts" subtitle="Export your contacts from Google Contacts as CSV or vCard (.vcf), pick the people, and they become their own sheet.">
+    <Section id="wa-contacts-import" title="Group from Google contacts" subtitle="Export your contacts from Google Contacts as CSV or vCard (.vcf), pick the people, and they become their own sheet.">
       <div className="wa-row">
         <input ref={fileRef} type="file" accept=".csv,.vcf,.vcard,text/csv,text/vcard,text/x-vcard" hidden onChange={load} />
         <button className="rd-btn" onClick={() => fileRef.current && fileRef.current.click()}>Choose the contacts file</button>
@@ -527,7 +527,7 @@ function NewSheet({ existing, onChanged }) {
   };
 
   return (
-    <Section title="New sheet" subtitle="Make an empty sheet, or bring in an Excel file and turn its tabs into sheets.">
+    <Section id="wa-new-sheet" title="New sheet" subtitle="Make an empty sheet, or bring in an Excel file and turn its tabs into sheets.">
       <div className="wa-row">
         <input className="wa-input" placeholder="Sheet name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
         <button className="rd-btn is-primary" disabled={busy || !name.trim() || taken.has(name.trim().toLowerCase())} onClick={createOne}>Create sheet</button>
@@ -597,7 +597,7 @@ function LatestMessages() {
   }, [load]);
   const rows = (res && res.sends) || [];
   return (
-    <Section title="Latest messages" subtitle="Every message the server handed to the tablet, and what the tablet answered."
+    <Section id="wa-latest-messages" title="Latest messages" subtitle="Every message the server handed to the tablet, and what the tablet answered."
       actions={<select className="wa-input is-short" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}><option value="all">All</option><option value="sent">Sent</option><option value="failed">Failed</option><option value="queued">On the tablet</option></select>}>
       {res === null ? <p className="wa-muted">Loading…</p> : res.total === 0 ? <p className="wa-muted">Nothing yet.</p> : (
         <table className="wa-table"><thead><tr><th>When</th><th>To</th><th>From</th><th>Result</th><th /></tr></thead><tbody>
@@ -686,7 +686,7 @@ export default function WhatsAppSender() {
     <div className="rd-page wa-page">
       <header className="rd-pagehead"><h1>WhatsApp sender</h1><p>This page is the only place that starts or stops sending. Turn sending on, switch on the sheets you want, and messages go out from the tablet through WhatsApp Business and normal WhatsApp in turn, one at a time, inside the limits below.</p></header>
 
-      <Section
+      <Section id="wa-send-control"
         title={s.enabled ? "Sending is on" : "Sending is off"}
         subtitle={s.status || (s.enabled ? "Waiting for the next turn" : "Nothing will be sent")}
         actions={<label className="wa-switch is-big"><input type="checkbox" checked={s.enabled} onChange={(e) => set({ enabled: e.target.checked }, e.target.checked ? "Sending is on." : "Sending is off.")} /><span>{s.enabled ? "On" : "Off"}</span></label>}
@@ -700,7 +700,7 @@ export default function WhatsAppSender() {
         {s.testMode && <p className="wa-warn">Test mode is on: the time window, the gap and the daily limit are ignored. Turn it off before real sending.</p>}
       </Section>
 
-      <Section title="Which WhatsApp sends" subtitle="Messages go out from WhatsApp Business and normal WhatsApp in turn: 1 to 3 from one, then the other. Each day WhatsApp Business takes a random share inside the range below and normal WhatsApp takes the rest. Chats messaged from normal WhatsApp are archived on the tablet afterwards.">
+      <Section id="wa-account-selection" title="Which WhatsApp sends" subtitle="Messages go out from WhatsApp Business and normal WhatsApp in turn: 1 to 3 from one, then the other. Each day WhatsApp Business takes a random share inside the range below and normal WhatsApp takes the rest. Chats messaged from normal WhatsApp are archived on the tablet afterwards.">
         <div className="wa-row">
           <label className="wa-switch"><input type="checkbox" checked={s.useBusiness !== false} onChange={(e) => set({ useBusiness: e.target.checked })} /><span>WhatsApp Business</span></label>
           <label className="wa-switch"><input type="checkbox" checked={s.useNormal !== false} onChange={(e) => set({ useNormal: e.target.checked })} /><span>Normal WhatsApp</span></label>
@@ -715,7 +715,7 @@ export default function WhatsAppSender() {
         {both && <p className="wa-muted">Today: WhatsApp Business {s.sharePct ?? 50}%, normal WhatsApp {100 - (s.sharePct ?? 50)}% (drawn between {s.splitMin ?? 35}% and {s.splitMax ?? 60}%).</p>}
       </Section>
 
-      <Section title="Limits" subtitle="The daily limit is spread over the sending window with a random gap each time.">
+      <Section id="wa-limits" title="Limits" subtitle="The daily limit is spread over the sending window with a random gap each time.">
         <div className="wa-form">
           <label>Messages a day<input className="wa-input" type="number" min="0" max="60" value={settings.dailyLimit} onFocus={() => { editing.current = true; }} onChange={(e) => setSettings({ ...settings, dailyLimit: e.target.value })} /></label>
           <label>From<input className="wa-input" type="time" value={settings.from} onChange={(e) => setSettings({ ...settings, from: e.target.value })} /></label>
@@ -729,7 +729,7 @@ export default function WhatsAppSender() {
         </div>
       </Section>
 
-      <Section title="Nightly report" subtitle="When the day's sending is done (the daily limit is reached, nobody is left, or the window has ended), these numbers get a WhatsApp report: how many were sent, how many were not, and why.">
+      <Section id="wa-nightly-report" title="Nightly report" subtitle="When the day's sending is done (the daily limit is reached, nobody is left, or the window has ended), these numbers get a WhatsApp report: how many were sent, how many were not, and why.">
         <div className="wa-row">
           <label className="wa-switch"><input type="checkbox" checked={s.reportEnabled !== false} onChange={(e) => set({ reportEnabled: e.target.checked }, e.target.checked ? "Nightly report is on." : "Nightly report is off.")} /><span>{s.reportEnabled !== false ? "On" : "Off"}</span></label>
           <input className="wa-input" aria-label="Numbers for the report" value={nums} onChange={(e) => setReportNums(e.target.value)} placeholder="Numbers, separated by commas" />
@@ -738,7 +738,7 @@ export default function WhatsAppSender() {
         </div>
       </Section>
 
-      <Section title="Test the full flow" subtitle="Sends through the same path as a real message: the server queues it, the tablet sends it, the answer comes back here.">
+      <Section id="wa-test-flow" title="Test the full flow" subtitle="Sends through the same path as a real message: the server queues it, the tablet sends it, the answer comes back here.">
         <div className="wa-row">
           <input className="wa-input" placeholder="Number, e.g. 98100 12345" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} />
           <button className="rd-btn is-primary" disabled={!testPhone.trim() || !data.tablet} onClick={() => test({ phone: testPhone, ...(testSheet ? { sheetId: testSheet } : {}) })}>Send a test to this number</button>
@@ -751,7 +751,7 @@ export default function WhatsAppSender() {
         {testNote && <p className="wa-note" role="status">{testNote}</p>}
       </Section>
 
-      <Section title="Send a custom message" subtitle="Your own text to one number, from the WhatsApp you pick. It does not count toward the daily limit.">
+      <Section id="wa-custom-message" title="Send a custom message" subtitle="Your own text to one number, from the WhatsApp you pick. It does not count toward the daily limit.">
         <div className="wa-row">
           <input className="wa-input is-short" placeholder="Number, e.g. 98100 12345" value={cPhone} onChange={(e) => setCPhone(e.target.value)} aria-label="Mobile number" />
           <select className="wa-input is-short" value={cAcct} onChange={(e) => setCAcct(e.target.value)} aria-label="Send from">
@@ -763,8 +763,9 @@ export default function WhatsAppSender() {
         <div className="wa-row"><button className="rd-btn is-primary" disabled={!cPhone.trim() || !cText.trim() || !data.tablet} onClick={custom}>Send this message</button></div>
       </Section>
 
-      {data.sheets.length === 0 && <Section title="No sheets yet"><p className="wa-muted">Make a sheet below, add its messages, a picture and the people to message.</p></Section>}
+      <div id="wa-sheets">{data.sheets.length === 0 && <Section title="No sheets yet"><p className="wa-muted">Make a sheet below, add its messages, a picture and the people to message.</p></Section>}
       {data.sheets.map((sh) => <SheetCard key={sh._id} sheet={sh} onChanged={load} />)}
+      </div>
 
       <NewSheet existing={data.sheets.map((sh) => ({ id: sh._id, name: sh.name, total: Object.values(sh.counts || {}).reduce((a, b) => a + b, 0) }))} onChanged={load} />
 
