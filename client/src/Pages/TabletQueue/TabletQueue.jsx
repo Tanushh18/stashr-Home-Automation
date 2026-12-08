@@ -173,6 +173,11 @@ export default function TabletQueue() {
   const tasks = snapshot?.tasks || { items: [], page: 1, pages: 1, total: 0 };
   const li = snapshot?.linkedinJobs || { items: [], page: 1, pages: 1, total: 0 };
   const todayTotal = (summary.doneToday || 0) + (summary.failedToday || 0);
+  const jobPipeline = summary.jobPipeline || {};
+  const nextJobAt = jobPipeline.nextAt ? new Date(jobPipeline.nextAt) : null;
+  const nextJobLabel = !jobPipeline.enabled ? "Paused" : nextJobAt && Number.isFinite(nextJobAt.getTime())
+    ? (nextJobAt.getTime() <= Date.now() ? "Due now" : nextJobAt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }))
+    : "Checking";
 
   const setTabletMode = async (device, enabled) => {
     setModeBusy((old) => ({ ...old, [device.id]: true }));
@@ -224,6 +229,15 @@ export default function TabletQueue() {
 
       <section className="ltq-panel">
         <div className="ltq-section-head"><div><h2>LinkedIn & Naukri live job pipeline</h2><p>Priority 2: jobs run after reminders and tasks, but before the routine WhatsApp sender. The strongest recent resume matches are picked first.</p></div><span className="ltq-total">{li.total || 0} jobs</span></div>
+        <div className="ltq-job-kpis" aria-label="Live job pipeline numbers">
+          <div className="ltq-job-kpi"><span>Total jobs</span><b>{jobPipeline.total ?? li.total ?? 0}</b><small>All saved job records</small></div>
+          <div className="ltq-job-kpi is-in"><span>Incoming</span><b>{jobPipeline.incoming ?? 0}</b><small>Found · waiting in queue</small></div>
+          <div className="ltq-job-kpi is-out"><span>Outgoing</span><b>{jobPipeline.outgoing ?? 0}</b><small>Being processed · sent to tablet</small></div>
+          <div className="ltq-job-kpi is-success"><span>Success</span><b>{jobPipeline.success ?? 0}</b><small>Applied · {jobPipeline.ready ?? 0} dry-run ready</small></div>
+          <div className="ltq-job-kpi is-failed"><span>Failed</span><b>{jobPipeline.failed ?? 0}</b><small>Needs retry or review</small></div>
+          <div className="ltq-job-kpi is-waiting"><span>Needs answer</span><b>{jobPipeline.waiting ?? 0}</b><small>Waiting for your input</small></div>
+          <div className="ltq-job-kpi is-next"><span>Next apply</span><b>{nextJobLabel}</b><small>{nextJobAt && Number.isFinite(nextJobAt.getTime()) ? nextJobAt.toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : jobPipeline.enabled ? "Next scheduled action" : "Automation is off"}</small></div>
+        </div>
         <div className="ltq-toolbar">
           <div className="ltq-tabs ltq-tabs--compact">{[["all","All"],["found","Upcoming"],["applying","Applying"],["needs_answer","Needs answer"],["applied","Applied"],["failed","Failed"]].map(([value,label]) => <button key={value} className={liStatus === value ? "is-active" : ""} onClick={() => { setLiStatus(value); setLiPage(1); }}>{label}</button>)}</div>
           <select className="ltq-select" value={liPlatform} onChange={(e) => { setLiPlatform(e.target.value); setLiPage(1); }}><option value="all">All platforms</option><option value="linkedin">LinkedIn</option><option value="naukri">Naukri</option></select>
