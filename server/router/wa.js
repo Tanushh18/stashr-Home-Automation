@@ -455,9 +455,9 @@ router.get("/wa/agent/document/:sendId", imageLimiter, (req, res, next) => requi
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 120000);
         try {
-            const drive = await fetch("https://drive.usercontent.google.com/download?" + new URLSearchParams({
-                id: send.driveFileId, export: "download", confirm: "t"
-            }), {
+            const downloadQuery = new URLSearchParams({ id: send.driveFileId, export: "download", confirm: "t" });
+            if (config.resourceKey) downloadQuery.set("resourcekey", config.resourceKey);
+            const drive = await fetch("https://drive.usercontent.google.com/download?" + downloadQuery.toString(), {
                 signal: controller.signal, redirect: "follow",
                 headers: { "User-Agent": "Mozilla/5.0 (compatible; StashrHub)" }
             });
