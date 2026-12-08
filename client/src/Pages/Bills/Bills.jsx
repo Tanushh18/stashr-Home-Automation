@@ -26,7 +26,7 @@ function WhatsAppReminders() {
     } catch (err) { toast.error(errorMessage(err, "Could not save.")); } finally { setBusy(false); }
   };
   return (
-    <Section title="WhatsApp group reminders" subtitle="As a bill's due date comes close, Stashr sends its name, amount and last date to your WhatsApp group (from 9 am, once per step). Leave the group empty to turn this off. Needs your home tablet online.">
+    <Section id="bills-whatsapp-reminders" title="WhatsApp group reminders" subtitle="As a bill's due date comes close, Stashr sends its name, amount and last date to your WhatsApp group (from 9 am, once per step). Leave the group empty to turn this off. Needs your home tablet online.">
       <form className="bl-form" onSubmit={save}>
         <label>Group name (exactly as in WhatsApp)<input value={cfg.group} maxLength={80} onChange={(e) => setCfg({ ...cfg, group: e.target.value })} placeholder="We three" /></label>
         <label>Days before the due date (0 = the day itself)<input value={cfg.daysText ?? cfg.days.join(", ")} onChange={(e) => setCfg({ ...cfg, daysText: e.target.value })} placeholder="3, 1, 0" /></label>
@@ -67,7 +67,7 @@ function BillForm({ initial, onDone, onCancel }) {
     } catch (err) { setError(errorMessage(err, "Could not save the bill.")); } finally { setBusy(false); }
   };
   return (
-    <Section title={initial && initial.id ? "Edit bill" : "Add a bill"} subtitle="The consumer / customer number is stored encrypted. Stashr never asks for your login to a provider.">
+    <Section id="bill-editor" title={initial && initial.id ? "Edit bill" : "Add a bill"} subtitle="The consumer / customer number is stored encrypted. Stashr never asks for your login to a provider.">
       <details className="bl-read">
         <summary>Fill from a bill (paste the bill email or SMS, or choose the bill PDF)</summary>
         <textarea rows={4} value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="Paste the bill email or SMS text here" />
@@ -171,12 +171,12 @@ export default function Bills() {
       {editing && <BillForm initial={editing} onCancel={() => setEditing(null)} onDone={() => { setEditing(null); load(); }} />}
       {!unpaidData || !paidData ? <Skeleton lines={4} /> : (
         <>
-          <Section title={"To pay (" + (unpaidData.total || 0) + ")"} subtitle="Soonest due date first."
+          <Section id="bills-unpaid" title={"To pay (" + (unpaidData.total || 0) + ")"} subtitle="Soonest due date first."
             actions={<label className="bl-days">Warn me <select value={days} onChange={(e) => { const n = Number(e.target.value); setBannerDays(n); setDays(n); changed(); }}>{[1, 2, 3, 5, 7, 10].map((n) => <option key={n} value={n}>{n} day{n > 1 ? "s" : ""}</option>)}</select> before</label>}>
             {unpaid.length ? <ul className="bl-list">{unpaid.map((b) => <BillRow key={b.id} bill={b} onChanged={load} onEdit={setEditing} />)}</ul> : <p className="bl-dim">No unpaid bills. Add one with the button above.</p>}
             {unpaidData.total > 0 ? <Pager page={unpaidData.page} pages={unpaidData.pages} total={unpaidData.total} pageSize={unpaidData.pageSize} shown={unpaid.length} onPage={setUnpaidPage} onSize={(n) => { setPageSize(n); setUnpaidPage(1); setPaidPage(1); }} /> : null}
           </Section>
-          {paidData.total > 0 && <Section title={"Paid bills (" + paidData.total + ")"}><ul className="bl-list">{paid.map((b) => <BillRow key={b.id} bill={b} onChanged={load} onEdit={setEditing} />)}</ul>
+          {paidData.total > 0 && <Section id="bills-paid" title={"Paid bills (" + paidData.total + ")"><ul className="bl-list">{paid.map((b) => <BillRow key={b.id} bill={b} onChanged={load} onEdit={setEditing} />)}</ul>
             <Pager page={paidData.page} pages={paidData.pages} total={paidData.total} pageSize={paidData.pageSize} shown={paid.length} onPage={setPaidPage} onSize={(n) => { setPageSize(n); setUnpaidPage(1); setPaidPage(1); }} />
           </Section>}
         </>
