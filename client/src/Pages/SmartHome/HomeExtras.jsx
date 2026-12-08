@@ -448,17 +448,25 @@ function HomeSpotBlock({ home }) {
       <b>Home location · arrival time</b>
       <p className="sh-dim">With a home location, the tablet and this page show “Papa 10 minute mein aa rahe hain” for family phones that share their location and are heading home. With “real roads” on, Stashr asks the free OpenStreetMap routing service (OSRM) for the driving time and sends it only two points: the phone’s position and your home. With a Mapbox token set on the server it is the driving time for right now including live traffic; without one it is the normal driving time. Off, or if the service does not answer, it falls back to a straight-line estimate, good to a few minutes.</p>
       <MapPicker lat={Number(lat) || null} lon={Number(lon) || null} radius={spot?.radius || 200} onPick={(p) => { setLat(String(p.lat)); setLon(String(p.lon)); }} />
-      <div className="sh-row">
-        <input type="number" step="any" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="Home latitude" aria-label="Home latitude" />
-        <input type="number" step="any" value={lon} onChange={(e) => setLon(e.target.value)} placeholder="Home longitude" aria-label="Home longitude" />
-        <button type="button" className="rd-btn rd-btn--quiet" onClick={here} disabled={busy}>{busy ? "Locating…" : "Use this device’s location"}</button>
-        <button type="button" className="rd-btn rd-btn--primary" disabled={!lat || !lon} onClick={() => save({ homeSpot: { lat, lon, radius: spot?.radius || 200 } }, "Home location saved.")}>Save home</button>
-        <input value="" onChange={(e) => { const p = parseCoords(e.target.value); if (p) { setLat(String(p.lat)); setLon(String(p.lon)); } }} placeholder="…or paste coordinates / Google Maps link" aria-label="Paste coordinates or a map link" onPaste={(e) => { const p = parseCoords(e.clipboardData.getData("text")); if (p) { e.preventDefault(); setLat(String(p.lat)); setLon(String(p.lon)); } }} />
+      <div className="sh-field-section">
+        <h4 className="sh-h">Home coordinates</h4>
+        <div className="sh-form-grid">
+          <input type="number" step="any" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="Home latitude" aria-label="Home latitude" />
+          <input type="number" step="any" value={lon} onChange={(e) => setLon(e.target.value)} placeholder="Home longitude" aria-label="Home longitude" />
+          <input className="sh-form-grid__wide" value="" onChange={(e) => { const p = parseCoords(e.target.value); if (p) { setLat(String(p.lat)); setLon(String(p.lon)); } }} placeholder="Paste coordinates or Google Maps link" aria-label="Paste coordinates or a map link" onPaste={(e) => { const p = parseCoords(e.clipboardData.getData("text")); if (p) { e.preventDefault(); setLat(String(p.lat)); setLon(String(p.lon)); } }} />
+        </div>
+        <div className="sh-form-actions">
+          <button type="button" className="rd-btn rd-btn--quiet" onClick={here} disabled={busy}>{busy ? "Locating…" : "Use this device’s location"}</button>
+          <button type="button" className="rd-btn rd-btn--primary" disabled={!lat || !lon} onClick={() => save({ homeSpot: { lat, lon, radius: spot?.radius || 200 } }, "Home location saved.")}>Save home location</button>
+        </div>
       </div>
-      <div className="sh-row">
-        <label className="sh-switch"><input type="checkbox" checked={eta.enabled !== false} onChange={(e) => save({ eta: { enabled: e.target.checked } })} />Show who is on the way home</label>
-        <label className="sh-switch"><input type="checkbox" checked={eta.routing !== false} onChange={(e) => save({ eta: { routing: e.target.checked } }, e.target.checked ? "Arrival times now follow real roads." : "Arrival times use the straight line.")} />Use real roads for the arrival time</label>
-        <label className="sh-dim">Tell me when within <input type="number" min="1" max="120" value={eta.notifyMinutes || 15} onChange={(e) => save({ eta: { notifyMinutes: Number(e.target.value) } })} style={{ width: 64 }} aria-label="Minutes" /> min (Telegram)</label>
+      <div className="sh-field-section">
+        <h4 className="sh-h">Arrival settings</h4>
+        <div className="sh-form-grid sh-form-grid--settings">
+          <label className="sh-switch"><input type="checkbox" checked={eta.enabled !== false} onChange={(e) => save({ eta: { enabled: e.target.checked } })} />Show who is on the way home</label>
+          <label className="sh-switch"><input type="checkbox" checked={eta.routing !== false} onChange={(e) => save({ eta: { routing: e.target.checked } }, e.target.checked ? "Arrival times now follow real roads." : "Arrival times use the straight line.")} />Use real roads for the arrival time</label>
+          <label className="sh-switch">Tell me when within <input type="number" min="1" max="120" value={eta.notifyMinutes || 15} onChange={(e) => save({ eta: { notifyMinutes: Number(e.target.value) } })} aria-label="Minutes" /> min (Telegram)</label>
+        </div>
       </div>
     </div>
   );
@@ -532,26 +540,55 @@ export function PlacesCard({ home, phones, hasSmartHub }) {
       ) : <p className="sh-dim">No places yet.</p>}
       {draft ? (
         <form className="sh-editor" onSubmit={(e) => { e.preventDefault(); store(draft.index === -1 ? [...places, draft.p] : places.map((x, i) => (i === draft.index ? draft.p : x))); }}>
-          <div className="sh-row">
-            <input value={draft.p.name} onChange={(e) => set({ name: e.target.value })} placeholder="Place, e.g. Office" maxLength={40} aria-label="Place name" required />
-            <select value={draft.p.phone} onChange={(e) => set({ phone: e.target.value })} aria-label="Whose phone">{phones.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+              <div className="sh-field-section">
+            <h4 className="sh-h">Place and person</h4>
+            <div className="sh-form-grid">
+              <input value={draft.p.name} onChange={(e) => set({ name: e.target.value })} placeholder="Place name, e.g. Office" maxLength={40} aria-label="Place name" required />
+              <select value={draft.p.phone} onChange={(e) => set({ phone: e.target.value })} aria-label="Whose phone">{phones.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+            </div>
           </div>
-          <div className="sh-row">
-            <input type="number" step="any" value={draft.p.lat} onChange={(e) => set({ lat: e.target.value })} placeholder="Latitude" aria-label="Latitude" required />
-            <input type="number" step="any" value={draft.p.lon} onChange={(e) => set({ lon: e.target.value })} placeholder="Longitude" aria-label="Longitude" required />
-            <button type="button" className="rd-btn rd-btn--quiet" onClick={phoneFix}>Use this phone’s location now</button>
-            <button type="button" className="rd-btn rd-btn--quiet" onClick={here} disabled={locating}>{locating ? "Locating…" : "Use this device’s location"}</button>
+          <div className="sh-field-section">
+            <h4 className="sh-h">Location and radius</h4>
+            <div className="sh-form-grid">
+              <input type="number" step="any" value={draft.p.lat} onChange={(e) => set({ lat: e.target.value })} placeholder="Latitude" aria-label="Latitude" required />
+              <input type="number" step="any" value={draft.p.lon} onChange={(e) => set({ lon: e.target.value })} placeholder="Longitude" aria-label="Longitude" required />
+            </div>
+            <div className="sh-form-actions">
+              <button type="button" className="rd-btn rd-btn--quiet" onClick={phoneFix}>Use this phone’s location now</button>
+              <button type="button" className="rd-btn rd-btn--quiet" onClick={here} disabled={locating}>{locating ? "Locating…" : "Use this device’s location"}</button>
+            </div>
+            <label className="sh-range-field">Circle radius <b>{draft.p.radius} m</b><input type="range" min="50" max="1000" step="10" value={draft.p.radius} onChange={(e) => set({ radius: Number(e.target.value) })} aria-label="Radius in metres" /></label>
           </div>
-          <label className="sh-dim">Circle radius: {draft.p.radius} m<input type="range" min="50" max="1000" step="10" value={draft.p.radius} onChange={(e) => set({ radius: Number(e.target.value) })} aria-label="Radius in metres" /></label>
-          <div className="sh-row">
-            <label className="sh-switch"><input type="checkbox" checked={draft.p.tgLeave === true} onChange={(e) => set({ tgLeave: e.target.checked })} />Telegram: tell me when they leave</label>
-            <label className="sh-switch"><input type="checkbox" checked={draft.p.tgArrive === true} onChange={(e) => set({ tgArrive: e.target.checked })} />Telegram: tell me when they reach</label>
+          <div className="sh-field-section">
+            <h4 className="sh-h">Notifications</h4>
+            <div className="sh-form-grid sh-form-grid--settings">
+              <label className="sh-switch"><input type="checkbox" checked={draft.p.tgLeave === true} onChange={(e) => set({ tgLeave: e.target.checked })} />Telegram: tell me when they leave</label>
+              <label className="sh-switch"><input type="checkbox" checked={draft.p.tgArrive === true} onChange={(e) => set({ tgArrive: e.target.checked })} />Telegram: tell me when they reach</label>
+            </div>
           </div>
-          <input value={draft.p.group} onChange={(e) => set({ group: e.target.value })} placeholder={draft.p.tgLeave || draft.p.tgArrive ? "WhatsApp group name (optional: only if the tablet should also send a message)" : "WhatsApp group name, exactly as in WhatsApp"} maxLength={80} aria-label="WhatsApp group" required={!draft.p.tgLeave && !draft.p.tgArrive} />
-          <div className="sh-row"><input value={draft.p.arriveText} onChange={(e) => set({ arriveText: e.target.value })} placeholder="Message on arriving" maxLength={500} aria-label="Arrive message" />
-            <span className="sh-dim">around</span><input type="time" value={draft.p.arriveFrom} onChange={(e) => set({ arriveFrom: e.target.value })} aria-label="Arrive from" /><input type="time" value={draft.p.arriveTo} onChange={(e) => set({ arriveTo: e.target.value })} aria-label="Arrive to" /></div>
-          <div className="sh-row"><input value={draft.p.leaveText} onChange={(e) => set({ leaveText: e.target.value })} placeholder="Message on leaving" maxLength={500} aria-label="Leave message" />
-            <span className="sh-dim">around</span><input type="time" value={draft.p.leaveFrom} onChange={(e) => set({ leaveFrom: e.target.value })} aria-label="Leave from" /><input type="time" value={draft.p.leaveTo} onChange={(e) => set({ leaveTo: e.target.value })} aria-label="Leave to" /></div>
+          <div className="sh-field-section">
+            <h4 className="sh-h">WhatsApp group</h4>
+            <input value={draft.p.group} onChange={(e) => set({ group: e.target.value })} placeholder={draft.p.tgLeave || draft.p.tgArrive ? "WhatsApp group name (optional)" : "WhatsApp group name, exactly as in WhatsApp"} maxLength={80} aria-label="WhatsApp group" required={!draft.p.tgLeave && !draft.p.tgArrive} />
+          </div>
+          <div className="sh-field-section">
+            <h4 className="sh-h">Messages and allowed times</h4>
+            <div className="sh-form-grid sh-form-grid--message">
+              <label>On arrival
+                <input value={draft.p.arriveText} onChange={(e) => set({ arriveText: e.target.value })} placeholder="Message on arriving" maxLength={500} aria-label="Arrive message" />
+              </label>
+              <label>Arrival window
+                <div className="sh-form-grid sh-form-grid--time"><input type="time" value={draft.p.arriveFrom} onChange={(e) => set({ arriveFrom: e.target.value })} aria-label="Arrive from" /><input type="time" value={draft.p.arriveTo} onChange={(e) => set({ arriveTo: e.target.value })} aria-label="Arrive to" /></div>
+              </label>
+              <label>On leaving
+                <input value={draft.p.leaveText} onChange={(e) => set({ leaveText: e.target.value })} placeholder="Message on leaving" maxLength={500} aria-label="Leave message" />
+              </label>
+              <label>Leaving window
+                <div className="sh-form-grid sh-form-grid--time"><input type="time" value={draft.p.leaveFrom} onChange={(e) => set({ leaveFrom: e.target.value })} aria-label="Leave from" /><input type="time" value={draft.p.leaveTo} onChange={(e) => set({ leaveTo: e.target.value })} aria-label="Leave to" /></div>
+              </label>
+            </div>
+            <label className="sh-switch"><input type="checkbox" checked={draft.p.strictWindow === true} onChange={(e) => set({ strictWindow: e.target.checked })} />Send only inside these times</label>
+            <p className="sh-dim">The times are a guide: around them the phone looks closer (a real position every 3 minutes). The message goes whenever the phone leaves or reaches the circle, also before or after them, unless you tick the box above. Leave a message empty to send nothing for that event.</p>
+          </div>
           <label className="sh-switch"><input type="checkbox" checked={draft.p.strictWindow === true} onChange={(e) => set({ strictWindow: e.target.checked })} />Send only inside these times</label>
           <p className="sh-dim">The times are a guide: around them the phone looks closer (a real position every 3 minutes). The message goes whenever the phone leaves or reaches the circle, also before or after them, unless you tick the box above. Leave a message empty to send nothing for that event.</p>
           <div className="sh-row">
