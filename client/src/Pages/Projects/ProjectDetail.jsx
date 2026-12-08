@@ -64,7 +64,7 @@ export default function ProjectDetail() {
         </div>
 
         {tab === "overview" ? (
-          <div className="proj-pane" role="tabpanel">
+          <div id={tab} className="proj-pane" role="tabpanel">
             <ProjectOverview project={project} refreshKey={githubKey + refreshAll} onConnect={() => setGithubOpen(true)} />
           </div>
         ) : null}
