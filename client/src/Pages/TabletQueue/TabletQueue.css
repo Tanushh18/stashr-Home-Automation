@@ -49,7 +49,7 @@
   color: var(--danger); font-size: .82rem; line-height: 1.5;
 }
 
-/* Eight live metrics in a balanced row-and-column dashboard */
+/* Twelve live metrics in a balanced 4 × 3 Stashr command-centre grid */
 .ltq-metrics {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: .75rem; min-width: 0;
