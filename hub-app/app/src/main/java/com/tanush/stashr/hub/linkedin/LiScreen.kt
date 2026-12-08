@@ -41,7 +41,7 @@ object LiScreen {
 
     /* ------------------------------ job search results ------------------------------ */
 
-    class Card(val title: String, val company: String, val location: String, val posted: String, val easyApply: Boolean, val titleNode: AccessibilityNodeInfo)
+    class Card(val title: String, val company: String, val location: String, val posted: String, val experience: String, val easyApply: Boolean, val titleNode: AccessibilityNodeInfo)
 
     /** The job cards on screen. A card is found by its "Dismiss <title> job" button; its texts are the title, company, place. */
     fun cards(): List<Card> {
@@ -60,7 +60,13 @@ object LiScreen {
             val company = after.firstOrNull() ?: continue
             val location = after.getOrNull(1)?.takeIf { !it.startsWith("Posted") && it != "Easy Apply" && !Regex("ago$|alumni|applicant|reviewing|Viewed|Promoted", RegexOption.IGNORE_CASE).containsMatchIn(it) }.orEmpty()
             val posted = inside.map { desc(it) }.firstOrNull { it.startsWith("Posted ") }?.removePrefix("Posted ").orEmpty()
-            out.add(Card(title, company, location, posted, texts.any { it == "Easy Apply" }, titleNode))
+            val experience = texts.firstOrNull { text ->
+                text != title && text != company && Regex(
+                    "\\b(entry[ -]?level|associate|mid[ -]?senior|mid[ -]?level|senior|internship|\\d+\\s*(?:-|to|–)\\s*\\d+\\s*(?:years?|yrs?))\\b",
+                    RegexOption.IGNORE_CASE
+                ).containsMatchIn(text)
+            }.orEmpty()
+            out.add(Card(title, company, location, posted, experience, texts.any { it == "Easy Apply" }, titleNode))
         }
         return out.distinctBy { it.title + "|" + it.company }
     }
