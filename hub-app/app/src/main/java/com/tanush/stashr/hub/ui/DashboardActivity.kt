@@ -672,7 +672,7 @@ class DashboardActivity : Activity() {
             QueueMetric("TOTAL JOBS", p.optInt("total").toString(), "All saved records", 0xFF59CDEB.toInt()),
             QueueMetric("INCOMING", p.optInt("incoming").toString(), "Found and queued", 0xFFFFC46B.toInt()),
             QueueMetric("OUTGOING", p.optInt("outgoing").toString(), "Applying / sent", 0xFF70B9FF.toInt()),
-            QueueMetric("SUCCESSFUL", p.optInt("success").toString(), "${p.optInt("ready")} forms ready · not submitted", 0xFF70DDA8.toInt()),
+            QueueMetric("SUCCESSFUL", p.optInt("success").toString(), "Applications marked applied", 0xFF70DDA8.toInt()),
             QueueMetric("APPLIED TODAY", p.optInt("todayDone").toString(), "Daily target activity", 0xFF70DDA8.toInt()),
             QueueMetric("DAILY TARGET", p.optInt("dailyTarget").toString(), "Configured application limit", 0xFF59CDEB.toInt()),
             QueueMetric("DISCOVERED TODAY", p.optInt("discoveredToday").toString(), "New job records", 0xFFFFC46B.toInt()),
@@ -716,7 +716,7 @@ class DashboardActivity : Activity() {
         val s = summary.optInt("sent")
         val d = summary.optInt("doneToday")
         val f = summary.optInt("failedToday")
-        queueStatus.text = "LIVE  ·  Updated $time   |   Tablet tasks: $q queued · $s sent · $d done today · $f failed today"
+        queueStatus.text = "LIVE  ·  Updated $time   |   ${p.optInt("ready")} ready forms not submitted   ·   Tablet tasks: $q queued · $s sent · $d done · $f failed"
     }
 
     private fun renderTodaySummary(data: JSONObject) {
