@@ -672,11 +672,11 @@ class DashboardActivity : Activity() {
             QueueMetric("TOTAL JOBS", p.optInt("total").toString(), "All saved records", 0xFF59CDEB.toInt()),
             QueueMetric("INCOMING", p.optInt("incoming").toString(), "Found and queued", 0xFFFFC46B.toInt()),
             QueueMetric("OUTGOING", p.optInt("outgoing").toString(), "Applying / sent", 0xFF70B9FF.toInt()),
-            QueueMetric("SUCCESSFUL", p.optInt("success").toString(), "\${p.optInt("ready")} forms ready · not submitted", 0xFF70DDA8.toInt()),
+            QueueMetric("SUCCESSFUL", p.optInt("success").toString(), "${p.optInt("ready")} forms ready · not submitted", 0xFF70DDA8.toInt()),
             QueueMetric("APPLIED TODAY", p.optInt("todayDone").toString(), "Daily target activity", 0xFF70DDA8.toInt()),
             QueueMetric("DAILY TARGET", p.optInt("dailyTarget").toString(), "Configured application limit", 0xFF59CDEB.toInt()),
             QueueMetric("DISCOVERED TODAY", p.optInt("discoveredToday").toString(), "New job records", 0xFFFFC46B.toInt()),
-            QueueMetric("SUCCESS RATE", "\${p.optInt("successRate")}%", "Applied ÷ applied + failed", 0xFF70DDA8.toInt()),
+            QueueMetric("SUCCESS RATE", "${p.optInt("successRate")}%", "Applied ÷ applied + failed", 0xFF70DDA8.toInt()),
             QueueMetric("FAILED", p.optInt("failed").toString(), "Needs retry / review", 0xFFFF858C.toInt()),
             QueueMetric("NEEDS ANSWER", p.optInt("waiting").toString(), "Waiting for your input", 0xFFB69AFF.toInt()),
             QueueMetric("AUTOMATION", p.optString("enabledPlatforms", "0 / 2"), p.optString("platformDetail", "LinkedIn OFF · Naukri OFF"), 0xFF70B9FF.toInt()),
@@ -730,7 +730,7 @@ class DashboardActivity : Activity() {
         for (i in 0 until minOf(lines.length(), 12)) {
             val line = lines.optJSONObject(i) ?: continue
             todaySummary.addView(ui.text(
-                "\${line.optString("icon", "•")}  \${line.optString("text")}",
+                "${line.optString("icon", "•")}  ${line.optString("text")}",
                 13f, Color.WHITE
             ).apply { setPadding(0, ui.dp(2), 0, ui.dp(3)) })
         }
@@ -742,7 +742,7 @@ class DashboardActivity : Activity() {
         val s = data.optJSONObject("summary") ?: JSONObject()
         val modelOn = data.optBoolean("running")
         roomSummary.addView(ui.text(
-            "\${if (modelOn) "● MODEL RUNNING" else "○ MODEL STOPPED"}  ·  \${s.optInt("on")} / \${s.optInt("phones")} phones active  ·  \${data.optJSONArray("rooms")?.length() ?: 0} rooms",
+            "${if (modelOn) "● MODEL RUNNING" else "○ MODEL STOPPED"}  ·  ${s.optInt("on")} / ${s.optInt("phones")} phones active  ·  ${data.optJSONArray("rooms")?.length() ?: 0} rooms",
             12f, if (modelOn) 0xFF70DDA8.toInt() else 0xFFFFC46B.toInt(), bold = true
         ))
         val phones = data.optJSONArray("phones") ?: JSONArray()
@@ -757,17 +757,17 @@ class DashboardActivity : Activity() {
             val where = current?.optString("name").orEmpty().ifBlank { "Room not detected" }
             val fresh = current?.optBoolean("fresh", false) == true
             val age = current?.optInt("ageSec", 0) ?: 0
-            val accuracy = if (cv.isNull("accuracy")) "—" else "\${cv.optInt("accuracy")}%"
+            val accuracy = if (cv.isNull("accuracy")) "—" else "${cv.optInt("accuracy")}%"
             val samples = phone.optInt("total")
-            val status = if (!phone.optBoolean("on")) "off" else if (fresh) "live" else if (current == null) "waiting" else "\${age}s old"
+            val status = if (!phone.optBoolean("on")) "off" else if (fresh) "live" else if (current == null) "waiting" else "${age}s old"
             roomSummary.addView(ui.text(
-                "\${phone.optString("person", "Phone")}: $where  ·  $status  ·  accuracy $accuracy  ·  $samples samples",
+                "${phone.optString("person", "Phone")}: $where  ·  $status  ·  accuracy $accuracy  ·  $samples samples",
                 12f, Color.WHITE
             ).apply { setPadding(0, ui.dp(3), 0, ui.dp(3)); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
         }
-        val cv = if (s.isNull("cvAccuracy")) "—" else "\${s.optInt("cvAccuracy")}%"
+        val cv = if (s.isNull("cvAccuracy")) "—" else "${s.optInt("cvAccuracy")}%"
         roomSummary.addView(ui.text(
-            "Model accuracy $cv  ·  trained \${s.optInt("trained")}  ·  auto-improve \${s.optInt("autoOn")} active",
+            "Model accuracy $cv  ·  trained ${s.optInt("trained")}  ·  auto-improve ${s.optInt("autoOn")} active",
             11f, 0x99FFFFFF.toInt()
         ))
     }
@@ -780,7 +780,7 @@ class DashboardActivity : Activity() {
             systemsSummary.addView(ui.text("Server check is warming up. The next health check will fill this panel.", 12f, 0x99FFFFFF.toInt()))
         } else {
             systemsSummary.addView(ui.text(
-                "SERVERS  ·  \${servers.optInt("up")} / \${servers.optInt("total")} UP",
+                "SERVERS  ·  ${servers.optInt("up")} / ${servers.optInt("total")} UP",
                 13f, if (servers.optInt("up") == servers.optInt("total")) 0xFF70DDA8.toInt() else 0xFFFF858C.toInt(), bold = true
             ))
             val down = servers.optJSONArray("down") ?: JSONArray()
@@ -794,11 +794,11 @@ class DashboardActivity : Activity() {
         val phones = data.optJSONArray("phones") ?: JSONArray()
         for (i in 0 until minOf(phones.length(), 6)) {
             val phone = phones.optJSONObject(i) ?: continue
-            val battery = if (phone.isNull("battery")) "battery —" else "battery \${phone.optInt("battery")}%\${if (phone.optBoolean("charging")) " ⚡" else ""}"
+            val battery = if (phone.isNull("battery")) "battery —" else "battery ${phone.optInt("battery")}%${if (phone.optBoolean("charging")) " ⚡" else ""}"
             val place = phone.optString("place").takeIf { it.isNotBlank() } ?: phone.optString("state", "unknown")
-            val distance = if (phone.isNull("km")) "" else " · \${String.format(Locale.getDefault(), "%.1f", phone.optDouble("km"))} km"
+            val distance = if (phone.isNull("km")) "" else " · ${String.format(Locale.getDefault(), "%.1f", phone.optDouble("km"))} km"
             systemsSummary.addView(ui.text(
-                "👤 \${phone.optString("person", "Family")}: $place$distance · $battery",
+                "👤 ${phone.optString("person", "Family")}: $place$distance · $battery",
                 12f, Color.WHITE
             ).apply { setPadding(0, ui.dp(2), 0, ui.dp(2)); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
         }
@@ -806,17 +806,17 @@ class DashboardActivity : Activity() {
         val money = data.optJSONObject("money")
         if (money != null) {
             systemsSummary.addView(ui.text(
-                "MONEY · \${money.optString("month", "This month")}   Out ₹\${money.optLong("out")}   ·   In ₹\${money.optLong("in")}",
+                "MONEY · ${money.optString("month", "This month")}   Out ₹${money.optLong("out")}   ·   In ₹${money.optLong("in")}",
                 13f, 0xFF8EDFC2.toInt(), bold = true
             ))
         } else systemsSummary.addView(ui.text("Money: no totals available.", 12f, 0x99FFFFFF.toInt()))
         val bills = data.optString("bills", "").trim()
-        systemsSummary.addView(ui.text("BILLS  ·  \${bills.ifBlank { "No bill summary available." }}", 12f, Color.WHITE).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END })
+        systemsSummary.addView(ui.text("BILLS  ·  ${bills.ifBlank { "No bill summary available." }}", 12f, Color.WHITE).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END })
         val reminder = data.optJSONObject("reminder")
         if (reminder != null) {
             val whenText = try { clockFmt.format(Date.from(Instant.parse(reminder.optString("at")))) } catch (_: Exception) { "Scheduled" }
             systemsSummary.addView(ui.text(
-                "NEXT REMINDER  ·  $whenText  ·  \${reminder.optString("to")}  ·  \${reminder.optString("text")}",
+                "NEXT REMINDER  ·  $whenText  ·  ${reminder.optString("to")}  ·  ${reminder.optString("text")}",
                 12f, 0xFFFFD48B.toInt()
             ).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
         } else systemsSummary.addView(ui.text("NEXT REMINDER  ·  Nothing scheduled", 12f, 0x99FFFFFF.toInt()))
