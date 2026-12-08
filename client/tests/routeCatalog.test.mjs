@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { ROUTE_CATALOG, DIRECTORY_CATEGORIES, ROUTE_KIND_LABEL } from "../src/lib/routeCatalog.js";
+
+const appSource = await readFile(new URL("../src/App.jsx", import.meta.url), "utf8");
+const appPaths = [...appSource.matchAll(/<Route\\s+path="([^"]+)"/g)].map((match) => match[1]);
+const catalogPaths = ROUTE_CATALOG.map((item) => item.path);
+
+test("every React Router path is listed in the Stashr directory", () => {
+  const indexed = new Set(catalogPaths);
+  const missing = [...new Set(appPaths)].filter((path) => !indexed.has(path));
+  assert.deepEqual(missing, []);
+});
+
+test("route directory entries have unique path keys", () => {
+  assert.equal(new Set(catalogPaths).size, catalogPaths.length);
+});
+
+test("dynamic record routes are never sent to a placeholder ID or token", () => {
+  const dynamic = ROUTE_CATALOG.filter((item) => item.kind === "dynamic");
+  assert.ok(dynamic.length > 0);
+  for (const item of dynamic) {
+    assert.ok(item.openTo && !item.openTo.includes(":id") && !item.openTo.includes(":token"), item.path);
+  }
+});
+
+test("every indexed destination has a known category, kind and opening path", () => {
+  for (const item of ROUTE_CATALOG) {
+    assert.ok(DIRECTORY_CATEGORIES.includes(item.category), item.path);
+    assert.ok(ROUTE_KIND_LABEL[item.kind], item.path);
+    assert.ok(typeof item.openTo === "string" && item.openTo.startsWith("/"), item.path);
+    assert.ok(item.title && item.description, item.path);
+  }
+});
+
+test("the directory indexes each Smart Home and Photo Cloud sub-view", () => {
+  for (const key of ["overview", "devices", "security", "automations", "insights", "media", "health"]) {
+    assert.ok(catalogPaths.includes(`/smart-home?tab=${key}`));
+  }
+  for (const key of ["photos", "videos", "drive", "all", "sync"]) {
+    assert.ok(catalogPaths.includes(`/photos?view=${key}`));
+  }
+});
+
+test("Settings deep links match the page's section IDs", async () => {
+  const settingsSource = await readFile(new URL("../src/Pages/Settings/Settings.jsx", import.meta.url), "utf8");
+  const ids = [...settingsSource.matchAll(/\\["'](account|security|devices|appearance|integrations|chat|data|danger)\\["']/g)].map((m) => m[1]);
+  const uniqueIds = new Set(ids);
+  for (const id of ["account", "security", "devices", "appearance", "integrations", "chat", "data", "danger"]) {
+    assert.ok(uniqueIds.has(id), `Missing Settings section: ${id}`);
+    assert.ok(catalogPaths.includes(`/settings#${id}`), `Missing indexed link: ${id}`);
+  }
+});
