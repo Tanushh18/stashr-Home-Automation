@@ -12,7 +12,7 @@ import { TvTimeChart, SpeedChart, CommuteChart, PlaceTrailChart } from "./HomeCh
 import { MapPicker, PlaceMap } from "./HomeMap";
 import { parseCoords, batteryOf, healthItems, healthReport, wakeState, paginateItems } from "../../lib/smartHome";
 
-const HOME_PAGE_SIZES = [8, 12, 24, 48];
+const HOME_PAGE_SIZES = [8, 12, 20, 24, 48];
 
 /** Shared pagination state for Smart Home lists that can grow beyond a compact card. */
 export function useHomePagination(items = [], initialPageSize = 8) {
@@ -946,6 +946,7 @@ export function LocationsCard() {
     try { await removeHomeDevice(p.id); load(); } catch (e) { toast.error(errorMessage(e, "Could not disconnect.")); }
   };
   const [asking, setAsking] = useState(false);
+  const locationPage = useHomePagination(data?.people || [], 8);
   const refresh = async () => {
     if (asking) return;
     setAsking(true);
@@ -980,12 +981,13 @@ export function LocationsCard() {
       {st ? <label className="sh-switch"><input type="checkbox" checked={st.tvLive?.enabled !== false} onChange={(e) => saveSettings({ tvLive: { enabled: e.target.checked } }, e.target.checked ? "The TV can show the live map." : "The live map on the TV is off.")} />Allow the live map on the TV (phones that are out then update every few seconds while it is open)</label> : null}
       {data && !data.homeSet ? <p className="sh-bad">Home location is not set yet. Set it under Automations → Places so distances and arrival times can be worked out.</p> : null}
       {data && data.people.length ? (
-        <ul className="sh-lan">{data.people.map((p) => (
+        <ul className="sh-lan">{locationPage.items.map((p) => (
           <li key={p.id}>
             <div className="sh-lan__main"><b>{p.state === "coming" ? "🚗" : p.state === "home" ? "🏠" : "📍"} {p.name}</b><span>{whereText(p)}{p.battery?.pct != null ? ` · battery ${p.battery.pct}%${p.battery.charging ? " (charging)" : ""}` : ""}{p.lastSeen ? ` · updated ${ago(p.lastSeen)}` : ""}{p.app === "Stashr Hub" ? " · via Stashr Hub" : ""}</span></div>
             <button className="rd-btn rd-btn--danger-quiet" onClick={() => drop(p)}>Disconnect</button>
           </li>
         ))}</ul>
+        <HomePagination pagination={locationPage} label="family phones" />
       ) : <p className="sh-dim">No phone is linked yet.</p>}
       {confirm.dialog}
     </Section>
@@ -1124,6 +1126,9 @@ export function AppCostCard() {
 export function InsightsCard() {
   const [d, setD] = useState(null);
   const [names, setNames] = useState({});
+  const candidatePage = useHomePagination(d?.candidates || [], 8);
+  const spotsPage = useHomePagination(d?.spots || [], 8);
+  const peoplePage = useHomePagination(d?.people || [], 6);
   const [limit, setLimit] = useState(80);
   const confirm = useConfirm();
   const load = useCallback(async () => { try { const r = await getHomeInsights(); setD(r); setLimit(r.speedKmh); } catch (e) { toast.error(errorMessage(e, "Could not load.")); } }, []);
@@ -1156,18 +1161,25 @@ export function InsightsCard() {
         <div className="sh-editor">
           <b>Places Stashr found</b>
           <p className="sh-dim">Spots where a phone stayed 20+ minutes on 3 or more different days. Name them (Office, School, Market…) to get trips and the usual commute.</p>
-          <ul className="sh-lan">{d.candidates.map((c) => (
+          <ul className="sh-lan">{candidatePage.items.map((c) => (
             <li key={c.id}>
               <div className="sh-lan__main"><b>{c.guess}</b><span>{c.days} days · {c.visits} visits · about {c.avgHours} h each · <a href={`https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lon}#map=17/${c.lat}/${c.lon}`} target="_blank" rel="noreferrer">see on a map</a></span></div>
               <input value={names[c.id] || ""} onChange={(e) => setNames({ ...names, [c.id]: e.target.value })} placeholder="Name, e.g. Office" maxLength={30} aria-label="Name this place" />
               <button className="rd-btn rd-btn--quiet" onClick={() => nameIt(c)} disabled={!(names[c.id] || "").trim()}>Save</button>
             </li>
           ))}</ul>
+          <HomePagination pagination={candidatePage} label="suggested places" />
         </div>
       ) : null}
-      {d.spots.length ? <p className="sh-dim">Named places: {d.spots.map((x) => <span key={x.id} className="sh-chip">{x.name} <button className="rd-btn rd-btn--quiet" aria-label={`Remove ${x.name}`} onClick={() => dropSpot(x.id)}>×</button></span>)}</p> : null}
+      {d.spots.length ? (
+        <div className="sh-field-section">
+          <h4 className="sh-h">Named places</h4>
+          <ul className="sh-spot-list">{spotsPage.items.map((x) => <li key={x.id}><span>{x.name}</span><button className="rd-btn rd-btn--quiet" aria-label={`Remove ${x.name}`} onClick={() => dropSpot(x.id)}>Remove</button></li>)}</ul>
+          <HomePagination pagination={spotsPage} label="named places" />
+        </div>
+      ) : null}
       {d.enabled && !d.people.length ? <p className="sh-dim">Nothing yet: places and trips appear after a few days of locations.</p> : null}
-      {d.people.map((p) => (
+      {peoplePage.items.map((p) => (
         <div key={p.id} className="sh-feat">
           <h3>{p.name}</h3>
           {p.commute.map((c) => (
@@ -1186,6 +1198,7 @@ export function InsightsCard() {
           ) : null}
         </div>
       ))}
+      <HomePagination pagination={peoplePage} label="people" />
       {confirm.dialog}
     </Section>
   );
@@ -1205,13 +1218,14 @@ export function healthCounts(devices) {
 
 export function HealthCard({ devices }) {
   const list = devices.filter((d) => d.kind === "tv" || d.kind === "hub" || d.kind === "phone");
+  const devicePage = useHomePagination(list, 8);
   const { bad, warn } = healthCounts(list);
   const copy = async () => { try { await navigator.clipboard.writeText(healthReport(list)); toast.success("Report copied. Paste it in the chat."); } catch { toast.error("Could not copy."); } };
   return (
     <Section title="Health check" subtitle="Every device tells Stashr what it is allowed to do and its last error. Red stops a feature, yellow works but worse, grey means the app is too old to say.">
       <p className={bad ? "sh-bad" : "sh-ok"} role="status">{bad ? `${bad} thing${bad > 1 ? "s" : ""} need${bad > 1 ? "" : "s"} fixing${warn ? `, ${warn} could be better` : ""}.` : warn ? `Nothing is broken; ${warn} thing${warn > 1 ? "s" : ""} could be better.` : list.length ? "Everything looks fine." : "No devices yet."}</p>
       <div className="sh-row"><button className="rd-btn rd-btn--quiet" onClick={copy} disabled={!list.length}>Copy a report (to paste in the chat)</button></div>
-      {list.map((d) => {
+      {devicePage.items.map((d) => {
         const items = healthItems(d), h = (d.status || {}).health || {};
         return (
           <div key={d.id} className="sh-feat">
@@ -1224,6 +1238,7 @@ export function HealthCard({ devices }) {
           </div>
         );
       })}
+      <HomePagination pagination={devicePage} label="devices" />
     </Section>
   );
 }
