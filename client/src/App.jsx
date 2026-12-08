@@ -107,7 +107,7 @@ function HomeOrDashboard() {
 }
 
 function ScrollToTop() {
-  const { pathname, hash } = useLocation();
+  const { pathname, search, hash } = useLocation();
   useEffect(() => {
     if (!hash) {
       window.scrollTo(0, 0);
@@ -152,7 +152,7 @@ function ScrollToTop() {
       if (timeout) window.clearTimeout(timeout);
       if (frame) window.cancelAnimationFrame(frame);
     };
-  }, [pathname, hash]);
+  }, [pathname, search, hash]);
   // Photos keeps its pre-redesign look: styles/system.css skips body.route-photos.
   useEffect(() => {
     document.body.classList.toggle("route-photos", pathname.startsWith("/photos") || pathname.startsWith("/share/photos"));
