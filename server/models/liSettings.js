@@ -38,11 +38,11 @@ const liSettingsSchema = new mongoose.Schema({
     to: { type: String, default: "21:30" },
     timezone: { type: String, default: "Asia/Kolkata" },
     learnAt: { type: String, default: "02:30" },          // the nightly learning run
-    minScore: { type: Number, default: 0.25 },            // how well a job's title must match the resume to be applied to
+    minScore: { type: Number, default: 0.35 },            // how well a job's title must match the resume to be applied to
     searches: { type: [searchSchema], default: () => DEFAULT_SEARCHES.map((x) => ({ ...x })) },
-    searchesMerged: { type: Boolean, default: false },   // true once the defaults above were merged into this account's searches
+    searchesMerged: { type: Boolean, default: false },\n    searchesVersion: { type: Number, default: 0 },   // true once the defaults above were merged into this account's searches
     searchStats: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },   // per search: { zero: runs in a row with nothing new in line, at }
-    avoid: { type: [String], default: () => ["senior", "sr.", "lead", "principal", "manager", "director", "architect", "head of", "staff", "vp"] },
+    avoid: { type: [String], default: () => ["senior", "sr.", "lead", "principal", "manager", "director", "architect", "head of", "staff", "vp", "mid-senior", "mid level", "mid-level", "team lead", "tech lead"] },
     profile: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },   // facts that answer questions (liSeed.DEFAULT_PROFILE merged with yours)
     nextAt: { type: Date, default: null },                // no new application before this (the random gap)
     lastSearchAt: { type: Date, default: null },
