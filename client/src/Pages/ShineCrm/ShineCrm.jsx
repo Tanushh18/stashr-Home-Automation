@@ -497,7 +497,7 @@ export default function ShineCrm() {
 
         {idsOnly && tab === "ids" && (
           <section className="shine-crm__ids-section">
-            <div className="shine-crm__section-head"><div><h2>Google Drive IDs</h2><p>Read-only list of every item directly inside the public folder.</p></div><span>{idsData.files.length} loaded IDs</span></div>
+            <div className="shine-crm__section-head"><div><h2>Google Drive IDs</h2><p>Select files to send from your Hub tablet to saved Stashr people, or download them here.</p></div><span>{idsData.files.length} loaded IDs</span></div>
             <form className="card shine-crm__ids-config" onSubmit={saveIdsFolder}>
               <label className="shine-crm__field">
                 <span>Public Google Drive folder URL</span>
@@ -522,7 +522,7 @@ export default function ShineCrm() {
                   <button className="btn btn--primary btn--sm" type="button" onClick={() => setIdsSendOpen(true)} disabled={!selectedIdFiles.length || zipping}>
                     {selectedIdFiles.length ? `Send selected (${selectedIdFiles.length})` : "Send selected"}
                   </button>
-                  <button className="btn btn--primary btn--sm" type="button" onClick={() => void downloadPicked()} disabled={!pickedIds.size || zipping}>
+                  <button className="btn btn--ghost btn--sm" type="button" onClick={() => void downloadPicked()} disabled={!pickedIds.size || zipping}>
                     {zipping ? "Downloading…" : pickedIds.size ? `Download selected (${pickedIds.size})` : "Download selected"}
                   </button>
                   {pickedIds.size > 0 && !zipping && <button className="btn btn--ghost btn--sm" type="button" onClick={() => setPickedIds(new Set())}>Clear</button>}
