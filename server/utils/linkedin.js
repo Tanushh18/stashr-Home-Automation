@@ -52,7 +52,10 @@ async function settingsOf(owner) {
         // One time: the saved searches gain the default fields they lack (accounts saved before the defaults grew keep theirs too).
         const have = new Set((s.searches || []).map(searchKey));
         s.searches = [...(s.searches || []), ...LiSettings.DEFAULT_SEARCHES.filter((x) => !have.has(searchKey(x))).map((x) => ({ ...x, on: true }))];
-        await LiSettings.updateOne({ owner }, { $set: { searches: s.searches, searchesMerged: true, searchesVersion: 2 } });
+        const upgradedMinScore = Math.max(0.35, Number(s.minScore) || 0.35);
+        await LiSettings.updateOne({ owner }, { $set: { searches: s.searches, searchesMerged: true, searchesVersion: 2, searchIndex: 0, minScore: upgradedMinScore } });
+        s.minScore = upgradedMinScore;
+        s.searchIndex = 0;
         s.searchesMerged = true;
         s.searchesVersion = 2;
     }
@@ -312,7 +315,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const minutesLeft = windowRemainingMinutes(s, local.minutes);
     const inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
     // Refill proactively: a low total queue OR too few genuinely strong matches is considered unproductive.
-    const minScore = Math.max(0.5, Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.5);
+    const minScore = Math.max(0.35, Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.35);
     const inLineQuery = { owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } };
     const inLine = await LiJob.countDocuments(inLineQuery);
     const goodInLine = await LiJob.countDocuments({ ...inLineQuery, score: { $gte: Math.max(minScore, GOOD_MATCH_SCORE) } });
@@ -447,7 +450,7 @@ function expMinOf(v) { const m = /(\d+)\s*(?:-|to|–)\s*\d+\s*y|(\d+)\+?\s*y/i.
 async function saveFound(owner, { keywords = "", location = "", jobs = [], platform = "linkedin", window = "" } = {}) {
     const s = await settingsOf(owner);
     const naukri = platform === "naukri";
-    const minScore = naukri ? Math.max(0.5, Number((await require("./naukri").settingsOf(owner)).minScore ?? 0.5)) : Math.max(0.5, Number(s.minScore) || 0.5);
+    const minScore = naukri ? Math.max(0.35, Number((await require("./naukri").settingsOf(owner)).minScore ?? 0.35)) : Math.max(0.35, Number(s.minScore) || 0.35);
     const years = Number(profileOf(s).totalExperienceYears) || 0;
     let added = 0, easy = 0, fresh = 0;
     for (const raw of (Array.isArray(jobs) ? jobs : []).slice(0, 60)) {
