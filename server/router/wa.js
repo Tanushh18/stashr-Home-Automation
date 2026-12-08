@@ -434,4 +434,72 @@ router.get("/wa/agent/image/:sendId", imageLimiter, (req, res, next) => require(
     } catch (e) { res.status(500).end(); }
 });
 
+
+// The tablet downloads only the exact Drive file recorded for its queued send. The file is re-checked against the public folder.
+router.get("/wa/agent/document/:sendId", imageLimiter, (req, res, next) => require("./home").agentAuth(req, res, next), async (req, res) => {
+    const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
+    try {
+        if (!validId(req.params.sendId)) return res.status(404).end();
+        const send = await WaSend.findOne({
+            _id: req.params.sendId, device: req.device._id, kind: "document", status: "queued"
+        }).select("driveFileId fileName mimeType").lean();
+        if (!send || !send.driveFileId) return res.status(404).end();
+
+        const ShineIdConfig = require("../models/ShineIdConfig");
+        const config = await ShineIdConfig.findOne({ key: "shineone-ids" }).lean();
+        if (!config || !config.folderId) return res.status(404).end();
+        const files = await require("../utils/driveFolder").listPublicFolder(config.folderId, config.resourceKey);
+        const file = files.find((row) => row.id === send.driveFileId && !row.isFolder);
+        if (!file) return res.status(404).end();
+
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 120000);
+        try {
+            const drive = await fetch("https://drive.usercontent.google.com/download?" + new URLSearchParams({
+                id: send.driveFileId, export: "download", confirm: "t"
+            }), {
+                signal: controller.signal, redirect: "follow",
+                headers: { "User-Agent": "Mozilla/5.0 (compatible; StashrHub)" }
+            });
+            const type = String(drive.headers.get("content-type") || "").toLowerCase();
+            const length = Number(drive.headers.get("content-length") || 0);
+            if (!drive.ok || !drive.body || /text\/html|application\/json/.test(type)) {
+                try { await drive.body?.cancel(); } catch (_) {}
+                return res.status(415).json({ error: "Google Drive did not return a downloadable file. Export Google Docs or Sheets to PDF first." });
+            }
+            if (length > MAX_DOCUMENT_BYTES) {
+                try { await drive.body.cancel(); } catch (_) {}
+                return res.status(413).json({ error: "The selected file is larger than 20 MB." });
+            }
+            const reader = drive.body.getReader();
+            const chunks = [];
+            let total = 0;
+            while (true) {
+                const part = await reader.read();
+                if (part.done) break;
+                total += part.value.byteLength;
+                if (total > MAX_DOCUMENT_BYTES) {
+                    await reader.cancel();
+                    return res.status(413).json({ error: "The selected file is larger than 20 MB." });
+                }
+                chunks.push(Buffer.from(part.value));
+            }
+            if (!total) return res.status(415).json({ error: "Google Drive returned an empty file." });
+            const bytes = Buffer.concat(chunks, total);
+            const mimeType = send.mimeType || (type.includes("/") ? type.split(";")[0] : "application/octet-stream");
+            const fileName = String(send.fileName || file.name || "document").replace(/[\r\n"]/g, "_").slice(0, 180);
+            res.set({
+                "Content-Type": mimeType,
+                "Content-Length": String(bytes.length),
+                "Content-Disposition": "attachment; filename=\"" + fileName.replace(/[^a-zA-Z0-9._ ()-]/g, "_") + "\"",
+                "Cache-Control": "private, no-store"
+            });
+            return res.status(200).send(bytes);
+        } finally { clearTimeout(timeout); }
+    } catch (error) {
+        if (!res.headersSent) return res.status(error.status || 502).end();
+        return res.destroy();
+    }
+});
+
 module.exports = router;
