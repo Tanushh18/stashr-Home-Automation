@@ -699,7 +699,7 @@ class DashboardActivity : Activity() {
                     setPadding(0, ui.dp(5), 0, ui.dp(3)); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
                 })
                 tile.addView(ui.text(metric.detail, 10f, 0x99FFFFFF.toInt()).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
-                row.addView(tile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                row.addView(tile, LinearLayout.LayoutParams(0, ui.dp(106), 1f).apply {
                     setMargins(ui.dp(4), ui.dp(3), ui.dp(4), ui.dp(3))
                 })
             }
