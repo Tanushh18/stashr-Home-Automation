@@ -176,7 +176,7 @@ export default function Bills() {
             {unpaid.length ? <ul className="bl-list">{unpaid.map((b) => <BillRow key={b.id} bill={b} onChanged={load} onEdit={setEditing} />)}</ul> : <p className="bl-dim">No unpaid bills. Add one with the button above.</p>}
             {unpaidData.total > 0 ? <Pager page={unpaidData.page} pages={unpaidData.pages} total={unpaidData.total} pageSize={unpaidData.pageSize} shown={unpaid.length} onPage={setUnpaidPage} onSize={(n) => { setPageSize(n); setUnpaidPage(1); setPaidPage(1); }} /> : null}
           </Section>
-          {paidData.total > 0 && <Section id="bills-paid" title={"Paid bills (" + paidData.total + ")"><ul className="bl-list">{paid.map((b) => <BillRow key={b.id} bill={b} onChanged={load} onEdit={setEditing} />)}</ul>
+          {paidData.total > 0 && <Section id="bills-paid" title={"Paid bills (" + paidData.total + ")"}><ul className="bl-list">{paid.map((b) => <BillRow key={b.id} bill={b} onChanged={load} onEdit={setEditing} />)}</ul>
             <Pager page={paidData.page} pages={paidData.pages} total={paidData.total} pageSize={paidData.pageSize} shown={paid.length} onPage={setPaidPage} onSize={(n) => { setPageSize(n); setUnpaidPage(1); setPaidPage(1); }} />
           </Section>}
         </>
