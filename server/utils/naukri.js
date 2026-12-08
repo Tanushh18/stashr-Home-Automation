@@ -9,7 +9,7 @@ const NkSettings = require("../models/nkSettings");
 const automation = require("./homeAutomation");
 const li = require("./linkedin");
 
-const SEARCH_EVERY_MS = 25 * 60 * 1000;   // a search at most this often when nothing is in line
+const SEARCH_EVERY_MS = 15 * 60 * 1000;   // a search at most this often when nothing is in line
 const APPLY_TIMEOUT_MS = 12 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
 const NK = { platform: "naukri" };
@@ -82,7 +82,7 @@ async function searchStep(owner, s, tablet, now, every) {
     if (!await automation.claim(`nk-search:${owner}:${Math.floor(now / every)}`)) return { idle: "another server searches" };
     const entry = await automation.queue(tablet, "nk_search", { keywords: pick.keywords, location: pick.location || "" });
     if (!entry) return { idle: "the tablet's queue is full" };
-    await NkSettings.updateOne({ owner }, { $set: { searchIndex: (Number(s.searchIndex) || 0) + 1, lastSearchAt: new Date(now) } });
+    await NkSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, lastSearchAt: new Date(now) } });
     return { searching: pick.keywords };
 }
 
