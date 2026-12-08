@@ -134,8 +134,8 @@ class WhatsAppAccessibility : AccessibilityService() {
     }
 
     /**
-     * One step of a number send. With a picture: wait for the chat to open (so the number is valid), ask the sender to share this
-     * message's own picture file into it, press the preview's Send, then wait for the chat to come back. Without a picture: the
+     * One step of a number send. With an attachment: wait for the chat to open (so the number is valid), ask the sender to share this
+     * message's own private file into it, press the preview's Send, then wait for the chat to come back. Without a picture: the
      * composer's Send. A number WhatsApp says is invalid ends the job at once.
      */
     private fun waStep(j: WaLeadSender.Job) {
@@ -161,7 +161,7 @@ class WhatsAppAccessibility : AccessibilityService() {
             }
         }
         if (now - j.stageAt < 900) return
-        Log.d(TAG, "wa stage=${j.stage} image=${j.withImage}")
+        Log.d(TAG, "wa stage=${j.stage} attachment=${j.withAttachment}")
         when (j.stage) {
             0 -> if (j.withImage) {
                 // The chat is open: the sender shares the picture file into it (never "the newest photo" of the gallery).
