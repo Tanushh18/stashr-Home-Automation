@@ -392,7 +392,13 @@ async function tickAll(now = Date.now()) {
 async function onAck(device, ack, now = Date.now()) {
     const cmd = (device.commands || []).find((c) => c.id === ack.id && c.type === "send_wa");
     if (!cmd) return null;
-    const send = await WaSend.findOne({ commandId: ack.id, status: "queued" }).lean();
+    // The tablet can acknowledge immediately after the queue write, before dispatch has persisted commandId.
+    // The command's sendId is server-created and is checked against this owner and this paired device.
+    const sendId = String(cmd.args && cmd.args.sendId || "");
+    const send = await WaSend.findOne({ commandId: ack.id, status: "queued" }).lean()
+        || (/^[a-f0-9]{24}$/.test(sendId)
+            ? await WaSend.findOne({ _id: sendId, owner: device.owner, device: device._id, status: "queued" }).lean()
+            : null);
     if (!send) return null;
     return finishSend(send._id, Boolean(ack.ok), ack.message, now);
 }
