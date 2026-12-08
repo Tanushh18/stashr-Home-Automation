@@ -35,7 +35,7 @@ export default function SendIdsDocuments({ files = [], onClose, onQueued }) {
   const allSelected = contacts.length > 0 && contacts.every((contact) => selected.has(contact.id));
   const deliveries = filesReady.length * selected.size;
   const sizeWarning = oversized.length > 0;
-  const canSend = !busy && !loading && !error && selected.size > 0 && selected.size <= MAX_PEOPLE &&
+  const canSend = !busy && !loading && selected.size > 0 && selected.size <= MAX_PEOPLE &&
     filesReady.length > 0 && !tooManyFiles && deliveries <= MAX_DELIVERIES && !sizeWarning;
 
   const toggleContact = (contactId) => setSelected((previous) => {
