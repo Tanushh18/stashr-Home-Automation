@@ -93,16 +93,25 @@ const COMMANDS = {
         show_room: () => ({}),
         announce: (a) => (okText(a.text, 200) ? { text: a.text.trim(), speak: a.speak !== false, urgent: a.urgent === true } : null),
         send_whatsapp: (a) => (okText(a.group, 80) && okText(a.text, 500) ? { group: a.group.trim(), text: a.text.trim() } : null),
-        // One message to one number, from WhatsApp Business or normal WhatsApp (account): the text, and the sheet's picture when `image` is true.
+        // One WhatsApp message to a phone or group, optionally with a private image/document attachment.
         send_wa: (a) => {
-            const group = typeof a.group === "string" ? a.group.trim().slice(0, 60) : "";   // a WhatsApp group by its name (the family group), instead of a number
+            const group = typeof a.group === "string" ? a.group.trim().slice(0, 60) : "";
             const phone = String(a.phone || "").replace(/\D/g, "");
             const sendId = String(a.sendId || "");
+            const image = a.image === true;
+            const document = a.document === true;
             if (!group && (phone.length < 10 || phone.length > 14)) return null;
             if (!/^[a-f0-9]{24}$/.test(sendId)) return null;
+            if (group && (image || document)) return null;
             const text = typeof a.text === "string" ? a.text.trim().slice(0, 900) : "";
-            if (!text && a.image !== true) return null;
-            return { phone, ...(group ? { group } : {}), text, sendId, image: a.image === true, account: a.account === "normal" ? "normal" : "business", ...(a.archive === false ? { archive: false } : {}) };
+            if (!text && !image && !document) return null;
+            if (document && (typeof a.fileName !== "string" || !a.fileName.trim() || typeof a.mimeType !== "string" || !a.mimeType.includes("/"))) return null;
+            return {
+                phone, ...(group ? { group } : {}), text, sendId, image, document,
+                ...(document ? { fileName: a.fileName.trim().slice(0, 180), mimeType: a.mimeType.trim().slice(0, 120) } : {}),
+                account: a.account === "normal" ? "normal" : "business",
+                ...(a.archive === false ? { archive: false } : {})
+            };
         },
         // LinkedIn (utils/linkedin.js): search jobs in the LinkedIn app, or open one job and fill its Easy Apply form.
         li_search: (a) => (okText(a.keywords, 120) ? { keywords: a.keywords.trim(), location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "", ...(a.window === "day" || a.window === "week" ? { window: a.window } : {}) } : null),
