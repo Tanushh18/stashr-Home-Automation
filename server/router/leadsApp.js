@@ -94,16 +94,11 @@ router.post("/leads-app/login", loginLimiter, async (req, res) => {
     } catch (e) { fail(res, e, "Could not sign in."); }
 });
 
-router.post("/leads-app/register", loginLimiter, async (req, res) => {
-    try {
-        const b = req.body || {};
-        const mobile = mobileOf(b.mobileNumber);
-        const name = clean(b.name, 80);
-        if (!name || !mobile || !mpinOk(b.mpin)) return res.status(400).json({ error: "Enter your name, 10-digit mobile number and a 4–6 digit MPIN." });
-        if (await LeadAppUser.exists({ mobileNumber: mobile })) return res.status(409).json({ error: "This number is already registered. Sign in instead." });
-        await LeadAppUser.create({ name, mobileNumber: mobile, mpinHash: await bcrypt.hash(String(b.mpin), 10), approved: false, origins: [] });
-        res.status(201).json({ ok: true, pending: true });
-    } catch (e) { fail(res, e, "Could not register."); }
+router.post("/leads-app/register", loginLimiter, (_req, res) => {
+    return res.status(403).json({
+        error: "Registration is disabled. Contact the ShineOne Estate administrator for access.",
+        code: "registration_disabled"
+    });
 });
 
 router.post("/leads-app/refresh", appLimiter, async (req, res) => {
