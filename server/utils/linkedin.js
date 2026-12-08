@@ -48,16 +48,17 @@ const searchKey = (x) => Buffer.from(`${String(x.keywords || "").toLowerCase()}|
 async function settingsOf(owner) {
     let s = await LiSettings.findOne({ owner }).lean();
     if (!s) { try { s = (await LiSettings.create({ owner })).toObject(); } catch { s = await LiSettings.findOne({ owner }).lean(); } }
-    if (s && Number(s.searchesVersion || 0) < 2) {
+    if (s && Number(s.searchesVersion || 0) < 3) {
         // One time: the saved searches gain the default fields they lack (accounts saved before the defaults grew keep theirs too).
-        const have = new Set((s.searches || []).map(searchKey));
+        s.searches = [...new Map((s.searches || []).map((x) => { const global = { ...x, location: "" }; return [searchKey(global), global]; })).values()];
+        const have = new Set(s.searches.map(searchKey));
         s.searches = [...(s.searches || []), ...LiSettings.DEFAULT_SEARCHES.filter((x) => !have.has(searchKey(x))).map((x) => ({ ...x, on: true }))];
         const upgradedMinScore = Math.max(0.35, Number(s.minScore) || 0.35);
-        await LiSettings.updateOne({ owner }, { $set: { searches: s.searches, searchesMerged: true, searchesVersion: 2, searchIndex: 0, minScore: upgradedMinScore } });
+        await LiSettings.updateOne({ owner }, { $set: { searches: s.searches, searchesMerged: true, searchesVersion: 3, searchIndex: 0, minScore: upgradedMinScore } });
         s.minScore = upgradedMinScore;
         s.searchIndex = 0;
         s.searchesMerged = true;
-        s.searchesVersion = 2;
+        s.searchesVersion = 3;
     }
     return s;
 }
