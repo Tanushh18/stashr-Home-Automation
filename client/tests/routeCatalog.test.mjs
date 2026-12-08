@@ -57,6 +57,41 @@ test("Smart Home card deep links point to real stable section anchors", async ()
   }
 });
 
+test("function-index deep links match actual page anchors or supported tab routes", async () => {
+  const pageFiles = {
+    "/dashboard": "../src/Pages/Dashboard/Dashboard.jsx",
+    "/passwords": "../src/Pages/Passwords/Passwords.jsx",
+    "/smart-home": "../src/Pages/SmartHome/SmartHome.jsx",
+    "/whatsapp": "../src/Pages/WhatsApp/WhatsAppSender.jsx",
+    "/sms": "../src/Pages/Sms/SmsSender.jsx",
+    "/money": "../src/Pages/Money/Money.jsx",
+    "/bills": "../src/Pages/Bills/Bills.jsx",
+    "/reminders": "../src/Pages/Reminders/Reminders.jsx",
+    "/linkedin": "../src/Pages/LinkedIn/LinkedInApply.jsx",
+    "/photos": "../src/Pages/PhotoCloud/PhotoCloud.jsx",
+    "/services": "../src/Pages/Services/Services.jsx",
+  };
+  const pages = new Map();
+  for (const [route, file] of Object.entries(pageFiles)) {
+    pages.set(route, await readFile(new URL(file, import.meta.url), "utf8"));
+  }
+  const renderSource = await readFile(new URL("../src/Pages/Render/RenderDashboard.jsx", import.meta.url), "utf8");
+  const deepLinks = ROUTE_CATALOG.filter((item) => item.path.includes("#"));
+  assert.ok(deepLinks.length >= 70, "The function index should include many direct in-page destinations");
+  for (const item of deepLinks) {
+    const [routeWithQuery, anchor] = item.path.split("#");
+    const route = routeWithQuery.split("?")[0];
+    if (route === "/settings") continue; // covered by the real SECTIONS config test above
+    if (route === "/render") {
+      assert.match(renderSource, new RegExp(String.raw`\\["${anchor}","\\s*`), `Missing Render tab: ${anchor}`);
+      continue;
+    }
+    const source = pages.get(route);
+    assert.ok(source, `No source mapping for deep link: ${item.path}`);
+    assert.ok(source.includes(`id="${anchor}"`), `Missing page anchor: ${item.path}`);
+  }
+});
+
 test("Settings deep links match the page's real section configuration", async () => {
   const settingsSource = await readFile(new URL("../src/Pages/Settings/Settings.jsx", import.meta.url), "utf8");
   const start = settingsSource.indexOf("const SECTIONS = [");
