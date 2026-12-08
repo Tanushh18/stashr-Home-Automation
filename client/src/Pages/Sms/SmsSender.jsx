@@ -188,7 +188,7 @@ function PhonesCard({ devices, onChanged }) {
     try { await saveSmsDevice(d.deviceId, body); toast.success(ok); await onChanged(); } catch (e) { toast.error(errorMessage(e)); } finally { setBusy(""); }
   };
   return (
-    <Section title="Phones" subtitle="The phones with the SMS Service app. A phone set to GGN Home only sends GGN Home login codes, not Shine One messages.">
+    <Section id="sms-phones" title="Phones" subtitle="The phones with the SMS Service app. A phone set to GGN Home only sends GGN Home login codes, not Shine One messages.">
       {devices.length === 0 ? <p className="wa-muted">No phone has checked in yet. Open the SMS Service app on the phone.</p> : (
         <ul className="wa-people">
           {devices.map((d) => (
