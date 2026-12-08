@@ -56,30 +56,19 @@ function usePwaHead() {
 }
 
 function Auth() {
-    const [mode, setMode] = useState("login");
-    const [f, setF] = useState({ name: "", mobile: "", mpin: "", mpin2: "" });
+    const [f, setF] = useState({ mobile: "", mpin: "" });
     const [msg, setMsg] = useState(null);
     const [busy, setBusy] = useState(false);
-    const set = (k) => (e) => setF({ ...f, [k]: k === "name" ? e.target.value : digits(e.target.value).slice(0, k === "mobile" ? 10 : 6) });
+    const set = (k) => (e) => setF({ ...f, [k]: digits(e.target.value).slice(0, k === "mobile" ? 10 : 6) });
 
     const submit = async (e) => {
         e.preventDefault();
         setMsg(null);
         if (f.mobile.length !== 10) return setMsg({ err: true, text: "Enter your 10-digit mobile number." });
         if (f.mpin.length < 4) return setMsg({ err: true, text: "MPIN must be 4–6 digits." });
-        if (mode === "register") {
-            if (!f.name.trim()) return setMsg({ err: true, text: "Enter your name." });
-            if (f.mpin !== f.mpin2) return setMsg({ err: true, text: "MPINs do not match." });
-        }
         setBusy(true);
         try {
-            if (mode === "login") await api.login(f.mobile, f.mpin);
-            else {
-                await api.register(f.name.trim(), f.mobile, f.mpin);
-                setMode("login");
-                setF({ ...f, mpin: "", mpin2: "" });
-                setMsg({ text: "Registered. Your account will work once it is approved." });
-            }
+            await api.login(f.mobile, f.mpin);
         } catch (err) {
             setMsg({ err: true, text: err.code === "pending" ? "Your account is waiting for approval." : err.message });
         } finally { setBusy(false); }
@@ -89,16 +78,12 @@ function Auth() {
         <div className="la-auth">
             <form className="la-auth-card" onSubmit={submit}>
                 <img className="la-logo-img" src="/icons/leads/icon-192.png" alt="ShineOne Estate Leads" width="96" height="96" />
-                <h1>{mode === "login" ? "Sign in to Leads" : "Create account"}</h1>
-                {mode === "register" && <label>Name<input value={f.name} onChange={set("name")} autoComplete="name" /></label>}
+                <h1>Sign in to Leads</h1>
+                <p className="la-auth-subtitle">Access is provided by the ShineOne Estate administrator.</p>
                 <label>Mobile number<input value={f.mobile} onChange={set("mobile")} inputMode="numeric" autoComplete="tel" placeholder="10-digit number" /></label>
                 <label>MPIN<input type="password" value={f.mpin} onChange={set("mpin")} inputMode="numeric" placeholder="4–6 digits" /></label>
-                {mode === "register" && <label>Confirm MPIN<input type="password" value={f.mpin2} onChange={set("mpin2")} inputMode="numeric" /></label>}
                 {msg && <p className={msg.err ? "la-msg la-err" : "la-msg la-ok"}>{msg.text}</p>}
-                <button className="la-btn la-primary" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Register"}</button>
-                <button type="button" className="la-link" onClick={() => { setMode(mode === "login" ? "register" : "login"); setMsg(null); }}>
-                    {mode === "login" ? "New here? Register" : "Have an account? Sign in"}
-                </button>
+                <button className="la-btn la-primary" disabled={busy}>{busy ? "Please wait…" : "Sign in"}</button>
             </form>
         </div>
     );
