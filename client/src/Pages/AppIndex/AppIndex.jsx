@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { DIRECTORY_CATEGORIES, ROUTE_CATALOG, ROUTE_KIND_LABEL } from "../../lib/routeCatalog";
 import "./AppIndex.css";
@@ -16,6 +16,8 @@ export default function AppIndex() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [kind, setKind] = useState("all");
+  const [page, setPage] = useState(1);
+  const pageSize = 36;
   const kinds = [["all", "All destination types"], ["route", "Pages"], ["section", "Direct section links"], ["dynamic", "Needs an ID / token"], ["alias", "Redirects"], ["wildcard", "App paths"], ["system", "System routes"]];
   const normalized = query.trim().toLowerCase();
   const visible = useMemo(() => ROUTE_CATALOG.filter((item) => {
@@ -25,14 +27,19 @@ export default function AppIndex() {
     return inCategory && inKind && (!normalized || haystack.includes(normalized));
   }), [category, kind, normalized]);
 
+  const pageCount = Math.max(1, Math.ceil(visible.length / pageSize));
+  useEffect(() => { setPage(1); }, [normalized, category, kind]);
+  useEffect(() => { if (page > pageCount) setPage(pageCount); }, [page, pageCount]);
+  const pageItems = useMemo(() => visible.slice((page - 1) * pageSize, page * pageSize), [visible, page]);
+
   const groups = useMemo(() => {
     const byCategory = new Map();
-    for (const item of visible) {
+    for (const item of pageItems) {
       if (!byCategory.has(item.category)) byCategory.set(item.category, []);
       byCategory.get(item.category).push(item);
     }
     return DIRECTORY_CATEGORIES.filter((name) => byCategory.has(name)).map((name) => [name, byCategory.get(name)]);
-  }, [visible]);
+  }, [pageItems]);
 
   const screenCount = ROUTE_CATALOG.filter((item) => !["section", "system"].includes(item.kind)).length;
   const deepCount = ROUTE_CATALOG.filter((item) => item.kind === "section" || item.category === "In-page destinations").length;
@@ -77,6 +84,19 @@ export default function AppIndex() {
           </div>
         </section>
 
+        {visible.length > pageSize ? (
+          <nav className="app-index__pagination" aria-label="Destination pages">
+            <span>Showing <b>{(page - 1) * pageSize + 1}–{Math.min(page * pageSize, visible.length)}</b> of {visible.length}</span>
+            <div>
+              <button type="button" onClick={() => setPage(1)} disabled={page <= 1}>First</button>
+              <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1}>Previous</button>
+              <strong aria-live="polite">Page {page} of {pageCount}</strong>
+              <button type="button" onClick={() => setPage((p) => Math.min(pageCount, p + 1))} disabled={page >= pageCount}>Next</button>
+              <button type="button" onClick={() => setPage(pageCount)} disabled={page >= pageCount}>Last</button>
+            </div>
+          </nav>
+        ) : null}
+
         {groups.length ? (
           <div className="app-index__groups">
             {groups.map(([name, items]) => (
@@ -108,6 +128,18 @@ export default function AppIndex() {
         ) : (
           <div className="app-index__empty"><strong>No destinations match this search.</strong><span>Try a different feature name or clear the category filter.</span><button type="button" className="btn btn--quiet" onClick={() => { setQuery(""); setCategory("All"); setKind("all"); }}>Clear filters</button></div>
         )}
+        {visible.length > pageSize ? (
+          <nav className="app-index__pagination" aria-label="Destination pages">
+            <span>Showing <b>{(page - 1) * pageSize + 1}–{Math.min(page * pageSize, visible.length)}</b> of {visible.length}</span>
+            <div>
+              <button type="button" onClick={() => setPage(1)} disabled={page <= 1}>First</button>
+              <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1}>Previous</button>
+              <strong aria-live="polite">Page {page} of {pageCount}</strong>
+              <button type="button" onClick={() => setPage((p) => Math.min(pageCount, p + 1))} disabled={page >= pageCount}>Next</button>
+              <button type="button" onClick={() => setPage(pageCount)} disabled={page >= pageCount}>Last</button>
+            </div>
+          </nav>
+        ) : null}
         <footer className="app-index__footer">
           <span>Route patterns are listed exactly as registered in the app. Items marked “Needs ID / token” require a real record or share token.</span>
           <Link to="/dashboard">Back to Stashr Overview ↗</Link>
