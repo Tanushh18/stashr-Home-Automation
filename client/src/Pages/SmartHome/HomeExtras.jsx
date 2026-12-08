@@ -1041,6 +1041,58 @@ const tripTime = (ms) => new Date(ms).toLocaleString(undefined, { weekday: "shor
  * on the phone from what drains the battery (close-watch time, GPS fixes, uploads, wake-ups); "phone use" is the whole phone's battery drop per hour.
  * Compare days (or app versions) to see whether a change saved battery.
  */
+function BatteryDaysTable({ person, batteryMah }) {
+  const dayPage = useHomePagination(person.days || [], 14);
+  const pctOf = (mah) => (mah != null ? Math.round((1000 * mah) / (batteryMah || 4000)) / 10 : null);
+  const dayName = (d) => new Date(d + "T12:00:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  return (
+    <div className="sh-cost-person">
+      <div className="sh-cost-person__head">
+        <b>{person.name}</b>
+        {person.battery?.pct != null ? <span className="sh-data__chip">Phone {person.battery.pct}%{person.battery.charging ? " ⚡" : ""}</span> : null}
+        {person.days[0]?.ver ? <span className="sh-data__chip">App {person.days[0].ver}</span> : null}
+      </div>
+      {!person.days.length ? <p className="sh-dim">No numbers yet. They appear after this phone updates to the newest Stashr Location and sends a report.</p> : (
+        <>
+          <div className="sh-scroll">
+            <table className="sh-data">
+              <thead><tr>
+                <th scope="col">Day</th><th scope="col" className="num">App cost</th><th scope="col" className="num">Close watch</th>
+                <th scope="col" className="num">GPS fixes</th><th scope="col" className="num">Uploads</th><th scope="col" className="num">Still-here</th>
+                <th scope="col" className="num">Wake-ups</th><th scope="col" className="num">Phone use</th>
+              </tr></thead>
+              <tbody>{dayPage.items.map((d) => (
+                <tr key={d.day}>
+                  <th scope="row">{dayName(d.day)}</th>
+                  <td className="num">{d.estMah != null ? <><b>{Math.round(d.estMah)} mAh</b> <span className="sh-dim">· {pctOf(d.estMah)}%</span></> : "—"}</td>
+                  <td className="num">{d.activeSec != null ? `${Math.round(d.activeSec / 60)} min` : "—"}</td>
+                  <td className="num">{d.gpsFixes ?? 0}</td><td className="num">{d.uploads ?? 0}</td><td className="num">{d.sames ?? 0}</td><td className="num">{d.wakeups ?? 0}</td>
+                  <td className="num">{d.drain != null ? `${d.drain.toFixed(1)}%/h` : "—"}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+          <HomePagination pagination={dayPage} label={`${person.name} daily records`} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function RecentTrips({ trips }) {
+  const tripPage = useHomePagination(trips || [], 12);
+  if (!trips?.length) return null;
+  return (
+    <details className="sh-table">
+      <summary>Recent trips ({trips.length})</summary>
+      <table><thead><tr><th>When</th><th>From → to</th><th>Time</th><th>Km</th><th>Avg</th><th>Top seen</th></tr></thead>
+        <tbody>{tripPage.items.map((t) => <tr key={t.from}><td>{tripTime(t.from)}</td><td>{t.fromName || "somewhere"} → {t.toName || "somewhere"}</td><td>{t.minutes} min</td><td>{t.km}</td><td>{t.avgKmh}</td><td>{t.maxKmh || "—"}</td></tr>)}</tbody>
+      </table>
+      <HomePagination pagination={tripPage} label="trips" />
+    </details>
+  );
+}
+
 export function AppCostCard() {
   const [cost, setCost] = useState(null);
   const [acc, setAcc] = useState(null);
@@ -1058,8 +1110,6 @@ export function AppCostCard() {
     } catch (e) { toast.error(errorMessage(e, "Could not download the training data.")); }
   };
   if (!cost || !cost.people || !cost.people.length) return null;
-  const pctOf = (mah) => (mah != null ? Math.round((1000 * mah) / (cost.batteryMah || 4000)) / 10 : null);
-  const dayName = (d) => new Date(d + "T12:00:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
   const MODE_LABEL = { drive: "Drive", walk: "Walk", bike: "Bike" };
   const modes = ["drive", "walk", "bike"].filter((m) => acc && acc.byMode && acc.byMode[m]);
   const arrivals = acc && acc.people ? acc.people.filter((p) => p.arrivals && (p.arrivals.arrOk || p.arrivals.arrFalse || p.arrivals.arrUnsure)) : [];
@@ -1067,45 +1117,7 @@ export function AppCostCard() {
   return (
     <Section title="Battery and accuracy" subtitle="What the Stashr Location app costs each phone (an estimate counted on the phone) and how right the times and alerts have been.">
       <h3 className="sh-h3">Battery cost per phone</h3>
-      <div className="sh-scroll">
-        <table className="sh-data">
-          <thead>
-            <tr>
-              <th scope="col">Day</th>
-              <th scope="col" className="num">App cost</th>
-              <th scope="col" className="num">Close watch</th><th scope="col" className="num">GPS fixes</th><th scope="col" className="num">Uploads</th>
-              <th scope="col" className="num">Still-here</th><th scope="col" className="num">Wake-ups</th><th scope="col" className="num">Phone use</th>
-            </tr>
-          </thead>
-          {cost.people.map((p) => {
-            const today = p.days[0];
-            return (
-              <tbody key={p.id}>
-                <tr className="sh-data__group">
-                  <th scope="rowgroup" colSpan={8}>
-                    <div className="sh-data__sticky">
-                      <span className="sh-data__who">{p.name}</span>
-                      {p.battery?.pct != null ? <span className="sh-data__chip">Phone {p.battery.pct}%{p.battery.charging ? " ⚡" : ""}</span> : null}
-                      {today?.ver ? <span className="sh-data__chip">App {today.ver}</span> : null}
-                    </div>
-                  </th>
-                </tr>
-                {!p.days.length ? (
-                  <tr><td colSpan={8} className="sh-dim"><div className="sh-data__sticky sh-data__note">No numbers yet. They appear after this phone updates to the newest Stashr Location and sends a report.</div></td></tr>
-                ) : p.days.map((d) => (
-                  <tr key={d.day}>
-                    <th scope="row">{dayName(d.day)}</th>
-                    <td className="num">{d.estMah != null ? <><b>{Math.round(d.estMah)} mAh</b> <span className="sh-dim">· {pctOf(d.estMah)}%</span></> : dash}</td>
-                    <td className="num">{d.activeSec != null ? `${Math.round(d.activeSec / 60)} min` : dash}</td>
-                    <td className="num">{d.gpsFixes ?? 0}</td><td className="num">{d.uploads ?? 0}</td><td className="num">{d.sames ?? 0}</td><td className="num">{d.wakeups ?? 0}</td>
-                    <td className="num">{d.drain != null ? `${d.drain.toFixed(1)}%/h` : dash}</td>
-                  </tr>
-                ))}
-              </tbody>
-            );
-          })}
-        </table>
-      </div>
+      <div className="sh-cost-list">{cost.people.map((person) => <BatteryDaysTable key={person.id} person={person} batteryMah={cost.batteryMah} />)}</div>
       <p className="sh-dim">“App cost” is an estimate (share of a {cost.batteryMah} mAh battery); “Phone use” is the whole phone’s battery drop per hour while unplugged. Android’s own Settings → Battery → App usage is the check on the real number.</p>
 
       <h3 className="sh-h3">Arrival times</h3>
@@ -1227,12 +1239,7 @@ export function InsightsCard() {
           ))}
           <p><b>Last 7 days of driving</b>: {p.driving.trips} trips · {p.driving.km} km · highest speed seen {p.driving.maxKmh} km/h · {p.driving.over} trip{p.driving.over === 1 ? "" : "s"} over {p.driving.limit} km/h</p>
           <p className="sh-dim">{p.driving.note}</p>
-          {p.trips.length ? (
-            <details className="sh-table"><summary>Recent trips</summary>
-              <table><thead><tr><th>When</th><th>From → to</th><th>Time</th><th>Km</th><th>Avg</th><th>Top seen</th></tr></thead>
-                <tbody>{p.trips.slice(0, 15).map((t) => <tr key={t.from}><td>{tripTime(t.from)}</td><td>{t.fromName || "somewhere"} → {t.toName || "somewhere"}</td><td>{t.minutes} min</td><td>{t.km}</td><td>{t.avgKmh}</td><td>{t.maxKmh || "—"}</td></tr>)}</tbody></table>
-            </details>
-          ) : null}
+          <RecentTrips trips={p.trips} />
         </div>
       ))}
       <HomePagination pagination={peoplePage} label="people" />
