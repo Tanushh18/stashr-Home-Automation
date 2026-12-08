@@ -1,0 +1,107 @@
+import React, { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { DIRECTORY_CATEGORIES, ROUTE_CATALOG, ROUTE_KIND_LABEL } from "../../lib/routeCatalog";
+import "./AppIndex.css";
+
+const KIND_CLASS = {
+  route: "page",
+  section: "section",
+  dynamic: "dynamic",
+  alias: "alias",
+  wildcard: "wildcard",
+  system: "system",
+};
+
+export default function AppIndex() {
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("All");
+  const normalized = query.trim().toLowerCase();
+  const visible = useMemo(() => ROUTE_CATALOG.filter((item) => {
+    const inCategory = category === "All" || item.category === category;
+    const haystack = [item.title, item.path, item.description, item.access, item.keywords, item.category].join(" ").toLowerCase();
+    return inCategory && (!normalized || haystack.includes(normalized));
+  }), [category, normalized]);
+
+  const groups = useMemo(() => {
+    const byCategory = new Map();
+    for (const item of visible) {
+      if (!byCategory.has(item.category)) byCategory.set(item.category, []);
+      byCategory.get(item.category).push(item);
+    }
+    return DIRECTORY_CATEGORIES.filter((name) => byCategory.has(name)).map((name) => [name, byCategory.get(name)]);
+  }, [visible]);
+
+  const screenCount = ROUTE_CATALOG.filter((item) => !["section", "system"].includes(item.kind)).length;
+  const deepCount = ROUTE_CATALOG.filter((item) => item.kind === "section").length;
+
+  return (
+    <main className="page app-index" aria-labelledby="app-index-title">
+      <div className="ui-page">
+        <header className="app-index__hero">
+          <div>
+            <p className="app-index__eyebrow">STASHR / NAVIGATION DIRECTORY</p>
+            <h1 id="app-index-title">Every Stashr destination, in one place.</h1>
+            <p>Search the full route map, open any screen directly, or jump into a page’s smaller sections. Dynamic routes are marked when they need a real record ID or share token.</p>
+          </div>
+          <div className="app-index__stats" aria-label="Directory summary">
+            <div><strong>{screenCount}</strong><span>Routes & app paths</span></div>
+            <div><strong>{deepCount}</strong><span>Deep links & sections</span></div>
+            <div><strong>{ROUTE_CATALOG.length}</strong><span>Indexed destinations</span></div>
+          </div>
+        </header>
+
+        <section className="app-index__tools" aria-label="Search and filter destinations">
+          <label className="app-index__search">
+            <span aria-hidden="true">⌕</span>
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search any page, route, feature or function…" aria-label="Search Stashr destinations" />
+            {query ? <button type="button" onClick={() => setQuery("")} aria-label="Clear search">×</button> : null}
+          </label>
+          <div className="app-index__filters" role="group" aria-label="Filter by category">
+            <button type="button" className={category === "All" ? "is-active" : ""} onClick={() => setCategory("All")}>All areas <span>{ROUTE_CATALOG.length}</span></button>
+            {DIRECTORY_CATEGORIES.map((name) => {
+              const count = ROUTE_CATALOG.filter((item) => item.category === name).length;
+              return <button type="button" key={name} className={category === name ? "is-active" : ""} onClick={() => setCategory(name)}>{name}<span>{count}</span></button>;
+            })}
+          </div>
+          <p className="app-index__result" aria-live="polite">{visible.length} destination{visible.length === 1 ? "" : "s"} shown{normalized ? ` for “${query.trim()}”` : ""}</p>
+        </section>
+
+        {groups.length ? (
+          <div className="app-index__groups">
+            {groups.map(([name, items]) => (
+              <section className="app-index__group" key={name} aria-labelledby={`app-index-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}>
+                <header className="app-index__group-head">
+                  <div><span>{String(DIRECTORY_CATEGORIES.indexOf(name) + 1).padStart(2, "0")}</span><h2 id={`app-index-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}>{name}</h2></div>
+                  <small>{items.length} destination{items.length === 1 ? "" : "s"}</small>
+                </header>
+                <div className="app-index__grid">
+                  {items.map((item) => (
+                    <article className={`app-index__item app-index__item--${KIND_CLASS[item.kind] || "page"}`} key={item.path}>
+                      <div className="app-index__item-top">
+                        <span className={`app-index__kind app-index__kind--${KIND_CLASS[item.kind] || "page"}`}>{ROUTE_KIND_LABEL[item.kind] || "Page"}</span>
+                        <span className="app-index__access">{item.access}</span>
+                      </div>
+                      <h3>{item.title}</h3>
+                      <p>{item.description}</p>
+                      <code>{item.path}</code>
+                      <Link className="app-index__open" to={item.openTo}>
+                        {item.kind === "dynamic" ? "Open parent list" : item.kind === "system" ? "Open directory" : item.kind === "section" ? "Open section" : item.kind === "alias" ? "Open redirect" : "Open page"}
+                        <span aria-hidden="true">↗</span>
+                      </Link>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        ) : (
+          <div className="app-index__empty"><strong>No destinations match this search.</strong><span>Try a different feature name or clear the category filter.</span><button type="button" className="btn btn--quiet" onClick={() => { setQuery(""); setCategory("All"); }}>Clear filters</button></div>
+        )}
+        <footer className="app-index__footer">
+          <span>Route patterns are listed exactly as registered in the app. Items marked “Needs ID / token” require a real record or share token.</span>
+          <Link to="/dashboard">Back to Stashr Overview ↗</Link>
+        </footer>
+      </div>
+    </main>
+  );
+}
