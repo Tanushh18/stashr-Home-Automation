@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
   getHomeDevices, removeHomeDevice, renameHomeDevice, sendHomeCommand, labelHomeLan, mergeHomeLan, forgetHomeLan,
@@ -435,8 +436,24 @@ export default function SmartHome() {
   const phones = list.filter((d) => d.kind === "phone");
 
   const TABS = [["overview", "Overview"], ["devices", "Devices"], ["security", "Camera & alerts"], ["automations", "Automations"], ["insights", "Insights"], ["media", "Media & network"], ["health", "Health"]];
-  const [tab, setTabState] = useState(() => { try { const t = localStorage.getItem("smartHomeTab"); return TABS.some(([k]) => k === t) ? t : "overview"; } catch { return "overview"; } });
-  const goTo = (t) => { setTabState(t); try { localStorage.setItem("smartHomeTab", t); } catch { /* optional */ } window.scrollTo?.({ top: 0 }); };
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [tab, setTabState] = useState(() => {
+    const fromUrl = searchParams.get("tab");
+    if (TABS.some(([key]) => key === fromUrl)) return fromUrl;
+    try { const stored = localStorage.getItem("smartHomeTab"); return TABS.some(([key]) => key === stored) ? stored : "overview"; }
+    catch { return "overview"; }
+  });
+  useEffect(() => {
+    const fromUrl = searchParams.get("tab");
+    if (TABS.some(([key]) => key === fromUrl)) setTabState(fromUrl);
+    else if (fromUrl) setTabState("overview");
+  }, [searchParams]);
+  const goTo = (t) => {
+    setTabState(t);
+    try { localStorage.setItem("smartHomeTab", t); } catch { /* optional */ }
+    setSearchParams((current) => { const next = new URLSearchParams(current); next.set("tab", t); return next; });
+    window.scrollTo?.({ top: 0 });
+  };
 
   return (
     <main className="sh-page">
