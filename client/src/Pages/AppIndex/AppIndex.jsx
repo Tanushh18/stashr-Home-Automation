@@ -41,7 +41,7 @@ export default function AppIndex() {
     return DIRECTORY_CATEGORIES.filter((name) => byCategory.has(name)).map((name) => [name, byCategory.get(name)]);
   }, [pageItems]);
 
-  const screenCount = ROUTE_CATALOG.filter((item) => !["section", "system"].includes(item.kind)).length;
+  const screenCount = ROUTE_CATALOG.filter((item) => !item.path.includes("#") && !["section", "system"].includes(item.kind)).length;
   const deepCount = ROUTE_CATALOG.filter((item) => item.kind === "section" || item.category === "In-page destinations").length;
 
   return (
