@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { getGroqLimits, getGroqPool, refreshGroqLimits, saveGroqPool } from "../../api/client";
 import { usePolling } from "../Render/renderHooks";
@@ -230,12 +230,20 @@ export default function GroqPool() {
   const [pool, setPool] = useState(null);
   const [lim, setLim] = useState(null);
   const [err, setErr] = useState("");
-  const [tab, setTab] = useState(() => { try { return sessionStorage.getItem("gp_tab") || "services"; } catch { return "services"; } });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const [tab, setTab] = useState(() => {
+    if (TABS.some(([key]) => key === requestedTab)) return requestedTab;
+    try { return sessionStorage.getItem("gp_tab") || "services"; } catch { return "services"; }
+  });
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const base = useRef("");
 
+  useEffect(() => {
+    if (TABS.some(([key]) => key === requestedTab)) setTab(requestedTab);
+  }, [requestedTab]);
   const load = useCallback(async () => {
     try {
       const [p, l] = await Promise.all([getGroqPool(), getGroqLimits().catch(() => null)]);
@@ -247,7 +255,11 @@ export default function GroqPool() {
   }, []);
   usePolling(load, 5000);
   React.useEffect(() => { void load(); }, [load]);
-  const pick = (t) => { setTab(t); try { sessionStorage.setItem("gp_tab", t); } catch { /* ignore */ } };
+  const pick = (t) => {
+    setTab(t);
+    try { sessionStorage.setItem("gp_tab", t); } catch { /* ignore */ }
+    setSearchParams((current) => { const updated = new URLSearchParams(current); updated.set("tab", t); return updated; });
+  };
 
   const dirty = Boolean(draft) && JSON.stringify(draft) !== base.current;
   const save = async () => {
