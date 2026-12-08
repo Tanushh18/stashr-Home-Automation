@@ -196,6 +196,20 @@ class Api(ctx: Context) {
         } finally { c.disconnect() }
     }
 
+    /** The exact Drive document for one queued Stashr send (private, device-token authenticated). */
+    fun waDocument(sendId: String): ByteArray = failover {
+        val c = open("/wa/agent/document/" + URLEncoder.encode(sendId, "UTF-8"), "GET", timeoutMs = 120000)
+        try {
+            if (c.responseCode !in 200..299) throw ApiError(c.responseCode, "The document is not available")
+            val declared = c.getHeaderFieldLong("Content-Length", -1L)
+            if (declared > 20L * 1024 * 1024) throw ApiError(413, "The document is larger than 20 MB")
+            val bytes = c.inputStream.use { it.readBytes() }
+            if (bytes.isEmpty()) throw ApiError(415, "The document is empty")
+            if (bytes.size > 20 * 1024 * 1024) throw ApiError(413, "The document is larger than 20 MB")
+            bytes
+        } finally { c.disconnect() }
+    }
+
     /** A slideshow photo's bytes. */
     fun slideshowFile(id: String): ByteArray = failover {
         val c = open("/home/agent/slideshow/file?id=" + URLEncoder.encode(id, "UTF-8"), "GET", timeoutMs = 60000)
