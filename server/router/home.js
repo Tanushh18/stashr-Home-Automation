@@ -131,7 +131,7 @@ function localDayBounds(date, timeZone) {
  * Read-only KPI snapshot for the paired Hub. The website queue uses the owner's login JWT;
  * the tablet must use its own paired-device token, so expose only the aggregate counters here.
  */
-router.get("/home/agent/tablet-queue/summary", agentLimiter, agentAuth, async (req, res) => {
+router.get("/home/agent/tablet-queue/summary", agentLimiter, (req, res, next) => agentAuth(req, res, next), async (req, res) => {
     try {
         if (req.device.kind !== "hub") return res.status(403).json({ error: "Only the home tablet can read this summary." });
         res.set("Cache-Control", "no-store");
