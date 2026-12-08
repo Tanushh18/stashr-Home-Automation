@@ -143,7 +143,7 @@ function ScrollToTop() {
     if (!scrollWhenReady() && typeof MutationObserver !== "undefined") {
       observer = new MutationObserver(scrollWhenReady);
       observer.observe(document.getElementById("root") || document.body, { childList: true, subtree: true });
-      timeout = window.setTimeout(() => observer?.disconnect(), 12000);
+      timeout = window.setTimeout(() => observer?.disconnect(), 120000);
       frame = window.requestAnimationFrame(scrollWhenReady);
     }
 
