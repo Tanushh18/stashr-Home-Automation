@@ -49,9 +49,9 @@
   color: var(--danger); font-size: .82rem; line-height: 1.5;
 }
 
-/* Seven live metrics */
+/* Eight live metrics in a balanced row-and-column dashboard */
 .ltq-metrics {
-  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: .75rem; min-width: 0;
 }
 .ltq-metric {
@@ -96,6 +96,7 @@
 .ltq-metric.is-incoming { --ltq-metric-accent: var(--warn); }
 .ltq-metric.is-outgoing { --ltq-metric-accent: var(--river, var(--accent)); }
 .ltq-metric.is-success { --ltq-metric-accent: var(--ok); }
+.ltq-metric.is-today { --ltq-metric-accent: var(--emerald, var(--ok)); }
 .ltq-metric.is-failed { --ltq-metric-accent: var(--danger); }
 .ltq-metric.is-waiting { --ltq-metric-accent: var(--accent-3); }
 .ltq-metric.is-next { --ltq-metric-accent: var(--emerald, var(--accent)); }
@@ -113,11 +114,11 @@
 .ltq-footer span:last-child { font-variant-numeric: tabular-nums; }
 
 /* Responsive layouts */
-@media (max-width: 1320px) {
-  .ltq-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
-@media (max-width: 900px) {
+@media (max-width: 1100px) {
   .ltq-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .ltq-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ltq-metric { min-height: 138px; }
 }
 @media (max-width: 640px) {
