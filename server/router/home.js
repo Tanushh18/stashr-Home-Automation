@@ -203,7 +203,7 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
 
         const LiSettings = require("../models/liSettings");
         const NkSettings = require("../models/nkSettings");
-        const [queued, sent, doneToday, failedToday, liTodayApplied, liTodayReady, jobsDoneToday, liCounts, priorityRows, liSettings, nkSettings] = await Promise.all([
+        const [queued, sent, doneToday, failedToday, liTodayApplied, liTodayReady, jobsDoneToday, discoveredToday, liCounts, priorityRows, liSettings, nkSettings] = await Promise.all([
             HomeTask.countDocuments({ owner, status: "queued" }),
             HomeTask.countDocuments({ owner, status: "sent" }),
             HomeTask.countDocuments({ owner, status: "done", doneAt: { $gte: day.start, $lt: day.end } }),
@@ -211,6 +211,7 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: day.date, status: "applied" }),
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: day.date, status: "ready" }),
             LiJob.countDocuments({ owner, day: day.date, status: "applied" }),
+            LiJob.countDocuments({ owner, createdAt: { $gte: day.start, $lt: day.end } }),
             LiJob.aggregate([{ $match: { owner } }, { $group: { _id: "$status", count: { $sum: 1 } } }]),
             HomeTask.aggregate([{ $match: { owner, status: "queued" } }, { $group: { _id: "$priority", count: { $sum: 1 } } }]),
             LiSettings.findOne({ owner }).select("enabled submit nextAt lastSearchAt").lean(),
@@ -228,11 +229,18 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
             outgoing: countJobs("applying") + countJobs("acked"),
             success: countJobs("applied"),
             todayDone: jobsDoneToday,
+            dailyTarget: (liSettings && liSettings.enabled ? Number(liSettings.dailyLimit || 0) : 0) + (nkSettings && nkSettings.enabled ? Number(nkSettings.dailyLimit || 0) : 0),
+            discoveredToday,
+            successRate: (countJobs("applied") + countJobs("failed")) > 0
+                ? Math.round(countJobs("applied") / (countJobs("applied") + countJobs("failed")) * 100)
+                : 0,
             ready: countJobs("ready"),
             failed: countJobs("failed"),
             waiting: countJobs("needs_answer"),
             nextAt: nextCandidates.length ? new Date(Math.min(...nextCandidates)).toISOString() : null,
             enabled: Boolean((liSettings && liSettings.enabled) || (nkSettings && nkSettings.enabled)),
+            enabledPlatforms: `${Number(Boolean(liSettings && liSettings.enabled)) + Number(Boolean(nkSettings && nkSettings.enabled))} / 2`,
+            platformDetail: `LinkedIn ${liSettings && liSettings.enabled ? "ON" : "OFF"} · Naukri ${nkSettings && nkSettings.enabled ? "ON" : "OFF"}`,
             platforms: {
                 linkedin: Boolean(liSettings && liSettings.enabled),
                 naukri: Boolean(nkSettings && nkSettings.enabled)
