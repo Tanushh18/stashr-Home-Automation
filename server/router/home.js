@@ -214,8 +214,8 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
             LiJob.countDocuments({ owner, createdAt: { $gte: day.start, $lt: day.end } }),
             LiJob.aggregate([{ $match: { owner } }, { $group: { _id: "$status", count: { $sum: 1 } } }]),
             HomeTask.aggregate([{ $match: { owner, status: "queued" } }, { $group: { _id: "$priority", count: { $sum: 1 } } }]),
-            LiSettings.findOne({ owner }).select("enabled submit nextAt lastSearchAt").lean(),
-            NkSettings.findOne({ owner }).select("enabled submit nextAt lastSearchAt").lean()
+            LiSettings.findOne({ owner }).select("enabled submit dailyLimit nextAt lastSearchAt").lean(),
+            NkSettings.findOne({ owner }).select("enabled submit dailyLimit nextAt lastSearchAt").lean()
         ]);
         const linkedin = Object.fromEntries(liCounts.map((x) => [x._id, x.count]));
         const countJobs = (status) => Number(linkedin[status] || 0);
