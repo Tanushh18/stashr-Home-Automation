@@ -200,3 +200,14 @@
  .ov-focus-card > svg:last-child { display:none; }
 }
 @media (max-width:420px) { .ov-focus__grid { grid-template-columns:1fr; } }
+
+.ov-details { min-width:0; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--surface); overflow:hidden; }
+.ov-details > summary { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:.9rem 1rem; cursor:pointer; list-style:none; }
+.ov-details > summary::-webkit-details-marker { display:none; }
+.ov-details > summary > span:first-child { display:grid; gap:.15rem; }
+.ov-details > summary strong { color:var(--heading); font-size:var(--fs-sm); }
+.ov-details > summary small { color:var(--text-faint); font-size:var(--fs-xs); }
+.ov-details__action { display:inline-flex; align-items:center; gap:.35rem; color:var(--accent); font-size:var(--fs-xs); font-weight:700; white-space:nowrap; }
+.ov-details[open] .ov-details__action svg { transform:rotate(90deg); }
+.ov-details > .ov-grid { padding:0 .75rem .75rem; }
+@media (max-width:760px) { .ov-details > summary { padding:.8rem; } .ov-details > .ov-grid { padding:0 .6rem .6rem; } }
