@@ -382,6 +382,6 @@ export const DIRECTORY_CATEGORIES = [
 ];
 
 export const ROUTE_KIND_LABEL = {
-  route: "Page", section: "In-page", dynamic: "Needs ID / token",
+  route: "Page", section: "In-page", dynamic: "Needs data / ID",
   alias: "Redirect", wildcard: "App route", system: "System",
 };
