@@ -22,7 +22,10 @@ async function settingsOf(owner) {
         const configuredDefaults = NkSettings.schema.path("searches").defaultValue;
         const defaults = (typeof configuredDefaults === "function" ? configuredDefaults() : configuredDefaults) || [];
         const merged = [...(s.searches || []), ...defaults.filter((x) => !have.has(li.searchKey(x))).map((x) => ({ ...x, on: true }))];
-        await NkSettings.updateOne({ owner }, { $set: { searches: merged, searchesVersion: 2 } });
+        const upgradedMinScore = Math.max(0.35, Number(s.minScore) || 0.35);
+        await NkSettings.updateOne({ owner }, { $set: { searches: merged, searchesVersion: 2, searchIndex: 0, minScore: upgradedMinScore } });
+        s.minScore = upgradedMinScore;
+        s.searchIndex = 0;
         s.searches = merged;
         s.searchesVersion = 2;
     }
@@ -47,7 +50,7 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     const minutesLeft = li.windowRemainingMinutes(s, local.minutes);
     const inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
     // Few jobs in line (LOW_LINE or fewer): the tablet searches again during the gap, so the line does not run dry.
-    const minScore = Math.max(0.5, Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.5);
+    const minScore = Math.max(0.35, Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.35);
     const inLineQuery = { owner, ...NK, status: { $in: ["found", "queued"] } };
     const inLine = await LiJob.countDocuments(inLineQuery);
     const goodInLine = await LiJob.countDocuments({ ...inLineQuery, score: { $gte: Math.max(minScore, li.GOOD_MATCH_SCORE) } });
