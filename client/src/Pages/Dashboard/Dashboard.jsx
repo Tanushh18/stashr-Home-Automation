@@ -6,7 +6,8 @@ import {
   getServerManager, getServerLive, getAiManager,
   getWaOverview, getSmsOverview, getLinkedIn,
   getExpenses, getBillsDue, getVehicles, getReminderBoard,
-  getTelegram, getShineCrmSummary, getPhotoCloudDashboard, getGmailStatements
+  getTelegram, getShineCrmSummary, getShineCrmSources, getPhotoCloudDashboard, getGmailStatements,
+  getRoomLive, getRenderOpsStatus
 } from "../../api/client";
 import { sectionCounts } from "../../lib/vaultView";
 import { attentionItems, greeting, projectSummary } from "../../lib/dashboard";
@@ -101,7 +102,7 @@ export default function Dashboard() {
   const { profile, items = [], trash = [], health = {}, breaches = {}, projects = [] } = useVault();
   const firstName = (profile?.name || "").trim().split(/\s+/)[0];
   const isAdmin = Boolean(profile?.isAdmin);
-  const photosEnabled = profile?.features?.photos !== false;
+  const photosEnabled = Boolean(profile?.features?.photos);
   const vaultCounts = useMemo(() => sectionCounts(items, trash), [items, trash]);
   const projectStats = useMemo(() => projectSummary(projects || [], 3), [projects]);
   const breachChecked = Object.keys(breaches || {}).length > 0;
@@ -121,6 +122,7 @@ export default function Dashboard() {
       ["home", () => getHomeDevices()],
       ["homeEvents", () => getHomeEvents(12)],
       ["homeSettings", () => getHomeSettings()],
+      ["roomModel", () => getRoomLive()],
       ["jarvis", () => getJarvis()],
       ["wa", () => getWaOverview()],
       ["sms", () => getSmsOverview()],
@@ -138,7 +140,9 @@ export default function Dashboard() {
         ["servers", () => getServerManager()],
         ["serverLive", () => getServerLive()],
         ["ai", () => getAiManager()],
-        ["crm", () => getShineCrmSummary()]
+        ["crm", () => getShineCrmSummary()],
+        ["crmSources", () => getShineCrmSources()],
+        ["renderOps", () => getRenderOpsStatus()]
       );
     }
     if (photosEnabled) calls.push(["photos", () => getPhotoCloudDashboard()]);
@@ -172,6 +176,8 @@ export default function Dashboard() {
   const events = safeArray(read("homeEvents")?.events);
   const rawSettings = read("homeSettings");
   const homeSettings = rawSettings?.settings || rawSettings || {};
+  const roomModel = read("roomModel");
+  const renderOps = read("renderOps");
   const jarvis = read("jarvis");
   const wa = read("wa");
   const sms = read("sms");
@@ -186,6 +192,7 @@ export default function Dashboard() {
   const serverLive = read("serverLive");
   const ai = read("ai");
   const crm = read("crm");
+  const crmSources = read("crmSources");
   const photos = read("photos");
 
   const devices = safeArray(home?.devices);
@@ -198,6 +205,8 @@ export default function Dashboard() {
   const phoneDevices = devices.filter((device) => device.kind === "phone");
   const activeSchedules = safeArray(homeSettings.schedules).filter((entry) => entry && entry.enabled !== false);
   const activeScenes = safeArray(homeSettings.scenes).filter((entry) => entry && entry.enabled !== false);
+  const roomStats = roomModel?.summary || {};
+  const freshRoomLocations = safeArray(roomModel?.phones).filter((phone) => phone.current?.fresh && phone.current?.name);
   const automationFlags = [
     homeSettings.brief?.enabled, homeSettings.weekly?.enabled,
     homeSettings.camera?.auto, homeSettings.history?.enabled,
@@ -210,8 +219,10 @@ export default function Dashboard() {
   const waPending = waSheets.reduce((total, sheet) => total + (number(sheet.counts?.pending) || 0), 0);
   const waFailed = waSheets.reduce((total, sheet) => total + (number(sheet.counts?.failed) || 0), 0);
   const smsDevices = safeArray(sms?.devices || sms?.phones || sms?.senders);
-  const smsSentToday = number(sms?.sentToday, sms?.todaySent, sms?.today?.sent, sms?.stats?.today?.sent, sms?.summary?.todaySent);
-  const smsOnline = smsDevices.filter((device) => device.online === true || device.status === "online" || device.status === "ready").length;
+  const smsSenders = smsDevices.filter((device) => device.enabled !== false && device.role !== "ggnhome");
+  const smsSentFromPhones = smsSenders.reduce((total, device) => total + (number(device.sentToday) || 0), 0);
+  const smsSentToday = number(sms?.sentToday, sms?.todaySent, sms?.today?.sent, sms?.stats?.today?.sent, sms?.summary?.todaySent, smsSenders.length ? smsSentFromPhones : null);
+  const smsOnline = smsSenders.filter((device) => device.online === true).length;
 
   const liCounts = jobs?.counts || {};
   const nkCounts = jobs?.naukriCounts || {};
@@ -237,12 +248,15 @@ export default function Dashboard() {
   const crmTotal = number(crm?.active, crm?.total);
   const crmStages = safeArray(crm?.stages);
   const crmNew = crmStages.filter((stage) => /new|inbox|fresh/i.test(stage.status || "")).reduce((n, stage) => n + (number(stage.count) || 0), 0);
+  const crmSourceRows = safeArray(crmSources?.sources);
+  const crmSyncErrors = crmSourceRows.filter((source) => source.enabled !== false && source.lastError).length;
+  const lastCrmSync = crmSourceRows.map((source) => source.lastSyncedAt || source.lastCheckedAt).filter(Boolean).sort((a, b) => new Date(b) - new Date(a))[0] || null;
 
   const photoConnections = safeArray(photos?.connections);
   const connectedPhotos = photoConnections.filter((connection) => connection.oauthMode === "connected" || connection.status === "connected");
   const photoItems = safeArray(photos?.media || photos?.items);
   const photoJobs = safeArray(photos?.jobs);
-  const photoFailed = photoJobs.filter((job) => job.status === "failed").length;
+  const photoFailed = photoJobs.filter((job) => ["failed", "blocked"].includes(job.status)).length;
 
   const serverRows = safeArray(servers?.servers);
   const serverUp = serverRows.filter((server) =>
@@ -270,11 +284,11 @@ export default function Dashboard() {
   if (isAdmin && serverRows.length && serverUp < serverRows.length) attention.push({ id: "servers", label: (serverRows.length - serverUp) + " server" + (serverRows.length - serverUp === 1 ? "" : "s") + " not healthy", to: "/server-manager", tone: "bad" });
   if (photoFailed) attention.push({ id: "photos", label: photoFailed + " Photo Cloud import issue" + (photoFailed === 1 ? "" : "s"), to: "/photos", tone: "warn" });
 
-  const totalMessagesToday = (waSentToday || 0) + (smsSentToday || 0);
   const homeKpi = home ? onlineDevices.length + "/" + devices.length : "—";
   const serverKpi = isAdmin && servers ? serverUp + "/" + serverRows.length : "—";
   const automationKpi = rawSettings ? String(automationCount) : "—";
-  const messageKpi = wa || sms ? compact(totalMessagesToday) : "—";
+  const messageKpi = waSentToday === null && smsSentToday === null ? "—" :
+    (waSentToday === null ? "—" : compact(waSentToday)) + " / " + (smsSentToday === null ? "—" : compact(smsSentToday));
   const moneyKpi = spent === null ? "—" : money(spent);
   const attentionKpi = attention.length ? String(attention.length) : "0";
   const homeStateTone = home ? (onlineDevices.length === devices.length ? "good" : "warn") : "neutral";
@@ -288,6 +302,11 @@ export default function Dashboard() {
   const vmMachine = vm.machine || {};
   const photoStorage = photos?.totals || {};
   const moneyMonth = expenses?.month || new Date().toISOString().slice(0, 7);
+  const schedulerTick = renderOps?.lastTick || null;
+  const schedulerTone = !renderOps ? "neutral" : renderOps.schedulerEnabled === false ? "warn" : !schedulerTick ? "neutral" : schedulerTick.status === "success" ? "good" : "warn";
+  const photoUsedGb = number(photoStorage.usedGb);
+  const photoLimitGb = number(photoStorage.limitGb);
+  const photoFreeGb = number(photoStorage.freeGb);
     const updateLabel = updatedAt ? "Updated " + updatedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Waiting for first sync";
 
   const quickLinks = [
@@ -327,11 +346,11 @@ export default function Dashboard() {
 
         <section className="ov-metrics" aria-label="Stashr at a glance">
           <MetricCard icon={HomeIcon} label="Home devices online" value={homeKpi} detail={home ? (atHome.length + " home · " + away.length + " away") : "Home status unavailable"} tone={homeStateTone} to="/smart-home" />
-          <MetricCard icon={Gear} label="Automations" value={automationKpi} detail={rawSettings ? (activeSchedules.length + " schedules · " + activeScenes.length + " scenes") : "Automation settings unavailable"} tone={automationCount ? "good" : "neutral"} to="/smart-home" />
+          <MetricCard icon={Gear} label="Automations" value={automationKpi} detail={rawSettings ? (activeSchedules.length + " schedules · " + activeScenes.length + " scenes available") : "Automation settings unavailable"} tone={automationCount ? "good" : "neutral"} to="/smart-home" />
           {isAdmin ? <MetricCard icon={Globe} label="Infrastructure" value={serverKpi} detail={servers ? serverHealth + " · " + (serverRows.length || 0) + " registered" : "Admin server data unavailable"} tone={servers && serverUp < serverRows.length ? "warn" : servers ? "good" : "neutral"} to="/server-manager" /> : null}
-          <MetricCard icon={Star} label="Messages today" value={messageKpi} detail={"WhatsApp " + (waSentToday === null ? "—" : waSentToday) + " · SMS " + (smsSentToday === null ? "—" : smsSentToday)} tone="neutral" to="/whatsapp" />
+          <MetricCard icon={Star} label="WA / SMS today" value={messageKpi} detail="WA scheduled · SMS sent" tone="neutral" to="/whatsapp" />
           <MetricCard icon={Grid} label="Spent this month" value={moneyKpi} detail={income === null ? "Income not available" : "Income " + money(income)} tone="neutral" to="/money" />
-          <MetricCard icon={Alert} label="Needs attention" value={attentionKpi} detail={attention.length ? "Items need your review" : "No flags in loaded summaries"} tone={attentionTone} to={attention.length ? "/security-center" : "/dashboard"} />
+          <MetricCard icon={Alert} label="Needs attention" value={attentionKpi} detail={attention.length ? "Items need your review" : "No flags in loaded summaries"} tone={attentionTone} to={attention[0]?.to || "/smart-home"} />
         </section>
 
         {attention.length ? (
@@ -360,6 +379,8 @@ export default function Dashboard() {
                 <SummaryRow label="Home Hub" value={hubs.length ? (hubs.some((device) => device.online) ? "Online" : "Offline") : "Not paired"} tone={hubs.some((device) => device.online) ? "good" : "warn"} />
                 <SummaryRow label="TV devices" value={tvs.length ? (tvs.filter((device) => device.online).length + "/" + tvs.length + " online") : "None linked"} tone={tvs.length && tvs.every((device) => device.online) ? "good" : "neutral"} />
                 <SummaryRow label="Family phones" value={phoneDevices.length ? phoneDevices.length + " linked" : "Not linked"} detail={connectedPhoneSummary} />
+                {roomModel ? <SummaryRow label="Room model" value={roomModel.running ? "Running" : "Stopped"} detail={`${number(roomStats.trained) || 0}/${number(roomStats.phones) || 0} phones trained · ${safeArray(roomModel.rooms).length} rooms`} tone={roomModel.running ? "good" : "neutral"} /> : null}
+                {freshRoomLocations.length ? <div className="ov-footnote">Now in: {freshRoomLocations.slice(0, 3).map((phone) => `${phone.person}: ${phone.current.name}`).join(" · ")}</div> : null}
                 {events[0] ? <div className="ov-latest-event"><span>Latest activity</span><strong>{events[0].text}</strong><small>{timeAgo(events[0].at)}</small></div> : null}
               </>
             ) : <EmptyModule label="Home status is currently unavailable." />}
@@ -400,6 +421,8 @@ export default function Dashboard() {
                   <SummaryRow label="Server fleet" value={serverHealth} tone={serverHealth === "Healthy" ? "good" : serverHealth === "Partial" ? "warn" : "bad"} />
                   <SummaryRow label="Local AI runtime" value={aiHealth} tone={ai?.local?.reachable ? "good" : "warn"} />
                   <SummaryRow label="Groq services" value={ai ? activeGroq + "/" + safeArray(ai.groq?.services).length + " ready" : "—"} tone={ai && activeGroq ? "good" : "neutral"} />
+                  <SummaryRow label="Background scheduler" value={!renderOps ? "Unavailable" : renderOps.schedulerEnabled === false ? "Disabled" : schedulerTick ? schedulerTick.status : "Waiting for first run"} tone={schedulerTone} />
+                  {schedulerTick?.completedAt ? <div className="ov-footnote">Last scheduler cycle {timeAgo(schedulerTick.completedAt)} · every {renderOps.schedulerIntervalMinutes || 5} min</div> : null}
                   {serverLive?.vm?.machine ? <div className="ov-footnote">{vmMachine.name || vmMachine.hostname || "Primary VM"}{vmMachine.uptime ? " · uptime " + vmMachine.uptime : ""}</div> : null}
                 </>
               ) : <EmptyModule label="Server monitoring is unavailable or restricted." />}
@@ -436,6 +459,9 @@ export default function Dashboard() {
                 <div className="ov-divider" />
                 <div className="ov-feature-line"><span>CRM active leads</span><strong>{crm ? compact(crmTotal) : "—"}</strong></div>
                 <SummaryRow label="New leads" value={crm ? crmNew : "—"} />
+                <SummaryRow label="Lead sync sources" value={crmSources ? `${crmSourceRows.filter((source) => source.enabled !== false).length} enabled` : "—"} tone={crmSyncErrors ? "warn" : "neutral"} />
+                <SummaryRow label="Source sync errors" value={crmSources ? crmSyncErrors : "—"} tone={crmSyncErrors ? "warn" : "good"} />
+                {lastCrmSync ? <div className="ov-footnote">Last lead-source check {timeAgo(lastCrmSync)}</div> : null}
               </>
             ) : null}
           </OverviewCard>
@@ -512,7 +538,7 @@ export default function Dashboard() {
                     <div><strong>{photoFailed}</strong><small>Import issues</small></div>
                   </div>
                   <div className="ov-divider" />
-                  <SummaryRow label="Storage used" value={number(photoStorage.storageGb) === null ? "—" : number(photoStorage.storageGb) + " GB"} detail={number(photoStorage.freeGb) === null ? "" : number(photoStorage.freeGb) + " GB free"} />
+                  <SummaryRow label="Storage used" value={photoUsedGb === null ? "—" : `${photoUsedGb.toFixed(1)} / ${photoLimitGb === null ? "—" : photoLimitGb.toFixed(1)} GB`} detail={photoFreeGb === null ? "" : `${photoFreeGb.toFixed(1)} GB free`} />
                   <SummaryRow label="Cloud accounts" value={photoConnections.length ? photoConnections.map((account) => account.label).slice(0, 2).join(", ") : "No accounts connected"} />
                 </>
               ) : <EmptyModule label="Photo Cloud summary is unavailable." />}
