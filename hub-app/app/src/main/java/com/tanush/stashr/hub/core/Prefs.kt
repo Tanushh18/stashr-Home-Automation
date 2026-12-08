@@ -53,9 +53,9 @@ class Prefs(ctx: Context) {
     var jarvisOn: Boolean
         get() = p.getBoolean("jarvisOn", true)
         set(v) = p.edit().putBoolean("jarvisOn", v).apply()
-    /** Jarvis is the tablet's main screen (the Home button opens it); the dashboard is one tap away. */
+    /** Legacy preference retained for upgrades. The Stashr Command Centre is always the tablet's Home screen. */
     var jarvisHome: Boolean
-        get() = p.getBoolean("jarvisHome", true)
+        get() = p.getBoolean("jarvisHome", false)
         set(v) = p.edit().putBoolean("jarvisHome", v).apply()
     /** The small floating Jarvis over other apps (ui/JarvisBubble.kt). */
     var bubbleOn: Boolean
