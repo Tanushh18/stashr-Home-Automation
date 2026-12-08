@@ -896,6 +896,8 @@ export const downloadShineCrmIds = async (ids) => {
   }
 };
 export const saveShineCrmIdsFolder = (folderUrl) => instance.put("/shine/crm/ids/config", { folderUrl }).then((r) => r.data);
+export const sendShineCrmIds = (body) => instance.post("/shine/crm/ids/send", body, { timeout: 30000 }).then((r) => r.data);
+export const getShineCrmIdsDelivery = (id) => instance.get("/shine/crm/ids/deliveries/" + encodeURIComponent(id), { timeout: 20000 }).then((r) => r.data);
 
 /* ── Leads app users (admin) ── */
 export const getLeadsAppUsers = () => instance.get("/api/leads-app/users").then((r) => r.data);
