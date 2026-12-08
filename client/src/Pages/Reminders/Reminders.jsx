@@ -78,7 +78,7 @@ function ReminderForm({ contacts, canLinkLeads, initial, onSaved, onCancel }) {
     } catch (err) { toast.error(errorMessage(err, "Could not save.")); } finally { setBusy(false); }
   };
   return (
-    <Section className="rm-formcard" title={f.id ? "Change the reminder" : "New reminder or task"} subtitle="Sent from normal WhatsApp on the home tablet; the chat is never archived." actions={onCancel ? <button type="button" className="rd-btn" aria-label="Close" onClick={onCancel}>✕</button> : null}>
+    <Section id="reminder-editor" className="rm-formcard" title={f.id ? "Change the reminder" : "New reminder or task"} subtitle="Sent from normal WhatsApp on the home tablet; the chat is never archived." actions={onCancel ? <button type="button" className="rd-btn" aria-label="Close" onClick={onCancel}>✕</button> : null}>
       <form className="rm-form" onSubmit={submit}>
         <div className="rm-seg rm-full" role="group" aria-label="Kind">
           {[["reminder", "Reminder"], ["task", "Task"]].map(([k, t]) => <button key={k} type="button" className={f.kind === k ? "on" : ""} onClick={() => setF({ ...f, kind: k })}>{t}</button>)}
@@ -232,11 +232,11 @@ function Board() {
       {totals.length > 0 && (
         <div className="rm-totals">{totals.map(([k, v]) => <div key={k} className="rm-total"><span>{k === "scheduled" ? "WhatsApp sender" : k}</span><b>{v.sent}</b><small>sent · {v.queued} queued · {v.failed} failed (30 days)</small></div>)}</div>
       )}
-      <Section title="My reminders and tasks"><BoardTable rows={b.reminders} /></Section>
-      <Section title="My bills" subtitle="Group reminders before each due date (the days you set on My bills), and a Telegram note."><BoardTable rows={b.bills} dateLabel="Due" dayOnly /></Section>
-      <Section title="My vehicles" subtitle="Insurance, PUC and the other papers: group reminders before they expire."><BoardTable rows={b.vehicles} dateLabel="Expires" dayOnly /></Section>
-      <Section title="Place automations" subtitle="“Reached office” and the other arrive / leave messages, sent from the tablet to the WhatsApp group (counted for 60 days)."><BoardTable rows={b.places} /></Section>
-      {b.leadShares && b.leadShares.length > 0 && <Section title="Leads sent on WhatsApp"><BoardTable rows={b.leadShares} /></Section>}
+      <Section id="reminders-personal" title="My reminders and tasks"><BoardTable rows={b.reminders} /></Section>
+      <Section id="reminders-bills" title="My bills" subtitle="Group reminders before each due date (the days you set on My bills), and a Telegram note."><BoardTable rows={b.bills} dateLabel="Due" dayOnly /></Section>
+      <Section id="reminders-vehicles" title="My vehicles" subtitle="Insurance, PUC and the other papers: group reminders before they expire."><BoardTable rows={b.vehicles} dateLabel="Expires" dayOnly /></Section>
+      <Section id="reminders-place-automations" title="Place automations" subtitle="“Reached office” and the other arrive / leave messages, sent from the tablet to the WhatsApp group (counted for 60 days)."><BoardTable rows={b.places} /></Section>
+      {b.leadShares && b.leadShares.length > 0 && <Section id="reminders-leads-shared" title="Leads sent on WhatsApp"><BoardTable rows={b.leadShares} /></Section>}
     </>
   );
 }
