@@ -73,7 +73,12 @@ function windowFor(s, search) {
 function pickSearch(s, searches, now = now0()) {
     const stats = s.searchStats || {};
     const live = searches.filter((x) => { const st = stats[searchKey(x)]; return !(st && st.zero >= COOL_ZERO_RUNS && now - new Date(st.at || 0).getTime() < COOL_MS); });
-    const pool = live.length ? live : searches;
+    // Complete a weak 24-hour query's 7-day fallback before moving to another role/location combination.
+    const fallbacks = live.filter((x) => {
+        const st = stats[searchKey(x)];
+        return st && st.window === "day" && Number(st.last) < MIN_FRUITFUL_RESULTS;
+    });
+    const pool = fallbacks.length ? fallbacks : (live.length ? live : searches);
     return pool[(Number(s.searchIndex) || 0) % pool.length];
 }
 /** Writes answered facts into the profile ({ fact: value }); answers "Yes"/"No" and numbers become booleans and numbers. */
@@ -307,7 +312,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const minutesLeft = windowRemainingMinutes(s, local.minutes);
     const inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
     // Refill proactively: a low total queue OR too few genuinely strong matches is considered unproductive.
-    const minScore = Math.max(0.35, Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.35);
+    const minScore = Math.max(0.5, Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.5);
     const inLineQuery = { owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } };
     const inLine = await LiJob.countDocuments(inLineQuery);
     const goodInLine = await LiJob.countDocuments({ ...inLineQuery, score: { $gte: Math.max(minScore, GOOD_MATCH_SCORE) } });
@@ -442,7 +447,7 @@ function expMinOf(v) { const m = /(\d+)\s*(?:-|to|–)\s*\d+\s*y|(\d+)\+?\s*y/i.
 async function saveFound(owner, { keywords = "", location = "", jobs = [], platform = "linkedin", window = "" } = {}) {
     const s = await settingsOf(owner);
     const naukri = platform === "naukri";
-    const minScore = naukri ? Math.max(0.35, Number((await require("./naukri").settingsOf(owner)).minScore ?? 0.35)) : Math.max(0.35, Number(s.minScore) || 0.35);
+    const minScore = naukri ? Math.max(0.5, Number((await require("./naukri").settingsOf(owner)).minScore ?? 0.5)) : Math.max(0.5, Number(s.minScore) || 0.5);
     const years = Number(profileOf(s).totalExperienceYears) || 0;
     let added = 0, easy = 0, fresh = 0;
     for (const raw of (Array.isArray(jobs) ? jobs : []).slice(0, 60)) {
