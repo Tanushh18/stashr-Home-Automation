@@ -81,8 +81,14 @@ function pickSearch(s, searches, now = now0()) {
         const st = stats[searchKey(x)];
         return st && st.window === "day" && Number(st.last) < MIN_FRUITFUL_RESULTS;
     });
-    const pool = fallbacks.length ? fallbacks : (live.length ? live : searches);
-    return pool[(Number(s.searchIndex) || 0) % pool.length];
+    if (fallbacks.length) return fallbacks[0];
+    const eligible = new Set(live.length ? live : searches);
+    const start = (Number(s.searchIndex) || 0) % Math.max(1, searches.length);
+    for (let offset = 0; offset < searches.length; offset++) {
+        const candidate = searches[(start + offset) % searches.length];
+        if (eligible.has(candidate)) return candidate;
+    }
+    return searches[start] || searches[0];
 }
 /** Writes answered facts into the profile ({ fact: value }); answers "Yes"/"No" and numbers become booleans and numbers. */
 /** Each fact keeps its type: a number fact only takes a number, a yes/no fact only yes/no (a "No" to "at least 5 years in risk
@@ -364,7 +370,7 @@ async function searchStep(owner, s, tablet, now, every) {
     const window = windowFor(s, pick);
     const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "", window });
     if (!entry) return { idle: "the tablet's queue is full" };
-    await LiSettings.updateOne({ owner }, { $set: { searchIndex: (Number(s.searchIndex) || 0) + 1, lastSearchAt: new Date(now) } });
+    await LiSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, lastSearchAt: new Date(now) } });
     return { searching: pick.keywords, window };
 }
 
