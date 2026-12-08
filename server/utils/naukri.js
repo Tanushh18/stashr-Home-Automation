@@ -17,17 +17,18 @@ const NK = { platform: "naukri" };
 async function settingsOf(owner) {
     let s = await NkSettings.findOne({ owner }).lean();
     if (!s) s = await NkSettings.findOneAndUpdate({ owner }, { $setOnInsert: { owner } }, { upsert: true, returnDocument: "after" }).lean();
-    if (s && Number(s.searchesVersion || 0) < 2) {
-        const have = new Set((s.searches || []).map(li.searchKey));
+    if (s && Number(s.searchesVersion || 0) < 3) {
+        s.searches = [...new Map((s.searches || []).map((x) => { const global = { ...x, location: "" }; return [li.searchKey(global), global]; })).values()];
+        const have = new Set(s.searches.map(li.searchKey));
         const configuredDefaults = NkSettings.schema.path("searches").defaultValue;
         const defaults = (typeof configuredDefaults === "function" ? configuredDefaults() : configuredDefaults) || [];
         const merged = [...(s.searches || []), ...defaults.filter((x) => !have.has(li.searchKey(x))).map((x) => ({ ...x, on: true }))];
         const upgradedMinScore = Math.max(0.35, Number(s.minScore) || 0.35);
-        await NkSettings.updateOne({ owner }, { $set: { searches: merged, searchesVersion: 2, searchIndex: 0, minScore: upgradedMinScore } });
+        await NkSettings.updateOne({ owner }, { $set: { searches: merged, searchesVersion: 3, searchIndex: 0, minScore: upgradedMinScore } });
         s.minScore = upgradedMinScore;
         s.searchIndex = 0;
         s.searches = merged;
-        s.searchesVersion = 2;
+        s.searchesVersion = 3;
     }
     return s;
 }
