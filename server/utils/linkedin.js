@@ -178,6 +178,8 @@ function scoreJob(job, s) {
         || (/\b(iii|iv|v)\b|\b[3-9]\/[3-9]\b|\b(sde|engineer|analyst|developer)[ -]?(3|4|5)\b/.test(title) ? "a senior level" : null);
     if (bad) return { score: 0, why: "title says " + bad };
     if (job.easyApply === false) return { score: 0, why: "not Easy Apply" };
+    const level = String(job.experience || "").toLowerCase();
+    if (/\\b(mid[ -]?senior|mid[ -]?level|senior|director|executive)\\b/i.test(level)) return { score: 0, why: "posting level is not fresher/associate" };
     const words = title.split(/[^a-z0-9.+#-]+/).filter(Boolean);
     if (!words.length) return { score: 0, why: "no title" };
     const roleHits = words.filter((word) => TARGET.includes(word));
