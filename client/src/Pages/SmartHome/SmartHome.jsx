@@ -475,8 +475,10 @@ export default function SmartHome() {
         <FeaturesCard home={home} devices={list} goTo={goTo} />
         <Section title="What happened" subtitle="The last 60 days are kept">
           {events.length ? (
-            <ul className="sh-events">{eventsPage.items.map((e) => <li key={e.id}><span>{ago(e.at)}</span><b>{e.text}</b></li>)}</ul>
-            <HomePagination pagination={eventsPage} label="home events" />
+            <>
+              <ul className="sh-events">{eventsPage.items.map((e) => <li key={e.id}><span>{ago(e.at)}</span><b>{e.text}</b></li>)}</ul>
+              <HomePagination pagination={eventsPage} label="home events" />
+            </>
           ) : <p className="sh-dim">Nothing yet.</p>}
         </Section>
       </></CardBoundary>) : null}
