@@ -448,7 +448,7 @@ export default function Dashboard() {
           <summary><span><strong>Detailed module breakdown</strong><small>Expand only when you need the full operational details</small></span><span className="ov-details__action">Expand <Arrow size={14}/></span></summary>
           <div className="ov-module-groups">
           <section className="ov-module-group"><header><span>01</span><div><h3>Home & automation</h3><p>Household state, presence and assistant routines</p></div></header><div className="ov-grid">
-          <OverviewCard title="Home & Family" subtitle="Presence, connected devices and the latest home activity" icon={HomeIcon} to="/smart-home" className="ov-card--home">
+          <OverviewCard id="dashboard-card-home-family" title="Home & Family" subtitle="Presence, connected devices and the latest home activity" icon={HomeIcon} to="/smart-home" className="ov-card--home">
             {home ? (
               <>
                 <div className="ov-big-stats">
@@ -467,7 +467,7 @@ export default function Dashboard() {
             ) : <EmptyModule label="Home status is currently unavailable." />}
           </OverviewCard>
 
-          <OverviewCard title="Automation & Jarvis" subtitle="Schedules, routines and assistant availability" icon={Gear} to="/smart-home">
+          <OverviewCard id="dashboard-card-automation-jarvis" title="Automation & Jarvis" subtitle="Schedules, routines and assistant availability" icon={Gear} to="/smart-home">
             {rawSettings ? (
               <>
                 <div className="ov-feature-line"><span>Configured routines</span><strong>{automationCount}</strong></div>
@@ -492,7 +492,7 @@ export default function Dashboard() {
 
           {isAdmin ? (
             <section className="ov-module-group"><header><span>02</span><div><h3>Infrastructure & AI</h3><p>Server fleet, model runtime and scheduled operations</p></div></header><div className="ov-grid">
-            <OverviewCard title="Infrastructure" subtitle="Servers, runtime and AI capacity" icon={Globe} to="/server-manager">
+            <OverviewCard id="dashboard-card-infrastructure" title="Infrastructure" subtitle="Servers, runtime and AI capacity" icon={Globe} to="/server-manager">
               {servers ? (
                 <>
                   <div className="ov-big-stats">
@@ -514,7 +514,7 @@ export default function Dashboard() {
           ) : null}
 
           <section className="ov-module-group"><header><span>03</span><div><h3>Communication & work</h3><p>Messages, applications and lead operations</p></div></header><div className="ov-grid">
-          <OverviewCard title="Messaging" subtitle="WhatsApp, SMS and notification integrations" icon={Star} to="/whatsapp">
+          <OverviewCard id="dashboard-card-messaging" title="Messaging" subtitle="WhatsApp, SMS and notification integrations" icon={Star} to="/whatsapp">
             <div className="ov-feature-line"><span>WhatsApp sender</span><StatusPill tone={wa ? (wa.settings?.enabled ? "good" : "warn") : "neutral"}>{wa ? (wa.settings?.enabled ? "Enabled" : "Paused") : "Unavailable"}</StatusPill></div>
             <SummaryRow label="Scheduled today" value={waSentToday === null ? "—" : waSentToday} detail={waPending ? waPending + " waiting in recipient lists" : "Across configured sheets"} />
             <SummaryRow label="Send failures" value={wa ? waFailed : "—"} tone={waFailed ? "warn" : "neutral"} />
@@ -525,7 +525,7 @@ export default function Dashboard() {
             <SummaryRow label="Telegram alerts" value={telegram ? (telegramConnected ? "Connected" : "Not connected") : "—"} tone={telegramConnected ? "good" : "neutral"} />
           </OverviewCard>
 
-          <OverviewCard title="Work & Leads" subtitle="Job automation and CRM performance" icon={Folder} to="/linkedin">
+          <OverviewCard id="dashboard-card-work-leads" title="Work & Leads" subtitle="Job automation and CRM performance" icon={Folder} to="/linkedin">
             {jobs ? (
               <>
                 <div className="ov-big-stats">
@@ -553,7 +553,7 @@ export default function Dashboard() {
           </div></section>
 
           <section className="ov-module-group"><header><span>04</span><div><h3>Personal operations & security</h3><p>Finance, reminders, vehicles and the protected vault</p></div></header><div className="ov-grid">
-          <OverviewCard title="Money & Bills" subtitle={"Personal finances · " + moneyMonth} icon={Grid} to="/money">
+          <OverviewCard id="dashboard-card-money-bills" title="Money & Bills" subtitle={"Personal finances · " + moneyMonth} icon={Grid} to="/money">
             {expenses ? (
               <>
                 <div className="ov-big-stats ov-big-stats--money">
@@ -570,7 +570,7 @@ export default function Dashboard() {
             <SummaryRow label="Gmail statements" value={gmail ? (gmail.connected ? "Connected" : gmail.configured ? "Not connected" : "Not configured") : "—"} tone={gmail?.connected ? "good" : "neutral"} />
           </OverviewCard>
 
-          <OverviewCard title="Reminders & Vehicles" subtitle="Upcoming personal actions and document renewals" icon={Clock} to="/reminders">
+          <OverviewCard id="dashboard-card-reminders-vehicles" title="Reminders & Vehicles" subtitle="Upcoming personal actions and document renewals" icon={Clock} to="/reminders">
             {reminders ? (
               <>
                 <div className="ov-feature-line"><span>Pending reminders</span><strong>{pendingReminders.length}</strong></div>
@@ -587,7 +587,7 @@ export default function Dashboard() {
             ) : <EmptyModule label="Vehicle summary unavailable." />}
           </OverviewCard>
 
-          <OverviewCard title="Vault & Security" subtitle="Credentials, security score and protection" icon={ShieldCheck} to="/security-center">
+          <OverviewCard id="dashboard-card-vault-security" title="Vault & Security" subtitle="Credentials, security score and protection" icon={ShieldCheck} to="/security-center">
             <div className="ov-security-score">
               <div className={"ov-score-ring " + (health.score >= 80 ? "is-good" : health.score >= 55 ? "is-warn" : "is-bad")} style={{ "--score": number(health.score) || 0 }}>
                 <strong>{number(health.score) ?? "—"}</strong><small>/100</small>
@@ -604,7 +604,7 @@ export default function Dashboard() {
           </div></section>
 
           <section className="ov-module-group"><header><span>05</span><div><h3>Projects & storage</h3><p>Connected project records and your media library</p></div></header><div className="ov-grid">
-          <OverviewCard title="Projects & Hosting" subtitle="Connected projects, deployments and environments" icon={Folder} to="/projects">
+          <OverviewCard id="dashboard-card-projects-hosting" title="Projects & Hosting" subtitle="Connected projects, deployments and environments" icon={Folder} to="/projects">
             <div className="ov-big-stats">
               <div><strong>{projectStats.total}</strong><small>Projects</small></div>
               <div><strong>{projectStats.active}</strong><small>Active</small></div>
@@ -618,7 +618,7 @@ export default function Dashboard() {
           </OverviewCard>
 
           {photosEnabled ? (
-            <OverviewCard title="Photo Cloud" subtitle="Connected storage and indexed media" icon={Folder} to="/photos">
+            <OverviewCard id="dashboard-card-photo-cloud" title="Photo Cloud" subtitle="Connected storage and indexed media" icon={Folder} to="/photos">
               {photos ? (
                 <>
                   <div className="ov-big-stats">
