@@ -149,4 +149,9 @@ async function get(owner, id) {
     return batch ? view(batch) : null;
 }
 
-module.exports = { view, tickOwner, tickAll, onSendFinished, get, TERMINAL };
+async function recent(owner, limit = 5) {
+    const batches = await Delivery.find({ owner }).sort({ createdAt: -1 }).limit(Math.max(1, Math.min(10, Number(limit) || 5))).lean();
+    return batches.map(view);
+}
+
+module.exports = { view, tickOwner, tickAll, onSendFinished, get, recent, TERMINAL };
