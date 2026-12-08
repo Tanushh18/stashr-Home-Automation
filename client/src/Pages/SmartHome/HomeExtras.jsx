@@ -360,8 +360,14 @@ export function ScenesCard({ home }) {
       <HomePagination pagination={scenesPage} label="scenes" />
       {draft ? (
         <form className="sh-editor" onSubmit={(e) => { e.preventDefault(); store(draft.index === -1 ? [...s.scenes, draft.scene] : s.scenes.map((x, i) => (i === draft.index ? draft.scene : x))); }}>
-          <input value={draft.scene.name} onChange={(e) => setDraft({ ...draft, scene: { ...draft.scene, name: e.target.value } })} placeholder="Scene name, e.g. Movie night" maxLength={40} aria-label="Scene name" />
-          <StepPicker steps={draft.scene.steps} setSteps={(steps) => setDraft({ ...draft, scene: { ...draft.scene, steps } })} />
+          <div className="sh-field-section">
+            <h4 className="sh-h">Scene details</h4>
+            <input value={draft.scene.name} onChange={(e) => setDraft({ ...draft, scene: { ...draft.scene, name: e.target.value } })} placeholder="Scene name, e.g. Movie night" maxLength={40} aria-label="Scene name" />
+          </div>
+          <div className="sh-field-section">
+            <h4 className="sh-h">Actions in this scene</h4>
+            <StepPicker steps={draft.scene.steps} setSteps={(steps) => setDraft({ ...draft, scene: { ...draft.scene, steps } })} />
+          </div>
           <div className="sh-row">
             <button className="rd-btn rd-btn--primary" type="submit" disabled={!draft.scene.name.trim() || !draft.scene.steps.length}>Save scene</button>
             {draft.index >= 0 ? <button type="button" className="rd-btn rd-btn--danger-quiet" onClick={() => store(s.scenes.filter((_, i) => i !== draft.index))}>Delete</button> : null}
@@ -410,15 +416,24 @@ export function SchedulesCard({ home }) {
       ) : <p className="sh-dim">No schedules yet.</p>}
       {draft ? (
         <form className="sh-editor" onSubmit={(e) => { e.preventDefault(); store(draft.index === -1 ? [...s.schedules, draft.sc] : s.schedules.map((x, i) => (i === draft.index ? draft.sc : x))); }}>
-          <div className="sh-row">
-            <input type="time" value={draft.sc.time} onChange={(e) => setDraft({ ...draft, sc: { ...draft.sc, time: e.target.value } })} aria-label="Time" required />
-            <input value={draft.sc.name} onChange={(e) => setDraft({ ...draft, sc: { ...draft.sc, name: e.target.value } })} placeholder="Name, e.g. Bedtime" maxLength={60} aria-label="Schedule name" />
+          <div className="sh-field-section">
+            <h4 className="sh-h">Schedule name and time</h4>
+            <div className="sh-form-grid">
+              <input type="time" value={draft.sc.time} onChange={(e) => setDraft({ ...draft, sc: { ...draft.sc, time: e.target.value } })} aria-label="Time" required />
+              <input value={draft.sc.name} onChange={(e) => setDraft({ ...draft, sc: { ...draft.sc, name: e.target.value } })} placeholder="Name, e.g. Bedtime" maxLength={60} aria-label="Schedule name" />
+            </div>
           </div>
-          <div className="sh-row sh-days" role="group" aria-label="Days">
-            {WEEK.map((d, i) => <label key={d} className={draft.sc.days.includes(i) ? "is-on" : ""}><input type="checkbox" checked={draft.sc.days.includes(i)} onChange={(e) => setDraft({ ...draft, sc: { ...draft.sc, days: e.target.checked ? [...draft.sc.days, i] : draft.sc.days.filter((x) => x !== i) } })} />{d}</label>)}
-            <span className="sh-dim">{daysLabel(draft.sc.days)}</span>
+          <div className="sh-field-section">
+            <h4 className="sh-h">Repeat on</h4>
+            <div className="sh-row sh-days" role="group" aria-label="Days">
+              {WEEK.map((d, i) => <label key={d} className={draft.sc.days.includes(i) ? "is-on" : ""}><input type="checkbox" checked={draft.sc.days.includes(i)} onChange={(e) => setDraft({ ...draft, sc: { ...draft.sc, days: e.target.checked ? [...draft.sc.days, i] : draft.sc.days.filter((x) => x !== i) } })} />{d}</label>)}
+              <span className="sh-dim">{daysLabel(draft.sc.days)}</span>
+            </div>
           </div>
-          <StepPicker steps={draft.sc.steps} setSteps={(steps) => setDraft({ ...draft, sc: { ...draft.sc, steps } })} />
+          <div className="sh-field-section">
+            <h4 className="sh-h">Device actions</h4>
+            <StepPicker steps={draft.sc.steps} setSteps={(steps) => setDraft({ ...draft, sc: { ...draft.sc, steps } })} />
+          </div>
           <div className="sh-row">
             <button className="rd-btn rd-btn--primary" type="submit" disabled={!draft.sc.steps.length}>Save schedule</button>
             {draft.index >= 0 ? <button type="button" className="rd-btn rd-btn--danger-quiet" onClick={() => store(s.schedules.filter((_, i) => i !== draft.index))}>Delete</button> : null}
