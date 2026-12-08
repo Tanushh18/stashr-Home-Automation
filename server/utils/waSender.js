@@ -255,6 +255,17 @@ async function dispatch({ owner, tablet, sheet, recipient, phone, name, text, ki
         ? (account === "normal" ? "WhatsApp" : "WhatsApp Business") + ": " + (name || phone) + ", document " + document.fileName
         : (account === "normal" ? "WhatsApp" : "WhatsApp Business") + ": " + (name || phone) + (pictures.length ? ", picture " + (imageIndex + 1) + " of " + pictures.length : ", no picture");
     await addSteps(send._id, [steps.step("picked", "ok", pickedNote)], now);
+    // Persist the send ID before the tablet can poll the command, so a very fast acknowledgement cannot beat the batch link.
+    if (document && document.deliveryBatchId && document.deliveryItemId) {
+        const linked = await require("../models/ShineIdDelivery").updateOne(
+            { _id: document.deliveryBatchId, processing: true, "items.key": document.deliveryItemId },
+            { $set: {
+                "items.$.status": "queued", "items.$.sendId": String(send._id), "items.$.queuedAt": new Date(now),
+                currentSendId: String(send._id), processing: false, status: "sending"
+            } }
+        );
+        if (!linked.matchedCount) throw new Error("The document delivery batch is no longer active.");
+    }
     // Lead sheets: a normal WhatsApp chat is archived after the message. Reminders and ID documents keep it where it is.
     const entry = await automation.queue(tablet, "send_wa", {
         phone, text, sendId: String(send._id), image: pictures.length > 0, document: Boolean(document),
