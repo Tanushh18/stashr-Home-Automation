@@ -639,7 +639,7 @@ class DashboardActivity : Activity() {
                 }
                 if (summary != null) renderTodaySummary(summary)
                 if (rooms != null) renderRoomSummary(rooms)
-                if (hud != null) renderSystemsSummary(hud)
+                renderSystemsSummary(hud ?: JSONObject())
                 commandCentreAt = if (queue != null || summary != null || rooms != null || hud != null) System.currentTimeMillis() else System.currentTimeMillis() - 45_000
             }
         }
@@ -818,6 +818,17 @@ class DashboardActivity : Activity() {
                 12f, 0xFFFFD48B.toInt()
             ).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
         } else systemsSummary.addView(ui.text("NEXT REMINDER  ·  Nothing scheduled", 12f, 0x99FFFFFF.toInt()))
+
+        val tabletBattery = com.tanush.stashr.hub.core.DeviceInfo.battery(this)
+        val pct = tabletBattery.optInt("pct", -1)
+        val charging = tabletBattery.optBoolean("charging")
+        val rssi = com.tanush.stashr.hub.core.DeviceInfo.wifiRssi(this)
+        val wifi = if (rssi < 0) "$rssi dBm" else "not connected"
+        val batteryText = if (pct >= 0) "$pct% battery" + if (charging) " · charging" else "" else "battery unknown"
+        systemsSummary.addView(ui.text(
+            "THIS TABLET  ·  $batteryText  ·  Wi-Fi $wifi  ·  Camera ${if (prefs.cameraArmed) "ON" else "OFF"}  ·  Wake word ${if (prefs.wakeOn) "ON" else "OFF"}  ·  Hub v${com.tanush.stashr.hub.BuildConfig.VERSION_NAME}",
+            11f, 0xB3FFFFFF.toInt()
+        ).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
     }
 
     /** Flatten the server's changing spec payload into readable, bounded rows instead of dumping raw JSON. */
