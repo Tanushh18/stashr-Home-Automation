@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { ROUTE_CATALOG, DIRECTORY_CATEGORIES, ROUTE_KIND_LABEL } from "../src/lib/routeCatalog.js";
 
 const appSource = await readFile(new URL("../src/App.jsx", import.meta.url), "utf8");
-const appPaths = [...appSource.matchAll(/<Route\s+path="([^"]+)"/g)].map((match) => match[1]);
+const appPaths = [...appSource.matchAll(/path="([^"]+)"/g)].map((match) => match[1]);
 const catalogPaths = ROUTE_CATALOG.map((item) => item.path);
 
 test("every React Router path is listed in the Stashr directory", () => {
@@ -43,12 +43,15 @@ test("the directory indexes each Smart Home and Photo Cloud sub-view", () => {
   }
 });
 
-test("Settings deep links match real section IDs", async () => {
+test("Settings deep links match the page's real section configuration", async () => {
   const settingsSource = await readFile(new URL("../src/Pages/Settings/Settings.jsx", import.meta.url), "utf8");
-  const ids = [...settingsSource.matchAll(/\["(account|security|devices|appearance|integrations|chat|data|danger)"\s*,/g)].map((match) => match[1]);
-  const uniqueIds = new Set(ids);
+  const start = settingsSource.indexOf("const SECTIONS = [");
+  const end = settingsSource.indexOf("];", start);
+  assert.ok(start >= 0 && end > start, "Settings section list was not found");
+  const sectionSource = settingsSource.slice(start, end);
+  const configured = new Set([...sectionSource.matchAll(/"([^"]+)"/g)].map((match) => match[1]));
   for (const id of ["account", "security", "devices", "appearance", "integrations", "chat", "data", "danger"]) {
-    assert.ok(uniqueIds.has(id), `Missing Settings section: ${id}`);
+    assert.ok(configured.has(id), `Missing Settings section: ${id}`);
     assert.ok(catalogPaths.includes(`/settings#${id}`), `Missing indexed link: ${id}`);
   }
 });
