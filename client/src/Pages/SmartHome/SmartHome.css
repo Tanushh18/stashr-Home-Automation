@@ -275,3 +275,6 @@
 .sh-jarvis-log li.is-jarvis { align-self: flex-start; border: 1px solid var(--line-strong); }
 .sh-jarvis-log li.is-bad { border-color: var(--danger); }
 .sh-jarvis-phones { margin-bottom: .8rem; display: flex; flex-direction: column; gap: .3rem; }
+
+/* Deep links from the Stashr route index should land below the sticky app chrome. */
+.sh-page .rd-card[id] { scroll-margin-top: 1.25rem; }
