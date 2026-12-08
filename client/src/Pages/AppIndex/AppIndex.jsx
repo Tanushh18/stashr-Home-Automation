@@ -18,7 +18,7 @@ export default function AppIndex() {
   const [kind, setKind] = useState("all");
   const [page, setPage] = useState(1);
   const pageSize = 36;
-  const kinds = [["all", "All destination types"], ["route", "Pages"], ["section", "Direct section links"], ["dynamic", "Needs an ID / token"], ["alias", "Redirects"], ["wildcard", "App paths"], ["system", "System routes"]];
+  const kinds = [["all", "All destination types"], ["route", "Pages"], ["section", "Direct section links"], ["dynamic", "Needs data / ID"], ["alias", "Redirects"], ["wildcard", "App paths"], ["system", "System routes"]];
   const normalized = query.trim().toLowerCase();
   const visible = useMemo(() => ROUTE_CATALOG.filter((item) => {
     const inCategory = category === "All" || item.category === category;
@@ -51,7 +51,7 @@ export default function AppIndex() {
           <div>
             <p className="app-index__eyebrow">STASHR / NAVIGATION DIRECTORY</p>
             <h1 id="app-index-title">Every Stashr destination, in one place.</h1>
-            <p>Search the full route map, open any screen directly, or jump into a page’s smaller sections. Dynamic routes are marked when they need a real record ID or share token.</p>
+            <p>Search the full route map, open any screen directly, or jump into a page’s smaller sections. Some destinations need a real record ID/token or only appear when matching data exists.</p>
           </div>
           <div className="app-index__stats" aria-label="Directory summary">
             <div><strong>{screenCount}</strong><span>Routes & app paths</span></div>
@@ -116,7 +116,7 @@ export default function AppIndex() {
                       <p>{item.description}</p>
                       <code>{item.path}</code>
                       <Link className="app-index__open" to={item.openTo}>
-                        {item.kind === "dynamic" ? "Open parent list" : item.kind === "system" ? "Open directory" : item.kind === "section" ? "Open section" : item.kind === "alias" ? "Open redirect" : "Open page"}
+                        {item.kind === "dynamic" ? "Open parent page" : item.kind === "system" ? "Open directory" : item.kind === "section" ? "Open section" : item.kind === "alias" ? "Open redirect" : "Open page"}
                         <span aria-hidden="true">↗</span>
                       </Link>
                     </article>
