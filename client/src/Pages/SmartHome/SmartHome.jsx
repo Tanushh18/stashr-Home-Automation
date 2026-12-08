@@ -374,28 +374,41 @@ function MoviesCard({ tvs }) {
   return (
     <Section id="sh-google-drive-movies" title="Movies from Google Drive" subtitle="Put a movie in the Drive folder and the TV copies it to its USB drive on its own.">
       {data.connections.length === 0 ? (
-        <div className="sh-movies-form">
-          <p className="sh-dim">Connect the Google account whose Drive holds your movies. Photo Cloud is not needed.</p>
-          <label className="sh-switch">
-            <input type="checkbox" checked={fullAccess} onChange={(e) => setFullAccess(e.target.checked)} />
-            Also allow removing a movie from Drive after it reaches the TV (asks for full Drive access)
-          </label>
-          <div className="sh-row"><button className="rd-btn rd-btn--primary" type="button" onClick={connectGoogle} disabled={busy}>Connect Google Drive</button></div>
+        <div className="sh-editor">
+          <div className="sh-field-section">
+            <h4 className="sh-h">Google Drive connection</h4>
+            <p className="sh-dim">Connect the Google account whose Drive holds your movies. Photo Cloud is not needed.</p>
+            <label className="sh-switch">
+              <input type="checkbox" checked={fullAccess} onChange={(e) => setFullAccess(e.target.checked)} />
+              Also allow removing a movie from Drive after it reaches the TV (asks for full Drive access)
+            </label>
+            <div className="sh-form-actions"><button className="rd-btn rd-btn--primary" type="button" onClick={connectGoogle} disabled={busy}>Connect Google Drive</button></div>
+          </div>
         </div>
       ) : (
-        <form className="sh-movies-form" onSubmit={save}>
-          <div className="sh-row">
-            <select value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Google account">
-              {data.connections.map((c) => <option key={c.id} value={c.id}>{c.label}{c.email ? ` · ${c.email}` : ""}</option>)}
-            </select>
-            <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Paste the Drive folder link" aria-label="Drive folder link" style={{ flex: "1 1 18rem" }} />
-            <button className="rd-btn rd-btn--primary" type="submit" disabled={busy || !folder.trim()}>Save</button>
+        <form className="sh-editor" onSubmit={save}>
+          <div className="sh-field-section">
+            <h4 className="sh-h">Drive source</h4>
+            <div className="sh-form-grid">
+              <label>Google account
+                <select value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Google account">
+                  {data.connections.map((c) => <option key={c.id} value={c.id}>{c.label}{c.email ? ` · ${c.email}` : ""}</option>)}
+                </select>
+              </label>
+              <label className="sh-form-grid__wide">Folder link
+                <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Paste the Drive folder link" aria-label="Drive folder link" />
+              </label>
+            </div>
+            <div className="sh-form-actions"><button className="rd-btn rd-btn--primary" type="submit" disabled={busy || !folder.trim()}>Save source</button></div>
           </div>
-          <label className="sh-switch" title={chosen && !chosen.canDelete ? "This Google connection can only read Drive." : ""}>
-            <input type="checkbox" checked={del} disabled={chosen && !chosen.canDelete} onChange={(e) => setDel(e.target.checked)} />
-            Remove a movie from Drive once the TV has it on the USB drive
-          </label>
-          {chosen && !chosen.canDelete ? <p className="sh-dim">Removing needs full Drive access. This Google account was connected read-only, so movies stay in Drive and the USB drive mirrors the folder. Reconnect it with full Drive access to switch on removal.</p> : null}
+          <div className="sh-field-section">
+            <h4 className="sh-h">After a successful sync</h4>
+            <label className="sh-switch" title={chosen && !chosen.canDelete ? "This Google connection can only read Drive." : ""}>
+              <input type="checkbox" checked={del} disabled={chosen && !chosen.canDelete} onChange={(e) => setDel(e.target.checked)} />
+              Remove a movie from Drive once the TV has it on the USB drive
+            </label>
+            {chosen && !chosen.canDelete ? <p className="sh-dim">Removing needs full Drive access. This Google account was connected read-only, so movies stay in Drive and the USB drive mirrors the folder. Reconnect it with full Drive access to switch on removal.</p> : null}
+          </div>
         </form>
       )}
       {data.needsReconnect ? (
@@ -405,9 +418,12 @@ function MoviesCard({ tvs }) {
         </div>
       ) : data.error ? <p className="sh-bad" role="alert">{data.error}</p> : null}
       {data.connections.length > 0 ? (
-        <div className="sh-row">
-          <button className="rd-btn rd-btn--quiet" type="button" onClick={connectGoogle} disabled={busy}>{data.error && /401|reconnect|not connected/i.test(data.error) ? "Reconnect Google Drive" : "Connect another Google account"}</button>
-          <label className="sh-switch"><input type="checkbox" checked={fullAccess} onChange={(e) => setFullAccess(e.target.checked)} /> Full Drive access (to remove movies after sync)</label>
+        <div className="sh-field-section">
+          <h4 className="sh-h">Additional Google account</h4>
+          <div className="sh-form-actions">
+            <label className="sh-switch"><input type="checkbox" checked={fullAccess} onChange={(e) => setFullAccess(e.target.checked)} /> Full Drive access for the next account (to remove movies after sync)</label>
+            <button className="rd-btn rd-btn--quiet" type="button" onClick={connectGoogle} disabled={busy}>{data.error && /401|reconnect|not connected/i.test(data.error) ? "Reconnect Google Drive" : "Connect another Google account"}</button>
+          </div>
         </div>
       ) : null}
       {data.lastDelete?.error ? <p className="sh-bad">Could not remove “{data.lastDelete.name}” from Drive: {data.lastDelete.error}</p> : null}
