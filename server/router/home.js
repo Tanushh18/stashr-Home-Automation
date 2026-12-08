@@ -203,13 +203,14 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
 
         const LiSettings = require("../models/liSettings");
         const NkSettings = require("../models/nkSettings");
-        const [queued, sent, doneToday, failedToday, liTodayApplied, liTodayReady, liCounts, priorityRows, liSettings, nkSettings] = await Promise.all([
+        const [queued, sent, doneToday, failedToday, liTodayApplied, liTodayReady, jobsDoneToday, liCounts, priorityRows, liSettings, nkSettings] = await Promise.all([
             HomeTask.countDocuments({ owner, status: "queued" }),
             HomeTask.countDocuments({ owner, status: "sent" }),
             HomeTask.countDocuments({ owner, status: "done", doneAt: { $gte: day.start, $lt: day.end } }),
             HomeTask.countDocuments({ owner, status: "failed", doneAt: { $gte: day.start, $lt: day.end } }),
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: day.date, status: "applied" }),
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: day.date, status: "ready" }),
+            LiJob.countDocuments({ owner, day: day.date, status: "applied" }),
             LiJob.aggregate([{ $match: { owner } }, { $group: { _id: "$status", count: { $sum: 1 } } }]),
             HomeTask.aggregate([{ $match: { owner, status: "queued" } }, { $group: { _id: "$priority", count: { $sum: 1 } } }]),
             LiSettings.findOne({ owner }).select("enabled submit nextAt lastSearchAt").lean(),
@@ -226,6 +227,7 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
             incoming: countJobs("found") + countJobs("queued"),
             outgoing: countJobs("applying") + countJobs("acked"),
             success: countJobs("applied"),
+            todayDone: jobsDoneToday,
             ready: countJobs("ready"),
             failed: countJobs("failed"),
             waiting: countJobs("needs_answer"),
