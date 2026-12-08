@@ -27,13 +27,16 @@ const TABLET_TYPES = ["send_wa", "send_whatsapp", "li_search", "li_apply", "nk_s
 const APPLY_TIMEOUT_MS = 12 * 60 * 1000;
 const DUE_SOON_MS = 5 * 60 * 1000;       // don't start a multi-minute form just before a due reminder
 const SEARCH_TIMEOUT_MS = 6 * 60 * 1000;
-const SEARCH_EVERY_MS = 25 * 60 * 1000;    // a new search at most this often
+const SEARCH_EVERY_MS = 15 * 60 * 1000;    // a new search at most this often
 const MAX_ATTEMPTS = 3;
 const MAX_EVENTS = 80;
 const TARGET = ["machine", "learning", "ml", "ai", "artificial", "intelligence", "data", "analyst", "analytics", "scientist", "science", "backend", "back-end", "developer", "engineer", "python", "node", "node.js", "genai", "llm", "nlp", "software", "associate", "junior", "intern", "graduate", "trainee", "fresher", "bi", "sql", "api", "mlops", "rag"];
 
-const LOW_LINE = 3;                          // this many in line (or fewer): search again soon, not after the usual wait
-const LOW_LINE_SEARCH_MS = 5 * 60 * 1000;
+const LOW_LINE = 6;                          // this many in line (or fewer): search again soon, not after the usual wait
+const LOW_LINE_SEARCH_MS = 3 * 60 * 1000;
+const MIN_FRUITFUL_RESULTS = 4;
+const MIN_GOOD_QUEUE = 4;
+const GOOD_MATCH_SCORE = 0.55;
 const COOL_ZERO_RUNS = 2;                    // a search that found nothing new this many times in a row ...
 const COOL_MS = 24 * 3600 * 1000;            // ... rests for a day, so another field is searched instead
 
@@ -45,12 +48,13 @@ const searchKey = (x) => Buffer.from(`${String(x.keywords || "").toLowerCase()}|
 async function settingsOf(owner) {
     let s = await LiSettings.findOne({ owner }).lean();
     if (!s) { try { s = (await LiSettings.create({ owner })).toObject(); } catch { s = await LiSettings.findOne({ owner }).lean(); } }
-    if (s && !s.searchesMerged) {
+    if (s && Number(s.searchesVersion || 0) < 2) {
         // One time: the saved searches gain the default fields they lack (accounts saved before the defaults grew keep theirs too).
         const have = new Set((s.searches || []).map(searchKey));
         s.searches = [...(s.searches || []), ...LiSettings.DEFAULT_SEARCHES.filter((x) => !have.has(searchKey(x))).map((x) => ({ ...x, on: true }))];
-        await LiSettings.updateOne({ owner }, { $set: { searches: s.searches, searchesMerged: true } });
+        await LiSettings.updateOne({ owner }, { $set: { searches: s.searches, searchesMerged: true, searchesVersion: 2 } });
         s.searchesMerged = true;
+        s.searchesVersion = 2;
     }
     return s;
 }
@@ -63,7 +67,8 @@ async function settingsOf(owner) {
 function windowFor(s, search) {
     const st = (s.searchStats || {})[searchKey(search)];
     if (!st) return "day";
-    return st.window !== "week" && Number(st.last) === 0 ? "week" : "day";
+    // If the last-24-hour search produced fewer than four qualifying new jobs, widen this same query to seven days.
+    return st.window !== "week" && Number(st.last) < MIN_FRUITFUL_RESULTS ? "week" : "day";
 }
 function pickSearch(s, searches, now = now0()) {
     const stats = s.searchStats || {};
@@ -163,6 +168,10 @@ function scoreJob(job, s) {
     if (!words.length) return { score: 0, why: "no title" };
     const roleHits = words.filter((word) => TARGET.includes(word));
     const profile = profileOf(s || {});
+    const expMin = job.expMin !== undefined && job.expMin !== null && Number.isFinite(Number(job.expMin))
+        ? Number(job.expMin) : expMinOf(job.experience);
+    const totalYears = Number(profile.totalExperienceYears) || 0;
+    if (expMin !== null && expMin > totalYears + 1) return { score: 0, why: `asks for ${expMin}+ years (resume: ${totalYears})` };
     const evidence = [job.title, job.description, Array.isArray(job.skills) ? job.skills.join(" ") : job.skills]
         .filter(Boolean).join(" ").toLowerCase();
     const skillList = Object.entries(profile.skillYears || {})
@@ -177,10 +186,7 @@ function scoreJob(job, s) {
     const roleScore = Math.min(1, roleHits.length / Math.max(2, Math.min(words.length, 4)));
     const skillScore = Math.min(1, matched.length / 5);
     let score = Math.min(1, 0.55 * roleScore + 0.45 * skillScore);
-    const expMin = job.expMin !== undefined && job.expMin !== null && Number.isFinite(Number(job.expMin))
-        ? Number(job.expMin) : expMinOf(job.experience);
-    const totalYears = Number(profile.totalExperienceYears) || 0;
-    if (expMin !== null && expMin > totalYears + 1) score = Math.max(0, score - 0.25);
+    if (/\b(fresher|entry[ -]?level|junior|associate|graduate|trainee|intern)\b/i.test(title)) score = Math.min(1, score + 0.1);
     const titleWeights = s.titleWeights || {};
     const learned = words.reduce((total, word) => total + (Number(titleWeights[word]) || 0), 0);
     if (roleHits.length) score = Math.min(1, Math.max(0, score + 0.15 * learned));
@@ -300,9 +306,12 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const applicationsLeft = dailyLimit - done;
     const minutesLeft = windowRemainingMinutes(s, local.minutes);
     const inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
-    // Few jobs in line (LOW_LINE or fewer): the tablet searches again during the gap, so the line is not left to run dry.
-    const inLine = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } });
-    const low = inLine <= LOW_LINE;
+    // Refill proactively: a low total queue OR too few genuinely strong matches is considered unproductive.
+    const minScore = Math.max(0.35, Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.35);
+    const inLineQuery = { owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } };
+    const inLine = await LiJob.countDocuments(inLineQuery);
+    const goodInLine = await LiJob.countDocuments({ ...inLineQuery, score: { $gte: Math.max(minScore, GOOD_MATCH_SCORE) } });
+    const low = inLine <= LOW_LINE || goodInLine < MIN_GOOD_QUEUE;
     if (inGap && !low) return { idle: "waiting for the gap" };
 
     const tablet = await tabletOf(owner, now);
@@ -315,7 +324,6 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const soon = await whatsappDueSoon(owner, now);
     if (soon) return { idle: soon };
 
-    const minScore = Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.25;
     const LI = { platform: { $ne: "naukri" } };
     const candidates = await LiJob.find({
         owner, ...LI,
@@ -434,7 +442,7 @@ function expMinOf(v) { const m = /(\d+)\s*(?:-|to|–)\s*\d+\s*y|(\d+)\+?\s*y/i.
 async function saveFound(owner, { keywords = "", location = "", jobs = [], platform = "linkedin", window = "" } = {}) {
     const s = await settingsOf(owner);
     const naukri = platform === "naukri";
-    const minScore = naukri ? Number((await require("./naukri").settingsOf(owner)).minScore ?? 0.25) : (Number(s.minScore) || 0.25);
+    const minScore = naukri ? Math.max(0.35, Number((await require("./naukri").settingsOf(owner)).minScore ?? 0.35)) : Math.max(0.35, Number(s.minScore) || 0.35);
     const years = Number(profileOf(s).totalExperienceYears) || 0;
     let added = 0, easy = 0, fresh = 0;
     for (const raw of (Array.isArray(jobs) ? jobs : []).slice(0, 60)) {
@@ -471,7 +479,7 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         // Runs in a row with nothing new in line. A 24-hour run that finds nothing only moves the search to a week (windowFor);
         // the search rests only when its week runs keep finding nothing too.
         const win = window === "week" || window === "day" ? window : "";
-        const zero = fresh === 0 ? (win === "day" ? prior : prior + 1) : 0;
+        const zero = fresh < MIN_FRUITFUL_RESULTS ? prior + 1 : 0;
         await Model.updateOne({ owner }, { $set: { [`searchStats.${key}`]: { zero, at: new Date(), last: fresh, window: win } } });
     }
     return { added, seen: jobs.length };
@@ -750,4 +758,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
