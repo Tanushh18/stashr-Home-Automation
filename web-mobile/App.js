@@ -1,11 +1,46 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, BackHandler, Linking, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from "react-native";
+import { requireOptionalNativeModule } from "expo-modules-core";
 import { WebView } from "react-native-webview";
 import Constants from "expo-constants";
 
 /* The whole Stashr website in one full-screen app: every page, every Explore option, always the latest site. */
 const WEB_URL = String(Constants.expoConfig?.extra?.webUrl || "https://stashr.tanush.qd.je").replace(/\/+$/, "");
 const ORIGIN = new URL(WEB_URL).origin;
+const NativeSms = Platform.OS === "android" ? requireOptionalNativeModule("StashrWebSms") : null;
+const SMS_BRIDGE_JS = `(function () {
+  if (window.StashrNativeSMS && window.StashrNativeSMS.__bridge) return true;
+  var pending = Object.create(null);
+  var sequence = 0;
+  function call(type, payload) {
+    return new Promise(function (resolve, reject) {
+      var id = String(++sequence);
+      pending[id] = { resolve: resolve, reject: reject };
+      if (!window.ReactNativeWebView || !window.ReactNativeWebView.postMessage) {
+        delete pending[id]; reject(new Error("Android SMS bridge is unavailable.")); return;
+      }
+      window.ReactNativeWebView.postMessage(JSON.stringify({ id: id, type: type, payload: payload || {} }));
+      setTimeout(function () {
+        if (pending[id]) { delete pending[id]; reject(new Error("The Android SMS request timed out.")); }
+      }, 90000);
+    });
+  }
+  window.__stashrNativeSmsReply = function (message) {
+    var item = message && pending[String(message.id)];
+    if (!item) return;
+    delete pending[String(message.id)];
+    if (message.ok) item.resolve(message.result);
+    else item.reject(new Error(message.error || "Android SMS operation failed."));
+  };
+  window.StashrNativeSMS = {
+    __bridge: true,
+    supported: true,
+    hasPermission: function () { return call("hasPermission"); },
+    requestPermission: function () { return call("requestPermission"); },
+    readBankSms: function (options) { return call("readBankSms", options || {}); }
+  };
+  window.dispatchEvent(new Event("stashr-native-sms-ready"));
+})(); true;`;
 
 export default function App() {
   const web = useRef(null);
@@ -52,7 +87,33 @@ export default function App() {
         androidLayerType="hardware"
         nestedScrollEnabled
         onNavigationStateChange={(s) => setCanGoBack(Boolean(s.canGoBack))}
-        onLoadEnd={() => setReady(true)}
+        injectedJavaScriptBeforeContentLoaded={SMS_BRIDGE_JS}
+        onLoadEnd={() => { setReady(true); web.current?.injectJavaScript(SMS_BRIDGE_JS); }}
+        onMessage={async (event) => {
+          let message;
+          try { message = JSON.parse(event?.nativeEvent?.data || "{}"); } catch (_) { return; }
+          if (!message || !message.id || !["hasPermission", "requestPermission", "readBankSms"].includes(message.type)) return;
+          const reply = (payload) => {
+            const script = "window.__stashrNativeSmsReply && window.__stashrNativeSmsReply(" + JSON.stringify(payload) + "); true;";
+            web.current?.injectJavaScript(script);
+          };
+          try {
+            if (!NativeSms) throw new Error("This Stashr Web APK does not include the Federal Bank SMS reader. Install the newest APK.");
+            let result;
+            if (message.type === "hasPermission") result = Boolean(NativeSms.hasPermission());
+            else if (message.type === "requestPermission") result = Boolean(await NativeSms.requestPermission());
+            else {
+              const sinceMs = Number(message.payload?.sinceMs);
+              const limit = Math.max(1, Math.min(200, Math.floor(Number(message.payload?.limit) || 200)));
+              const afterId = Math.max(-1, Math.floor(Number(message.payload?.afterId) || 0));
+              if (!Number.isFinite(sinceMs) || sinceMs < 0) throw new Error("Invalid SMS start date.");
+              result = await NativeSms.readBankSms(sinceMs, limit, afterId);
+            }
+            reply({ id: message.id, ok: true, result });
+          } catch (error) {
+            reply({ id: message.id, ok: false, error: String(error?.message || "Could not read Federal Bank SMS.") });
+          }
+        }}
         onError={(e) => setError(e?.nativeEvent?.description || "Stashr could not be loaded. Check your connection.")}
         onHttpError={(e) => { if (Number(e?.nativeEvent?.statusCode) >= 500) setError("The Stashr server is busy. Try again in a moment."); }}
         onShouldStartLoadWithRequest={(r) => {

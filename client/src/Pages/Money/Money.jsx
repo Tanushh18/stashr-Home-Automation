@@ -844,8 +844,69 @@ export default function Money() {
   useEffect(() => () => clearTimeout(pollTimer.current), []);
   const refreshWithPhone = useCallback(async () => {
     clearTimeout(pollTimer.current);
-    setPhone({ phase: "asking", text: "Asking your phone to check for new payments…" });
+    setPhone({ phase: "asking", text: "Checking for new Federal Bank payments…" });
     loadSettings(); if (ready) loadData(month);
+
+    const nativeSms = typeof window !== "undefined" ? window.StashrNativeSMS : null;
+    if (nativeSms && nativeSms.supported) {
+      try {
+        const current = await getExpenseSettings();
+        setSettings(current);
+        if (!current.configured || current.needsStartDate || !current.startDate) {
+          setPhone({ phase: "problem", text: "Choose your Money start date first, then refresh to import Federal Bank payments." });
+          return;
+        }
+        let allowed = await nativeSms.hasPermission();
+        if (!allowed) allowed = await nativeSms.requestPermission();
+        if (!allowed) {
+          setPhone({ phase: "problem", text: "SMS permission was not granted. Allow SMS for Stashr Web in Android Settings, then refresh again." });
+          return;
+        }
+        setPhone({ phase: "asking", text: "Reading Federal Bank debit and credit SMS on this device…" });
+        const startMs = Date.parse(current.startDate + "T00:00:00+05:30");
+        if (!Number.isFinite(startMs)) throw new Error("The saved Money start date is invalid.");
+        const serverCursor = Number(current.lastSmsAt) || 0;
+        let sinceMs = Math.max(startMs, serverCursor > 0 ? serverCursor - 300000 : startMs);
+        let afterId = 0;
+        const totals = { added: 0, flagged: 0, duplicates: 0, ignored: 0, read: 0 };
+        let pages = 0;
+        while (pages < 25) {
+          const rows = await nativeSms.readBankSms({ sinceMs, afterId, limit: 200 });
+          if (!Array.isArray(rows) || rows.length === 0) break;
+          const ordered = rows
+            .filter((x) => x && typeof x.body === "string" && Number.isFinite(Number(x.date)) && Number(x.date) >= startMs && Number.isFinite(Number(x.id)))
+            .sort((x, y) => Number(x.date) - Number(y.date) || Number(x.id) - Number(y.id));
+          if (!ordered.length) break;
+          totals.read += ordered.length;
+          const result = await postExpenseSms(ordered.map((x) => ({ address: x.address || "", body: x.body, date: Number(x.date) })));
+          if (result && result.needsStartDate) throw new Error("Choose your Money start date first.");
+          totals.added += Number(result?.added) || 0;
+          totals.flagged += Number(result?.flagged) || 0;
+          totals.duplicates += Number(result?.duplicates) || 0;
+          totals.ignored += Number(result?.ignored) || 0;
+          pages += 1;
+          const last = ordered[ordered.length - 1];
+          sinceMs = Number(last.date);
+          afterId = Number(last.id);
+          if (ordered.length < 200) break;
+        }
+        await loadSettings();
+        await loadData(month);
+        setPhone({
+          phase: "done",
+          text: totals.added || totals.flagged
+            ? `Read ${totals.read} Federal Bank transaction SMS: ${totals.added} added${totals.flagged ? `, ${totals.flagged} need checking` : ""}${totals.duplicates ? `, ${totals.duplicates} duplicates skipped` : ""}.`
+            : totals.read
+              ? `Checked ${totals.read} Federal Bank transaction SMS. No new payments; existing entries were skipped.`
+              : "No Federal Bank transaction SMS found since the selected start date."
+        });
+        return;
+      } catch (error) {
+        setPhone({ phase: "problem", text: errorMessage(error, "Could not read Federal Bank SMS on this device.") });
+        return;
+      }
+    }
+
     let req;
     try { req = await requestExpenseSync(); }
     catch (e) { setPhone({ phase: "problem", text: errorMessage(e, "Could not ask your phone.") }); return; }
@@ -856,11 +917,11 @@ export default function Money() {
         const s = await getExpenseSettings();
         setSettings(s);
         if (Number(s.syncAckAt) >= Number(req.requestedAt)) {
-          const r = s.phoneResult || {};
+          const x = s.phoneResult || {};
           await loadData(month);
-          if (r.skipped) setPhone({ phase: "problem", text: `The phone answered, but: ${r.skipped}` });
-          else if (r.error) setPhone({ phase: "problem", text: `The phone could not finish: ${r.error}` });
-          else setPhone({ phase: "done", text: r.added ? `Phone synced: ${r.added} new payment${r.added > 1 ? "s" : ""}${r.flagged ? `, ${r.flagged} need checking` : ""}.` : "Phone synced: no new payments." });
+          if (x.skipped) setPhone({ phase: "problem", text: `The phone answered, but: ${x.skipped}` });
+          else if (x.error) setPhone({ phase: "problem", text: `The phone could not finish: ${x.error}` });
+          else setPhone({ phase: "done", text: x.added ? `Phone synced: ${x.added} new payment${x.added > 1 ? "s" : ""}${x.flagged ? `, ${x.flagged} need checking` : ""}.` : "Phone synced: no new payments." });
           return;
         }
       } catch (e) { /* ask again in a moment */ }
@@ -869,6 +930,29 @@ export default function Money() {
     };
     pollTimer.current = setTimeout(poll, 2500);
   }, [ready, month, loadData, loadSettings]);
+  const latestRefresh = useRef(refreshWithPhone);
+  latestRefresh.current = refreshWithPhone;
+  useEffect(() => {
+    if (!ready || typeof window === "undefined") return undefined;
+    let mounted = true;
+    let started = false;
+    const checkNativePermission = async () => {
+      const bridge = window.StashrNativeSMS;
+      if (!mounted || started || !bridge || !bridge.supported) return;
+      try {
+        if (await bridge.hasPermission() && mounted && !started) {
+          started = true;
+          latestRefresh.current();
+        }
+      } catch (_) { /* manual Refresh can retry */ }
+    };
+    checkNativePermission();
+    window.addEventListener("stashr-native-sms-ready", checkNativePermission);
+    return () => {
+      mounted = false;
+      window.removeEventListener("stashr-native-sms-ready", checkNativePermission);
+    };
+  }, [ready]);
   const asking = phone.phase === "asking" || phone.phase === "waiting";
   const categories = (settings && settings.categories) || (data && data.totals && data.totals.byCategory.map((c) => c.category)) || [];
 
@@ -903,7 +987,7 @@ export default function Money() {
               <CardBoundary><PasteCard onDone={reload} /></CardBoundary>
             </>
           ) : null}
-          <p className="mn-dim mn-note">Messages are read by the Stashr Android app (Settings → Money) and sent here. {settings.storage === "sheet" ? "They are written only to your Google Sheet; Stashr's database keeps none." : `Stored encrypted in Stashr for 4 months${settings.sheetCopy ? "; also copied to your sheet" : "; optionally copied to your sheet"}.`}</p>
+          <p className="mn-dim mn-note">On Stashr Web for Android, this device can read Federal Bank debit and credit SMS after you grant SMS permission. Matching transactions go through Money categorization; OTPs, promotional texts and other banks are filtered out. A normal browser cannot access the SMS inbox. {settings.storage === "sheet" ? "Transactions are written only to your Google Sheet; Stashr's database keeps none." : `Transactions are stored encrypted in Stashr for 4 months${settings.sheetCopy ? "; also copied to your sheet" : "; optionally copied to your sheet"}.`}</p>
         </>
       )}
     </main>
