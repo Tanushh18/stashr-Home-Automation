@@ -634,8 +634,7 @@ class DashboardActivity : Activity() {
             val hud = runCatching { api.get("/home/agent/jarvis/hud") }.getOrNull()
             main.post {
                 commandCentreLoading = false
-                if (queue != null) renderQueueSummary(queue) else if (!::queueMetrics.isInitialized || queueMetrics.childCount == 0) {
-                    queueMetrics.removeAllViews()
+                if (queue != null) renderQueueSummary(queue) else if (::queueMetrics.isInitialized && queueMetrics.childCount == 0) {
                     queueMetrics.addView(ui.text("Live queue summary is temporarily unavailable.", 13f, ui.c.warn))
                     queueStatus.text = "Queue connection unavailable · other home summaries continue to work"
                 }
