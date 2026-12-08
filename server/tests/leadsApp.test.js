@@ -62,13 +62,14 @@ describe("Leads app", () => {
         assert.equal((await request(app).get("/leads-app/me").set({ Authorization: "Bearer nope" })).body.code, "expired");
     });
 
-    test("someone who registers in the app waits for approval", async () => {
-        assert.equal((await request(app).post("/leads-app/register").send({ name: "Ravi", mobileNumber: "9899000000", mpin: "4321" })).status, 201);
-        assert.equal((await login("9899000000", "4321")).body.code, "pending");
-        await LeadAppUser.updateOne({ mobileNumber: "9899000000" }, { $set: { approved: true, origins: ["OLF Data"] } });
-        const s = (await login("9899000000", "4321")).body;
-        const r = await request(app).get("/leads-app/leads").set({ Authorization: "Bearer " + s.accessToken });
-        assert.deepEqual(r.body.leads.map((l) => l.name), ["B"]);
+    test("public registration is disabled; existing provisioned users can still sign in", async () => {
+        const blocked = await request(app).post("/leads-app/register").send({ name: "Ravi", mobileNumber: "9899000000", mpin: "4321" });
+        assert.equal(blocked.status, 403);
+        assert.equal(blocked.body.code, "registration_disabled");
+        assert.equal(await LeadAppUser.countDocuments({ mobileNumber: "9899000000" }), 0);
+        const existing = await login("9811000000", "1234");
+        assert.equal(existing.status, 200);
+        assert.ok(existing.body.accessToken);
     });
 
     test("only a signed-in Stashr user can reach the admin list", async () => {
