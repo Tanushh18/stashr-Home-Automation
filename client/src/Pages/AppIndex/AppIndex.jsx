@@ -15,12 +15,15 @@ const KIND_CLASS = {
 export default function AppIndex() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
+  const [kind, setKind] = useState("all");
+  const kinds = [["all", "All destination types"], ["route", "Pages"], ["section", "Direct section links"], ["dynamic", "Needs an ID / token"], ["alias", "Redirects"], ["wildcard", "App paths"], ["system", "System routes"]];
   const normalized = query.trim().toLowerCase();
   const visible = useMemo(() => ROUTE_CATALOG.filter((item) => {
     const inCategory = category === "All" || item.category === category;
+    const inKind = kind === "all" || item.kind === kind;
     const haystack = [item.title, item.path, item.description, item.access, item.keywords, item.category].join(" ").toLowerCase();
-    return inCategory && (!normalized || haystack.includes(normalized));
-  }), [category, normalized]);
+    return inCategory && inKind && (!normalized || haystack.includes(normalized));
+  }), [category, kind, normalized]);
 
   const groups = useMemo(() => {
     const byCategory = new Map();
@@ -63,7 +66,15 @@ export default function AppIndex() {
               return <button type="button" key={name} className={category === name ? "is-active" : ""} onClick={() => setCategory(name)}>{name}<span>{count}</span></button>;
             })}
           </div>
-          <p className="app-index__result" aria-live="polite">{visible.length} destination{visible.length === 1 ? "" : "s"} shown{normalized ? ` for “${query.trim()}”` : ""}</p>
+          <div className="app-index__control-row">
+            <label className="app-index__type-filter">Destination type
+              <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Filter by destination type">
+                {kinds.map(([value, label]) => <option key={value} value={value}>{label}{value === "all" ? "" : ` · ${ROUTE_CATALOG.filter((item) => item.kind === value).length}`}</option>)}
+              </select>
+            </label>
+            <p className="app-index__result" aria-live="polite">{visible.length} destination{visible.length === 1 ? "" : "s"} shown{normalized ? ` for “${query.trim()}”` : ""}</p>
+            {(normalized || category !== "All" || kind !== "all") ? <button type="button" className="app-index__reset" onClick={() => { setQuery(""); setCategory("All"); setKind("all"); }}>Reset filters</button> : null}
+          </div>
         </section>
 
         {groups.length ? (
@@ -95,7 +106,7 @@ export default function AppIndex() {
             ))}
           </div>
         ) : (
-          <div className="app-index__empty"><strong>No destinations match this search.</strong><span>Try a different feature name or clear the category filter.</span><button type="button" className="btn btn--quiet" onClick={() => { setQuery(""); setCategory("All"); }}>Clear filters</button></div>
+          <div className="app-index__empty"><strong>No destinations match this search.</strong><span>Try a different feature name or clear the category filter.</span><button type="button" className="btn btn--quiet" onClick={() => { setQuery(""); setCategory("All"); setKind("all"); }}>Clear filters</button></div>
         )}
         <footer className="app-index__footer">
           <span>Route patterns are listed exactly as registered in the app. Items marked “Needs ID / token” require a real record or share token.</span>
