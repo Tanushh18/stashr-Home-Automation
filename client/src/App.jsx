@@ -28,6 +28,7 @@ const Services = lazy(() => import("./Pages/Services/Services"));
 const ServiceMap = lazy(() => import("./Pages/Services/ServiceMap"));
 const Cron = lazy(() => import("./Pages/Cron/Cron"));
 const SmartHome = lazy(() => import("./Pages/SmartHome/SmartHome"));
+const AppIndex = lazy(() => import("./Pages/AppIndex/AppIndex"));
 const ChatPage = lazy(() => import("./Pages/Chat/ChatPage"));
 const DealModel = lazy(() => import("./Pages/DealModel/DealModel"));
 const AIInfra = lazy(() => import("./Pages/AIInfra/AIInfra"));
@@ -106,8 +107,11 @@ function HomeOrDashboard() {
 }
 
 function ScrollToTop() {
-  const { pathname } = useLocation();
-  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+  const { pathname, hash } = useLocation();
+  useEffect(() => {
+    if (hash) requestAnimationFrame(() => document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView({ block: "start" }));
+    else window.scrollTo(0, 0);
+  }, [pathname, hash]);
   // Photos keeps its pre-redesign look: styles/system.css skips body.route-photos.
   useEffect(() => {
     document.body.classList.toggle("route-photos", pathname.startsWith("/photos") || pathname.startsWith("/share/photos"));
@@ -168,6 +172,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<HomeOrDashboard />} />
           <Route path="/dashboard" element={<RequireVault><Dashboard /></RequireVault>} />
+          <Route path="/index" element={<RequireVault><Suspense fallback={<Splash />}><AppIndex /></Suspense></RequireVault>} />
           <Route path="/signin" element={<GuestOnly><Login /></GuestOnly>} />
           <Route path="/forgot-password" element={<GuestOnly><Suspense fallback={<Splash />}><Forgot /></Suspense></GuestOnly>} />
           <Route path="/signup" element={<Navigate to="/signin" replace />} />
