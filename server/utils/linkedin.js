@@ -30,7 +30,7 @@ const SEARCH_TIMEOUT_MS = 6 * 60 * 1000;
 const SEARCH_EVERY_MS = 15 * 60 * 1000;    // a new search at most this often
 const MAX_ATTEMPTS = 3;
 const MAX_EVENTS = 80;
-const TARGET = ["machine", "learning", "ml", "ai", "artificial", "intelligence", "data", "analyst", "analytics", "scientist", "science", "backend", "back-end", "developer", "engineer", "python", "node", "node.js", "genai", "llm", "nlp", "software", "associate", "junior", "intern", "graduate", "trainee", "fresher", "bi", "sql", "api", "mlops", "rag"];
+const TARGET = ["machine", "learning", "ml", "ai", "artificial", "intelligence", "data", "analyst", "analytics", "scientist", "science", "backend", "back-end", "developer", "engineer", "python", "node", "node.js", "genai", "llm", "nlp", "software", "associate", "junior", "intern", "graduate", "trainee", "fresher", "entry", "cloud", "azure", "administrator", "support", "bi", "sql", "api", "mlops", "rag"];
 
 const LOW_LINE = 6;                          // this many in line (or fewer): search again soon, not after the usual wait
 const LOW_LINE_SEARCH_MS = 3 * 60 * 1000;
