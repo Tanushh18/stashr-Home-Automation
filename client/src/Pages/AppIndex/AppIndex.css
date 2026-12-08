@@ -64,3 +64,19 @@
   .app-index__type-filter select { width:100%; max-width:none; }
   .app-index__control-row .app-index__result { flex:1 1 100%; }
 }
+
+
+/* Keep the complete function catalogue lightweight: cards are paged after global filtering. */
+.app-index__pagination { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.65rem; padding:.7rem .85rem; border:1px solid var(--line); border-radius:13px; background:var(--surface); }
+.app-index__pagination > span { color:var(--text-faint); font-size:.74rem; }
+.app-index__pagination > span b { color:var(--heading); font-variant-numeric:tabular-nums; }
+.app-index__pagination > div { display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; }
+.app-index__pagination button { min-height:32px; padding:.3rem .6rem; border:1px solid var(--line); border-radius:8px; background:var(--surface-sunken); color:var(--text-muted); font:inherit; font-size:.7rem; cursor:pointer; }
+.app-index__pagination button:hover:not(:disabled) { border-color:var(--accent); color:var(--heading); }
+.app-index__pagination button:disabled { opacity:.42; cursor:not-allowed; }
+.app-index__pagination strong { padding:0 .35rem; color:var(--heading); font-size:.72rem; font-variant-numeric:tabular-nums; }
+@media (max-width:480px) {
+  .app-index__pagination { align-items:flex-start; }
+  .app-index__pagination > div { width:100%; }
+  .app-index__pagination button { flex:1 1 auto; }
+}
