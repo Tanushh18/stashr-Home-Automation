@@ -60,6 +60,7 @@ function TvCard({ device, send, onChanged }) {
   const state = stateOf(device);
   const usb = s.usb || {};
   const movies = s.movies || [];
+  const moviesPage = useHomePagination(movies, 8);
   const cmd = (type, args, text) => send(device.id, type, args, text);
   const usedPct = usb.total ? Math.round(100 * (1 - usb.free / usb.total)) : 0;
   const lk = state === "off" ? "Last known · " : "";        // a TV that is off cannot say what is on it now
@@ -122,19 +123,22 @@ function TvCard({ device, send, onChanged }) {
         {s.sync?.line ? <p className="sh-dim">{s.sync.line}</p> : null}
         {s.sync?.error ? <p className="sh-bad">Sync: {s.sync.error}</p> : null}
         {movies.length ? (
-          <ul className="sh-movies">
-            {movies.map((m) => (
-              <li key={m.name}>
-                <div><b>{m.name}</b><span>{fmtBytes(m.size)}</span></div>
-                <div className="sh-row">
-                  {state === "on" && <button className="rd-btn rd-btn--quiet" onClick={() => cmd("play_movie", { name: m.name }, `Playing ${m.name}…`)}>Play on TV</button>}
-                  <button className="rd-btn rd-btn--danger-quiet" onClick={async () => {
-                    if (await confirm.ask({ title: "Remove from the USB drive?", message: `“${m.name}” will be deleted from the TV’s USB drive as soon as the TV is online. This cannot be undone.`, confirmLabel: "Remove", danger: true })) cmd("remove_movie", { name: m.name }, "Queued: it will be deleted from the TV as soon as the TV is online.");
-                  }}>Remove</button>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul className="sh-movies">
+              {moviesPage.items.map((m) => (
+                <li key={m.name}>
+                  <div><b>{m.name}</b><span>{fmtBytes(m.size)}</span></div>
+                  <div className="sh-row">
+                    {state === "on" && <button className="rd-btn rd-btn--quiet" onClick={() => cmd("play_movie", { name: m.name }, `Playing ${m.name}…`)}>Play on TV</button>}
+                    <button className="rd-btn rd-btn--danger-quiet" onClick={async () => {
+                      if (await confirm.ask({ title: "Remove from the USB drive?", message: `“${m.name}” will be deleted from the TV’s USB drive as soon as the TV is online. This cannot be undone.`, confirmLabel: "Remove", danger: true })) cmd("remove_movie", { name: m.name }, "Queued: it will be deleted from the TV as soon as the TV is online.");
+                    }}>Remove</button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <HomePagination pagination={moviesPage} label="TV movies" />
+          </>
         ) : <p className="sh-dim">No movies on the USB drive.</p>}
         <div className="sh-row"><button className="rd-btn rd-btn--quiet" onClick={() => cmd("sync_now", {}, "Asking the TV to sync…")}>Sync now</button></div>
       </div>
@@ -285,14 +289,13 @@ function DeviceMenu({ device, onChanged }) {
 
 /** Movies from a Google Drive folder to the TV's USB drive, through a Google account connected right here (Photo Cloud is not needed). */
 /** Every movie the TV is downloading or has downloaded lately: how much is here, the status, when it started, the speed, the time left. */
-function DownloadsList({ tvs }) {
-  const withRows = (tvs || []).map((tv) => ({ tv, rows: downloadRows(tv.status) })).filter((x) => x.rows.length);
-  if (!withRows.length) return null;
-  return withRows.map(({ tv, rows }) => (
-    <div key={tv.id} className="sh-dl">
+function TvDownloads({ tv, rows }) {
+  const page = useHomePagination(rows, 8);
+  return (
+    <div className="sh-dl">
       <h4 className="sh-dl__title">Downloads on {tv.name} <span className="sh-dim">· TV seen {ago(tv.lastSeen)}</span></h4>
       <ul className="sh-movies">
-        {rows.map((r) => (
+        {page.items.map((r) => (
           <li key={r.name} className={"sh-dl__row is-" + r.status}>
             <div className="sh-dl__main">
               <b>{r.name}</b>
@@ -311,8 +314,15 @@ function DownloadsList({ tvs }) {
           </li>
         ))}
       </ul>
+      <HomePagination pagination={page} label={`downloads on ${tv.name}`} />
     </div>
-  ));
+  );
+}
+
+function DownloadsList({ tvs }) {
+  const withRows = (tvs || []).map((tv) => ({ tv, rows: downloadRows(tv.status) })).filter((x) => x.rows.length);
+  if (!withRows.length) return null;
+  return withRows.map(({ tv, rows }) => <TvDownloads key={tv.id} tv={tv} rows={rows} />);
 }
 
 function MoviesCard({ tvs }) {
