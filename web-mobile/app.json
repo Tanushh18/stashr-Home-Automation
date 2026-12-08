@@ -2,7 +2,7 @@
   "expo": {
     "name": "Stashr Web",
     "slug": "stashr-web",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#08121a",
@@ -10,9 +10,18 @@
     "android": {
       "package": "com.tanush.stashr.web",
       "versionCode": 1,
-      "adaptiveIcon": { "foregroundImage": "../client/public/icons/maskable-512.png", "backgroundColor": "#08121a" },
-      "permissions": ["android.permission.INTERNET", "android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
+      "adaptiveIcon": {
+        "foregroundImage": "../client/public/icons/maskable-512.png",
+        "backgroundColor": "#08121a"
+      },
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
     },
-    "extra": { "webUrl": "https://stashr.tanush.qd.je" }
+    "extra": {
+      "webUrl": "https://stashr.tanush.qd.je"
+    }
   }
 }
