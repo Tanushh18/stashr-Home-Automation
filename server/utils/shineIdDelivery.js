@@ -101,6 +101,11 @@ async function tickOwner(owner, now = Date.now()) {
         // dispatch persisted the batch/send relationship before exposing the tablet command.
         return view(await Delivery.findById(batch._id).lean());
     } catch (error) {
+        // A provider/queue error must not leave an orphaned "queued" send blocking every later document.
+        await WaSend.updateOne(
+            { owner, deliveryBatchId: batch._id, deliveryItemId: batch.items[index]?.key, status: "queued", commandId: "" },
+            { $set: { status: "failed", result: String(error.message || "Could not queue this document").slice(0, 180), doneAt: new Date(now) } }
+        ).catch(() => {});
         await Delivery.updateOne({ _id: batch._id }, {
             $set: {
                 ["items." + index + ".status"]: "failed",
