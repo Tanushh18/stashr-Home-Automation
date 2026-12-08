@@ -163,8 +163,8 @@ class WhatsAppAccessibility : AccessibilityService() {
         if (now - j.stageAt < 900) return
         Log.d(TAG, "wa stage=${j.stage} attachment=${j.withAttachment}")
         when (j.stage) {
-            0 -> if (j.withImage) {
-                // The chat is open: the sender shares the picture file into it (never "the newest photo" of the gallery).
+            0 -> if (j.withAttachment) {
+                // The chat is open: the sender shares this exact private file into it, never a gallery item.
                 if (findAcross(j.pkg, "input_attach_button") == null) return
                 j.shareWanted = true; j.stage = 3; j.stageAt = now
             } else {
