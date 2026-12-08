@@ -43,6 +43,20 @@ test("the directory indexes each Smart Home and Photo Cloud sub-view", () => {
   }
 });
 
+test("Smart Home card deep links point to real stable section anchors", async () => {
+  const extras = await readFile(new URL("../src/Pages/SmartHome/HomeExtras.jsx", import.meta.url), "utf8");
+  const smartHome = await readFile(new URL("../src/Pages/SmartHome/SmartHome.jsx", import.meta.url), "utf8");
+  const renderUi = await readFile(new URL("../src/Pages/Render/RenderUi.jsx", import.meta.url), "utf8");
+  const source = extras + smartHome;
+  const deepLinks = ROUTE_CATALOG.filter((item) => item.path.startsWith("/smart-home?") && item.path.includes("#sh-"));
+  assert.ok(deepLinks.length >= 15, "Expected card-level Smart Home destinations");
+  assert.match(renderUi, /<section id={id}/, "Shared Section component must render the anchor ID");
+  for (const item of deepLinks) {
+    const anchor = item.path.split("#")[1];
+    assert.ok(source.includes(`id="${anchor}"`), `Missing Smart Home card anchor: ${anchor}`);
+  }
+});
+
 test("Settings deep links match the page's real section configuration", async () => {
   const settingsSource = await readFile(new URL("../src/Pages/Settings/Settings.jsx", import.meta.url), "utf8");
   const start = settingsSource.indexOf("const SECTIONS = [");
