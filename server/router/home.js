@@ -128,8 +128,8 @@ function localDayBounds(date, timeZone) {
 }
 
 /**
- * Read-only KPI snapshot for the paired Hub. The website queue uses the owner's login JWT;
- * the tablet must use its own paired-device token, so expose only the aggregate counters here.
+ * Aggregate KPI snapshot for the paired Hub. The website queue uses the owner's login JWT;
+ * the tablet uses its paired-device token. Retained device commands are backfilled before counting, but task rows are never exposed.
  */
 router.get("/home/agent/tablet-queue/summary", agentLimiter, (req, res, next) => agentAuth(req, res, next), async (req, res) => {
     try {
@@ -141,6 +141,10 @@ router.get("/home/agent/tablet-queue/summary", agentLimiter, (req, res, next) =>
         const tz = settings.timezone || "Asia/Kolkata";
         const day = localDayBounds(now, tz);
         const HomeTask = require("../models/tabletTask");
+        const taskLog = require("../utils/tabletTaskLog");
+        const queueDevices = await HomeDevice.find({ owner, kind: { $ne: "phone" } })
+            .select("owner name kind online standby lastSeen controlSeenAt syncPaused commands").lean();
+        await Promise.all(queueDevices.map((device) => taskLog.backfillDevice(device)));
         const LiJob = require("../models/liJob");
         const LiSettings = require("../models/liSettings");
         const NkSettings = require("../models/nkSettings");
