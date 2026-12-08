@@ -19,7 +19,8 @@ async function settingsOf(owner) {
     if (!s) s = await NkSettings.findOneAndUpdate({ owner }, { $setOnInsert: { owner } }, { upsert: true, returnDocument: "after" }).lean();
     if (s && Number(s.searchesVersion || 0) < 2) {
         const have = new Set((s.searches || []).map(li.searchKey));
-        const defaults = NkSettings.schema.path("searches").defaultValue() || [];
+        const configuredDefaults = NkSettings.schema.path("searches").defaultValue;
+        const defaults = (typeof configuredDefaults === "function" ? configuredDefaults() : configuredDefaults) || [];
         const merged = [...(s.searches || []), ...defaults.filter((x) => !have.has(li.searchKey(x))).map((x) => ({ ...x, on: true }))];
         await NkSettings.updateOne({ owner }, { $set: { searches: merged, searchesVersion: 2 } });
         s.searches = merged;
