@@ -175,6 +175,8 @@ class Api(ctx: Context) {
     fun tabletControl(): JSONObject = post("/home/agent/control", JSONObject(), timeoutMs = 12000)
 
     fun dashboard(): JSONObject = get("/home/agent/dashboard")
+    /** Aggregate-only queue snapshot for the Hub home screen; no individual job or task records are exposed. */
+    fun tabletQueueSummary(): JSONObject = get("/home/agent/tablet-queue/summary")
     /** Jarvis on the server may take up to ~50 s on its small CPU: `wait` tells it how long this request waits before it answers later instead. */
     fun assistant(text: String): JSONObject = post("/home/agent/assistant", JSONObject().put("text", text).put("wait", 50), timeoutMs = 60000)
     fun runScene(id: String): JSONObject = post("/home/agent/scene/" + URLEncoder.encode(id, "UTF-8"), JSONObject())
