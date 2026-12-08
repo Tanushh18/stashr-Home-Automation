@@ -531,7 +531,7 @@ export default function Dashboard() {
             {reminders ? (
               <>
                 <div className="ov-feature-line"><span>Pending reminders</span><strong>{pendingReminders.length}</strong></div>
-                <SummaryRow label="Next reminder" value={nextReminder ? new Date(nextReminder.dueAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "None scheduled"} />
+                <SummaryRow label="Next reminder" value={nextReminder ? nextReminderDateLabel : "None scheduled"} />
               </>
             ) : <EmptyModule label="Reminder summary unavailable." />}
             <div className="ov-divider" />
