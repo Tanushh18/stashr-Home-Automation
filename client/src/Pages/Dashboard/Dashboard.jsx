@@ -11,7 +11,7 @@ import {
 import { sectionCounts } from "../../lib/vaultView";
 import { attentionItems, greeting } from "../../lib/dashboard";
 import {
-  Arrow, Refresh, Home as HomeIcon, ShieldCheck, Folder, Globe,
+  Arrow, Refresh, HeartLine as HomeIcon, ShieldCheck, Folder, Globe,
   Clock, Alert, Grid, KeyLine, Star, User, Gear, LockLine
 } from "../../Components/Icons/Icons";
 import "./Dashboard.css";
@@ -39,7 +39,6 @@ const timeAgo = (value) => {
   if (mins < 1440) return Math.floor(mins / 60) + "h ago";
   return Math.floor(mins / 1440) + "d ago";
 };
-const isOn = (value) => value === true || value === "online" || value === "connected" || value === "ok" || value === "healthy";
 const statusTone = (tone) => tone === "good" ? "is-good" : tone === "bad" ? "is-bad" : tone === "warn" ? "is-warn" : "is-muted";
 
 function MetricCard({ icon: Icon, label, value, detail, tone = "neutral", to }) {
@@ -99,7 +98,7 @@ function EmptyModule({ label = "Summary unavailable" }) {
 
 /** Stashr-wide command centre. Queue records and tablet task counters intentionally do not belong on this page. */
 export default function Dashboard() {
-  const { profile, items = [], trash = [], health = {}, breaches = {}, projects = [], prefs = {} } = useVault();
+  const { profile, items = [], trash = [], health = {}, breaches = {} } = useVault();
   const firstName = (profile?.name || "").trim().split(/\s+/)[0];
   const isAdmin = Boolean(profile?.isAdmin);
   const photosEnabled = profile?.features?.photos !== false;
@@ -246,7 +245,7 @@ export default function Dashboard() {
 
   const serverRows = safeArray(servers?.servers);
   const serverUp = serverRows.filter((server) =>
-    server.online === true || server.ok === true || server.healthy === true ||
+    server.up === true || server.online === true || server.ok === true || server.healthy === true ||
     server.status === "ok" || server.status === "healthy" ||
     server.health?.status === "ok" || server.health?.status === "healthy"
   ).length;
@@ -288,8 +287,7 @@ export default function Dashboard() {
   const vmMachine = vm.machine || {};
   const photoStorage = photos?.totals || {};
   const moneyMonth = expenses?.month || new Date().toISOString().slice(0, 7);
-  const activeJobs = jobs ? number(liCounts.applied, 0) + number(liCounts.ready, 0) + number(liCounts.needs_answer, 0) + number(liCounts.failed, 0) : null;
-  const updateLabel = updatedAt ? "Updated " + updatedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Waiting for first sync";
+    const updateLabel = updatedAt ? "Updated " + updatedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Waiting for first sync";
 
   const quickLinks = [
     { label: "Smart Home", to: "/smart-home", icon: HomeIcon },
@@ -332,7 +330,7 @@ export default function Dashboard() {
           {isAdmin ? <MetricCard icon={Globe} label="Infrastructure" value={serverKpi} detail={servers ? serverHealth + " · " + (serverRows.length || 0) + " registered" : "Admin server data unavailable"} tone={servers && serverUp < serverRows.length ? "warn" : servers ? "good" : "neutral"} to="/server-manager" /> : null}
           <MetricCard icon={Star} label="Messages today" value={messageKpi} detail={"WhatsApp " + (waSentToday === null ? "—" : waSentToday) + " · SMS " + (smsSentToday === null ? "—" : smsSentToday)} tone="neutral" to="/whatsapp" />
           <MetricCard icon={Grid} label="Spent this month" value={moneyKpi} detail={income === null ? "Income not available" : "Income " + money(income)} tone="neutral" to="/money" />
-          <MetricCard icon={Alert} label="Needs attention" value={attentionKpi} detail={attention.length ? "Items need your review" : "No flagged items found"} tone={attentionTone} to={attention.length ? "/security-center" : "/dashboard"} />
+          <MetricCard icon={Alert} label="Needs attention" value={attentionKpi} detail={attention.length ? "Items need your review" : "No flags in loaded summaries"} tone={attentionTone} to={attention.length ? "/security-center" : "/dashboard"} />
         </section>
 
         {attention.length ? (
