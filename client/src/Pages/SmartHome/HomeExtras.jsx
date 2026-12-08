@@ -790,17 +790,24 @@ export function CameraCard({ hub, send, home }) {
         <>
           {cam.error ? <p className="sh-bad" role="alert">The tablet camera has a problem: {cam.error}. Live view and photos will not work until it is fixed on the tablet (Hub → Health check).</p> : null}
           <p className="sh-dim">While it is on, the tablet watches its camera. When someone moves in view it sends a photo at once, then records while the movement lasts (up to a minute) and sends the clip. Everything is kept here for 14 days. The camera stays closed while it is off.</p>
-          <div className="sh-row">
-            <button className="rd-btn rd-btn--quiet" onClick={() => setLive(!live)} aria-pressed={live}>{live ? "Hide live view" : "👁 Live view"}</button>
-            <button className="rd-btn rd-btn--quiet" onClick={() => send(hub.id, "camera", { action: "snapshot" }, "Taking a photo…")}>Take a photo</button>
-            <button className="rd-btn rd-btn--quiet" onClick={() => send(hub.id, "camera", { action: "clip" }, "Recording 10 seconds…")}>Record a clip</button>
-            {s ? <>
-              <span className="sh-dim">Sensitivity</span>
-              <input type="range" min="1" max="10" value={s.camera.sensitivity} onChange={(e) => save({ camera: { sensitivity: Number(e.target.value) } }, "Sensitivity saved.")} aria-label="Camera sensitivity" />
-              <label className="sh-switch"><input type="checkbox" checked={s.camera.video} onChange={(e) => save({ camera: { video: e.target.checked } })} />Record clips on movement</label>
-              <label className="sh-switch"><input type="checkbox" checked={Boolean(s.camera.auto)} onChange={(e) => save({ camera: { auto: e.target.checked } }, e.target.checked ? "The camera will turn on when everyone is out and off when someone is back." : "Automatic camera is off.")} />Turn on by itself when everyone is out, off when someone is home</label>
-            </> : null}
+          <div className="sh-field-section">
+            <h4 className="sh-h">Camera controls</h4>
+            <div className="sh-row">
+              <button className="rd-btn rd-btn--quiet" onClick={() => setLive(!live)} aria-pressed={live}>{live ? "Hide live view" : "👁 Live view"}</button>
+              <button className="rd-btn rd-btn--quiet" onClick={() => send(hub.id, "camera", { action: "snapshot" }, "Taking a photo…")}>Take a photo</button>
+              <button className="rd-btn rd-btn--quiet" onClick={() => send(hub.id, "camera", { action: "clip" }, "Recording 10 seconds…")}>Record a clip</button>
+            </div>
           </div>
+          {s ? (
+            <div className="sh-field-section">
+              <h4 className="sh-h">Recording behaviour</h4>
+              <div className="sh-form-grid sh-form-grid--settings">
+                <label className="sh-range-field">Movement sensitivity <b>{s.camera.sensitivity}/10</b><input type="range" min="1" max="10" value={s.camera.sensitivity} onChange={(e) => save({ camera: { sensitivity: Number(e.target.value) } }, "Sensitivity saved.")} aria-label="Camera sensitivity" /></label>
+                <label className="sh-switch"><input type="checkbox" checked={s.camera.video} onChange={(e) => save({ camera: { video: e.target.checked } })} />Record clips on movement</label>
+                <label className="sh-switch"><input type="checkbox" checked={Boolean(s.camera.auto)} onChange={(e) => save({ camera: { auto: e.target.checked } }, e.target.checked ? "The camera will turn on when everyone is out and off when someone is back." : "Automatic camera is off.")} />Turn on automatically when everyone is out</label>
+              </div>
+            </div>
+          ) : null}
           {live ? <LiveView hub={hub} send={send} onClose={() => setLive(false)} /> : null}
         </>
       ) : null}
