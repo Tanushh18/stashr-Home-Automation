@@ -35,7 +35,7 @@ export default function AppIndex() {
   }, [visible]);
 
   const screenCount = ROUTE_CATALOG.filter((item) => !["section", "system"].includes(item.kind)).length;
-  const deepCount = ROUTE_CATALOG.filter((item) => item.kind === "section").length;
+  const deepCount = ROUTE_CATALOG.filter((item) => item.kind === "section" || item.category === "In-page destinations").length;
 
   return (
     <main className="page app-index" aria-labelledby="app-index-title">
