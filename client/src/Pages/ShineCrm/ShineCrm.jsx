@@ -1,5 +1,6 @@
 import SendLeadWhatsApp from "../../Components/LeadWhatsApp/SendLeadWhatsApp";
 import SendLeadsBatch from "../../Components/LeadWhatsApp/SendLeadsBatch";
+import SendIdsDocuments from "../../Components/LeadWhatsApp/SendIdsDocuments";
 import LeadFollowUp from "../../Components/LeadWhatsApp/LeadFollowUp";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -115,6 +116,8 @@ export default function ShineCrm() {
   const [idsError, setIdsError] = useState("");
   const [pickedIds, setPickedIds] = useState(() => new Set());
   const [zipping, setZipping] = useState(false);
+  const [idsSendOpen, setIdsSendOpen] = useState(false);
+  const [idsDelivery, setIdsDelivery] = useState(null);
   const nextPageTokenRef = useRef("");
 
   const loadOverview = useCallback(async () => {
@@ -156,6 +159,33 @@ export default function ShineCrm() {
     return () => clearTimeout(timer);
   }, [loadLeads]);
   useEffect(() => { if (tab === "ids") void loadIds(false); }, [tab, loadIds]);
+
+  useEffect(() => {
+    const deliveryId = idsDelivery?.id;
+    if (!deliveryId || idsDelivery.completed || ["completed", "completed_with_errors", "failed"].includes(idsDelivery.status)) return undefined;
+    let active = true;
+    let polling = false;
+    const poll = async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const result = await api.getShineCrmIdsDelivery(deliveryId);
+        if (!active || !result.delivery) return;
+        const next = result.delivery;
+        if (["completed", "completed_with_errors", "failed"].includes(next.status)) {
+          if (next.status === "completed") toast.success("All selected documents were sent from the tablet.");
+          else toast.info("Document delivery finished: " + next.sent + " sent, " + next.failed + " failed.");
+        }
+        setIdsDelivery(next);
+      } catch (e) {
+        if (active) setIdsError(api.errorMessage(e, "Could not refresh document delivery status."));
+      } finally { polling = false; }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 2500);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [idsDelivery?.id, idsDelivery?.status, idsDelivery?.completed]);
+
   useEffect(() => {
     if (location.pathname === "/shine/ids") setTab("ids");
     else setTab("leads");
@@ -266,6 +296,7 @@ export default function ShineCrm() {
   };
   const togglePick = (id) => setPickedIds((old) => { const next = new Set(old); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const downloadable = visibleIds.filter((f) => !f.isFolder);
+  const selectedIdFiles = (idsData.files || []).filter((file) => !file.isFolder && pickedIds.has(file.id));
   const allPicked = downloadable.length > 0 && downloadable.every((f) => pickedIds.has(f.id));
   const pickAll = () => setPickedIds((old) => {
     const next = new Set(old);
@@ -297,6 +328,7 @@ export default function ShineCrm() {
 
   return (
     <main className="shine-crm page">
+      {idsSendOpen ? <SendIdsDocuments files={selectedIdFiles} onClose={() => setIdsSendOpen(false)} onQueued={(delivery) => { setIdsDelivery(delivery); setPickedIds(new Set()); toast.info("Queued " + delivery.total + " individual document sends. The tablet will process them one at a time."); }} /> : null}
       {batchOpen ? <SendLeadsBatch leads={Object.values(picked)} onClose={() => setBatchOpen(false)} onDone={(b, w) => { setPicked({}); toast.success(w === "now" ? `Sending ${b.total} leads from the tablet.` : `${b.total} leads scheduled.`); }} /> : null}
       {followUp ? <LeadFollowUp leads={followUp} onClose={() => setFollowUp(null)} onDone={(r, clear) => { if (followUp.length > 1) setPicked({}); void loadLeads(); toast.success(clear ? "Follow-up removed." : `Follow-up set for ${r.done.length} lead${r.done.length === 1 ? "" : "s"}. ShineOne Estate's WhatsApp gets the reminder.${r.failed.length ? ` ${r.failed.length} failed: ${r.failed[0].error}` : ""}`); }} /> : null}
       {shareLead ? <SendLeadWhatsApp lead={shareLead} onClose={() => setShareLead(null)} onSent={(r) => (r.held ? toast.info(`${r.why}: the lead is in the queue and goes to ${r.contact?.name || r.contact?.phone} as soon as the tablet is free.`) : toast.success(`Sent to ${r.contact?.name || r.contact?.phone} from the tablet.`))} /> : null}
@@ -474,11 +506,33 @@ export default function ShineCrm() {
                   <input className="input" value={idsSearch} onChange={(e) => setIdsSearch(e.target.value)} placeholder="Search file name or ID…" />
                   <span>{visibleIds.length} of {idsData.files.length} visible</span>
                   <label className="shine-crm__pick-all"><input type="checkbox" checked={allPicked} onChange={pickAll} disabled={!downloadable.length} /> Select all</label>
+                  <button className="btn btn--primary btn--sm" type="button" onClick={() => setIdsSendOpen(true)} disabled={!selectedIdFiles.length || zipping}>
+                    {selectedIdFiles.length ? `Send selected (${selectedIdFiles.length})` : "Send selected"}
+                  </button>
                   <button className="btn btn--primary btn--sm" type="button" onClick={() => void downloadPicked()} disabled={!pickedIds.size || zipping}>
                     {zipping ? "Downloading…" : pickedIds.size ? `Download selected (${pickedIds.size})` : "Download selected"}
                   </button>
                   {pickedIds.size > 0 && !zipping && <button className="btn btn--ghost btn--sm" type="button" onClick={() => setPickedIds(new Set())}>Clear</button>}
                 </div>
+                {idsDelivery ? (
+                  <section className="shine-crm__delivery card" aria-live="polite">
+                    <div className="shine-crm__delivery-head">
+                      <div><strong>Tablet document delivery</strong><small>{idsDelivery.sent} sent · {idsDelivery.failed} failed · {idsDelivery.pending + idsDelivery.queued} waiting</small></div>
+                      <span className={"shine-crm__delivery-status is-" + idsDelivery.status}>{idsDelivery.status === "completed" ? "Complete" : idsDelivery.status === "completed_with_errors" ? "Completed with errors" : idsDelivery.status === "failed" ? "Failed" : idsDelivery.status === "sending" ? "Sending" : "Queued"}</span>
+                    </div>
+                    <div className="shine-crm__delivery-track"><span style={{ width: (idsDelivery.total ? Math.round(((idsDelivery.sent + idsDelivery.failed) / idsDelivery.total) * 100) : 0) + "%" }} /></div>
+                    <div className="shine-crm__delivery-list">
+                      {(idsDelivery.items || []).slice(0, 8).map((item) => (
+                        <div className="shine-crm__delivery-item" key={item.id}>
+                          <span className={"shine-crm__delivery-dot is-" + item.status} />
+                          <span><strong>{item.fileName}</strong><small>{item.contactName || item.phone} · {item.phone}</small>{item.result && item.status === "failed" ? <em>{item.result}</em> : null}</span>
+                          <b>{item.status === "sent" ? "Sent" : item.status === "failed" ? "Failed" : item.status === "queued" ? "On tablet" : "Waiting"}</b>
+                        </div>
+                      ))}
+                      {(idsDelivery.items || []).length > 8 ? <small className="shine-crm__delivery-more">+{idsDelivery.items.length - 8} more file/person sends</small> : null}
+                    </div>
+                  </section>
+                ) : null}
                 <div className="shine-crm__ids-list">
                   {visibleIds.map((file) => (
                     <article className={"card shine-crm__id-row" + (pickedIds.has(file.id) ? " is-picked" : "")} key={file.id}>
