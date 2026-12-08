@@ -125,6 +125,13 @@ function ScrollToTop() {
       if (settled) return Boolean(document.getElementById(targetId));
       const target = document.getElementById(targetId);
       if (!target) return false;
+      // Some destination cards live inside a collapsed Details group (e.g. the
+      // Overview breakdown). Open every collapsed ancestor before scrolling.
+      let ancestor = target.tagName === "DETAILS" ? target : target.parentElement;
+      while (ancestor) {
+        if (ancestor.tagName === "DETAILS") ancestor.open = true;
+        ancestor = ancestor.parentElement;
+      }
       settled = true;
       target.scrollIntoView({ block: "start", behavior: "auto" });
       observer?.disconnect();
