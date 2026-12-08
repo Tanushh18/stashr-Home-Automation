@@ -136,6 +136,12 @@ export default function TabletQueue() {
             tone="is-success"
           />
           <MetricCard
+            label="Today jobs done"
+            value={pipeline.todayDone ?? 0}
+            detail="Successfully applied today"
+            tone="is-today"
+          />
+          <MetricCard
             label="Failed"
             value={pipeline.failed ?? 0}
             detail="Needs retry or review"
