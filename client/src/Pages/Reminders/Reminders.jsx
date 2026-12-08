@@ -258,7 +258,7 @@ export default function Reminders() {
   const [tab, setTab] = useState(params.get("tab") === "all" ? "all" : "mine");
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState(() => (typeof window !== "undefined" && window.location.hash === "#reminder-editor") ? EMPTY() : null);
   const reload = useCallback(() => getReminders().then((d) => { setData(d); setError(""); }).catch((e) => setError(errorMessage(e, "Could not load the reminders."))), []);
   useEffect(() => { reload(); }, [reload]);
   const prefillLead = useMemo(() => {
