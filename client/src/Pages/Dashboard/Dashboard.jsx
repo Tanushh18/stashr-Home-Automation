@@ -315,28 +315,28 @@ export default function Dashboard() {
 
   const quickGroups = [
     { title: "Home & automation", items: [
-      { label: "Smart Home", to: "/smart-home", icon: HomeIcon },
-      { label: "Family places", to: "/places", icon: User },
-      { label: "Tablet queue", to: "/tablet-queue", icon: Clock },
+      { label: "Smart Home", to: "/smart-home", icon: HomeIcon, feature: "smartHome" },
+      { label: "Family places", to: "/places", icon: User, feature: "smartHome" },
+      { label: "Tablet queue", to: "/tablet-queue", icon: Clock, feature: "smartHome" },
     ] },
     { title: "Communication & work", items: [
-      { label: "WhatsApp", to: "/whatsapp", icon: Star },
-      { label: "SMS", to: "/sms", icon: Clock },
-      { label: "Job auto-apply", to: "/linkedin", icon: Folder },
-      { label: "Company-site jobs", to: "/linkedin/company-sites", icon: Globe },
+      { label: "WhatsApp", to: "/whatsapp", icon: Star, feature: "smartHome" },
+      { label: "SMS", to: "/sms", icon: Clock, feature: "smartHome" },
+      { label: "Job auto-apply", to: "/linkedin", icon: Folder, feature: "smartHome" },
+      { label: "Company-site jobs", to: "/linkedin/company-sites", icon: Globe, feature: "smartHome" },
     ] },
     { title: "Personal operations", items: [
-      { label: "Money & expenses", to: "/money", icon: Grid },
-      { label: "Bills", to: "/bills", icon: Clock },
-      { label: "Reminders", to: "/reminders", icon: Alert },
-      { label: "Vehicles", to: "/vehicles", icon: Globe },
+      { label: "Money & expenses", to: "/money", icon: Grid, feature: "money" },
+      { label: "Bills", to: "/bills", icon: Clock, feature: "money" },
+      { label: "Reminders", to: "/reminders", icon: Alert, feature: "money" },
+      { label: "Vehicles", to: "/vehicles", icon: Globe, feature: "money" },
     ] },
     { title: "Workspace & vault", items: [
-      { label: "Projects", to: "/projects", icon: Folder },
+      { label: "Projects", to: "/projects", icon: Folder, feature: "projects" },
       { label: "Password vault", to: "/passwords", icon: KeyLine },
       { label: "Security centre", to: "/security-center", icon: ShieldCheck },
       { label: "Photo Cloud", to: "/photos", icon: User, feature: "photos" },
-      { label: "Stashr Chat", to: "/chat", icon: LockLine },
+      { label: "Stashr Chat", to: "/chat", icon: LockLine, feature: "chat" },
       { label: "Password generator", to: "/generator", icon: KeyLine },
     ] },
     ...(isAdmin ? [{ title: "Infrastructure & products", items: [
