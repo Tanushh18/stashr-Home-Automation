@@ -827,10 +827,17 @@ export function SlideshowCard({ home, hub, send }) {
   if (!s || !hub) return null;
   return (
     <Section id="sh-tablet-photo-frame" title="Photo frame (tablet slideshow)" subtitle="Photos from a Google Drive folder, through the Google account connected in Photo Cloud.">
-      <form className="sh-row" onSubmit={(e) => { e.preventDefault(); save({ slideshowFolder: folder }, "Slideshow folder saved."); }}>
-        <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Paste the Drive folder link" aria-label="Slideshow folder" style={{ flex: "1 1 18rem" }} />
-        <button className="rd-btn rd-btn--quiet" type="submit">Save</button>
-        <button type="button" className="rd-btn rd-btn--primary" disabled={!s.slideshowFolder} onClick={() => send(hub.id, "slideshow", { action: "start" }, "Slideshow starting on the tablet.")}>Start on the tablet</button>
+      <form className="sh-editor" onSubmit={(e) => { e.preventDefault(); save({ slideshowFolder: folder }, "Slideshow folder saved."); }}>
+        <div className="sh-field-section">
+          <h4 className="sh-h">Photo source</h4>
+          <label>Google Drive folder link
+            <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Paste the Drive folder link" aria-label="Slideshow folder" />
+          </label>
+          <div className="sh-form-actions">
+            <button className="rd-btn rd-btn--quiet" type="submit">Save folder</button>
+            <button type="button" className="rd-btn rd-btn--primary" disabled={!s.slideshowFolder} onClick={() => send(hub.id, "slideshow", { action: "start" }, "Slideshow starting on the tablet.")}>Start on the tablet</button>
+          </div>
+        </div>
       </form>
       <p className="sh-dim">The tablet also starts the slideshow by itself after 10 idle minutes on its dashboard, when a folder is set. Leave the folder empty to keep the photo frame off.</p>
       <p className="sh-dim">Only a Google Drive folder works. Google no longer lets apps read a whole Google Photos library, so photos that live only in Google Photos can’t be shown here: copy the ones you want into a Drive folder (Google Photos → select → Save to Drive), or use the photos backed up by the Stashr app.</p>
