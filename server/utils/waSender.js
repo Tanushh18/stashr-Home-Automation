@@ -164,6 +164,10 @@ async function finishSend(sendId, ok, message, now = Date.now(), special = null)
     // An answer means the tablet did receive it, even when its report and its answer came together.
     const delivered = (send.steps || []).some((x) => x.key === "delivered") || special === "never" ? [] : [steps.step("delivered", "ok")];
     await addSteps(send._id, [...delivered, ...got.steps], now, ok ? "" : got.where);
+    if (send.kind === "document") {
+        try { await require("./shineIdDelivery").onSendFinished(send, now); }
+        catch (error) { console.warn("[shine-ids] could not update delivery status:", error.message); }
+    }
     if (!send.recipient) return send;                               // a test to a number: no list entry to update
     if (ok) {
         await WaRecipient.updateOne({ _id: send.recipient }, { $set: { status: "sent", sentAt: new Date(now), error: "" } });
@@ -236,13 +240,27 @@ async function onDelivered(commandIds, now = Date.now()) {
 }
 
 /** Queues one message on the tablet and records it. Returns the send, or null when the tablet queue refused it. */
-async function dispatch({ owner, tablet, sheet, recipient, phone, name, text, kind, day, now, account = "business", archiveAfter = true, group = "", random = Math.random }) {
+async function dispatch({ owner, tablet, sheet, recipient, phone, name, text, kind, day, now, account = "business", archiveAfter = true, group = "", document = null, random = Math.random }) {
     const pictures = imagesOf(sheet);
     const imageIndex = pictures.length ? Math.min(pictures.length - 1, Math.floor(random() * pictures.length)) : 0;
-    const send = await WaSend.create({ owner, sheet: sheet && sheet._id, recipient: recipient && recipient._id, phone, name: name || "", text, kind, day, device: tablet._id, queuedAt: new Date(now), imageIndex, account });
-    await addSteps(send._id, [steps.step("picked", "ok", `${account === "normal" ? "WhatsApp" : "WhatsApp Business"}: ${name || phone}${pictures.length ? `, picture ${imageIndex + 1} of ${pictures.length}` : ", no picture"}`)], now);
-    // Lead sheets: a normal WhatsApp chat is archived after the message. Reminders keep the chat where it is (archive: false).
-    const entry = await automation.queue(tablet, "send_wa", { phone, text, sendId: String(send._id), image: pictures.length > 0, account, ...(archiveAfter ? {} : { archive: false }), ...(group ? { group } : {}) }, { priority: kind === "reminder" ? 0 : 2 });
+    const send = await WaSend.create({
+        owner, sheet: sheet && sheet._id, recipient: recipient && recipient._id, phone, name: name || "", text, kind, day,
+        device: tablet._id, queuedAt: new Date(now), imageIndex, account,
+        ...(document ? {
+            driveFileId: document.driveFileId, fileName: document.fileName, mimeType: document.mimeType,
+            deliveryBatchId: document.deliveryBatchId, deliveryItemId: document.deliveryItemId
+        } : {})
+    });
+    const pickedNote = document
+        ? (account === "normal" ? "WhatsApp" : "WhatsApp Business") + ": " + (name || phone) + ", document " + document.fileName
+        : (account === "normal" ? "WhatsApp" : "WhatsApp Business") + ": " + (name || phone) + (pictures.length ? ", picture " + (imageIndex + 1) + " of " + pictures.length : ", no picture");
+    await addSteps(send._id, [steps.step("picked", "ok", pickedNote)], now);
+    // Lead sheets: a normal WhatsApp chat is archived after the message. Reminders and ID documents keep it where it is.
+    const entry = await automation.queue(tablet, "send_wa", {
+        phone, text, sendId: String(send._id), image: pictures.length > 0, document: Boolean(document),
+        ...(document ? { fileName: document.fileName, mimeType: document.mimeType } : {}),
+        account, ...(archiveAfter ? {} : { archive: false }), ...(group ? { group } : {})
+    }, { priority: kind === "reminder" || kind === "document" ? 0 : 2 });
     if (!entry) {
         await addSteps(send._id, [steps.step("queued", "failed", "The tablet's queue is full.")], now, "server");
         await WaSend.updateOne({ _id: send._id }, { $set: { status: "failed", result: "The tablet queue is full", doneAt: new Date(now) } });
@@ -251,9 +269,8 @@ async function dispatch({ owner, tablet, sheet, recipient, phone, name, text, ki
     }
     await WaSend.updateOne({ _id: send._id }, { $set: { commandId: entry.id } });
     if (recipient) await WaRecipient.updateOne({ _id: recipient._id }, { $set: { account } });
-    await addSteps(send._id, [steps.step("queued", "ok", `Tablet "${tablet.name || "Hub"}"`)], now);
+    await addSteps(send._id, [steps.step("queued", "ok", "Tablet " + (tablet.name || "Hub"))], now);
     return send;
-}
 
 /** One minute of the sender for one account. Returns what it did, so tests and the website can show it. */
 async function tickOwner(owner, now = Date.now(), random = Math.random) {
@@ -349,6 +366,8 @@ async function tickAll(now = Date.now()) {
     for (const owner of owners) {
         try { await tickOwner(owner, now); } catch (e) { console.log("[wa] sender failed:", e.message); }
     }
+    try { await require("./shineIdDelivery").tickAll(now); }
+    catch (e) { console.log("[shine-ids] delivery sweep failed:", e.message); }
     // Marks that did not reach We Three yet are tried again, whether or not the sender is on.
     for (const owner of await WaLink.distinct("owner")) {
         try { await waLeads.writeBack(owner); } catch (e) { console.log("[wa] write-back failed:", e.message); }
