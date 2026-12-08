@@ -7,7 +7,7 @@ const labels = (groups) => groups.flatMap((g) => g.items.map((i) => i.label));
 test("signed-in users always see the vault group", () => {
   const groups = navGroups({ features: {} });
   assert.equal(groups[0].id, "vault");
-  assert.deepEqual(groups[0].items.map((i) => i.to), ["/dashboard", "/passwords", "/security-center"]);
+  assert.deepEqual(groups[0].items.map((i) => i.to), ["/dashboard", "/index", "/passwords", "/security-center"]);
 });
 
 test("feature flags hide their entries; the personal AI API keeps Workspace visible", () => {
@@ -100,4 +100,11 @@ test("Stashr Chat is in Workspace right after Photos and follows its feature fla
   const ws = navGroups({ features: { photos: true } }).find((g) => g.id === "workspace");
   assert.equal(ws.items[1].to, "/chat");
   assert.ok(!labels(navGroups({ features: { chat: false } })).includes("Chat"));
+});
+
+
+test("All functions directory is always available in the Vault group", () => {
+  const groups = navGroups({ features: { smartHome: false, photos: false } });
+  const vault = groups.find((g) => g.id === "vault");
+  assert.ok(vault.items.some((item) => item.to === "/index" && item.label === "All functions"));
 });

@@ -28,6 +28,7 @@ const Services = lazy(() => import("./Pages/Services/Services"));
 const ServiceMap = lazy(() => import("./Pages/Services/ServiceMap"));
 const Cron = lazy(() => import("./Pages/Cron/Cron"));
 const SmartHome = lazy(() => import("./Pages/SmartHome/SmartHome"));
+const AppIndex = lazy(() => import("./Pages/AppIndex/AppIndex"));
 const ChatPage = lazy(() => import("./Pages/Chat/ChatPage"));
 const DealModel = lazy(() => import("./Pages/DealModel/DealModel"));
 const AIInfra = lazy(() => import("./Pages/AIInfra/AIInfra"));
@@ -106,8 +107,52 @@ function HomeOrDashboard() {
 }
 
 function ScrollToTop() {
-  const { pathname } = useLocation();
-  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+  const { pathname, search, hash } = useLocation();
+  useEffect(() => {
+    if (!hash) {
+      window.scrollTo(0, 0);
+      return undefined;
+    }
+
+    // Index links can target sections that mount after data loads. Keep watching
+    // the app tree until the requested anchor exists, then scroll exactly once.
+    let observer = null;
+    let timeout = null;
+    let frame = 0;
+    let settled = false;
+    const targetId = decodeURIComponent(hash.slice(1));
+    const scrollWhenReady = () => {
+      if (settled) return Boolean(document.getElementById(targetId));
+      const target = document.getElementById(targetId);
+      if (!target) return false;
+      // Some destination cards live inside a collapsed Details group (e.g. the
+      // Overview breakdown). Open every collapsed ancestor before scrolling.
+      let ancestor = target.tagName === "DETAILS" ? target : target.parentElement;
+      while (ancestor) {
+        if (ancestor.tagName === "DETAILS") ancestor.open = true;
+        ancestor = ancestor.parentElement;
+      }
+      settled = true;
+      target.scrollIntoView({ block: "start", behavior: "auto" });
+      observer?.disconnect();
+      if (timeout) window.clearTimeout(timeout);
+      if (frame) window.cancelAnimationFrame(frame);
+      return true;
+    };
+
+    if (!scrollWhenReady() && typeof MutationObserver !== "undefined") {
+      observer = new MutationObserver(scrollWhenReady);
+      observer.observe(document.getElementById("root") || document.body, { childList: true, subtree: true });
+      timeout = window.setTimeout(() => observer?.disconnect(), 120000);
+      frame = window.requestAnimationFrame(scrollWhenReady);
+    }
+
+    return () => {
+      observer?.disconnect();
+      if (timeout) window.clearTimeout(timeout);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [pathname, search, hash]);
   // Photos keeps its pre-redesign look: styles/system.css skips body.route-photos.
   useEffect(() => {
     document.body.classList.toggle("route-photos", pathname.startsWith("/photos") || pathname.startsWith("/share/photos"));
@@ -168,6 +213,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<HomeOrDashboard />} />
           <Route path="/dashboard" element={<RequireVault><Dashboard /></RequireVault>} />
+          <Route path="/index" element={<RequireVault><Suspense fallback={<Splash />}><AppIndex /></Suspense></RequireVault>} />
           <Route path="/signin" element={<GuestOnly><Login /></GuestOnly>} />
           <Route path="/forgot-password" element={<GuestOnly><Suspense fallback={<Splash />}><Forgot /></Suspense></GuestOnly>} />
           <Route path="/signup" element={<Navigate to="/signin" replace />} />

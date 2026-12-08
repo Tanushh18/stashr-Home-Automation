@@ -148,7 +148,7 @@ export default function DealModel() {
       </header>
       {err && <p className="dm-err">{err}</p>}
 
-      <section className={`dm-switch-card ${labelOn ? "is-on" : "is-off"}`}>
+      <section id="deal-labeling-control" className={`dm-switch-card ${labelOn ? "is-on" : "is-off"}`}>
         <label className="dm-switch">
           <input type="checkbox" role="switch" checked={labelOn} disabled={Boolean(busy)} aria-label="Groq labelling"
             onChange={() => act({ action: labelOn ? "pause" : "resume", what: "label" }, labelOn ? "Groq labelling turned off" : "Groq labelling turned on")} />
@@ -162,7 +162,7 @@ export default function DealModel() {
         </p>
       </section>
 
-      <section className="dm-pipe" aria-label="Pipeline">
+      <section id="deal-pipeline" className="dm-pipe" aria-label="Pipeline">
         <div className={`dm-stage ${rt.step === "crawl" ? "is-active" : ""}`}>
           <span>1 · New deals</span>
           <b>{(o.rate?.newPosts24h ?? 0).toLocaleString()}</b>
@@ -183,7 +183,7 @@ export default function DealModel() {
         </div>
       </section>
 
-      <section className="dm-card">
+      <section id="deal-activity" className="dm-card">
         <h2>Activity</h2>
         <div className="dm-feed">
           {(o.events || []).length === 0 && <p className="dm-dim">Nothing yet. New posts, Groq labels and training rounds show up here as they happen.</p>}
@@ -200,7 +200,7 @@ export default function DealModel() {
         <div><span>Today's labels</span><b>{o.labels.today}/{o.labels.budget}</b><small><Bar value={o.labels.today / Math.max(1, o.labels.budget)} /></small></div>
       </section>
 
-      <section className="dm-card">
+      <section id="deal-model-quality" className="dm-card">
         <h2>Is it improving?</h2>
         <p className="dm-dim">Scored on Groq-labelled posts held out from training for good (chosen by post id), so it is never tested on what it learned. The hold-out grows as more posts are labelled, so the table below compares each run with the previous model on the same posts. A run that scores worse is not deployed.</p>
         <Chart runs={o.runs} />
@@ -216,7 +216,7 @@ export default function DealModel() {
         )}
       </section>
 
-      <section className="dm-card">
+      <section id="deal-crawl" className="dm-card">
         <h2>Crawl</h2>
         <p className="dm-dim">Public channels through their Telegram web preview, from {day(o.since)} to today. Keeps up to {o.crawl.cap.perTemplate} posts per layout so the data stays varied.</p>
         {o.crawl.channels.length === 0 && <p className="dm-dim">The first crawl starts within a couple of minutes of the server starting.</p>}
@@ -230,7 +230,7 @@ export default function DealModel() {
         ))}
       </section>
 
-      <section className="dm-card">
+      <section id="deal-groq-labelling" className="dm-card">
         <h2>Groq labelling</h2>
         <div className="dm-grid2">
           <div>
@@ -255,7 +255,7 @@ export default function DealModel() {
         <p className="dm-dim">Add more keys as <code>GROQ_API_KEY_2</code> … <code>_5</code> or <code>GROQ_API_KEYS=a,b,c</code>: each key labels its own batch at the same time, so labelling gets faster. <Link to="/groq">Groq pool: who uses which key, limits and usage →</Link></p>
       </section>
 
-      <section className="dm-card">
+      <section id="deal-live-comparisons" className="dm-card">
         <h2>Live from Deal Radar</h2>
         <p className="dm-dim">{o.live.total.toLocaleString()} posts received · {o.live.verified.toLocaleString()} checked by Groq. Deal Radar sends its own answer with each post; once Groq checks it, this shows which was right.</p>
         <LiveGroq live={o.live} labelOn={labelOn} />
@@ -274,7 +274,7 @@ export default function DealModel() {
         </div>
       </section>
 
-      <section className="dm-card">
+      <section id="deal-model-examples" className="dm-card">
         <h2>Before and after, on posts it never trained on</h2>
         <p className="dm-dim">{o.examples.modelBeatsBaseline} of the last {o.examples.items.length}: the model got the title right where the naive reader did not.</p>
         <div className="dm-scroll">
@@ -292,7 +292,7 @@ export default function DealModel() {
         </div>
       </section>
 
-      <section className="dm-card">
+      <section id="deal-training-runs" className="dm-card">
         <h2>Training runs</h2>
         <div className="dm-scroll">
           <table className="dm-table">
@@ -308,7 +308,7 @@ export default function DealModel() {
         </div>
       </section>
 
-      <section className="dm-card">
+      <section id="deal-controls" className="dm-card">
         <h2>Controls</h2>
         <div className="dm-row dm-wrap">
           {["crawl", "label", "train"].map((w) => (

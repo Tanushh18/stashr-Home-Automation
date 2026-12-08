@@ -312,7 +312,7 @@ function ServerOverview({ apps, sync }) {
   const stashrSync = sync.stashr;
   const lastChange = stashrSync && (stashrSync.log || [])[0];
   return (
-    <section className="card servers__card" aria-label="Server overview">
+    <section id="servers-registry-overview" className="card servers__card" aria-label="Server overview">
       <dl className="servers__overview">
         <div><dt>Primary</dt><dd><code>{urls[0] || "none"}</code></dd></div>
         <div><dt>Backups</dt><dd>{Math.max(urls.length - 1, 0)}</dd></div>
@@ -331,7 +331,7 @@ function VisitorsCard() {
     api.getRegistryVisitors().then((d) => setRows(d.apps || [])).catch((err) => setError(api.errorMessage(err, "Could not load visitor counts.")));
   }, []);
   return (
-    <section className="card servers__visitors" aria-label="Visitors per app">
+    <section id="servers-visitors" className="card servers__visitors" aria-label="Visitors per app">
       <h2>Visitors</h2>
       <p className="servers__hint">Unique users who opened each app or website, counted when it reads its server list from the registry.</p>
       {error && <p className="servers__error">{error}</p>}
@@ -421,7 +421,7 @@ export default function Servers() {
         {apps && <VisitorsCard />}
         {apps && <StashrPropagation />}
         {apps && (
-          <div className="servers__grid">
+          <div id="servers-app-url-list" className="servers__grid">
             {apps.map((entry) => (
               <AppCard key={entry.app + entry.urls.join("|")} entry={entry} sync={sync[entry.app]} onSaved={onSaved} onSyncChanged={loadSync} />
             ))}
@@ -429,9 +429,9 @@ export default function Servers() {
         )}
         {apps && projectLists.length > 0 && (
           <>
-            <h2 className="servers__section">Project lists</h2>
+            <h2 id="servers-project-lists" className="servers__section">Project lists</h2>
             <p className="servers__hint">Lists that your projects publish at <code>/registry/&lt;name&gt;</code>. They are edited here, next to the other apps; each one is mapped to its project.</p>
-            <div className="servers__grid">
+            <div id="servers-published-project-lists" className="servers__grid">
               {projectLists.map((entry) => (
                 <div key={entry.app + entry.urls.join("|")}>
                   <AppCard entry={entry} sync={undefined} onSaved={onSaved} onSyncChanged={loadSync} />

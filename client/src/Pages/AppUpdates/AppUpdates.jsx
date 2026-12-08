@@ -75,7 +75,7 @@ export default function AppUpdates() {
       <p className="sh-dim">Jab naya APK GitHub par banta hai, ye page tay karta hai ki kaun se devices ke app use “update available” ke roop mein dekhenge. APK ki file GitHub par public rehti hai, yahan sirf wo tay hota hai jo apps khud offer karte hain. Chune hue device tabhi pehchane jaate hain jab unke app mein device-pehchaan wala naya version ho (Location {data ? (data.apps.find((a) => a.key === "where") || {}).identityFrom : ""}+, Hub {data ? (data.apps.find((a) => a.key === "hub") || {}).identityFrom : ""}+, TV {data ? (data.apps.find((a) => a.key === "tv") || {}).identityFrom : ""}+).</p>
       {err ? <p className="sh-bad" role="alert">{err}</p> : null}
       {!data && !err ? <p className="sh-dim">Loading…</p> : null}
-      {data ? data.apps.map((a) => <AppCard key={a.key} app={a} onSaved={load} />) : null}
+      {data ? <div id="app-updates-rollouts">{data.apps.map((a) => <AppCard key={a.key} app={a} onSaved={load} />)}</div> : null}
     </main>
   );
 }

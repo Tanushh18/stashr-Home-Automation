@@ -120,8 +120,8 @@ export function Kpi({ label, value, hint, tone, onClick }) {
   return <Tag type={onClick ? "button" : undefined} onClick={onClick} className={"rd-kpi" + (tone ? " is-" + tone : "") + (onClick ? " is-link" : "")}><span>{label}</span><strong>{value}</strong>{hint && <small>{hint}</small>}</Tag>;
 }
 
-export function Section({ title, subtitle, actions, children, className = "" }) {
-  return <section className={"rd-card " + className}><header className="rd-card__head"><div><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>{actions && <div className="rd-card__actions">{actions}</div>}</header>{children}</section>;
+export function Section({ id, title, subtitle, actions, children, className = "" }) {
+  return <section id={id} className={"rd-card " + className}><header className="rd-card__head"><div><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>{actions && <div className="rd-card__actions">{actions}</div>}</header>{children}</section>;
 }
 
 /** Stacked horizontal bar describing the fleet split. */

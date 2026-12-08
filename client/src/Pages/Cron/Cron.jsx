@@ -214,7 +214,7 @@ export default function Cron() {
         </div>
 
         {Object.entries(results).some(([k]) => k.startsWith("url:")) && (
-          <Section title="Servers from your projects" subtitle="Web servers in a project's Server URLs list that are not a Render service of yours. Pinged every 10 minutes. Clients (static sites) are not pinged.">
+          <Section id="cron-project-servers" title="Servers from your projects" subtitle="Web servers in a project's Server URLs list that are not a Render service of yours. Pinged every 10 minutes. Clients (static sites) are not pinged.">
             <div className="rd-tablewrap">
               <table className="rd-table">
                 <thead><tr><th>Server</th><th>Address</th><th>Last ping</th></tr></thead>
@@ -225,7 +225,7 @@ export default function Cron() {
             </div>
           </Section>
         )}
-        <Section title="Recent scheduler runs" subtitle="Run history is persisted in the existing MongoDB database and survives a server restart." className="cr-run-history">
+        <Section id="cron-scheduler-history" title="Recent scheduler runs" subtitle="Run history is persisted in the existing MongoDB database and survives a server restart." className="cr-run-history">
           {!status?.recentRuns?.length ? (
             <p className="cr-dim">No completed scheduler runs have been recorded yet. The first run normally starts about 90 seconds after the API boots.</p>
           ) : (
@@ -248,7 +248,7 @@ export default function Cron() {
           )}
         </Section>
 
-        <Section title="Ping jobs" subtitle="Stashr calls each server's URL on a schedule: it keeps free Render services awake and shows straight away if one stops answering." className="rd-card--flush"
+        <Section id="cron-ping-jobs" title="Ping jobs" subtitle="Stashr calls each server's URL on a schedule: it keeps free Render services awake and shows straight away if one stops answering." className="rd-card--flush"
           actions={<label className="cr-switch cr-switch--main" title="New servers are added automatically"><input type="checkbox" checked={pingAll} disabled={saving} onChange={(e) => void toggleAll(e.target.checked)} /><span>Ping every server by default (every 10 min)</span></label>}>
           {selected.length > 0 && (
             <div className="rd-selectbar">
@@ -295,7 +295,7 @@ export default function Cron() {
           )}
         </Section>
 
-        <Section title="/health routes" subtitle="Checks which servers answer GET /health. A missing route can be added to the repo for you: Stashr opens a pull request and merges it in the same click."
+        <Section id="cron-health-routes" title="/health routes" subtitle="Checks which servers answer GET /health. A missing route can be added to the repo for you: Stashr opens a pull request and merges it in the same click."
           actions={<>
             {missing.length > 0 && <button type="button" className="rd-btn rd-btn--primary" disabled={fixing.length > 0} onClick={() => void fix(missing)}>Fix all missing ({missing.length})</button>}
             <button type="button" className="rd-btn rd-btn--quiet" disabled={scanning} onClick={() => void runScan()}>{scanning ? "Scanning…" : "🔍 Scan all servers"}</button>
@@ -323,7 +323,7 @@ export default function Cron() {
           )}
         </Section>
 
-        <Section title="Render cron jobs" subtitle="Cron job services on your Render accounts. Create or change their schedule in Render.">
+        <Section id="cron-render-cron-jobs" title="Render cron jobs" subtitle="Cron job services on your Render accounts. Create or change their schedule in Render.">
           {!crons.length ? <p className="cr-dim">No cron job services on your connected accounts.</p> : (
             <div className="rd-tablewrap">
               <table className="rd-table cr-table">

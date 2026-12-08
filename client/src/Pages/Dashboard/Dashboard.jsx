@@ -77,9 +77,9 @@ function SummaryRow({ label, value, detail, tone = "neutral", to }) {
   return to ? <Link className="ov-summary-row" to={to}>{inner}</Link> : <div className="ov-summary-row">{inner}</div>;
 }
 
-function OverviewCard({ title, subtitle, icon: Icon, to, className = "", children }) {
+function OverviewCard({ id, title, subtitle, icon: Icon, to, className = "", children }) {
   return (
-    <section className={"ov-card " + className}>
+    <section id={id} className={"ov-card " + className}>
       <header className="ov-card__head">
         <span className="ov-card__icon">{Icon ? <Icon size={18} /> : <Grid size={18} />}</span>
         <span className="ov-card__heading">
@@ -313,18 +313,46 @@ export default function Dashboard() {
   const photoFreeGb = number(photoStorage.freeGb);
     const updateLabel = updatedAt ? "Updated " + updatedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Waiting for first sync";
 
-  const quickLinks = [
-    { label: "Smart Home", to: "/smart-home", icon: HomeIcon },
-    { label: "Servers", to: "/server-manager", icon: Globe, admin: true },
-    { label: "WhatsApp", to: "/whatsapp", icon: Star },
-    { label: "SMS", to: "/sms", icon: Clock },
-    { label: "Jobs", to: "/linkedin", icon: Folder },
-    { label: "Money", to: "/money", icon: Grid },
-    { label: "Reminders", to: "/reminders", icon: Alert },
-    { label: "Vault", to: "/passwords", icon: KeyLine },
-    { label: "Photos", to: "/photos", icon: User, feature: "photos" },
-    { label: "Chat", to: "/chat", icon: LockLine }
-  ].filter((item) => (!item.admin || isAdmin) && (!item.feature || profile?.features?.[item.feature] !== false));
+  const quickGroups = [
+    { title: "Home & automation", items: [
+      { label: "Smart Home", to: "/smart-home", icon: HomeIcon, feature: "smartHome" },
+      { label: "Family places", to: "/places", icon: User, feature: "smartHome" },
+      { label: "Tablet queue", to: "/tablet-queue", icon: Clock, feature: "smartHome" },
+    ] },
+    { title: "Communication & work", items: [
+      { label: "WhatsApp", to: "/whatsapp", icon: Star, feature: "smartHome" },
+      { label: "SMS", to: "/sms", icon: Clock, feature: "smartHome" },
+      { label: "Job auto-apply", to: "/linkedin", icon: Folder, feature: "smartHome" },
+      { label: "Company-site jobs", to: "/linkedin/company-sites", icon: Globe, feature: "smartHome" },
+    ] },
+    { title: "Personal operations", items: [
+      { label: "Money & expenses", to: "/money", icon: Grid, feature: "money" },
+      { label: "Bills", to: "/bills", icon: Clock, feature: "money" },
+      { label: "Reminders", to: "/reminders", icon: Alert, feature: "money" },
+      { label: "Vehicles", to: "/vehicles", icon: Globe, feature: "money" },
+    ] },
+    { title: "Workspace & vault", items: [
+      { label: "Projects", to: "/projects", icon: Folder, feature: "projects" },
+      { label: "Password vault", to: "/passwords", icon: KeyLine },
+      { label: "Security centre", to: "/security-center", icon: ShieldCheck },
+      { label: "Photo Cloud", to: "/photos", icon: User, feature: "photos" },
+      { label: "Stashr Chat", to: "/chat", icon: LockLine, feature: "chat" },
+      { label: "Password generator", to: "/generator", icon: KeyLine },
+    ] },
+    ...(isAdmin ? [{ title: "Infrastructure & products", items: [
+      { label: "Server Manager", to: "/server-manager", icon: Globe },
+      { label: "AI Infrastructure", to: "/ai", icon: Star },
+      { label: "Render Control Center", to: "/render", icon: Gear },
+      { label: "Project servers", to: "/project-servers", icon: Folder },
+      { label: "ShineOne Estate", to: "/media", icon: User },
+      { label: "ggnHome admin", to: "/ggnhome-admin", icon: HomeIcon },
+    ] }] : []),
+    { title: "Navigation", items: [
+      { label: "All functions & routes", to: "/index", icon: Grid },
+      { label: "Apps & downloads", to: "/apps", icon: Arrow },
+      { label: "Account settings", to: "/settings", icon: Gear },
+    ] },
+  ].map((group) => ({ ...group, items: group.items.filter((item) => !item.feature || profile?.features?.[item.feature] !== false) })).filter((group) => group.items.length);
 
   return (
     <main className="page dash stashr-overview" aria-labelledby="dash-title">
@@ -344,22 +372,26 @@ export default function Dashboard() {
             <button type="button" className="btn btn--quiet" onClick={() => void loadOverview(true)} disabled={refreshing || loading}>
               <Refresh size={15} /> {refreshing ? "Refreshing" : "Refresh"}
             </button>
-            <Link to="/apps" className="btn btn--primary"><Grid size={15} /> Apps</Link>
+            <Link to="/index" className="btn btn--primary"><Grid size={15} /> All functions</Link>
+            <Link to="/apps" className="btn btn--quiet"><Arrow size={15} /> App downloads</Link>
           </div>
         </header>
 
         <section className="ov-section-heading"><div><p className="ov-eyebrow">01 / SYSTEM PULSE</p><h2>Stashr at a glance</h2></div><span>Live module snapshot</span></section>
-        <section className="ov-metrics" aria-label="Stashr at a glance">
+        <section id="dashboard-system-pulse" className="ov-metrics" aria-label="Stashr at a glance">
           <MetricCard icon={HomeIcon} label="Home devices online" value={homeKpi} detail={home ? (atHome.length + " home · " + away.length + " away") : "Home status unavailable"} tone={homeStateTone} to="/smart-home" />
           <MetricCard icon={Gear} label="Active automations" value={automationKpi} detail={rawSettings ? (activeSchedules.length + " schedules · " + activeScenes.length + " scenes") : "Automation settings unavailable"} tone={automationCount ? "good" : "neutral"} to="/smart-home" />
           {isAdmin
             ? <MetricCard icon={Globe} label="Infrastructure" value={serverKpi} detail={servers ? serverHealth + " · " + (serverRows.length || 0) + " registered" : "Admin server data unavailable"} tone={servers && !serverRows.length ? "neutral" : servers && serverUp < serverRows.length ? "warn" : servers ? "good" : "neutral"} to="/server-manager" />
             : <MetricCard icon={ShieldCheck} label="Vault security" value={number(health?.score) === null ? "—" : number(health.score) + "/100"} detail={vaultAttention.length ? vaultAttention.length + " security checks to review" : items.length + " saved items"} tone={number(health?.score) === null ? "neutral" : health.score >= 80 ? "good" : health.score >= 55 ? "warn" : "bad"} to="/security-center" />}
-          <MetricCard icon={Alert} label="Needs attention" value={attentionKpi} detail={attention.length ? "Items need your review" : "No flags in loaded summaries"} tone={attentionTone} to={attention[0]?.to || "/smart-home"} />
+          <MetricCard icon={Star} label="Messages today" value={messageKpi} detail="WhatsApp / SMS activity" tone={waFailed ? "warn" : "neutral"} to="/whatsapp" />
+          <MetricCard icon={Folder} label="Jobs to review" value={compact(jobsWaiting)} detail={jobs ? compact(jobsApplied) + " submitted" : "Job summary unavailable"} tone={jobsWaiting ? "warn" : "neutral"} to="/linkedin" />
+          <MetricCard icon={Grid} label="Monthly spending" value={moneyKpi} detail={moneyMonth} tone={flaggedExpenses ? "warn" : "neutral"} to="/money" />
+          <MetricCard icon={Alert} label="Needs attention" value={attentionKpi} detail={attention.length ? "Items need your review" : "No flags in loaded summaries"} tone={attentionTone} to={attention[0]?.to || "/index"} />
         </section>
 
         {attention.length ? (
-          <section className="ov-attention" aria-label="Items needing attention">
+          <section id="dashboard-attention" className="ov-attention" aria-label="Items needing attention">
             <div className="ov-attention__title"><Alert size={17} /><strong>Needs your attention</strong><span>{attention.length} items</span></div>
             <div className="ov-attention__items">
               {attention.slice(0, 5).map((item) => (
@@ -371,7 +403,7 @@ export default function Dashboard() {
           </section>
         ) : null}
 
-        <section className="ov-focus">
+        <section id="dashboard-today-focus" className="ov-focus">
           <div className="ov-focus__heading"><div><p className="ov-eyebrow">02 / TODAY</p><h2>Today's focus</h2></div><span>{attention.length ? attention.length + " flagged items" : "No flagged issues"}</span></div>
           <div className="ov-focus__grid">
             <Link to={nextReminder ? "/reminders" : "/bills"} className="ov-focus-card">
@@ -397,21 +429,26 @@ export default function Dashboard() {
           </div>
         </section>
 
-        <section className="ov-quick">
-          <div className="ov-quick__heading"><div><p className="ov-eyebrow">03 / MODULES</p><h2>Quick access</h2></div><Link to="/apps" className="ov-card__link">All apps <Arrow size={14} /></Link></div>
-          <div className="ov-quick__grid">
-            {quickLinks.map((item) => {
-              const Icon = item.icon;
-              return <Link className="ov-quick-link" to={item.to} key={item.label}><span><Icon size={17} /></span><strong>{item.label}</strong><Arrow size={13} /></Link>;
-            })}
+        <section id="dashboard-area-navigation" className="ov-quick">
+          <div className="ov-quick__heading"><div><p className="ov-eyebrow">03 / NAVIGATION</p><h2>Stashr by area</h2><small>Related functions are grouped together. The route index contains every smaller destination.</small></div><Link to="/index" className="ov-card__link">Full index <Arrow size={14} /></Link></div>
+          <div className="ov-quick__groups">
+            {quickGroups.map((group) => (
+              <section className="ov-quick__group" key={group.title}>
+                <h3>{group.title}</h3>
+                <div className="ov-quick__grid">
+                  {group.items.map((item) => { const Icon = item.icon; return <Link className="ov-quick-link" to={item.to} key={item.label}><span><Icon size={17} /></span><strong>{item.label}</strong><Arrow size={13} /></Link>; })}
+                </div>
+              </section>
+            ))}
           </div>
         </section>
 
-        <section className="ov-section-heading"><div><p className="ov-eyebrow">04 / MODULE DETAILS</p><h2>Explore Stashr health & data</h2></div><Link to="/apps" className="ov-section-link">Manage apps <Arrow size={14}/></Link></section>
-        <details className="ov-details">
+        <section className="ov-section-heading"><div><p className="ov-eyebrow">04 / LIVE MODULES</p><h2>Operational breakdown</h2><p>Each area is grouped by what it manages. Open any card to go to its full screen.</p></div><Link to="/index" className="ov-section-link">Browse every route <Arrow size={14}/></Link></section>
+        <details id="dashboard-operational-breakdown" className="ov-details">
           <summary><span><strong>Detailed module breakdown</strong><small>Expand only when you need the full operational details</small></span><span className="ov-details__action">Expand <Arrow size={14}/></span></summary>
-          <div className="ov-grid">
-          <OverviewCard title="Home & Family" subtitle="Presence, connected devices and the latest home activity" icon={HomeIcon} to="/smart-home" className="ov-card--home">
+          <div className="ov-module-groups">
+          <section className="ov-module-group"><header><span>01</span><div><h3>Home & automation</h3><p>Household state, presence and assistant routines</p></div></header><div className="ov-grid">
+          <OverviewCard id="dashboard-card-home-family" title="Home & Family" subtitle="Presence, connected devices and the latest home activity" icon={HomeIcon} to="/smart-home" className="ov-card--home">
             {home ? (
               <>
                 <div className="ov-big-stats">
@@ -430,7 +467,7 @@ export default function Dashboard() {
             ) : <EmptyModule label="Home status is currently unavailable." />}
           </OverviewCard>
 
-          <OverviewCard title="Automation & Jarvis" subtitle="Schedules, routines and assistant availability" icon={Gear} to="/smart-home">
+          <OverviewCard id="dashboard-card-automation-jarvis" title="Automation & Jarvis" subtitle="Schedules, routines and assistant availability" icon={Gear} to="/smart-home">
             {rawSettings ? (
               <>
                 <div className="ov-feature-line"><span>Configured routines</span><strong>{automationCount}</strong></div>
@@ -451,9 +488,11 @@ export default function Dashboard() {
               </>
             ) : <EmptyModule label="Jarvis status unavailable." />}
           </OverviewCard>
+          </div></section>
 
           {isAdmin ? (
-            <OverviewCard title="Infrastructure" subtitle="Servers, runtime and AI capacity" icon={Globe} to="/server-manager">
+            <section className="ov-module-group"><header><span>02</span><div><h3>Infrastructure & AI</h3><p>Server fleet, model runtime and scheduled operations</p></div></header><div className="ov-grid">
+            <OverviewCard id="dashboard-card-infrastructure" title="Infrastructure" subtitle="Servers, runtime and AI capacity" icon={Globe} to="/server-manager">
               {servers ? (
                 <>
                   <div className="ov-big-stats">
@@ -471,9 +510,11 @@ export default function Dashboard() {
                 </>
               ) : <EmptyModule label="Server monitoring is unavailable or restricted." />}
             </OverviewCard>
+            </div></section>
           ) : null}
 
-          <OverviewCard title="Messaging" subtitle="WhatsApp, SMS and notification integrations" icon={Star} to="/whatsapp">
+          <section className="ov-module-group"><header><span>03</span><div><h3>Communication & work</h3><p>Messages, applications and lead operations</p></div></header><div className="ov-grid">
+          <OverviewCard id="dashboard-card-messaging" title="Messaging" subtitle="WhatsApp, SMS and notification integrations" icon={Star} to="/whatsapp">
             <div className="ov-feature-line"><span>WhatsApp sender</span><StatusPill tone={wa ? (wa.settings?.enabled ? "good" : "warn") : "neutral"}>{wa ? (wa.settings?.enabled ? "Enabled" : "Paused") : "Unavailable"}</StatusPill></div>
             <SummaryRow label="Scheduled today" value={waSentToday === null ? "—" : waSentToday} detail={waPending ? waPending + " waiting in recipient lists" : "Across configured sheets"} />
             <SummaryRow label="Send failures" value={wa ? waFailed : "—"} tone={waFailed ? "warn" : "neutral"} />
@@ -484,7 +525,7 @@ export default function Dashboard() {
             <SummaryRow label="Telegram alerts" value={telegram ? (telegramConnected ? "Connected" : "Not connected") : "—"} tone={telegramConnected ? "good" : "neutral"} />
           </OverviewCard>
 
-          <OverviewCard title="Work & Leads" subtitle="Job automation and CRM performance" icon={Folder} to="/linkedin">
+          <OverviewCard id="dashboard-card-work-leads" title="Work & Leads" subtitle="Job automation and CRM performance" icon={Folder} to="/linkedin">
             {jobs ? (
               <>
                 <div className="ov-big-stats">
@@ -509,8 +550,10 @@ export default function Dashboard() {
               </>
             ) : null}
           </OverviewCard>
+          </div></section>
 
-          <OverviewCard title="Money & Bills" subtitle={"Personal finances · " + moneyMonth} icon={Grid} to="/money">
+          <section className="ov-module-group"><header><span>04</span><div><h3>Personal operations & security</h3><p>Finance, reminders, vehicles and the protected vault</p></div></header><div className="ov-grid">
+          <OverviewCard id="dashboard-card-money-bills" title="Money & Bills" subtitle={"Personal finances · " + moneyMonth} icon={Grid} to="/money">
             {expenses ? (
               <>
                 <div className="ov-big-stats ov-big-stats--money">
@@ -527,7 +570,7 @@ export default function Dashboard() {
             <SummaryRow label="Gmail statements" value={gmail ? (gmail.connected ? "Connected" : gmail.configured ? "Not connected" : "Not configured") : "—"} tone={gmail?.connected ? "good" : "neutral"} />
           </OverviewCard>
 
-          <OverviewCard title="Reminders & Vehicles" subtitle="Upcoming personal actions and document renewals" icon={Clock} to="/reminders">
+          <OverviewCard id="dashboard-card-reminders-vehicles" title="Reminders & Vehicles" subtitle="Upcoming personal actions and document renewals" icon={Clock} to="/reminders">
             {reminders ? (
               <>
                 <div className="ov-feature-line"><span>Pending reminders</span><strong>{pendingReminders.length}</strong></div>
@@ -544,7 +587,7 @@ export default function Dashboard() {
             ) : <EmptyModule label="Vehicle summary unavailable." />}
           </OverviewCard>
 
-          <OverviewCard title="Vault & Security" subtitle="Credentials, security score and protection" icon={ShieldCheck} to="/security-center">
+          <OverviewCard id="dashboard-card-vault-security" title="Vault & Security" subtitle="Credentials, security score and protection" icon={ShieldCheck} to="/security-center">
             <div className="ov-security-score">
               <div className={"ov-score-ring " + (health.score >= 80 ? "is-good" : health.score >= 55 ? "is-warn" : "is-bad")} style={{ "--score": number(health.score) || 0 }}>
                 <strong>{number(health.score) ?? "—"}</strong><small>/100</small>
@@ -558,8 +601,10 @@ export default function Dashboard() {
             <SummaryRow label="Two-factor authentication" value={profile?.twoFactorEnabled ? "Enabled" : "Check security settings"} tone={profile?.twoFactorEnabled ? "good" : "neutral"} />
             {profile?.twoFactorEnabled === undefined ? <div className="ov-footnote">Security controls and device sessions are available in Security Centre.</div> : null}
           </OverviewCard>
+          </div></section>
 
-          <OverviewCard title="Projects & Hosting" subtitle="Connected projects, deployments and environments" icon={Folder} to="/projects">
+          <section className="ov-module-group"><header><span>05</span><div><h3>Projects & storage</h3><p>Connected project records and your media library</p></div></header><div className="ov-grid">
+          <OverviewCard id="dashboard-card-projects-hosting" title="Projects & Hosting" subtitle="Connected projects, deployments and environments" icon={Folder} to="/projects">
             <div className="ov-big-stats">
               <div><strong>{projectStats.total}</strong><small>Projects</small></div>
               <div><strong>{projectStats.active}</strong><small>Active</small></div>
@@ -573,7 +618,7 @@ export default function Dashboard() {
           </OverviewCard>
 
           {photosEnabled ? (
-            <OverviewCard title="Photo Cloud" subtitle="Connected storage and indexed media" icon={Folder} to="/photos">
+            <OverviewCard id="dashboard-card-photo-cloud" title="Photo Cloud" subtitle="Connected storage and indexed media" icon={Folder} to="/photos">
               {photos ? (
                 <>
                   <div className="ov-big-stats">
@@ -588,10 +633,11 @@ export default function Dashboard() {
               ) : <EmptyModule label="Photo Cloud summary is unavailable." />}
             </OverviewCard>
           ) : null}
+          </div></section>
           </div>
         </details>
 
-        <OverviewCard title="Recent home activity" subtitle="Latest events reported by your connected home devices" icon={Clock} to="/smart-home" className="ov-activity">
+        <OverviewCard id="dashboard-recent-activity" title="Recent home activity" subtitle="Latest events reported by your connected home devices" icon={Clock} to="/smart-home" className="ov-activity">
           {events.length ? (
             <div className="ov-activity-list">
               {events.slice(0, 5).map((event, index) => (

@@ -54,7 +54,7 @@ export default function Admin() {
 
       {error ? <p className="admin__error">{error}</p> : null}
 
-      <section className="card admin__card">
+      <section id="admin-user-feature-matrix" className="card admin__card">
         <div className="admin__bar">
           <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by email" />
           <span className="admin__count">{data ? `${(data.users || []).length} of ${data.total ?? 0} users` : "Loading…"}</span>
@@ -86,7 +86,7 @@ export default function Admin() {
         </div>
       </section>
 
-      <section className="card admin__card">
+      <section id="admin-feature-reference" className="card admin__card">
         <h2>What each feature is</h2>
         <ul className="admin__features">
           {(data?.features || []).map((f) => (

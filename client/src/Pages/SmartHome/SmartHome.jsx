@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
   getHomeDevices, removeHomeDevice, renameHomeDevice, sendHomeCommand, labelHomeLan, mergeHomeLan, forgetHomeLan,
@@ -14,9 +15,11 @@ import { RoomLabCard } from "./RoomLab";
 import { TrailCard } from "./TrailMap";
 import { TelegramCheckCard } from "./TelegramCheck";
 import LearnedPlacesCard from "./LearnedPlacesCard";
-import { HealthCard, healthCounts, AppCostCard, InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, AlertsCard, TvTimeCard, ScenesCard, SchedulesCard, PlacesCard, SpeedCard, CameraCard, SlideshowCard, useHomeSettings } from "./HomeExtras";
+import { HealthCard, healthCounts, AppCostCard, InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, AlertsCard, TvTimeCard, ScenesCard, SchedulesCard, PlacesCard, SpeedCard, CameraCard, SlideshowCard, useHomeSettings, useHomePagination, HomePagination } from "./HomeExtras";
 import "../Render/RenderDashboard.css";
 import "./SmartHome.css";
+
+const SMART_HOME_TABS = [["overview", "Overview"], ["devices", "Devices"], ["security", "Camera & alerts"], ["automations", "Automations"], ["insights", "Insights"], ["media", "Media & network"], ["health", "Health"]];
 
 const APPS = [
   ["Netflix", "com.netflix.ninja"], ["Prime Video", "com.amazon.amazonvideo.livingroom"], ["JioHotstar", "in.startv.hotstar"],
@@ -57,6 +60,7 @@ function TvCard({ device, send, onChanged }) {
   const state = stateOf(device);
   const usb = s.usb || {};
   const movies = s.movies || [];
+  const moviesPage = useHomePagination(movies, 8);
   const cmd = (type, args, text) => send(device.id, type, args, text);
   const usedPct = usb.total ? Math.round(100 * (1 - usb.free / usb.total)) : 0;
   const lk = state === "off" ? "Last known · " : "";        // a TV that is off cannot say what is on it now
@@ -119,19 +123,22 @@ function TvCard({ device, send, onChanged }) {
         {s.sync?.line ? <p className="sh-dim">{s.sync.line}</p> : null}
         {s.sync?.error ? <p className="sh-bad">Sync: {s.sync.error}</p> : null}
         {movies.length ? (
-          <ul className="sh-movies">
-            {movies.map((m) => (
-              <li key={m.name}>
-                <div><b>{m.name}</b><span>{fmtBytes(m.size)}</span></div>
-                <div className="sh-row">
-                  {state === "on" && <button className="rd-btn rd-btn--quiet" onClick={() => cmd("play_movie", { name: m.name }, `Playing ${m.name}…`)}>Play on TV</button>}
-                  <button className="rd-btn rd-btn--danger-quiet" onClick={async () => {
-                    if (await confirm.ask({ title: "Remove from the USB drive?", message: `“${m.name}” will be deleted from the TV’s USB drive as soon as the TV is online. This cannot be undone.`, confirmLabel: "Remove", danger: true })) cmd("remove_movie", { name: m.name }, "Queued: it will be deleted from the TV as soon as the TV is online.");
-                  }}>Remove</button>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul className="sh-movies">
+              {moviesPage.items.map((m) => (
+                <li key={m.name}>
+                  <div><b>{m.name}</b><span>{fmtBytes(m.size)}</span></div>
+                  <div className="sh-row">
+                    {state === "on" && <button className="rd-btn rd-btn--quiet" onClick={() => cmd("play_movie", { name: m.name }, `Playing ${m.name}…`)}>Play on TV</button>}
+                    <button className="rd-btn rd-btn--danger-quiet" onClick={async () => {
+                      if (await confirm.ask({ title: "Remove from the USB drive?", message: `“${m.name}” will be deleted from the TV’s USB drive as soon as the TV is online. This cannot be undone.`, confirmLabel: "Remove", danger: true })) cmd("remove_movie", { name: m.name }, "Queued: it will be deleted from the TV as soon as the TV is online.");
+                    }}>Remove</button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <HomePagination pagination={moviesPage} label="TV movies" />
+          </>
         ) : <p className="sh-dim">No movies on the USB drive.</p>}
         <div className="sh-row"><button className="rd-btn rd-btn--quiet" onClick={() => cmd("sync_now", {}, "Asking the TV to sync…")}>Sync now</button></div>
       </div>
@@ -210,7 +217,9 @@ function HubCard({ device, send, onChanged }) {
   const [showOld, setShowOld] = useState(false);
   const smart = s.agent === "stashr-hub";
   const { fresh, old } = splitStale(device.lan);
-  const groups = groupByRoom(fresh);
+  const freshPage = useHomePagination(fresh, 24);
+  const oldPage = useHomePagination(old, 16);
+  const groups = groupByRoom(freshPage.items);
   const up = (device.lan || []).filter((d) => d.up).length;
   const unnamed = fresh.filter((d) => !d.label && !d.tag).length;
   const sendHub = smart ? send : null;
@@ -244,10 +253,11 @@ function HubCard({ device, send, onChanged }) {
           <ul className="sh-lan">{rows.map((r) => <LanRow key={r.key} device={device} row={r} rows={device.lan} onChanged={onChanged} send={sendHub} />)}</ul>
         </div>
       )) : <p className="sh-dim">{live || !old.length ? "No devices seen yet. The first scan takes about a minute." : "No device was seen in the last day. They appear again when the tablet is on and has scanned."}</p>}
+      <HomePagination pagination={freshPage} label="Wi-Fi devices" />
       {old.length ? (
         <div className="sh-block">
           <button className="rd-btn rd-btn--quiet" onClick={() => setShowOld(!showOld)} aria-expanded={showOld}>{showOld ? "Hide" : "Show"} {old.length} device{old.length > 1 ? "s" : ""} not seen for a day</button>
-          {showOld ? <ul className="sh-lan">{old.map((r) => <LanRow key={r.key} device={device} row={r} rows={device.lan} onChanged={onChanged} send={sendHub} />)}</ul> : null}
+          {showOld ? <><ul className="sh-lan">{oldPage.items.map((r) => <LanRow key={r.key} device={device} row={r} rows={device.lan} onChanged={onChanged} send={sendHub} />)}</ul><HomePagination pagination={oldPage} label="older Wi-Fi devices" /></> : null}
         </div>
       ) : null}
       <Pending commands={device.commands} />
@@ -279,14 +289,13 @@ function DeviceMenu({ device, onChanged }) {
 
 /** Movies from a Google Drive folder to the TV's USB drive, through a Google account connected right here (Photo Cloud is not needed). */
 /** Every movie the TV is downloading or has downloaded lately: how much is here, the status, when it started, the speed, the time left. */
-function DownloadsList({ tvs }) {
-  const withRows = (tvs || []).map((tv) => ({ tv, rows: downloadRows(tv.status) })).filter((x) => x.rows.length);
-  if (!withRows.length) return null;
-  return withRows.map(({ tv, rows }) => (
-    <div key={tv.id} className="sh-dl">
+function TvDownloads({ tv, rows }) {
+  const page = useHomePagination(rows, 8);
+  return (
+    <div className="sh-dl">
       <h4 className="sh-dl__title">Downloads on {tv.name} <span className="sh-dim">· TV seen {ago(tv.lastSeen)}</span></h4>
       <ul className="sh-movies">
-        {rows.map((r) => (
+        {page.items.map((r) => (
           <li key={r.name} className={"sh-dl__row is-" + r.status}>
             <div className="sh-dl__main">
               <b>{r.name}</b>
@@ -305,8 +314,15 @@ function DownloadsList({ tvs }) {
           </li>
         ))}
       </ul>
+      <HomePagination pagination={page} label={`downloads on ${tv.name}`} />
     </div>
-  ));
+  );
+}
+
+function DownloadsList({ tvs }) {
+  const withRows = (tvs || []).map((tv) => ({ tv, rows: downloadRows(tv.status) })).filter((x) => x.rows.length);
+  if (!withRows.length) return null;
+  return withRows.map(({ tv, rows }) => <TvDownloads key={tv.id} tv={tv} rows={rows} />);
 }
 
 function MoviesCard({ tvs }) {
@@ -343,6 +359,7 @@ function MoviesCard({ tvs }) {
   }, []);
   useEffect(() => { load(); }, [load]);
   usePolling(load, 20000);
+  const waitingPage = useHomePagination(data?.waiting || [], 8);
 
   const save = async (e) => {
     e.preventDefault();
@@ -355,30 +372,43 @@ function MoviesCard({ tvs }) {
   if (!data) return null;
   const chosen = data.connections.find((c) => c.id === account);
   return (
-    <Section title="Movies from Google Drive" subtitle="Put a movie in the Drive folder and the TV copies it to its USB drive on its own.">
+    <Section id="sh-google-drive-movies" title="Movies from Google Drive" subtitle="Put a movie in the Drive folder and the TV copies it to its USB drive on its own.">
       {data.connections.length === 0 ? (
-        <div className="sh-movies-form">
-          <p className="sh-dim">Connect the Google account whose Drive holds your movies. Photo Cloud is not needed.</p>
-          <label className="sh-switch">
-            <input type="checkbox" checked={fullAccess} onChange={(e) => setFullAccess(e.target.checked)} />
-            Also allow removing a movie from Drive after it reaches the TV (asks for full Drive access)
-          </label>
-          <div className="sh-row"><button className="rd-btn rd-btn--primary" type="button" onClick={connectGoogle} disabled={busy}>Connect Google Drive</button></div>
+        <div className="sh-editor">
+          <div className="sh-field-section">
+            <h4 className="sh-h">Google Drive connection</h4>
+            <p className="sh-dim">Connect the Google account whose Drive holds your movies. Photo Cloud is not needed.</p>
+            <label className="sh-switch">
+              <input type="checkbox" checked={fullAccess} onChange={(e) => setFullAccess(e.target.checked)} />
+              Also allow removing a movie from Drive after it reaches the TV (asks for full Drive access)
+            </label>
+            <div className="sh-form-actions"><button className="rd-btn rd-btn--primary" type="button" onClick={connectGoogle} disabled={busy}>Connect Google Drive</button></div>
+          </div>
         </div>
       ) : (
-        <form className="sh-movies-form" onSubmit={save}>
-          <div className="sh-row">
-            <select value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Google account">
-              {data.connections.map((c) => <option key={c.id} value={c.id}>{c.label}{c.email ? ` · ${c.email}` : ""}</option>)}
-            </select>
-            <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Paste the Drive folder link" aria-label="Drive folder link" style={{ flex: "1 1 18rem" }} />
-            <button className="rd-btn rd-btn--primary" type="submit" disabled={busy || !folder.trim()}>Save</button>
+        <form className="sh-editor" onSubmit={save}>
+          <div className="sh-field-section">
+            <h4 className="sh-h">Drive source</h4>
+            <div className="sh-form-grid">
+              <label>Google account
+                <select value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Google account">
+                  {data.connections.map((c) => <option key={c.id} value={c.id}>{c.label}{c.email ? ` · ${c.email}` : ""}</option>)}
+                </select>
+              </label>
+              <label className="sh-form-grid__wide">Folder link
+                <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Paste the Drive folder link" aria-label="Drive folder link" />
+              </label>
+            </div>
+            <div className="sh-form-actions"><button className="rd-btn rd-btn--primary" type="submit" disabled={busy || !folder.trim()}>Save source</button></div>
           </div>
-          <label className="sh-switch" title={chosen && !chosen.canDelete ? "This Google connection can only read Drive." : ""}>
-            <input type="checkbox" checked={del} disabled={chosen && !chosen.canDelete} onChange={(e) => setDel(e.target.checked)} />
-            Remove a movie from Drive once the TV has it on the USB drive
-          </label>
-          {chosen && !chosen.canDelete ? <p className="sh-dim">Removing needs full Drive access. This Google account was connected read-only, so movies stay in Drive and the USB drive mirrors the folder. Reconnect it with full Drive access to switch on removal.</p> : null}
+          <div className="sh-field-section">
+            <h4 className="sh-h">After a successful sync</h4>
+            <label className="sh-switch" title={chosen && !chosen.canDelete ? "This Google connection can only read Drive." : ""}>
+              <input type="checkbox" checked={del} disabled={chosen && !chosen.canDelete} onChange={(e) => setDel(e.target.checked)} />
+              Remove a movie from Drive once the TV has it on the USB drive
+            </label>
+            {chosen && !chosen.canDelete ? <p className="sh-dim">Removing needs full Drive access. This Google account was connected read-only, so movies stay in Drive and the USB drive mirrors the folder. Reconnect it with full Drive access to switch on removal.</p> : null}
+          </div>
         </form>
       )}
       {data.needsReconnect ? (
@@ -388,16 +418,22 @@ function MoviesCard({ tvs }) {
         </div>
       ) : data.error ? <p className="sh-bad" role="alert">{data.error}</p> : null}
       {data.connections.length > 0 ? (
-        <div className="sh-row">
-          <button className="rd-btn rd-btn--quiet" type="button" onClick={connectGoogle} disabled={busy}>{data.error && /401|reconnect|not connected/i.test(data.error) ? "Reconnect Google Drive" : "Connect another Google account"}</button>
-          <label className="sh-switch"><input type="checkbox" checked={fullAccess} onChange={(e) => setFullAccess(e.target.checked)} /> Full Drive access (to remove movies after sync)</label>
+        <div className="sh-field-section">
+          <h4 className="sh-h">Additional Google account</h4>
+          <div className="sh-form-actions">
+            <label className="sh-switch"><input type="checkbox" checked={fullAccess} onChange={(e) => setFullAccess(e.target.checked)} /> Full Drive access for the next account (to remove movies after sync)</label>
+            <button className="rd-btn rd-btn--quiet" type="button" onClick={connectGoogle} disabled={busy}>{data.error && /401|reconnect|not connected/i.test(data.error) ? "Reconnect Google Drive" : "Connect another Google account"}</button>
+          </div>
         </div>
       ) : null}
       {data.lastDelete?.error ? <p className="sh-bad">Could not remove “{data.lastDelete.name}” from Drive: {data.lastDelete.error}</p> : null}
       <DownloadsList tvs={tvs} />
       {data.waiting ? (
         data.waiting.length ? (
-          <ul className="sh-movies">{data.waiting.map((m) => <li key={m.name}><div><b>{m.name}</b><span>{fmtBytes(m.size)} · waiting in Drive for the TV</span></div></li>)}</ul>
+          <>
+            <ul className="sh-movies">{waitingPage.items.map((m) => <li key={m.name}><div><b>{m.name}</b><span>{fmtBytes(m.size)} · waiting in Drive for the TV</span></div></li>)}</ul>
+            <HomePagination pagination={waitingPage} label="movies waiting in Drive" />
+          </>
         ) : <p className="sh-dim">The Drive folder has no movies waiting.</p>
       ) : null}
     </Section>
@@ -433,10 +469,26 @@ export default function SmartHome() {
   const list = devices || [];
   const smartHub = list.find((d) => d.kind === "hub" && d.status?.agent === "stashr-hub");
   const phones = list.filter((d) => d.kind === "phone");
+  const eventsPage = useHomePagination(events, 12);
 
-  const TABS = [["overview", "Overview"], ["devices", "Devices"], ["security", "Camera & alerts"], ["automations", "Automations"], ["insights", "Insights"], ["media", "Media & network"], ["health", "Health"]];
-  const [tab, setTabState] = useState(() => { try { const t = localStorage.getItem("smartHomeTab"); return TABS.some(([k]) => k === t) ? t : "overview"; } catch { return "overview"; } });
-  const goTo = (t) => { setTabState(t); try { localStorage.setItem("smartHomeTab", t); } catch { /* optional */ } window.scrollTo?.({ top: 0 }); };
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [tab, setTabState] = useState(() => {
+    const fromUrl = searchParams.get("tab");
+    if (SMART_HOME_TABS.some(([key]) => key === fromUrl)) return fromUrl;
+    try { const stored = localStorage.getItem("smartHomeTab"); return SMART_HOME_TABS.some(([key]) => key === stored) ? stored : "overview"; }
+    catch { return "overview"; }
+  });
+  useEffect(() => {
+    const fromUrl = searchParams.get("tab");
+    if (SMART_HOME_TABS.some(([key]) => key === fromUrl)) setTabState(fromUrl);
+    else if (fromUrl) setTabState("overview");
+  }, [searchParams]);
+  const goTo = (t) => {
+    setTabState(t);
+    try { localStorage.setItem("smartHomeTab", t); } catch { /* optional */ }
+    setSearchParams((current) => { const next = new URLSearchParams(current); next.set("tab", t); return next; });
+    window.scrollTo?.({ top: 0 });
+  };
 
   return (
     <main className="sh-page">
@@ -445,15 +497,18 @@ export default function SmartHome() {
       </header>
       {error ? <p className="sh-bad" role="alert">{error}</p> : null}
       <nav className="sh-tabs" aria-label="Smart home sections">
-        {TABS.map(([k, label]) => <button key={k} type="button" className={"sh-tab" + (tab === k ? " is-on" : "")} aria-current={tab === k ? "page" : undefined} onClick={() => goTo(k)}>{label}</button>)}
+        {SMART_HOME_TABS.map(([k, label]) => <button key={k} type="button" className={"sh-tab" + (tab === k ? " is-on" : "")} aria-current={tab === k ? "page" : undefined} onClick={() => goTo(k)}>{label}</button>)}
       </nav>
       {tab === "overview" ? (<CardBoundary key="overview"><>
         {(() => { const c = healthCounts(list); return c.bad ? <p className="sh-bad" role="status">{c.bad} thing{c.bad > 1 ? "s" : ""} on your devices need{c.bad > 1 ? "" : "s"} fixing. <button type="button" className="rd-btn rd-btn--quiet" onClick={() => goTo("health")}>Open the health check</button></p> : null; })()}
         <HomeScreenCard />
         <FeaturesCard home={home} devices={list} goTo={goTo} />
-        <Section title="What happened" subtitle="The last 60 days are kept">
+        <Section id="sh-home-events" title="What happened" subtitle="The last 60 days are kept">
           {events.length ? (
-            <ul className="sh-events">{events.map((e) => <li key={e.id}><span>{ago(e.at)}</span><b>{e.text}</b></li>)}</ul>
+            <>
+              <ul className="sh-events">{eventsPage.items.map((e) => <li key={e.id}><span>{ago(e.at)}</span><b>{e.text}</b></li>)}</ul>
+              <HomePagination pagination={eventsPage} label="home events" />
+            </>
           ) : <p className="sh-dim">Nothing yet.</p>}
         </Section>
       </></CardBoundary>) : null}

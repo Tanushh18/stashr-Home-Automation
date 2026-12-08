@@ -14,6 +14,7 @@ export function navGroups(profile) {
       label: "Vault",
       items: [
         { to: "/dashboard", label: "Overview", icon: "home" },
+        { to: "/index", label: "All functions", icon: "apps" },
         { to: "/passwords", label: "Passwords", icon: "key" },
         { to: "/security-center", label: "Security", icon: "shield" },
       ],

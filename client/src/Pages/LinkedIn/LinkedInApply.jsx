@@ -162,7 +162,7 @@ function SettingsCard({ s, onSaved }) {
     } catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); }
   };
   return (
-    <Section title="Settings" subtitle="India time. One application at a time, never while the tablet sends a WhatsApp message or a reminder.">
+    <Section id="linkedin-settings" title="Settings" subtitle="India time. One application at a time, never while the tablet sends a WhatsApp message or a reminder.">
       <div className="wa-row">
         <label className="wa-label">Applications a day <input className="wa-input is-short" type="number" min="1" max="50" value={f.dailyLimit} onChange={(e) => set("dailyLimit", e.target.value)} /></label>
         <label className="wa-label">Gap from (minutes) <input className="wa-input is-short" type="number" min="1" value={f.gapMin} onChange={(e) => set("gapMin", e.target.value)} /></label>
@@ -198,7 +198,7 @@ function NaukriCard({ n, counts, onSaved }) {
     searches: f.searchesText.split("\n").map((l) => l.split("|")).filter((p) => p[0] && p[0].trim()).map((p) => ({ keywords: p[0].trim(), location: (p[1] || "").trim() }))
   }, "Naukri settings saved.");
   return (
-    <Section title={`Naukri: ${!n.enabled ? "off" : n.submit ? "on, applying" : "on, dry run (reads jobs, never presses Apply)"}`}
+    <Section id="naukri-settings" title={`Naukri: ${!n.enabled ? "off" : n.submit ? "on, applying" : "on, dry run (reads jobs, never presses Apply)"}`}
       subtitle={`${n.from}–${n.to} · at most ${n.dailyLimit} a day · ${n.gapMin}–${n.gapMax} minutes apart${n.enabled && n.lastStatus ? ` · now: ${STATUS_TEXT[n.lastStatus] || n.lastStatus}` : ""}. Same answers, Telegram questions and tablet rules as LinkedIn; one of them runs at a time.`}
       actions={<span className="wa-row" style={{ margin: 0 }}>
         <label className="wa-check"><input type="checkbox" checked={!!n.enabled} disabled={busy} onChange={() => toggle("enabled")} /> On</label>
@@ -249,7 +249,7 @@ function RunLog() {
   usePolling(load, 15000);
   const lines = (res && res.lines) || [];
   return (
-    <Section title="Run log" subtitle="Every step, newest first: what the server decided each minute (dispatch), what each search found (search), and what the tablet did. Refreshes by itself."
+    <Section id="linkedin-run-log" title="Run log" subtitle="Every step, newest first: what the server decided each minute (dispatch), what each search found (search), and what the tablet did. Refreshes by itself."
       actions={<span className="wa-row" style={{ margin: 0 }}>
         <select className="wa-input is-short" value={src} onChange={(e) => { setSrc(e.target.value); setPage(1); }}><option value="all">All</option><option value="server">Server</option><option value="tablet">Tablet</option></select>
         <label className="wa-check"><input type="checkbox" checked={problems} onChange={() => { setProblems((v) => !v); setPage(1); }} /> Problems only</label>
@@ -332,7 +332,7 @@ export default function LinkedInApply() {
       <header className="rd-pagehead"><h1>Job auto-apply: LinkedIn and Naukri</h1><p>The tablet searches LinkedIn (and Naukri) for jobs that fit your resume and fills their Easy Apply forms. Unknown questions get an AI draft from your saved resume and answer bank when it can. Review or edit each draft before saving; personal details it cannot verify are still left for you. It learns every night.</p></header>
       {error ? <p className="wa-error">{error}</p> : null}
 
-      <Section title={!s.enabled ? "Off" : s.submit ? "On: applying" : "On: dry run (fills forms, never submits)"}
+      <Section id="linkedin-send-control" title={!s.enabled ? "Off" : s.submit ? "On: applying" : "On: dry run (fills forms, never submits)"}
         subtitle={`${s.from}–${s.to} · at most ${s.dailyLimit} a day · ${s.gapMin}–${s.gapMax} minutes apart${s.nextAt && new Date(s.nextAt) > new Date() ? ` · next not before ${when(s.nextAt)}` : ""}${s.enabled && s.lastStatus ? ` · now: ${STATUS_TEXT[s.lastStatus] || s.lastStatus}` : ""}`}
         actions={<span className="wa-row" style={{ margin: 0 }}>
           <label className="wa-check"><input type="checkbox" checked={!!s.enabled} disabled={busy} onChange={() => toggle("enabled")} /> On</label>
@@ -354,13 +354,13 @@ export default function LinkedInApply() {
         ready: nk.ready || 0 }} /> : null}
 
       {pending.length ? (
-        <Section title="Questions waiting for you" subtitle="Each unanswered field gets a resume-grounded AI draft when possible (Groq/cloud first, your trained local model as fallback). Review or edit before saving; personal or unknown facts are never guessed.">
+        <Section id="linkedin-questions" title="Questions waiting for you" subtitle="Each unanswered field gets a resume-grounded AI draft when possible (Groq/cloud first, your trained local model as fallback). Review or edit before saving; personal or unknown facts are never guessed.">
           <div className="wa-table-wrap"><table className="wa-table"><tbody>{pendingPg.rows.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} />)}</tbody></table></div>
           <Pager page={pendingPg.page} pages={pendingPg.pages} total={pending.length} pageSize={pendSize} shown={pendingPg.rows.length} onPage={setPendPage} onSize={(n) => { setPendSize(n); setPendPage(1); }} />
         </Section>
       ) : null}
 
-      <Section title="Jobs" subtitle="Tap a job to see every step the tablet took." actions={
+      <Section id="linkedin-jobs" title="Jobs" subtitle="Tap a job to see every step the tablet took." actions={
         <select className="wa-input is-short" value={filter} onChange={(e) => { setFilter(e.target.value); setJobsPage(1); }}>{FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}>
         {jobsData === null ? <p className="wa-muted">Loading…</p> : jobsData.total === 0 ? <p className="wa-muted">Nothing here yet. When it is on, the tablet searches within a few minutes.</p> : (
           <div className="wa-table-wrap"><table className="wa-table">
@@ -371,7 +371,7 @@ export default function LinkedInApply() {
         {jobsData && jobsData.total > 0 ? <Pager page={jobsData.page} pages={jobsData.pages} total={jobsData.total} pageSize={jobsData.pageSize} shown={jobRows.length} onPage={setJobsPage} onSize={(n) => { setJobsSize(n); setJobsPage(1); }} /> : null}
       </Section>
 
-      <Section title="What the model knows" subtitle={`${known.length} answered questions. ${s.lastLearn ? `Last learning ${when(s.lastLearn.at)}: merged ${s.lastLearn.merged}, trusted ${s.lastLearn.promoted}, ${s.lastLearn.titleWords || 0} title words weighted, ${s.lastLearn.rescored || 0} jobs re-scored${(s.lastLearn.learnedAvoid || []).length ? `, avoiding ${s.lastLearn.learnedAvoid.join(", ")}` : ""}.` : "It has not learned yet."}`}
+      <Section id="linkedin-answer-bank" title="What the model knows" subtitle={`${known.length} answered questions. ${s.lastLearn ? `Last learning ${when(s.lastLearn.at)}: merged ${s.lastLearn.merged}, trusted ${s.lastLearn.promoted}, ${s.lastLearn.titleWords || 0} title words weighted, ${s.lastLearn.rescored || 0} jobs re-scored${(s.lastLearn.learnedAvoid || []).length ? `, avoiding ${s.lastLearn.learnedAvoid.join(", ")}` : ""}.` : "It has not learned yet."}`}
         actions={<button className="rd-btn" disabled={busy} onClick={learn}>Learn now</button>}>
         {known.length === 0 ? <p className="wa-muted">Empty. It fills as forms are seen.</p> : (
           <div className="wa-table-wrap"><table className="wa-table">

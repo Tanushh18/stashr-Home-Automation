@@ -1,6 +1,16 @@
 /* Small rules for the Smart home page, kept apart from React so they can be tested. */
 
 /** "off" (not reporting), "standby" (reporting, screen off), "on", or "idle" for a hub that is reporting. */
+/** Clamp a page safely and return its visible slice plus display metadata. */
+export function paginateItems(items, page = 1, pageSize = 8) {
+  const rows = Array.isArray(items) ? items : [];
+  const size = Math.max(1, Math.floor(Number(pageSize) || 8));
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const currentPage = Math.min(pages, Math.max(1, Math.floor(Number(page) || 1)));
+  const start = (currentPage - 1) * size;
+  return { items: rows.slice(start, start + size), page: currentPage, pageSize: size, pages, total: rows.length, start, end: Math.min(start + size, rows.length) };
+}
+
 export function stateOf(device) {
   if (!device || !device.online) return "off";
   if (device.kind === "tv") return device.status?.screen === "off" ? "standby" : "on";

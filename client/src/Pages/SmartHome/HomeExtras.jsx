@@ -10,7 +10,36 @@ import { errorMessage } from "../Render/renderUtils";
 import { ago, fmtBytes, fmtMinutes, daysLabel, stepLabel, STEP_CHOICES } from "../../lib/smartHome";
 import { TvTimeChart, SpeedChart, CommuteChart, PlaceTrailChart } from "./HomeCharts";
 import { MapPicker, PlaceMap } from "./HomeMap";
-import { parseCoords, batteryOf, healthItems, healthReport, wakeState } from "../../lib/smartHome";
+import { parseCoords, batteryOf, healthItems, healthReport, wakeState, paginateItems } from "../../lib/smartHome";
+
+const HOME_PAGE_SIZES = [8, 12, 20, 24, 48];
+
+/** Shared pagination state for Smart Home lists that can grow beyond a compact card. */
+export function useHomePagination(items = [], initialPageSize = 8) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(initialPageSize);
+  const result = paginateItems(items, page, pageSize);
+  useEffect(() => { if (page !== result.page) setPage(result.page); }, [page, result.page]);
+  return { ...result, setPage, setPageSize };
+}
+
+export function HomePagination({ pagination, label = "items" }) {
+  const { total, pageSize, page, pages, start, end, setPage, setPageSize } = pagination;
+  if (total <= pageSize) return null;
+  return (
+    <nav className="sh-pagination" aria-label={`${label} pagination`}>
+      <span className="sh-pagination__count">Showing <b>{start + 1}–{end}</b> of {total} {label}</span>
+      <div className="sh-pagination__controls">
+        <label className="sh-pagination__size">Rows <select value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }} aria-label={`Rows per page for ${label}`}>
+          {HOME_PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select></label>
+        <button type="button" className="rd-btn rd-btn--quiet" onClick={() => setPage(page - 1)} disabled={page <= 1}>Previous</button>
+        <span className="sh-pagination__page" aria-live="polite">Page {page} of {pages}</span>
+        <button type="button" className="rd-btn rd-btn--quiet" onClick={() => setPage(page + 1)} disabled={page >= pages}>Next</button>
+      </div>
+    </nav>
+  );
+}
 
 /** The settings every card here edits, loaded once. */
 export function useHomeSettings() {
@@ -34,6 +63,7 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
   const { ask, dialog } = useConfirm();
   const [merging, setMerging] = useState({ id: "", into: "" });
   const linked = devices.filter((d) => d.kind === "hub" || d.kind === "tv" || d.kind === "phone");
+  const linkedPage = useHomePagination(linked, 8);
   useEffect(() => { getHubCode().then((r) => setCode(r.code)).catch(() => {}); }, []);
   const copy = async () => { try { await navigator.clipboard.writeText(code); toast.success("Code copied."); } catch { toast.error("Could not copy. Select the code and copy it."); } };
   const renew = async () => {
@@ -61,7 +91,7 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
     catch (err) { toast.error(errorMessage(err, "Could not make a code.")); }
   };
   return (
-    <Section title="Link the home tablet or TV" subtitle="Install Stashr Hub on the always-on tablet, or Stashr TV on the TV (Apps page), then type this code and a name. No password is needed on them.">
+    <Section id="sh-link-home-device" title="Link the home tablet or TV" subtitle="Install Stashr Hub on the always-on tablet, or Stashr TV on the TV (Apps page), then type this code and a name. No password is needed on them.">
       <div className="sh-editor">
         <b>Home-device code (Stashr Hub and Stashr TV)</b>
         <div className="sh-row"><code className="sh-code" aria-label="Home-device code">{code || "…"}</code><button className="rd-btn rd-btn--quiet" onClick={copy} disabled={!code}>Copy</button><button className="rd-btn rd-btn--quiet" onClick={renew}>New code</button></div>
@@ -70,7 +100,8 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
       <div className="sh-editor">
         <b>Linked now</b>
         {linked.length ? (
-          <ul className="sh-people sh-linked">{linked.map((d) => {
+          <>
+          <ul className="sh-people sh-linked">{linkedPage.items.map((d) => {
             const others = linked.filter((x) => x.id !== d.id && x.kind === d.kind && !x.viaHub);
             const open = merging.id === d.id;
             return (
@@ -96,6 +127,8 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
               </li>
             );
           })}</ul>
+          <HomePagination pagination={linkedPage} label="linked devices" />
+          </>
         ) : <p className="sh-dim">Nothing is linked yet. Type the code above on the tablet or TV.</p>}
       </div>
       <details className="sh-table"><summary>One-time code instead (15 minutes, works once)</summary>
@@ -117,10 +150,11 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
 /* ───────── who is home ───────── */
 
 export function PeopleCard({ people }) {
+  const peoplePage = useHomePagination(people || [], 8);
   return (
-    <Section title="Who is home" subtitle="From the Wi-Fi: give a device a person in its Name / room, or pair that person's phone.">
-      {people && people.length ? (
-        <ul className="sh-people">{people.map((p) => {
+    <Section id="sh-who-is-home" title="Who is home" subtitle="From the Wi-Fi: give a device a person in its Name / room, or pair that person's phone.">
+      {people && people.length ? (<>
+        <ul className="sh-people">{peoplePage.items.map((p) => {
           // A location older than 12 minutes is where the phone last was, not where it is: it is worded and dimmed as "last known".
           const lastKnown = Boolean(p.stale) || (!p.home && p.fixAgeMin !== undefined && p.fixAgeMin > 12);
           const fixAge = p.fixAgeMin !== undefined ? ago(Date.now() - p.fixAgeMin * 60000) : "";
@@ -131,6 +165,8 @@ export function PeopleCard({ people }) {
             </li>
           );
         })}</ul>
+        <HomePagination pagination={peoplePage} label="people" />
+        </>
       ) : <p className="sh-dim">Nobody is set up yet. Open a Wi-Fi device's Name / room and type whose it is.</p>}
     </Section>
   );
@@ -142,6 +178,7 @@ const pct = (s) => (s && s.total ? Math.round(100 * (1 - s.free / s.total)) : nu
 
 export function PhonesCard({ phones, onChanged }) {
   const confirm = useConfirm();
+  const phonesPage = useHomePagination(phones || [], 8);
   if (!phones.length) return null;
   const rename = async (p) => {
     const who = window.prompt("Whose phone is this?", p.person || p.name);
@@ -153,9 +190,9 @@ export function PhonesCard({ phones, onChanged }) {
     try { await removeHomeDevice(p.id); onChanged(); } catch (e) { toast.error(errorMessage(e, "Could not remove it.")); }
   };
   return (
-    <Section title="Family phones" subtitle="Each phone with Stashr Hub reports its health about every 15 minutes, and when it joins the Wi-Fi.">
+    <Section id="sh-family-phones" title="Family phones" subtitle="Each phone with Stashr Hub reports its health about every 15 minutes, and when it joins the Wi-Fi.">
       {confirm.dialog}
-      <ul className="sh-phones">{phones.map((p) => {
+      <ul className="sh-phones">{phonesPage.items.map((p) => {
         const s = p.status || {}, used = pct(s.storage), bat = batteryOf(s);
         return (
           <li key={p.id}>
@@ -177,6 +214,7 @@ export function PhonesCard({ phones, onChanged }) {
           </li>
         );
       })}</ul>
+      <HomePagination pagination={phonesPage} label="family phones" />
     </Section>
   );
 }
@@ -201,7 +239,7 @@ export function AlertsCard({ home }) {
     catch (e) { toast.error(errorMessage(e, "Could not make it.")); } finally { setBusy(false); }
   };
   return (
-    <Section title="Alerts and daily briefs" subtitle="Sent to your Telegram bot (connect it in Settings). Everything is also in “What happened”.">
+    <Section id="sh-alerts-daily-briefs" title="Alerts and daily briefs" subtitle="Sent to your Telegram bot (connect it in Settings). Everything is also in “What happened”.">
       <div className="sh-grid2">
         <div className="sh-controls">
           <h4 className="sh-h">Tell me when</h4>
@@ -273,7 +311,7 @@ export function TvTimeCard({ home }) {
   const today = data.days[data.days.length - 1];
   const week = data.days.slice(-7).reduce((a, d) => a + d.minutes, 0);
   return (
-    <Section title="TV time and daily limit" subtitle={`Today ${fmtMinutes(today.minutes)} · this week ${fmtMinutes(week)} (${fmtMinutes(week / 7)} a day)`}>
+    <Section id="sh-tv-time-limit" title="TV time and daily limit" subtitle={`Today ${fmtMinutes(today.minutes)} · this week ${fmtMinutes(week)} (${fmtMinutes(week / 7)} a day)`}>
       <TvTimeChart days={data.days} limit={s.tvLimit.minutes} />
       <form className="sh-row" onSubmit={(e) => { e.preventDefault(); save({ tvLimit: { minutes: Number(mins) || 0 } }, Number(mins) ? "Daily TV limit saved." : "No TV limit."); }}>
         <span className="sh-dim">Daily limit</span>
@@ -309,6 +347,7 @@ function StepPicker({ steps, setSteps }) {
 export function ScenesCard({ home }) {
   const { settings: s, setSettings } = home;
   const [draft, setDraft] = useState(null);
+  const scenesPage = useHomePagination(s?.scenes || [], 8);
   if (!s) return null;
   const run = async (sc) => { try { const r = await runHomeScene(sc.id); toast.success(r.sent ? `${sc.name}: sent ${r.sent} command${r.sent > 1 ? "s" : ""}.` : `${sc.name}: no device is ready for it.`); } catch (e) { toast.error(errorMessage(e, "Could not run it.")); } };
   const store = async (scenes) => {
@@ -316,12 +355,19 @@ export function ScenesCard({ home }) {
     catch (e) { toast.error(errorMessage(e, "Could not save.")); }
   };
   return (
-    <Section title="Scenes" subtitle="One tap (or say its name to Ask Stashr or the tablet) runs several commands.">
-      <div className="sh-row">{s.scenes.map((sc) => <button key={sc.id} className="rd-btn rd-btn--primary" onClick={() => run(sc)} title={sc.steps.map(stepLabel).join(" → ")}>{sc.name}</button>)}</div>
+    <Section id="sh-scenes" title="Scenes" subtitle="One tap (or say its name to Ask Stashr or the tablet) runs several commands.">
+      <div className="sh-row">{scenesPage.items.map((sc) => <button key={sc.id} className="rd-btn rd-btn--primary" onClick={() => run(sc)} title={sc.steps.map(stepLabel).join(" → ")}>{sc.name}</button>)}</div>
+      <HomePagination pagination={scenesPage} label="scenes" />
       {draft ? (
         <form className="sh-editor" onSubmit={(e) => { e.preventDefault(); store(draft.index === -1 ? [...s.scenes, draft.scene] : s.scenes.map((x, i) => (i === draft.index ? draft.scene : x))); }}>
-          <input value={draft.scene.name} onChange={(e) => setDraft({ ...draft, scene: { ...draft.scene, name: e.target.value } })} placeholder="Scene name, e.g. Movie night" maxLength={40} aria-label="Scene name" />
-          <StepPicker steps={draft.scene.steps} setSteps={(steps) => setDraft({ ...draft, scene: { ...draft.scene, steps } })} />
+          <div className="sh-field-section">
+            <h4 className="sh-h">Scene details</h4>
+            <input value={draft.scene.name} onChange={(e) => setDraft({ ...draft, scene: { ...draft.scene, name: e.target.value } })} placeholder="Scene name, e.g. Movie night" maxLength={40} aria-label="Scene name" />
+          </div>
+          <div className="sh-field-section">
+            <h4 className="sh-h">Actions in this scene</h4>
+            <StepPicker steps={draft.scene.steps} setSteps={(steps) => setDraft({ ...draft, scene: { ...draft.scene, steps } })} />
+          </div>
           <div className="sh-row">
             <button className="rd-btn rd-btn--primary" type="submit" disabled={!draft.scene.name.trim() || !draft.scene.steps.length}>Save scene</button>
             {draft.index >= 0 ? <button type="button" className="rd-btn rd-btn--danger-quiet" onClick={() => store(s.scenes.filter((_, i) => i !== draft.index))}>Delete</button> : null}
@@ -345,6 +391,7 @@ const WEEK = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export function SchedulesCard({ home }) {
   const { settings: s, setSettings } = home;
   const [draft, setDraft] = useState(null);
+  const schedulesPage = useHomePagination(s?.schedules || [], 8);
   if (!s) return null;
   const store = async (schedules) => {
     try { const r = await saveHomeSchedules(schedules); setSettings({ ...s, schedules: r.schedules }); setDraft(null); toast.success("Schedules saved."); }
@@ -352,27 +399,41 @@ export function SchedulesCard({ home }) {
   };
   const blank = { name: "", time: "23:00", days: [], steps: [STEP_CHOICES[0].step, STEP_CHOICES[1].step], enabled: true };
   return (
-    <Section title="Schedules" subtitle={`Commands at a time of day, in ${s.timezone}. E.g. 23:00 pause the TV, 07:30 open the news.`}>
-      {s.schedules.length ? (
-        <ul className="sh-lan">{s.schedules.map((sc, i) => (
+    <Section id="sh-schedules" title="Schedules" subtitle={`Commands at a time of day, in ${s.timezone}. E.g. 23:00 pause the TV, 07:30 open the news.`}>
+      {s.schedules.length ? (<>
+        <ul className="sh-lan">{schedulesPage.items.map((sc, pageIndex) => {
+          const i = schedulesPage.start + pageIndex;
+          return (
           <li key={sc.id}>
             <div className="sh-lan__main"><b>{sc.time} · {sc.name}</b><span>{daysLabel(sc.days)} · {sc.steps.map(stepLabel).join(" → ")}</span></div>
             <label className="sh-switch"><input type="checkbox" checked={sc.enabled !== false} onChange={(e) => store(s.schedules.map((x, j) => (j === i ? { ...x, enabled: e.target.checked } : x)))} />On</label>
             <button className="rd-btn rd-btn--quiet" onClick={() => setDraft({ index: i, sc: JSON.parse(JSON.stringify(sc)) })}>Edit</button>
           </li>
-        ))}</ul>
+        );
+        })}</ul>
+        <HomePagination pagination={schedulesPage} label="schedules" />
+        </>
       ) : <p className="sh-dim">No schedules yet.</p>}
       {draft ? (
         <form className="sh-editor" onSubmit={(e) => { e.preventDefault(); store(draft.index === -1 ? [...s.schedules, draft.sc] : s.schedules.map((x, i) => (i === draft.index ? draft.sc : x))); }}>
-          <div className="sh-row">
-            <input type="time" value={draft.sc.time} onChange={(e) => setDraft({ ...draft, sc: { ...draft.sc, time: e.target.value } })} aria-label="Time" required />
-            <input value={draft.sc.name} onChange={(e) => setDraft({ ...draft, sc: { ...draft.sc, name: e.target.value } })} placeholder="Name, e.g. Bedtime" maxLength={60} aria-label="Schedule name" />
+          <div className="sh-field-section">
+            <h4 className="sh-h">Schedule name and time</h4>
+            <div className="sh-form-grid">
+              <input type="time" value={draft.sc.time} onChange={(e) => setDraft({ ...draft, sc: { ...draft.sc, time: e.target.value } })} aria-label="Time" required />
+              <input value={draft.sc.name} onChange={(e) => setDraft({ ...draft, sc: { ...draft.sc, name: e.target.value } })} placeholder="Name, e.g. Bedtime" maxLength={60} aria-label="Schedule name" />
+            </div>
           </div>
-          <div className="sh-row sh-days" role="group" aria-label="Days">
-            {WEEK.map((d, i) => <label key={d} className={draft.sc.days.includes(i) ? "is-on" : ""}><input type="checkbox" checked={draft.sc.days.includes(i)} onChange={(e) => setDraft({ ...draft, sc: { ...draft.sc, days: e.target.checked ? [...draft.sc.days, i] : draft.sc.days.filter((x) => x !== i) } })} />{d}</label>)}
-            <span className="sh-dim">{daysLabel(draft.sc.days)}</span>
+          <div className="sh-field-section">
+            <h4 className="sh-h">Repeat on</h4>
+            <div className="sh-row sh-days" role="group" aria-label="Days">
+              {WEEK.map((d, i) => <label key={d} className={draft.sc.days.includes(i) ? "is-on" : ""}><input type="checkbox" checked={draft.sc.days.includes(i)} onChange={(e) => setDraft({ ...draft, sc: { ...draft.sc, days: e.target.checked ? [...draft.sc.days, i] : draft.sc.days.filter((x) => x !== i) } })} />{d}</label>)}
+              <span className="sh-dim">{daysLabel(draft.sc.days)}</span>
+            </div>
           </div>
-          <StepPicker steps={draft.sc.steps} setSteps={(steps) => setDraft({ ...draft, sc: { ...draft.sc, steps } })} />
+          <div className="sh-field-section">
+            <h4 className="sh-h">Device actions</h4>
+            <StepPicker steps={draft.sc.steps} setSteps={(steps) => setDraft({ ...draft, sc: { ...draft.sc, steps } })} />
+          </div>
           <div className="sh-row">
             <button className="rd-btn rd-btn--primary" type="submit" disabled={!draft.sc.steps.length}>Save schedule</button>
             {draft.index >= 0 ? <button type="button" className="rd-btn rd-btn--danger-quiet" onClick={() => store(s.schedules.filter((_, i) => i !== draft.index))}>Delete</button> : null}
@@ -406,17 +467,25 @@ function HomeSpotBlock({ home }) {
       <b>Home location · arrival time</b>
       <p className="sh-dim">With a home location, the tablet and this page show “Papa 10 minute mein aa rahe hain” for family phones that share their location and are heading home. With “real roads” on, Stashr asks the free OpenStreetMap routing service (OSRM) for the driving time and sends it only two points: the phone’s position and your home. With a Mapbox token set on the server it is the driving time for right now including live traffic; without one it is the normal driving time. Off, or if the service does not answer, it falls back to a straight-line estimate, good to a few minutes.</p>
       <MapPicker lat={Number(lat) || null} lon={Number(lon) || null} radius={spot?.radius || 200} onPick={(p) => { setLat(String(p.lat)); setLon(String(p.lon)); }} />
-      <div className="sh-row">
-        <input type="number" step="any" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="Home latitude" aria-label="Home latitude" />
-        <input type="number" step="any" value={lon} onChange={(e) => setLon(e.target.value)} placeholder="Home longitude" aria-label="Home longitude" />
-        <button type="button" className="rd-btn rd-btn--quiet" onClick={here} disabled={busy}>{busy ? "Locating…" : "Use this device’s location"}</button>
-        <button type="button" className="rd-btn rd-btn--primary" disabled={!lat || !lon} onClick={() => save({ homeSpot: { lat, lon, radius: spot?.radius || 200 } }, "Home location saved.")}>Save home</button>
-        <input value="" onChange={(e) => { const p = parseCoords(e.target.value); if (p) { setLat(String(p.lat)); setLon(String(p.lon)); } }} placeholder="…or paste coordinates / Google Maps link" aria-label="Paste coordinates or a map link" onPaste={(e) => { const p = parseCoords(e.clipboardData.getData("text")); if (p) { e.preventDefault(); setLat(String(p.lat)); setLon(String(p.lon)); } }} />
+      <div className="sh-field-section">
+        <h4 className="sh-h">Home coordinates</h4>
+        <div className="sh-form-grid">
+          <input type="number" step="any" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="Home latitude" aria-label="Home latitude" />
+          <input type="number" step="any" value={lon} onChange={(e) => setLon(e.target.value)} placeholder="Home longitude" aria-label="Home longitude" />
+          <input className="sh-form-grid__wide" value="" onChange={(e) => { const p = parseCoords(e.target.value); if (p) { setLat(String(p.lat)); setLon(String(p.lon)); } }} placeholder="Paste coordinates or Google Maps link" aria-label="Paste coordinates or a map link" onPaste={(e) => { const p = parseCoords(e.clipboardData.getData("text")); if (p) { e.preventDefault(); setLat(String(p.lat)); setLon(String(p.lon)); } }} />
+        </div>
+        <div className="sh-form-actions">
+          <button type="button" className="rd-btn rd-btn--quiet" onClick={here} disabled={busy}>{busy ? "Locating…" : "Use this device’s location"}</button>
+          <button type="button" className="rd-btn rd-btn--primary" disabled={!lat || !lon} onClick={() => save({ homeSpot: { lat, lon, radius: spot?.radius || 200 } }, "Home location saved.")}>Save home location</button>
+        </div>
       </div>
-      <div className="sh-row">
-        <label className="sh-switch"><input type="checkbox" checked={eta.enabled !== false} onChange={(e) => save({ eta: { enabled: e.target.checked } })} />Show who is on the way home</label>
-        <label className="sh-switch"><input type="checkbox" checked={eta.routing !== false} onChange={(e) => save({ eta: { routing: e.target.checked } }, e.target.checked ? "Arrival times now follow real roads." : "Arrival times use the straight line.")} />Use real roads for the arrival time</label>
-        <label className="sh-dim">Tell me when within <input type="number" min="1" max="120" value={eta.notifyMinutes || 15} onChange={(e) => save({ eta: { notifyMinutes: Number(e.target.value) } })} style={{ width: 64 }} aria-label="Minutes" /> min (Telegram)</label>
+      <div className="sh-field-section">
+        <h4 className="sh-h">Arrival settings</h4>
+        <div className="sh-form-grid sh-form-grid--settings">
+          <label className="sh-switch"><input type="checkbox" checked={eta.enabled !== false} onChange={(e) => save({ eta: { enabled: e.target.checked } })} />Show who is on the way home</label>
+          <label className="sh-switch"><input type="checkbox" checked={eta.routing !== false} onChange={(e) => save({ eta: { routing: e.target.checked } }, e.target.checked ? "Arrival times now follow real roads." : "Arrival times use the straight line.")} />Use real roads for the arrival time</label>
+          <label className="sh-switch">Tell me when within <input type="number" min="1" max="120" value={eta.notifyMinutes || 15} onChange={(e) => save({ eta: { notifyMinutes: Number(e.target.value) } })} aria-label="Minutes" /> min (Telegram)</label>
+        </div>
       </div>
     </div>
   );
@@ -428,6 +497,7 @@ export function PlacesCard({ home, phones, hasSmartHub }) {
   const { settings: s, setSettings } = home;
   const [draft, setDraft] = useState(null);
   const [locating, setLocating] = useState(false);
+  const placesPage = useHomePagination(s?.places || [], 8);
   if (!s) return null;
   const places = s.places || [];
   const store = async (list) => {
@@ -468,12 +538,14 @@ export function PlacesCard({ home, phones, hasSmartHub }) {
   };
   const phoneName = (id) => phones.find((p) => p.id === id)?.name || "phone";
   return (
-    <Section title="Places: work, school and more" subtitle="Pick a person's phone and a place (their office, school…). Stashr can tell you on Telegram when they leave or reach it, and the tablet can also send a WhatsApp message to a group. You can ask Telegram “Papa office se nikle ya nahi?” any time.">
+    <Section id="sh-saved-places" title="Places: work, school and more" subtitle="Pick a person's phone and a place (their office, school…). Stashr can tell you on Telegram when they leave or reach it, and the tablet can also send a WhatsApp message to a group. You can ask Telegram “Papa office se nikle ya nahi?” any time.">
       <HomeSpotBlock home={home} />
       {!phones.length ? <p className="sh-dim">Link a family phone first (Family locations card on the Devices tab).</p> : null}
       {!hasSmartHub ? <p className="sh-dim">The tablet needs Stashr Hub, with its Accessibility switch on (the WhatsApp card on the tablet’s dashboard).</p> : null}
-      {places.length ? (
-        <ul className="sh-lan">{places.map((pl, i) => (
+      {places.length ? (<>
+        <ul className="sh-lan">{placesPage.items.map((pl, pageIndex) => {
+          const i = placesPage.start + pageIndex;
+          return (
           <li key={pl.id}>
             <div className="sh-lan__main"><b>{pl.name} · {phoneName(pl.phone)}</b><span>{pl.tgLeave || pl.tgArrive ? `Telegram: ${pl.tgLeave && pl.tgArrive ? "leave + arrive" : pl.tgLeave ? "leave" : "arrive"} · ` : ""}{pl.group || "no WhatsApp group"} · “{pl.arriveText || "—"}” on arrive{pl.arriveFrom ? ` ${pl.arriveFrom}–${pl.arriveTo}` : ""} · “{pl.leaveText || "—"}” on leave{pl.leaveFrom ? ` ${pl.leaveFrom}–${pl.leaveTo}` : ""} · {pl.radius} m · now {pl.state === "in" ? "there" : pl.state === "out" ? "away" : "unknown"} · {pl.strictWindow ? "only inside these times" : "times are a guide"}</span></div>
             <label className="sh-switch"><input type="checkbox" checked={pl.enabled !== false} onChange={(e) => store(places.map((x, j) => (j === i ? { ...x, enabled: e.target.checked } : x)))} />On</label>
@@ -481,30 +553,62 @@ export function PlacesCard({ home, phones, hasSmartHub }) {
             <button className="rd-btn rd-btn--quiet" onClick={() => setDraft({ index: i, p: { ...pl } })}>Edit</button>
             <div className="pl-trail"><PlaceTrail place={pl} /></div>
           </li>
-        ))}</ul>
+        );
+        })}</ul>
+        <HomePagination pagination={placesPage} label="saved places" />
+        </>
       ) : <p className="sh-dim">No places yet.</p>}
       {draft ? (
         <form className="sh-editor" onSubmit={(e) => { e.preventDefault(); store(draft.index === -1 ? [...places, draft.p] : places.map((x, i) => (i === draft.index ? draft.p : x))); }}>
-          <div className="sh-row">
-            <input value={draft.p.name} onChange={(e) => set({ name: e.target.value })} placeholder="Place, e.g. Office" maxLength={40} aria-label="Place name" required />
-            <select value={draft.p.phone} onChange={(e) => set({ phone: e.target.value })} aria-label="Whose phone">{phones.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+              <div className="sh-field-section">
+            <h4 className="sh-h">Place and person</h4>
+            <div className="sh-form-grid">
+              <input value={draft.p.name} onChange={(e) => set({ name: e.target.value })} placeholder="Place name, e.g. Office" maxLength={40} aria-label="Place name" required />
+              <select value={draft.p.phone} onChange={(e) => set({ phone: e.target.value })} aria-label="Whose phone">{phones.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+            </div>
           </div>
-          <div className="sh-row">
-            <input type="number" step="any" value={draft.p.lat} onChange={(e) => set({ lat: e.target.value })} placeholder="Latitude" aria-label="Latitude" required />
-            <input type="number" step="any" value={draft.p.lon} onChange={(e) => set({ lon: e.target.value })} placeholder="Longitude" aria-label="Longitude" required />
-            <button type="button" className="rd-btn rd-btn--quiet" onClick={phoneFix}>Use this phone’s location now</button>
-            <button type="button" className="rd-btn rd-btn--quiet" onClick={here} disabled={locating}>{locating ? "Locating…" : "Use this device’s location"}</button>
+          <div className="sh-field-section">
+            <h4 className="sh-h">Location and radius</h4>
+            <div className="sh-form-grid">
+              <input type="number" step="any" value={draft.p.lat} onChange={(e) => set({ lat: e.target.value })} placeholder="Latitude" aria-label="Latitude" required />
+              <input type="number" step="any" value={draft.p.lon} onChange={(e) => set({ lon: e.target.value })} placeholder="Longitude" aria-label="Longitude" required />
+            </div>
+            <div className="sh-form-actions">
+              <button type="button" className="rd-btn rd-btn--quiet" onClick={phoneFix}>Use this phone’s location now</button>
+              <button type="button" className="rd-btn rd-btn--quiet" onClick={here} disabled={locating}>{locating ? "Locating…" : "Use this device’s location"}</button>
+            </div>
+            <label className="sh-range-field">Circle radius <b>{draft.p.radius} m</b><input type="range" min="50" max="1000" step="10" value={draft.p.radius} onChange={(e) => set({ radius: Number(e.target.value) })} aria-label="Radius in metres" /></label>
           </div>
-          <label className="sh-dim">Circle radius: {draft.p.radius} m<input type="range" min="50" max="1000" step="10" value={draft.p.radius} onChange={(e) => set({ radius: Number(e.target.value) })} aria-label="Radius in metres" /></label>
-          <div className="sh-row">
-            <label className="sh-switch"><input type="checkbox" checked={draft.p.tgLeave === true} onChange={(e) => set({ tgLeave: e.target.checked })} />Telegram: tell me when they leave</label>
-            <label className="sh-switch"><input type="checkbox" checked={draft.p.tgArrive === true} onChange={(e) => set({ tgArrive: e.target.checked })} />Telegram: tell me when they reach</label>
+          <div className="sh-field-section">
+            <h4 className="sh-h">Notifications</h4>
+            <div className="sh-form-grid sh-form-grid--settings">
+              <label className="sh-switch"><input type="checkbox" checked={draft.p.tgLeave === true} onChange={(e) => set({ tgLeave: e.target.checked })} />Telegram: tell me when they leave</label>
+              <label className="sh-switch"><input type="checkbox" checked={draft.p.tgArrive === true} onChange={(e) => set({ tgArrive: e.target.checked })} />Telegram: tell me when they reach</label>
+            </div>
           </div>
-          <input value={draft.p.group} onChange={(e) => set({ group: e.target.value })} placeholder={draft.p.tgLeave || draft.p.tgArrive ? "WhatsApp group name (optional: only if the tablet should also send a message)" : "WhatsApp group name, exactly as in WhatsApp"} maxLength={80} aria-label="WhatsApp group" required={!draft.p.tgLeave && !draft.p.tgArrive} />
-          <div className="sh-row"><input value={draft.p.arriveText} onChange={(e) => set({ arriveText: e.target.value })} placeholder="Message on arriving" maxLength={500} aria-label="Arrive message" />
-            <span className="sh-dim">around</span><input type="time" value={draft.p.arriveFrom} onChange={(e) => set({ arriveFrom: e.target.value })} aria-label="Arrive from" /><input type="time" value={draft.p.arriveTo} onChange={(e) => set({ arriveTo: e.target.value })} aria-label="Arrive to" /></div>
-          <div className="sh-row"><input value={draft.p.leaveText} onChange={(e) => set({ leaveText: e.target.value })} placeholder="Message on leaving" maxLength={500} aria-label="Leave message" />
-            <span className="sh-dim">around</span><input type="time" value={draft.p.leaveFrom} onChange={(e) => set({ leaveFrom: e.target.value })} aria-label="Leave from" /><input type="time" value={draft.p.leaveTo} onChange={(e) => set({ leaveTo: e.target.value })} aria-label="Leave to" /></div>
+          <div className="sh-field-section">
+            <h4 className="sh-h">WhatsApp group</h4>
+            <input value={draft.p.group} onChange={(e) => set({ group: e.target.value })} placeholder={draft.p.tgLeave || draft.p.tgArrive ? "WhatsApp group name (optional)" : "WhatsApp group name, exactly as in WhatsApp"} maxLength={80} aria-label="WhatsApp group" required={!draft.p.tgLeave && !draft.p.tgArrive} />
+          </div>
+          <div className="sh-field-section">
+            <h4 className="sh-h">Messages and allowed times</h4>
+            <div className="sh-form-grid sh-form-grid--message">
+              <label>On arrival
+                <input value={draft.p.arriveText} onChange={(e) => set({ arriveText: e.target.value })} placeholder="Message on arriving" maxLength={500} aria-label="Arrive message" />
+              </label>
+              <label>Arrival window
+                <div className="sh-form-grid sh-form-grid--time"><input type="time" value={draft.p.arriveFrom} onChange={(e) => set({ arriveFrom: e.target.value })} aria-label="Arrive from" /><input type="time" value={draft.p.arriveTo} onChange={(e) => set({ arriveTo: e.target.value })} aria-label="Arrive to" /></div>
+              </label>
+              <label>On leaving
+                <input value={draft.p.leaveText} onChange={(e) => set({ leaveText: e.target.value })} placeholder="Message on leaving" maxLength={500} aria-label="Leave message" />
+              </label>
+              <label>Leaving window
+                <div className="sh-form-grid sh-form-grid--time"><input type="time" value={draft.p.leaveFrom} onChange={(e) => set({ leaveFrom: e.target.value })} aria-label="Leave from" /><input type="time" value={draft.p.leaveTo} onChange={(e) => set({ leaveTo: e.target.value })} aria-label="Leave to" /></div>
+              </label>
+            </div>
+            <label className="sh-switch"><input type="checkbox" checked={draft.p.strictWindow === true} onChange={(e) => set({ strictWindow: e.target.checked })} />Send only inside these times</label>
+            <p className="sh-dim">The times are a guide: around them the phone looks closer (a real position every 3 minutes). The message goes whenever the phone leaves or reaches the circle, also before or after them, unless you tick the box above. Leave a message empty to send nothing for that event.</p>
+          </div>
           <label className="sh-switch"><input type="checkbox" checked={draft.p.strictWindow === true} onChange={(e) => set({ strictWindow: e.target.checked })} />Send only inside these times</label>
           <p className="sh-dim">The times are a guide: around them the phone looks closer (a real position every 3 minutes). The message goes whenever the phone leaves or reaches the circle, also before or after them, unless you tick the box above. Leave a message empty to send nothing for that event.</p>
           <div className="sh-row">
@@ -534,6 +638,9 @@ function PlaceTrail({ place }) {
   }, [place.id]);
   useEffect(() => { if (open) load(); }, [open, load]);
   usePolling(load, 30000, open);
+  const trailRows = data?.trail ? [...data.trail].reverse() : [];
+  const trailPage = useHomePagination(trailRows, 20);
+  const eventPage = useHomePagination(data?.events || [], 8);
   const n = data && data.now;
   const day = data && data.summary;
   return (
@@ -561,7 +668,8 @@ function PlaceTrail({ place }) {
           {data && data.events.length ? (
             <>
               <h4 className="sh-sub">What Stashr decided (last 24 hours)</h4>
-              <ul className="sh-events">{data.events.slice(0, 12).map((e) => <li key={e.at + e.kind}><b>{clock(e.at)}</b> {e.text}</li>)}</ul>
+              <ul className="sh-events">{eventPage.items.map((e) => <li key={e.at + e.kind}><b>{clock(e.at)}</b> {e.text}</li>)}</ul>
+              <HomePagination pagination={eventPage} label="place events" />
             </>
           ) : data ? <p className="sh-dim">No crossing of the circle in the last 24 hours.</p> : null}
           {data && data.trail.length ? (
@@ -569,7 +677,7 @@ function PlaceTrail({ place }) {
               <summary>All positions of the last 24 hours with coordinates ({data.trail.length})</summary>
               <table className="pl-table">
                 <thead><tr><th>Time</th><th>Latitude, longitude</th><th>From centre</th><th>Circle</th><th>±</th></tr></thead>
-                <tbody>{[...data.trail].reverse().slice(0, 120).map((p) => (
+                <tbody>{trailPage.items.map((p) => (
                   <tr key={p.at} className={`is-${p.state}`}>
                     <td>{clock(p.at)}{p.same ? " (check-in)" : ""}</td>
                     <td>{p.lat.toFixed(6)}, {p.lon.toFixed(6)}</td>
@@ -579,6 +687,7 @@ function PlaceTrail({ place }) {
                   </tr>
                 ))}</tbody>
               </table>
+              <HomePagination pagination={trailPage} label="positions" />
             </details>
           ) : null}
         </div>
@@ -598,7 +707,7 @@ export function SpeedCard({ hasSmartHub, send, hubId }) {
   if (!hasSmartHub && !(data && data.samples.length)) return null;
   const avg = data && data.samples.length ? Math.round(data.samples.reduce((a, x) => a + x.down, 0) / data.samples.length) : null;
   return (
-    <Section title="Internet speed" subtitle={avg != null ? `Average ${avg} Mbit/s down over ${days} days. Useful proof when the connection is slow.` : "The tablet tests the internet every hour."}
+    <Section id="sh-internet-speed" title="Internet speed" subtitle={avg != null ? `Average ${avg} Mbit/s down over ${days} days. Useful proof when the connection is slow.` : "The tablet tests the internet every hour."}
       actions={<div className="sh-row">
         <select value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Period"><option value={1}>Today</option><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option></select>
         {hubId ? <button className="rd-btn rd-btn--quiet" onClick={() => send(hubId, "speed_test", {}, "Speed test started. The result shows up in a minute.")}>Test now</button> : null}
@@ -664,6 +773,7 @@ function LiveView({ hub, send, onClose }) {
 export function CameraCard({ hub, send, home }) {
   const [list, setList] = useState(null);
   const [live, setLive] = useState(false);
+  const mediaPage = useHomePagination(list || [], 12);
   const load = useCallback(async () => { try { setList((await getHomeMedia()).media); } catch { /* hidden */ } }, []);
   useEffect(() => { load(); }, [load]);
   usePolling(load, 30000);
@@ -672,7 +782,7 @@ export function CameraCard({ hub, send, home }) {
   const cam = (hub && hub.status && hub.status.camera) || {};
   const remove = async (item) => { try { await deleteHomeMedia(item.id); load(); } catch (e) { toast.error(errorMessage(e, "Could not delete.")); } };
   return (
-    <Section title="Security camera" subtitle={hub ? `${hub.name} · ${cam.armed ? "🔴 guarding: records and alerts on movement" : "off: the camera is closed"}${cam.lastMotion ? ` · last movement ${ago(cam.lastMotion)}` : ""}` : "Photos and clips from the tablet"}
+    <Section id="sh-security-camera" title="Security camera" subtitle={hub ? `${hub.name} · ${cam.armed ? "🔴 guarding: records and alerts on movement" : "off: the camera is closed"}${cam.lastMotion ? ` · last movement ${ago(cam.lastMotion)}` : ""}` : "Photos and clips from the tablet"}
       actions={hub ? (cam.armed
         ? <button className="rd-btn rd-btn--danger-quiet" onClick={() => send(hub.id, "camera", { action: "disarm" }, "Security camera stopped.")}>Stop security camera</button>
         : <button className="rd-btn rd-btn--primary" onClick={() => send(hub.id, "camera", { action: "arm" }, "Security camera started. You get a photo and a clip on Telegram when someone moves in view.")}>Start security camera</button>) : null}>
@@ -680,22 +790,29 @@ export function CameraCard({ hub, send, home }) {
         <>
           {cam.error ? <p className="sh-bad" role="alert">The tablet camera has a problem: {cam.error}. Live view and photos will not work until it is fixed on the tablet (Hub → Health check).</p> : null}
           <p className="sh-dim">While it is on, the tablet watches its camera. When someone moves in view it sends a photo at once, then records while the movement lasts (up to a minute) and sends the clip. Everything is kept here for 14 days. The camera stays closed while it is off.</p>
-          <div className="sh-row">
-            <button className="rd-btn rd-btn--quiet" onClick={() => setLive(!live)} aria-pressed={live}>{live ? "Hide live view" : "👁 Live view"}</button>
-            <button className="rd-btn rd-btn--quiet" onClick={() => send(hub.id, "camera", { action: "snapshot" }, "Taking a photo…")}>Take a photo</button>
-            <button className="rd-btn rd-btn--quiet" onClick={() => send(hub.id, "camera", { action: "clip" }, "Recording 10 seconds…")}>Record a clip</button>
-            {s ? <>
-              <span className="sh-dim">Sensitivity</span>
-              <input type="range" min="1" max="10" value={s.camera.sensitivity} onChange={(e) => save({ camera: { sensitivity: Number(e.target.value) } }, "Sensitivity saved.")} aria-label="Camera sensitivity" />
-              <label className="sh-switch"><input type="checkbox" checked={s.camera.video} onChange={(e) => save({ camera: { video: e.target.checked } })} />Record clips on movement</label>
-              <label className="sh-switch"><input type="checkbox" checked={Boolean(s.camera.auto)} onChange={(e) => save({ camera: { auto: e.target.checked } }, e.target.checked ? "The camera will turn on when everyone is out and off when someone is back." : "Automatic camera is off.")} />Turn on by itself when everyone is out, off when someone is home</label>
-            </> : null}
+          <div className="sh-field-section">
+            <h4 className="sh-h">Camera controls</h4>
+            <div className="sh-row">
+              <button className="rd-btn rd-btn--quiet" onClick={() => setLive(!live)} aria-pressed={live}>{live ? "Hide live view" : "👁 Live view"}</button>
+              <button className="rd-btn rd-btn--quiet" onClick={() => send(hub.id, "camera", { action: "snapshot" }, "Taking a photo…")}>Take a photo</button>
+              <button className="rd-btn rd-btn--quiet" onClick={() => send(hub.id, "camera", { action: "clip" }, "Recording 10 seconds…")}>Record a clip</button>
+            </div>
           </div>
+          {s ? (
+            <div className="sh-field-section">
+              <h4 className="sh-h">Recording behaviour</h4>
+              <div className="sh-form-grid sh-form-grid--settings">
+                <label className="sh-range-field">Movement sensitivity <b>{s.camera.sensitivity}/10</b><input type="range" min="1" max="10" value={s.camera.sensitivity} onChange={(e) => save({ camera: { sensitivity: Number(e.target.value) } }, "Sensitivity saved.")} aria-label="Camera sensitivity" /></label>
+                <label className="sh-switch"><input type="checkbox" checked={s.camera.video} onChange={(e) => save({ camera: { video: e.target.checked } })} />Record clips on movement</label>
+                <label className="sh-switch"><input type="checkbox" checked={Boolean(s.camera.auto)} onChange={(e) => save({ camera: { auto: e.target.checked } }, e.target.checked ? "The camera will turn on when everyone is out and off when someone is back." : "Automatic camera is off.")} />Turn on automatically when everyone is out</label>
+              </div>
+            </div>
+          ) : null}
           {live ? <LiveView hub={hub} send={send} onClose={() => setLive(false)} /> : null}
         </>
       ) : null}
       {cam.error ? <p className="sh-bad">{cam.error}</p> : null}
-      {list && list.length ? <ul className="sh-gallery">{list.map((m) => <MediaThumb key={m.id} item={m} onDelete={remove} />)}</ul> : <p className="sh-dim">No recordings yet.</p>}
+      {list && list.length ? <><ul className="sh-gallery">{mediaPage.items.map((m) => <MediaThumb key={m.id} item={m} onDelete={remove} />)}</ul><HomePagination pagination={mediaPage} label="recordings" /></> : <p className="sh-dim">No recordings yet.</p>}
       {s ? <p className="sh-dim">Tip: add “Tablet: security camera on” to a schedule (e.g. 23:00) or to an “Away” scene to start guarding automatically.</p> : null}
     </Section>
   );
@@ -709,11 +826,18 @@ export function SlideshowCard({ home, hub, send }) {
   useEffect(() => { if (s) setFolder(s.slideshowFolder ? "https://drive.google.com/drive/folders/" + s.slideshowFolder : ""); }, [s]);
   if (!s || !hub) return null;
   return (
-    <Section title="Photo frame (tablet slideshow)" subtitle="Photos from a Google Drive folder, through the Google account connected in Photo Cloud.">
-      <form className="sh-row" onSubmit={(e) => { e.preventDefault(); save({ slideshowFolder: folder }, "Slideshow folder saved."); }}>
-        <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Paste the Drive folder link" aria-label="Slideshow folder" style={{ flex: "1 1 18rem" }} />
-        <button className="rd-btn rd-btn--quiet" type="submit">Save</button>
-        <button type="button" className="rd-btn rd-btn--primary" disabled={!s.slideshowFolder} onClick={() => send(hub.id, "slideshow", { action: "start" }, "Slideshow starting on the tablet.")}>Start on the tablet</button>
+    <Section id="sh-tablet-photo-frame" title="Photo frame (tablet slideshow)" subtitle="Photos from a Google Drive folder, through the Google account connected in Photo Cloud.">
+      <form className="sh-editor" onSubmit={(e) => { e.preventDefault(); save({ slideshowFolder: folder }, "Slideshow folder saved."); }}>
+        <div className="sh-field-section">
+          <h4 className="sh-h">Photo source</h4>
+          <label>Google Drive folder link
+            <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Paste the Drive folder link" aria-label="Slideshow folder" />
+          </label>
+          <div className="sh-form-actions">
+            <button className="rd-btn rd-btn--quiet" type="submit">Save folder</button>
+            <button type="button" className="rd-btn rd-btn--primary" disabled={!s.slideshowFolder} onClick={() => send(hub.id, "slideshow", { action: "start" }, "Slideshow starting on the tablet.")}>Start on the tablet</button>
+          </div>
+        </div>
       </form>
       <p className="sh-dim">The tablet also starts the slideshow by itself after 10 idle minutes on its dashboard, when a folder is set. Leave the folder empty to keep the photo frame off.</p>
       <p className="sh-dim">Only a Google Drive folder works. Google no longer lets apps read a whole Google Photos library, so photos that live only in Google Photos can’t be shown here: copy the ones you want into a Drive folder (Google Photos → select → Save to Drive), or use the photos backed up by the Stashr app.</p>
@@ -734,7 +858,7 @@ export function HomeScreenCard() {
   const w = d.weather;
   const comingText = (c) => (c.minutes <= 1 ? `${c.person} bas pahunchne wale hain` : `${c.person} ${c.minutes} minute mein aa rahe hain`);
   return (
-    <Section title="Home screen" subtitle="The same things the tablet shows, live.">
+    <Section id="sh-home-screen" title="Home screen" subtitle="The same things the tablet shows, live.">
       {(d.coming || []).map((c) => <p key={c.person} className="sh-ok" role="status">🚗 <b>{comingText(c)}</b> <span className="sh-dim">· {c.km} km door</span></p>)}
       <p><b>{new Date(d.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</b> · {w ? `${String(w.city || "").split(",")[0]} ${w.temp}°C · ${w.text} · ${w.min}–${w.max}°C${w.rainChance != null ? ` · ${w.rainChance}% rain` : ""}` : <span className="sh-dim">Set your city under Alerts and daily briefs to see the weather.</span>}</p>
       <div className="sh-row" role="list" aria-label="Who is home">
@@ -805,7 +929,7 @@ export function FeaturesCard({ home, devices, goTo }) {
     finally { setSwitching(false); }
   };
   return (
-    <Section title="What is switched on" subtitle="Everything you can turn on, and whether it is on right now.">
+    <Section id="sh-enabled-features" title="What is switched on" subtitle="Everything you can turn on, and whether it is on right now.">
       {rows.map(([group, items]) => (
         <div key={group} className="sh-feat">
           <h3>{group}</h3>
@@ -893,6 +1017,7 @@ export function LocationsCard() {
     try { await removeHomeDevice(p.id); load(); } catch (e) { toast.error(errorMessage(e, "Could not disconnect.")); }
   };
   const [asking, setAsking] = useState(false);
+  const locationPage = useHomePagination(data?.people || [], 8);
   const refresh = async () => {
     if (asking) return;
     setAsking(true);
@@ -913,7 +1038,7 @@ export function LocationsCard() {
   };
   const { settings: st, save: saveSettings } = useHomeSettings();
   return (
-    <Section title="Family locations" subtitle="Who is where, how far from home and when they will arrive. Phones run the separate Stashr Location app (it never sees your passwords).">
+    <Section id="sh-family-locations" title="Family locations" subtitle="Who is where, how far from home and when they will arrive. Phones run the separate Stashr Location app (it never sees your passwords).">
       <div className="sh-editor">
         <b>Link code for Stashr Location</b>
         <div className="sh-row"><code className="sh-code" aria-label="Link code">{code || "…"}</code><button className="rd-btn rd-btn--quiet" onClick={copy} disabled={!code}>Copy</button><button className="rd-btn rd-btn--quiet" onClick={renew}>New code</button></div>
@@ -926,13 +1051,15 @@ export function LocationsCard() {
       <LiveLinkCard people={data ? data.people : []} />
       {st ? <label className="sh-switch"><input type="checkbox" checked={st.tvLive?.enabled !== false} onChange={(e) => saveSettings({ tvLive: { enabled: e.target.checked } }, e.target.checked ? "The TV can show the live map." : "The live map on the TV is off.")} />Allow the live map on the TV (phones that are out then update every few seconds while it is open)</label> : null}
       {data && !data.homeSet ? <p className="sh-bad">Home location is not set yet. Set it under Automations → Places so distances and arrival times can be worked out.</p> : null}
-      {data && data.people.length ? (
-        <ul className="sh-lan">{data.people.map((p) => (
+      {data && data.people.length ? (<>
+        <ul className="sh-lan">{locationPage.items.map((p) => (
           <li key={p.id}>
             <div className="sh-lan__main"><b>{p.state === "coming" ? "🚗" : p.state === "home" ? "🏠" : "📍"} {p.name}</b><span>{whereText(p)}{p.battery?.pct != null ? ` · battery ${p.battery.pct}%${p.battery.charging ? " (charging)" : ""}` : ""}{p.lastSeen ? ` · updated ${ago(p.lastSeen)}` : ""}{p.app === "Stashr Hub" ? " · via Stashr Hub" : ""}</span></div>
             <button className="rd-btn rd-btn--danger-quiet" onClick={() => drop(p)}>Disconnect</button>
           </li>
         ))}</ul>
+        <HomePagination pagination={locationPage} label="family phones" />
+        </>
       ) : <p className="sh-dim">No phone is linked yet.</p>}
       {confirm.dialog}
     </Section>
@@ -949,6 +1076,58 @@ const tripTime = (ms) => new Date(ms).toLocaleString(undefined, { weekday: "shor
  * on the phone from what drains the battery (close-watch time, GPS fixes, uploads, wake-ups); "phone use" is the whole phone's battery drop per hour.
  * Compare days (or app versions) to see whether a change saved battery.
  */
+function BatteryDaysTable({ person, batteryMah }) {
+  const dayPage = useHomePagination(person.days || [], 14);
+  const pctOf = (mah) => (mah != null ? Math.round((1000 * mah) / (batteryMah || 4000)) / 10 : null);
+  const dayName = (d) => new Date(d + "T12:00:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  return (
+    <div className="sh-cost-person">
+      <div className="sh-cost-person__head">
+        <b>{person.name}</b>
+        {person.battery?.pct != null ? <span className="sh-data__chip">Phone {person.battery.pct}%{person.battery.charging ? " ⚡" : ""}</span> : null}
+        {person.days[0]?.ver ? <span className="sh-data__chip">App {person.days[0].ver}</span> : null}
+      </div>
+      {!person.days.length ? <p className="sh-dim">No numbers yet. They appear after this phone updates to the newest Stashr Location and sends a report.</p> : (
+        <>
+          <div className="sh-scroll">
+            <table className="sh-data">
+              <thead><tr>
+                <th scope="col">Day</th><th scope="col" className="num">App cost</th><th scope="col" className="num">Close watch</th>
+                <th scope="col" className="num">GPS fixes</th><th scope="col" className="num">Uploads</th><th scope="col" className="num">Still-here</th>
+                <th scope="col" className="num">Wake-ups</th><th scope="col" className="num">Phone use</th>
+              </tr></thead>
+              <tbody>{dayPage.items.map((d) => (
+                <tr key={d.day}>
+                  <th scope="row">{dayName(d.day)}</th>
+                  <td className="num">{d.estMah != null ? <><b>{Math.round(d.estMah)} mAh</b> <span className="sh-dim">· {pctOf(d.estMah)}%</span></> : "—"}</td>
+                  <td className="num">{d.activeSec != null ? `${Math.round(d.activeSec / 60)} min` : "—"}</td>
+                  <td className="num">{d.gpsFixes ?? 0}</td><td className="num">{d.uploads ?? 0}</td><td className="num">{d.sames ?? 0}</td><td className="num">{d.wakeups ?? 0}</td>
+                  <td className="num">{d.drain != null ? `${d.drain.toFixed(1)}%/h` : "—"}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+          <HomePagination pagination={dayPage} label={`${person.name} daily records`} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function RecentTrips({ trips }) {
+  const tripPage = useHomePagination(trips || [], 12);
+  if (!trips?.length) return null;
+  return (
+    <details className="sh-table">
+      <summary>Recent trips ({trips.length})</summary>
+      <table><thead><tr><th>When</th><th>From → to</th><th>Time</th><th>Km</th><th>Avg</th><th>Top seen</th></tr></thead>
+        <tbody>{tripPage.items.map((t) => <tr key={t.from}><td>{tripTime(t.from)}</td><td>{t.fromName || "somewhere"} → {t.toName || "somewhere"}</td><td>{t.minutes} min</td><td>{t.km}</td><td>{t.avgKmh}</td><td>{t.maxKmh || "—"}</td></tr>)}</tbody>
+      </table>
+      <HomePagination pagination={tripPage} label="trips" />
+    </details>
+  );
+}
+
 export function AppCostCard() {
   const [cost, setCost] = useState(null);
   const [acc, setAcc] = useState(null);
@@ -966,54 +1145,13 @@ export function AppCostCard() {
     } catch (e) { toast.error(errorMessage(e, "Could not download the training data.")); }
   };
   if (!cost || !cost.people || !cost.people.length) return null;
-  const pctOf = (mah) => (mah != null ? Math.round((1000 * mah) / (cost.batteryMah || 4000)) / 10 : null);
-  const dayName = (d) => new Date(d + "T12:00:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
   const MODE_LABEL = { drive: "Drive", walk: "Walk", bike: "Bike" };
   const modes = ["drive", "walk", "bike"].filter((m) => acc && acc.byMode && acc.byMode[m]);
   const arrivals = acc && acc.people ? acc.people.filter((p) => p.arrivals && (p.arrivals.arrOk || p.arrivals.arrFalse || p.arrivals.arrUnsure)) : [];
-  const dash = <span className="sh-dim">—</span>;
   return (
-    <Section title="Battery and accuracy" subtitle="What the Stashr Location app costs each phone (an estimate counted on the phone) and how right the times and alerts have been.">
+    <Section id="sh-battery-accuracy" title="Battery and accuracy" subtitle="What the Stashr Location app costs each phone (an estimate counted on the phone) and how right the times and alerts have been.">
       <h3 className="sh-h3">Battery cost per phone</h3>
-      <div className="sh-scroll">
-        <table className="sh-data">
-          <thead>
-            <tr>
-              <th scope="col">Day</th>
-              <th scope="col" className="num">App cost</th>
-              <th scope="col" className="num">Close watch</th><th scope="col" className="num">GPS fixes</th><th scope="col" className="num">Uploads</th>
-              <th scope="col" className="num">Still-here</th><th scope="col" className="num">Wake-ups</th><th scope="col" className="num">Phone use</th>
-            </tr>
-          </thead>
-          {cost.people.map((p) => {
-            const today = p.days[0];
-            return (
-              <tbody key={p.id}>
-                <tr className="sh-data__group">
-                  <th scope="rowgroup" colSpan={8}>
-                    <div className="sh-data__sticky">
-                      <span className="sh-data__who">{p.name}</span>
-                      {p.battery?.pct != null ? <span className="sh-data__chip">Phone {p.battery.pct}%{p.battery.charging ? " ⚡" : ""}</span> : null}
-                      {today?.ver ? <span className="sh-data__chip">App {today.ver}</span> : null}
-                    </div>
-                  </th>
-                </tr>
-                {!p.days.length ? (
-                  <tr><td colSpan={8} className="sh-dim"><div className="sh-data__sticky sh-data__note">No numbers yet. They appear after this phone updates to the newest Stashr Location and sends a report.</div></td></tr>
-                ) : p.days.map((d) => (
-                  <tr key={d.day}>
-                    <th scope="row">{dayName(d.day)}</th>
-                    <td className="num">{d.estMah != null ? <><b>{Math.round(d.estMah)} mAh</b> <span className="sh-dim">· {pctOf(d.estMah)}%</span></> : dash}</td>
-                    <td className="num">{d.activeSec != null ? `${Math.round(d.activeSec / 60)} min` : dash}</td>
-                    <td className="num">{d.gpsFixes ?? 0}</td><td className="num">{d.uploads ?? 0}</td><td className="num">{d.sames ?? 0}</td><td className="num">{d.wakeups ?? 0}</td>
-                    <td className="num">{d.drain != null ? `${d.drain.toFixed(1)}%/h` : dash}</td>
-                  </tr>
-                ))}
-              </tbody>
-            );
-          })}
-        </table>
-      </div>
+      <div className="sh-cost-list">{cost.people.map((person) => <BatteryDaysTable key={person.id} person={person} batteryMah={cost.batteryMah} />)}</div>
       <p className="sh-dim">“App cost” is an estimate (share of a {cost.batteryMah} mAh battery); “Phone use” is the whole phone’s battery drop per hour while unplugged. Android’s own Settings → Battery → App usage is the check on the real number.</p>
 
       <h3 className="sh-h3">Arrival times</h3>
@@ -1071,6 +1209,9 @@ export function AppCostCard() {
 export function InsightsCard() {
   const [d, setD] = useState(null);
   const [names, setNames] = useState({});
+  const candidatePage = useHomePagination(d?.candidates || [], 8);
+  const spotsPage = useHomePagination(d?.spots || [], 8);
+  const peoplePage = useHomePagination(d?.people || [], 6);
   const [limit, setLimit] = useState(80);
   const confirm = useConfirm();
   const load = useCallback(async () => { try { const r = await getHomeInsights(); setD(r); setLimit(r.speedKmh); } catch (e) { toast.error(errorMessage(e, "Could not load.")); } }, []);
@@ -1088,7 +1229,7 @@ export function InsightsCard() {
   };
   const dropSpot = async (id) => { try { await saveHomeSpots(d.spots.filter((x) => x.id !== id)); load(); } catch (e) { toast.error(errorMessage(e, "Could not save.")); } };
   return (
-    <Section title="Family insights" subtitle="Places, trips, the usual way home and a driving report, worked out from the phones’ locations. Shown only here and on the home tablet’s screen, never on a phone or the TV.">
+    <Section id="sh-family-insights" title="Family insights" subtitle="Places, trips, the usual way home and a driving report, worked out from the phones’ locations. Shown only here and on the home tablet’s screen, never on a phone or the TV.">
       <div className="sh-editor">
         <label className="sh-switch"><input type="checkbox" checked={d.enabled} onChange={(e) => toggle(e.target.checked)} />Keep a location history (60 days)</label>
         <p className="sh-dim">Off until you turn it on. When on, Stashr keeps a location about every 2 minutes or 150 m for each family phone (the phones send one every 1–30 minutes, so everything below is approximate). Hard braking cannot be measured. The Stashr Location app tells each person that their Stashr owner can turn a history on.</p>
@@ -1103,18 +1244,25 @@ export function InsightsCard() {
         <div className="sh-editor">
           <b>Places Stashr found</b>
           <p className="sh-dim">Spots where a phone stayed 20+ minutes on 3 or more different days. Name them (Office, School, Market…) to get trips and the usual commute.</p>
-          <ul className="sh-lan">{d.candidates.map((c) => (
+          <ul className="sh-lan">{candidatePage.items.map((c) => (
             <li key={c.id}>
               <div className="sh-lan__main"><b>{c.guess}</b><span>{c.days} days · {c.visits} visits · about {c.avgHours} h each · <a href={`https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lon}#map=17/${c.lat}/${c.lon}`} target="_blank" rel="noreferrer">see on a map</a></span></div>
               <input value={names[c.id] || ""} onChange={(e) => setNames({ ...names, [c.id]: e.target.value })} placeholder="Name, e.g. Office" maxLength={30} aria-label="Name this place" />
               <button className="rd-btn rd-btn--quiet" onClick={() => nameIt(c)} disabled={!(names[c.id] || "").trim()}>Save</button>
             </li>
           ))}</ul>
+          <HomePagination pagination={candidatePage} label="suggested places" />
         </div>
       ) : null}
-      {d.spots.length ? <p className="sh-dim">Named places: {d.spots.map((x) => <span key={x.id} className="sh-chip">{x.name} <button className="rd-btn rd-btn--quiet" aria-label={`Remove ${x.name}`} onClick={() => dropSpot(x.id)}>×</button></span>)}</p> : null}
+      {d.spots.length ? (
+        <div className="sh-field-section">
+          <h4 className="sh-h">Named places</h4>
+          <ul className="sh-spot-list">{spotsPage.items.map((x) => <li key={x.id}><span>{x.name}</span><button className="rd-btn rd-btn--quiet" aria-label={`Remove ${x.name}`} onClick={() => dropSpot(x.id)}>Remove</button></li>)}</ul>
+          <HomePagination pagination={spotsPage} label="named places" />
+        </div>
+      ) : null}
       {d.enabled && !d.people.length ? <p className="sh-dim">Nothing yet: places and trips appear after a few days of locations.</p> : null}
-      {d.people.map((p) => (
+      {peoplePage.items.map((p) => (
         <div key={p.id} className="sh-feat">
           <h3>{p.name}</h3>
           {p.commute.map((c) => (
@@ -1125,14 +1273,10 @@ export function InsightsCard() {
           ))}
           <p><b>Last 7 days of driving</b>: {p.driving.trips} trips · {p.driving.km} km · highest speed seen {p.driving.maxKmh} km/h · {p.driving.over} trip{p.driving.over === 1 ? "" : "s"} over {p.driving.limit} km/h</p>
           <p className="sh-dim">{p.driving.note}</p>
-          {p.trips.length ? (
-            <details className="sh-table"><summary>Recent trips</summary>
-              <table><thead><tr><th>When</th><th>From → to</th><th>Time</th><th>Km</th><th>Avg</th><th>Top seen</th></tr></thead>
-                <tbody>{p.trips.slice(0, 15).map((t) => <tr key={t.from}><td>{tripTime(t.from)}</td><td>{t.fromName || "somewhere"} → {t.toName || "somewhere"}</td><td>{t.minutes} min</td><td>{t.km}</td><td>{t.avgKmh}</td><td>{t.maxKmh || "—"}</td></tr>)}</tbody></table>
-            </details>
-          ) : null}
+          <RecentTrips trips={p.trips} />
         </div>
       ))}
+      <HomePagination pagination={peoplePage} label="people" />
       {confirm.dialog}
     </Section>
   );
@@ -1152,13 +1296,14 @@ export function healthCounts(devices) {
 
 export function HealthCard({ devices }) {
   const list = devices.filter((d) => d.kind === "tv" || d.kind === "hub" || d.kind === "phone");
+  const devicePage = useHomePagination(list, 8);
   const { bad, warn } = healthCounts(list);
   const copy = async () => { try { await navigator.clipboard.writeText(healthReport(list)); toast.success("Report copied. Paste it in the chat."); } catch { toast.error("Could not copy."); } };
   return (
-    <Section title="Health check" subtitle="Every device tells Stashr what it is allowed to do and its last error. Red stops a feature, yellow works but worse, grey means the app is too old to say.">
+    <Section id="sh-health-check" title="Health check" subtitle="Every device tells Stashr what it is allowed to do and its last error. Red stops a feature, yellow works but worse, grey means the app is too old to say.">
       <p className={bad ? "sh-bad" : "sh-ok"} role="status">{bad ? `${bad} thing${bad > 1 ? "s" : ""} need${bad > 1 ? "" : "s"} fixing${warn ? `, ${warn} could be better` : ""}.` : warn ? `Nothing is broken; ${warn} thing${warn > 1 ? "s" : ""} could be better.` : list.length ? "Everything looks fine." : "No devices yet."}</p>
       <div className="sh-row"><button className="rd-btn rd-btn--quiet" onClick={copy} disabled={!list.length}>Copy a report (to paste in the chat)</button></div>
-      {list.map((d) => {
+      {devicePage.items.map((d) => {
         const items = healthItems(d), h = (d.status || {}).health || {};
         return (
           <div key={d.id} className="sh-feat">
@@ -1171,6 +1316,7 @@ export function HealthCard({ devices }) {
           </div>
         );
       })}
+      <HomePagination pagination={devicePage} label="devices" />
     </Section>
   );
 }

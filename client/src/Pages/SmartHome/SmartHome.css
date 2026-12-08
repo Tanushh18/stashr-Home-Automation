@@ -275,3 +275,51 @@
 .sh-jarvis-log li.is-jarvis { align-self: flex-start; border: 1px solid var(--line-strong); }
 .sh-jarvis-log li.is-bad { border-color: var(--danger); }
 .sh-jarvis-phones { margin-bottom: .8rem; display: flex; flex-direction: column; gap: .3rem; }
+
+/* Deep links from the Stashr route index should land below the sticky app chrome. */
+.sh-page .rd-card[id] { scroll-margin-top: 1.25rem; }
+
+
+/* Consistent pagination for long Smart Home lists and tables. */
+.sh-pagination { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.65rem; margin-top:.75rem; padding-top:.65rem; border-top:1px solid var(--line); }
+.sh-pagination__count,.sh-pagination__page { color:var(--text-faint); font-size:.76rem; }
+.sh-pagination__count b { color:var(--text); font-variant-numeric:tabular-nums; }
+.sh-pagination__controls { display:flex; align-items:center; flex-wrap:wrap; gap:.4rem; }
+.sh-pagination__size { display:inline-flex; align-items:center; gap:.35rem; color:var(--text-faint); font-size:.75rem; }
+.sh-pagination__size select { min-width:4.25rem; padding:.35rem .45rem; border:1px solid var(--line-strong); border-radius:var(--r-md); color:var(--text); background:var(--surface); }
+.sh-pagination button:disabled { opacity:.42; cursor:not-allowed; }
+/* Form fields are grouped by task instead of appearing as one long random row. */
+.sh-field-section { display:grid; gap:.55rem; padding:.8rem 0; border-top:1px solid var(--line); }
+.sh-field-section:first-child { border-top:0; padding-top:0; }
+.sh-field-section > .sh-h { margin:0; }
+.sh-form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.55rem; min-width:0; }
+.sh-form-grid > * { min-width:0; }
+.sh-form-grid__wide { grid-column:1/-1; }
+.sh-form-grid--settings { grid-template-columns:repeat(auto-fit,minmax(14rem,1fr)); }
+.sh-form-grid--message { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.sh-form-grid--time { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.sh-form-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem; }
+.sh-range-field { display:grid; gap:.35rem; color:var(--text-muted); font-size:.8rem; }
+.sh-range-field input { width:100%; }
+@media (max-width:640px) {
+  .sh-pagination { align-items:flex-start; }
+  .sh-pagination__controls { width:100%; }
+  .sh-pagination__controls > button { flex:1 1 auto; }
+  .sh-form-grid,.sh-form-grid--message { grid-template-columns:minmax(0,1fr); }
+  .sh-form-grid__wide { grid-column:auto; }
+}
+
+
+/* Inputs inside labelled Smart Home field groups share one size and alignment. */
+.sh-field-section .sh-form-grid > label { display:grid; align-content:start; gap:.35rem; min-width:0; color:var(--text-muted); font-size:.8rem; }
+.sh-field-section .sh-form-grid input:not([type="checkbox"]):not([type="range"]),
+.sh-field-section .sh-form-grid select,
+.sh-field-section .sh-form-grid textarea,
+.sh-field-section > label:not(.sh-switch) input:not([type="checkbox"]):not([type="range"]),
+.sh-field-section > label:not(.sh-switch) select {
+  width:100%; min-width:0; padding:.45rem .6rem; border:1px solid var(--line-strong);
+  border-radius:var(--r-md); background:var(--surface); color:var(--text); font:inherit;
+}
+.sh-field-section .sh-form-grid input:focus-visible,
+.sh-field-section .sh-form-grid select:focus-visible,
+.sh-field-section > label:not(.sh-switch) input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }

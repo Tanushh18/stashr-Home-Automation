@@ -214,8 +214,8 @@ export default function Passwords() {
         />
         </div>
 
-        <div className="vx-tools">
-          <div className="vx-search">
+        <div className="vx-tools" id="vault-tools">
+          <div className="vx-search" id="vault-search">
             <span className="vx-search__icon"><Search size={17} /></span>
             <input
               className="input vx-search__input"
@@ -243,11 +243,11 @@ export default function Passwords() {
         ) : null}
 
         <div className="vx-layout">
-          <aside className="vx-side">
+          <aside className="vx-side" id="vault-folders">
             <VaultSidebar section={folder} onSelect={pickSection} counts={counts} folders={folders} />
           </aside>
 
-          <main className="vx-main" aria-label={sectionTitle}>
+          <main className="vx-main" id="vault-items" aria-label={sectionTitle}>
             {folder === SECTIONS.all && !search && items.length ? (
               <VaultHealth
                 insights={health}
@@ -264,7 +264,7 @@ export default function Passwords() {
               <MascotBanner kind="safe" {...vaultMood(health, items.length)} stats={[]} />
             </div>
 
-            <div className="vx-list-head">
+            <div className="vx-list-head" id="vault-browse-controls">
               <div className="vx-list-head__title">
                 <h2>{sectionTitle}</h2>
                 <span className="vx-list-head__count">{visible.length} {visible.length === 1 ? "item" : "items"}</span>
@@ -279,7 +279,7 @@ export default function Passwords() {
               </div>
               {!inTrash ? (
                 <div className="vx-list-head__tools">
-                  <select className="input vx-sort" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort">
+                  <select id="vault-sort" className="input vx-sort" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort">
                     <option value="recent">Recently updated</option>
                     <option value="az">A → Z</option>
                     <option value="weakest">Weakest first</option>
@@ -295,7 +295,7 @@ export default function Passwords() {
             </div>
 
             {selecting && !inTrash ? (
-              <div className="bulkbar vx-bulk" role="toolbar" aria-label="Bulk actions">
+              <div id="vault-bulk-actions" className="bulkbar vx-bulk" role="toolbar" aria-label="Bulk actions">
                 <strong>{selected.size} selected</strong>
                 <button className="btn btn--quiet btn--sm" onClick={() => setSelected(new Set(visible.map((i) => i.id)))}>Select all {visible.length}</button>
                 <button className="btn btn--quiet btn--sm" disabled={busy || !selected.size} onClick={() => bulkFavorite(true)}>Favourite</button>

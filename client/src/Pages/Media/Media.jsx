@@ -133,7 +133,7 @@ function BulkUploader({ projects, configured, onDone }) {
   };
 
   return (
-    <section className="card media__bulk" aria-label="Upload many photos and videos">
+    <section id="shine-media-bulk-upload" className="card media__bulk" aria-label="Upload many photos and videos">
       <h2>Upload photos / videos</h2>
       <div className="media__bulkrow">
         <label>Folder
@@ -247,12 +247,12 @@ export default function Media() {
         {projects && !configured && <p className="servers__error">The website photo service isn't set up on the server yet (CLOUDINARY_*_shine variables).</p>}
         {projects && (
           <>
-            <form className="card media__add" onSubmit={addSector}>
+            <form id="shine-media-add-area" className="card media__add" onSubmit={addSector}>
               <input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Add a sector or area, e.g. Sector 12" maxLength={40} aria-label="New sector or area name" />
               <button className="btn btn--primary btn--sm" type="submit" disabled={!newName.trim()}>Add sector / area</button>
             </form>
             <BulkUploader projects={projects} configured={configured} onDone={async (key) => { await load(); api.getShineSite().then(setSite).catch(() => {}); setOpen(key); }} />
-            <div className="media__grid">
+            <div id="shine-media-area-list" className="media__grid">
               {projects.map((p) => {
                 const cover = p.items[0];
                 const st = loadStatus[p.key];
@@ -277,7 +277,7 @@ export default function Media() {
             </div>
             <p className="servers__hint">Load check opens each file like a visitor's browser would. <button type="button" className="btn btn--ghost btn--sm" onClick={recheck} disabled={checking}>{checking ? "Checking…" : "Check again"}</button></p>
             {current && (
-              <section className="card media__panel" aria-label={current.label + " files"}>
+              <section id="shine-media-current-area" className="card media__panel" aria-label={current.label + " files"}>
                 <div className="servers__head">
                   <h2>{current.label}</h2>
                   <label className={"btn btn--primary btn--sm" + (busy || !configured ? " is-disabled" : "")}>

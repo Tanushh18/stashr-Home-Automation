@@ -56,7 +56,7 @@ function LimitsCard({ settings, onSaved }) {
     } catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); }
   };
   return (
-    <Section title="Limits and sending times" subtitle={`Now: ${txt(eff.dailyLimit, " a day")} per phone, ${txt(eff.hourlyLimit, " an hour")}, gap ${eff.gapMinSec == null && eff.gapMaxSec == null ? "none" : `${eff.gapMinSec ?? 0}–${eff.gapMaxSec ?? eff.gapMinSec} seconds`}. Switch a limit off to remove it. Times are India time.`}>
+    <Section id="sms-limits-and-times" title="Limits and sending times" subtitle={`Now: ${txt(eff.dailyLimit, " a day")} per phone, ${txt(eff.hourlyLimit, " an hour")}, gap ${eff.gapMinSec == null && eff.gapMaxSec == null ? "none" : `${eff.gapMinSec ?? 0}–${eff.gapMaxSec ?? eff.gapMinSec} seconds`}. Switch a limit off to remove it. Times are India time.`}>
       <div className="wa-row">
         <LimitField k="dailyLimit" label="Messages a day (per phone)" f={f} set={set} />
         <LimitField k="hourlyLimit" label="Messages an hour" f={f} set={set} />
@@ -107,7 +107,7 @@ function GgnhomeCard() {
   const eff = ((data.ggnhome || {}).settings || {}).effective || {};
   const txt = (v, unit) => (v === null || v === undefined ? "no limit" : `${v}${unit}`);
   return (
-    <Section title="GGN Home SMS (login codes)" subtitle={`Now: ${txt(eff.dailyLimit, " a day")} per phone, ${txt(eff.hourlyLimit, " an hour")}, gap ${eff.gapMinSec == null && eff.gapMaxSec == null ? "none" : `${eff.gapMinSec ?? 0}–${eff.gapMaxSec ?? eff.gapMinSec} seconds`}. ${(data.ggnhome || {}).pending || 0} waiting to be sent.`}>
+    <Section id="sms-ggnhome-codes" title="GGN Home SMS (login codes)" subtitle={`Now: ${txt(eff.dailyLimit, " a day")} per phone, ${txt(eff.hourlyLimit, " an hour")}, gap ${eff.gapMinSec == null && eff.gapMaxSec == null ? "none" : `${eff.gapMinSec ?? 0}–${eff.gapMaxSec ?? eff.gapMinSec} seconds`}. ${(data.ggnhome || {}).pending || 0} waiting to be sent.`}>
       <div className="wa-row">
         <LimitField k="dailyLimit" label="Messages a day (per phone)" f={f} set={set} />
         <LimitField k="hourlyLimit" label="Messages an hour" f={f} set={set} />
@@ -188,7 +188,7 @@ function PhonesCard({ devices, onChanged }) {
     try { await saveSmsDevice(d.deviceId, body); toast.success(ok); await onChanged(); } catch (e) { toast.error(errorMessage(e)); } finally { setBusy(""); }
   };
   return (
-    <Section title="Phones" subtitle="The phones with the SMS Service app. A phone set to GGN Home only sends GGN Home login codes, not Shine One messages.">
+    <Section id="sms-phones" title="Phones" subtitle="The phones with the SMS Service app. A phone set to GGN Home only sends GGN Home login codes, not Shine One messages.">
       {devices.length === 0 ? <p className="wa-muted">No phone has checked in yet. Open the SMS Service app on the phone.</p> : (
         <ul className="wa-people">
           {devices.map((d) => (
@@ -264,7 +264,7 @@ export default function SmsSender() {
       <header className="rd-pagehead"><h1>SMS sender</h1><p>Shine One’s text messages to the people of the We Three sheets, sent by the phones with the SMS Service app. Switch a sheet on, give it messages (one is picked at random for each person) and the phones send them inside any limits switched on below, at lunch and at night.</p></header>
       {error ? <p className="wa-error">{error}</p> : null}
 
-      <Section title={s.paused ? "Sending is paused" : "Sending is on"} subtitle={`Lunch ${eff.lunchStart || s.lunchStart}–${eff.lunchEnd || s.lunchEnd} · night ${eff.nightStart || s.nightStart}–${eff.nightEnd || s.nightEnd} · ${(s.days || []).length === 7 ? "every day" : (s.days || []).map((d) => DAYS[d]).join(", ")}`}
+      <Section id="sms-send-control" title={s.paused ? "Sending is paused" : "Sending is on"} subtitle={`Lunch ${eff.lunchStart || s.lunchStart}–${eff.lunchEnd || s.lunchEnd} · night ${eff.nightStart || s.nightStart}–${eff.nightEnd || s.nightEnd} · ${(s.days || []).length === 7 ? "every day" : (s.days || []).map((d) => DAYS[d]).join(", ")}`}
         actions={<label className="wa-check"><input type="checkbox" checked={!s.paused} disabled={busy} onChange={togglePause} /> On</label>}>
         <div className="wa-stats">
           <span><b>{sentToday}</b> sent today of {eff.dailyLimit == null ? "no limit" : eff.dailyLimit * Math.max(1, shinePhones.length)}</span>
@@ -278,7 +278,7 @@ export default function SmsSender() {
 
       <GgnhomeCard />
 
-      <Section title="Test the phone" subtitle="Goes out at once (any time of day), through the same phones and the same log.">
+      <Section id="sms-test-phone" title="Test the phone" subtitle="Goes out at once (any time of day), through the same phones and the same log.">
         <div className="wa-row">
           <input className="wa-input is-short" placeholder="Number, e.g. 98100 12345" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} />
           <input className="wa-input" placeholder="Message (optional)" maxLength={300} value={testText} onChange={(e) => setTestText(e.target.value)} />
@@ -286,16 +286,18 @@ export default function SmsSender() {
         </div>
       </Section>
 
+      <div id="sms-we-three-sheets">
       <div className="wa-row">
         <h2 className="wa-h2">We Three sheets</h2>
         <label className="wa-check"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show every sheet ({sheets.length})</label>
       </div>
       {shown.length === 0 ? <Section title="No sheet is set up yet"><p className="wa-muted">Tick “Show every sheet”, give a sheet its messages and switch Auto-send on.</p></Section> : null}
       {shown.map((x) => <SheetCard key={x.sheet} sheet={x} waSheets={waSheets} onChanged={load} />)}
+      </div>
 
       <PhonesCard devices={devices} onChanged={load} />
 
-      <Section title="Latest messages" subtitle="What the phones were given and what they answered.">
+      <Section id="sms-latest-messages" title="Latest messages" subtitle="What the phones were given and what they answered.">
         {log.length === 0 ? <p className="wa-muted">Nothing sent yet.</p> : (
           <div className="wa-table-wrap">
             <table className="wa-table">

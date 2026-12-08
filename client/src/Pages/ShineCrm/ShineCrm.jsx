@@ -358,14 +358,14 @@ export default function ShineCrm() {
 
         {error && <p className="shine-crm__error">{error}</p>}
         {!idsOnly && (
-        <section className="shine-crm__stats">
+        <section id="shine-crm-summary" className="shine-crm__stats">
           <div className="card"><span>Total leads</span><strong>{summary ? summary.total : "—"}</strong><small>{summary ? summary.active + " active · " + summary.archived + " archived" : "Loading"}</small></div>
           <div className="card"><span>Active leads</span><strong>{summary ? summary.active : "—"}</strong><small>Not archived</small></div>
           <div className="card"><span>WhatsApp marked sent</span><strong>{leadPage.whatsappSent}</strong><small>Recorded in lead history</small></div>
         </section>
         )}
 
-        {!idsOnly && <nav className="shine-crm__tabs" aria-label="ShineOne Estate sections"><button type="button" className="is-active">Leads</button></nav>}
+        {!idsOnly && <nav id="shine-crm-navigation" className="shine-crm__tabs" aria-label="ShineOne Estate sections"><button type="button" className="is-active">Leads</button></nav>}
 
         {!idsOnly && tab === "leads" && (
           <>
@@ -381,7 +381,7 @@ export default function ShineCrm() {
               </select>
               <button type="button" className={"btn btn--sm " + (archived ? "btn--primary" : "btn--ghost")} onClick={() => { setArchived((x) => !x); setPage(1); }}>{archived ? "Showing archived" : "Archived leads"}</button>
             </section>
-            <section className="shine-crm__stagebar">
+            <section id="shine-crm-stage-filters" className="shine-crm__stagebar">
               <button type="button" className={status === "all" ? "is-active" : ""} onClick={() => { setStatus("all"); setPage(1); }}>All <b>{archived ? summary?.archived ?? 0 : summary?.active ?? 0}</b></button>
               {(meta.statusSuggestions || []).map((stage) => (
                 <button type="button" key={stage} className={status === stage ? "is-active" : ""} onClick={() => { setStatus(stage); setPage(1); }}>{stage} <b>{statusCounts.get(stage) || 0}</b></button>
@@ -397,7 +397,7 @@ export default function ShineCrm() {
             </div>
 
             {showAdd && (
-              <form className="card shine-crm__form" onSubmit={addLead}>
+              <form id="shine-crm-add-lead" className="card shine-crm__form" onSubmit={addLead}>
                 <div className="shine-crm__form-head"><h2>Add a lead</h2><button type="button" className="btn btn--ghost btn--sm" onClick={() => setShowAdd(false)}>Close</button></div>
                 <div className="shine-crm__form-grid">
                   <Field label="Name" value={newLead.name} onChange={(v) => setNewField("name", v)} placeholder="Lead name" />
@@ -418,7 +418,7 @@ export default function ShineCrm() {
             )}
 
             {editor && (
-              <form className="card shine-crm__form" onSubmit={saveLead}>
+              <form id="shine-crm-edit-lead" className="card shine-crm__form" onSubmit={saveLead}>
                 <div className="shine-crm__form-head"><div><p className="eyebrow">Edit lead</p><h2>{editor.name || editor.phone}</h2></div><button type="button" className="btn btn--ghost btn--sm" onClick={() => setEditor(null)}>Close</button></div>
                 <div className="shine-crm__form-grid">
                   <Field label="Name" value={editor.name} onChange={(v) => setEditorField("name", v)} />
@@ -451,7 +451,7 @@ export default function ShineCrm() {
             )}
 
             {loading ? <div className="card shine-crm__empty">Loading leads…</div> : leads.length === 0 ? <div className="card shine-crm__empty">No leads match these filters.</div> : (
-              <section className="shine-crm__lead-list">
+              <section id="shine-crm-lead-list" className="shine-crm__lead-list">
                 <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                   <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={leads.length > 0 && leads.every((l) => picked[l.id])} onChange={(e) => setPicked((p) => { const n = { ...p }; for (const l of leads) { if (e.target.checked) n[l.id] = l; else delete n[l.id]; } return n; })} />Select this page</label>
                   {Object.keys(picked).length > 0 && <><span>{Object.keys(picked).length} selected</span><button className="btn btn--primary btn--sm" type="button" disabled={Object.keys(picked).length < 2} onClick={() => setBatchOpen(true)} title={Object.keys(picked).length < 2 ? "Pick two or more leads to send together" : ""}>Send / schedule selected</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => { const ls = Object.values(picked).slice(0, 10); navigate(`/reminders?lead=${ls.map((l) => l.id || l._id).join(",")}&leadName=${encodeURIComponent(ls.map((l) => (l.name || "").replace(/\|/g, " ")).join("|"))}`); }}>Remind selected</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => setFollowUp(Object.values(picked).slice(0, 100))}>Follow up selected</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => setPicked({})}>Clear</button></>}
@@ -491,14 +491,14 @@ export default function ShineCrm() {
               </section>
             )}
             {leadPage.totalPages > 1 && <div className="shine-crm__pagination"><button className="btn btn--ghost btn--sm" disabled={page <= 1} onClick={() => setPage((x) => x - 1)}>Previous</button><span>Page {page} of {leadPage.totalPages}</span><button className="btn btn--ghost btn--sm" disabled={page >= leadPage.totalPages} onClick={() => setPage((x) => x + 1)}>Next</button></div>}
-            {smsOverview.length > 0 && <section className="shine-crm__sms-section"><h3>SMS delivery summary</h3><div className="shine-crm__sms-grid">{smsOverview.map((x) => <div className="card" key={x.name}><strong>{x.name}</strong><span>Sent {x.sent} · Failed {x.failed} · Remaining {x.left}</span></div>)}</div></section>}
+            {smsOverview.length > 0 && <section id="shine-crm-sms-summary" className="shine-crm__sms-section"><h3>SMS delivery summary</h3><div className="shine-crm__sms-grid">{smsOverview.map((x) => <div className="card" key={x.name}><strong>{x.name}</strong><span>Sent {x.sent} · Failed {x.failed} · Remaining {x.left}</span></div>)}</div></section>}
           </>
         )}
 
         {idsOnly && tab === "ids" && (
-          <section className="shine-crm__ids-section">
+          <section id="shine-ids-documents" className="shine-crm__ids-section">
             <div className="shine-crm__section-head"><div><h2>Google Drive IDs</h2><p>Select files to send from your Hub tablet to saved Stashr people, or download them here.</p></div><span>{idsData.files.length} loaded IDs</span></div>
-            <form className="card shine-crm__ids-config" onSubmit={saveIdsFolder}>
+            <form id="shine-ids-folder-settings" className="card shine-crm__ids-config" onSubmit={saveIdsFolder}>
               <label className="shine-crm__field">
                 <span>Public Google Drive folder URL</span>
                 <input type="url" value={folderUrl} onChange={(e) => setFolderUrl(e.target.value)} placeholder="https://drive.google.com/drive/folders/…" required />
@@ -515,7 +515,7 @@ export default function ShineCrm() {
             {idsLoading && <div className="card shine-crm__empty">Loading Drive IDs…</div>}
             {idsData.configured && !idsLoading && (
               <>
-                <div className="shine-crm__toolbar card">
+                <div id="shine-ids-toolbar" className="shine-crm__toolbar card">
                   <input className="input" value={idsSearch} onChange={(e) => setIdsSearch(e.target.value)} placeholder="Search file name or ID…" />
                   <span>{visibleIds.length} of {idsData.files.length} visible</span>
                   <label className="shine-crm__pick-all"><input type="checkbox" checked={allPicked} onChange={pickAll} disabled={!downloadable.length} /> Select all</label>
@@ -528,7 +528,7 @@ export default function ShineCrm() {
                   {pickedIds.size > 0 && !zipping && <button className="btn btn--ghost btn--sm" type="button" onClick={() => setPickedIds(new Set())}>Clear</button>}
                 </div>
                 {idsDelivery ? (
-                  <section className="shine-crm__delivery card" aria-live="polite">
+                  <section id="shine-ids-delivery" className="shine-crm__delivery card" aria-live="polite">
                     <div className="shine-crm__delivery-head">
                       <div><strong>Tablet document delivery</strong><small>{idsDelivery.sent} sent · {idsDelivery.failed} failed · {idsDelivery.pending + idsDelivery.queued} waiting</small></div>
                       <span className={"shine-crm__delivery-status is-" + idsDelivery.status}>{idsDelivery.status === "completed" ? "Complete" : idsDelivery.status === "completed_with_errors" ? "Completed with errors" : idsDelivery.status === "failed" ? "Failed" : idsDelivery.status === "sending" ? "Sending" : "Queued"}</span>

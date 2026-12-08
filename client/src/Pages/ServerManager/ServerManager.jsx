@@ -77,7 +77,7 @@ function Services({ inventory, vmMemoryMb }) {
   const trackedMemoryPct = trackedMemory !== null && vmMemoryMb > 0 ? (trackedMemory / vmMemoryMb) * 100 : null;
 
   return (
-    <section className="card sm__card sm__services">
+    <section id="server-manager-services" className="card sm__card sm__services">
       <header className="sm__head">
         <div><h2>Services running on this VM</h2><p className="sm__subhead">Only application and related infrastructure services on this machine.</p></div>
         {inventory && inventory.available ? <span className="sm__badge sm__badge--ok">Systemd connected</span> : <span className="sm__badge sm__badge--warn">Inventory unavailable</span>}
@@ -140,7 +140,7 @@ function MachineDetails({ machine }) {
     ["Public IP", machine.publicIp]
   ].filter(([, value]) => value !== null && value !== undefined && value !== "");
   return (
-    <section className="card sm__card">
+    <section id="server-manager-vm-specs" className="card sm__card">
       <header className="sm__head"><div><h2>VM specifications</h2><p className="sm__subhead">Hardware and operating-system details for the one monitored machine.</p></div></header>
       <dl className="sm__machine-grid">
         {details.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{String(value)}</dd></div>)}
@@ -166,7 +166,7 @@ function VmDashboard({ data, error }) {
 
   return (
     <>
-      <section className="sm__vm-hero card">
+      <section id="server-manager-primary-vm" className="sm__vm-hero card">
         <div className="sm__vm-orb" aria-hidden="true">VM</div>
         <div className="sm__vm-ident">
           <div className="sm__vm-eyebrow">Single machine · {machine && machine.provider ? machine.provider : "Oracle Cloud"}</div>
@@ -180,7 +180,7 @@ function VmDashboard({ data, error }) {
       {!vm ? <section className="card sm__card"><p className="sm__empty">Loading the VM's live system metrics…</p></section> : (
         <>
           {alerts.length ? <ul className="sm__alerts">{alerts.map((item) => <li key={item}>⚠ {item}</li>)}</ul> : null}
-          <section className="sm__vm-stats">
+          <section id="server-manager-vm-stats" className="sm__vm-stats">
             <Metric label="CPU" value={n ? n.cpu : null} history={history.map((row) => row.cpu)} detail={n ? (n.cores || machine.cores) + " logical cores · whole-machine utilization" : "Sampling whole-machine CPU"} />
             <Metric label="Memory" value={memory ? memory.pct : null} history={history.map((row) => row.mem && row.mem.pct)} detail={memory ? num(memory.usedMb) + " MB used · " + num(Math.max(0, memory.totalMb - memory.usedMb)) + " MB free of " + num(memory.totalMb) + " MB" : "Reading VM RAM"} />
             <Metric label="Disk" value={disk ? disk.pct : null} history={history.map((row) => row.disk && row.disk.pct)} detail={disk ? num(disk.usedGb, 1) + " GB used · " + num(Math.max(0, disk.totalGb - disk.usedGb), 1) + " GB free of " + num(disk.totalGb, 1) + " GB" : "Reading VM disk"} />
@@ -191,7 +191,7 @@ function VmDashboard({ data, error }) {
             <Metric label="Uptime" value={machine.uptimeSeconds} displayValue={duration(machine.uptimeSeconds)} max={Math.max(1, machine.uptimeSeconds || 1)} warn={Infinity} bad={Infinity} unit="Since boot" showMeter={false} detail="Time since the operating system booted" />
           </section>
 
-          <section className="sm__combined card">
+          <section id="server-manager-runtime-summary" className="sm__combined card">
             <div className="sm__combined-copy">
               <span className="sm__vm-eyebrow">Combined VM overview</span>
               <h2>{services && services.summary ? num(services.summary.active) + " active services" : "Service inventory loading"}</h2>

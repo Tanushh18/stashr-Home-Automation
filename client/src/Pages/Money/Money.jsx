@@ -35,7 +35,7 @@ function BillsCard({ onPaid }) {
   if (!bills) return null;
   const unpaid = bills.rows || [];
   return (
-    <Section title={`Bills to pay (${bills.total})`} subtitle="Bills you add on the Bills page (electricity, water, gas...) are listed here. Marking one paid adds it here as an expense and marks it paid on the Bills page." actions={<a className="rd-btn" href="/bills">{unpaid.length ? "Open My bills" : "Add a bill"}</a>}>
+    <Section id="money-bills-to-pay" title={`Bills to pay (${bills.total})`} subtitle="Bills you add on the Bills page (electricity, water, gas...) are listed here. Marking one paid adds it here as an expense and marks it paid on the Bills page." actions={<a className="rd-btn" href="/bills">{unpaid.length ? "Open My bills" : "Add a bill"}</a>}>
       {unpaid.length ? <ul className="bl-list">{unpaid.slice(0, 8).map((b) => <BillRow key={b.id} bill={b} compact onEdit={() => {}} onChanged={() => { load(); onPaid(); }} />)}</ul> : <p className="mn-dim">No unpaid bills. Add one on the My bills page.</p>}
       {bills.total > unpaid.length ? <p className="mn-dim">+{bills.total - unpaid.length} more on the My bills page.</p> : null}
     </Section>
@@ -62,7 +62,7 @@ function GmailCard({ onDone }) {
   if (!g) return null;
   const last = g.lastResult;
   return (
-    <Section title="Statements from Gmail" subtitle="When the bank mails your statement (a password-protected PDF), Stashr reads the mail, opens the PDF with the password you save here and settles your expenses. It only reads mail from the bank's address, only PDFs, and keeps nothing from the mail.">
+    <Section id="money-gmail-statements" title="Statements from Gmail" subtitle="When the bank mails your statement (a password-protected PDF), Stashr reads the mail, opens the PDF with the password you save here and settles your expenses. It only reads mail from the bank's address, only PDFs, and keeps nothing from the mail.">
       {!g.configured ? <p className="mn-dim">Google sign-in is not set up on this server yet (the server needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, with the Gmail API enabled).</p> : !g.connected ? (
         <div className="mn-row"><button type="button" className="rd-btn rd-btn--primary" disabled={Boolean(busy)} onClick={async () => { const r = await run("connect", startGmailStatements); if (r && r.url) window.location.href = r.url; }}>Connect Gmail (read-only)</button></div>
       ) : (
@@ -154,7 +154,7 @@ function StorageCard({ settings, onSaved }) {
     </div>
   );
   return (
-    <Section title="Storage" subtitle={storageNote(settings)}>
+    <Section id="money-storage" title="Storage" subtitle={storageNote(settings)}>
       <div className="mn-chips" role="radiogroup" aria-label="Where to keep the entries">
         <label className={"mn-chip" + (!sheetOnly ? " is-on" : "")}><input type="radio" name="mn-storage" checked={!sheetOnly} onChange={() => chooseMode("db")} disabled={Boolean(busy)} /> Stashr (encrypted, {settings.keepForever ? "kept for life" : "kept 4 months"})</label>
         <label className={"mn-chip" + (sheetOnly ? " is-on" : "")}><input type="radio" name="mn-storage" checked={sheetOnly} onChange={() => chooseMode("sheet")} disabled={Boolean(busy) || !hasSheet} title={hasSheet ? "" : "Add your sheet link first"} /> My Google Sheet only</label>
@@ -189,7 +189,7 @@ function StartDateCard({ onDone }) {
     finally { setBusy(false); }
   };
   return (
-    <Section title="How far back should I read your bank SMS?" subtitle="Nothing before this date is ever read. You can change the date later on this page.">
+    <Section id="money-sms-start-date" title="How far back should I read your bank SMS?" subtitle="Nothing before this date is ever read. You can change the date later on this page.">
       <div className="mn-chips" role="group" aria-label="Quick dates">
         {chips.map(([label, kind]) => <button key={kind} type="button" className={"mn-chip" + (date === startDateChip(kind) ? " is-on" : "")} onClick={() => setDate(startDateChip(kind))}>{label}</button>)}
       </div>
@@ -287,10 +287,10 @@ function Tiles({ totals, flagged }) {
 function CategoryBars({ totals, selected, onSelect }) {
   const [table, setTable] = useState(false);
   const cats = useMemo(() => withShares((totals && totals.byCategory) || []), [totals]);
-  if (!cats.length) return <Section title="Where the money went"><p className="mn-dim">Nothing spent this month yet.</p></Section>;
+  if (!cats.length) return <Section id="money-category-breakdown" title="Where the money went"><p className="mn-dim">Nothing spent this month yet.</p></Section>;
   const max = Math.max(...cats.map((c) => c.amount), 1);
   return (
-    <Section title="Where the money went" subtitle="Tap a category to see only its payments." actions={<button type="button" className="rd-btn rd-btn--quiet" onClick={() => setTable(!table)}>{table ? "Show bars" : "Show as a table"}</button>}>
+    <Section id="money-category-breakdown" title="Where the money went" subtitle="Tap a category to see only its payments." actions={<button type="button" className="rd-btn rd-btn--quiet" onClick={() => setTable(!table)}>{table ? "Show bars" : "Show as a table"}</button>}>
       {table ? (
         <table className="mn-table"><thead><tr><th>Category</th><th>Payments</th><th>Share</th><th className="r">Amount</th></tr></thead>
           <tbody>{cats.map((c) => <tr key={c.category}><td>{c.category}</td><td>{c.count}</td><td>{c.share}%</td><td className="r">{inr(c.amount)}</td></tr>)}</tbody></table>
@@ -332,7 +332,7 @@ function FlaggedCard({ rows, total = rows.length, unmatchedTotal = 0, page = 1, 
     try { const r = await removeUnmatchedExpenses(); toast.success(`Removed ${r.removed}.`); onChanged(); } catch (err) { toast.error(errorMessage(err, "Could not remove them.")); }
   };
   return (
-    <Section title={`Needs checking (${total})`} subtitle="These look doubtful, or your bank statement did not confirm them, so they are not counted in your totals. Upload your bank statement to check them automatically, or decide yourself.">
+    <Section id="money-needs-checking" title={`Needs checking (${total})`} subtitle="These look doubtful, or your bank statement did not confirm them, so they are not counted in your totals. Upload your bank statement to check them automatically, or decide yourself.">
       {dialog}
       {unmatchedTotal > 0 ? <div className="mn-row"><button className="rd-btn rd-btn--danger-quiet" onClick={removeUnmatched}>Delete all {unmatchedTotal} that the statement does not have</button></div> : null}
       <ul className="mn-flag">{rows.map((r) => (
@@ -474,7 +474,7 @@ function QuickSortCard({ categories, onChanged, refreshKey, month }) {
   };
   const options = (categories || []).filter((c) => c && c !== "Uncategorized");
   return (
-    <Section title={`Sort quickly: ${month ? monthLabel(month) : "all months"} (${data.total} unsorted)`} subtitle="Pick a category once. Every payment to or from the same UPI id or name, old and new, follows it automatically.">
+    <Section id="money-quick-categorise" title={`Sort quickly: ${month ? monthLabel(month) : "all months"} (${data.total} unsorted)`} subtitle="Pick a category once. Every payment to or from the same UPI id or name, old and new, follows it automatically.">
       <ul className="mn-quick">
         {data.groups.map((g) => (
           <li key={g.key}>
@@ -494,7 +494,7 @@ function QuickSortCard({ categories, onChanged, refreshKey, month }) {
 function TxList({ rows, categories, filter, onClear, onChanged, uncategorized, reversedPairs = 0, total, page, pages, pageSize, loading, onPage, onSize }) {
   const days = useMemo(() => groupByDay(rows), [rows]);
   return (
-    <Section title={filter ? filter + " payments" : "Payments"} subtitle={total + " " + (total === 1 ? "entry" : "entries") + " this month, newest first"}
+    <Section id="money-transactions" title={filter ? filter + " payments" : "Payments"} subtitle={total + " " + (total === 1 ? "entry" : "entries") + " this month, newest first"}
       actions={filter ? <button type="button" className="rd-btn rd-btn--quiet" onClick={onClear}>Show all</button> : null}>
       {uncategorized > 0 ? <p className="mn-banner">{uncategorized} {uncategorized === 1 ? "payment is" : "payments are"} not sorted yet. Tap its category to choose one; Stashr remembers it for that merchant.</p> : null}
       {reversedPairs > 0 ? <p className="mn-dim">{reversedPairs} debit and credit {reversedPairs === 1 ? "pair" : "pairs"} of the same amount at the same minute cancel each other (category: Reversed) and are not shown or counted.</p> : null}
@@ -542,7 +542,7 @@ function StatementSearch({ refreshKey }) {
   };
   const has = saved && saved.statements.length > 0;
   return (
-    <Section title="Search your saved statements" subtitle="Every statement you check is kept (encrypted) so you can look something up months later: type a name, an amount, or part of a reference number. Small spelling slips are fine.">
+    <Section id="money-search-statements" title="Search your saved statements" subtitle="Every statement you check is kept (encrypted) so you can look something up months later: type a name, an amount, or part of a reference number. Small spelling slips are fine.">
       {dialog}
       {saved && !has ? <p className="mn-dim">Nothing saved yet. Upload a statement above and its lines are kept here for searching.</p> : null}
       {has ? (
@@ -689,7 +689,7 @@ function StatementCard({ settings, onDone }) {
     catch (err) { setError(errorMessage(err, "Could not change that.")); }
   };
   return (
-    <Section title="Check against a bank statement" subtitle="Download your Federal Bank statement from net banking (PDF, Excel or CSV, locked or not) and upload it. The statement is treated as the truth: what it confirms takes its date, amount and name, what is missing is added, and what it does not have is set aside.">
+    <Section id="money-reconcile-statement" title="Check against a bank statement" subtitle="Download your Federal Bank statement from net banking (PDF, Excel or CSV, locked or not) and upload it. The statement is treated as the truth: what it confirms takes its date, amount and name, what is missing is added, and what it does not have is set aside.">
       {dialog}
       {canForever ? <label className="mn-line"><input type="checkbox" checked={forever} onChange={(e) => toggleForever(e.target.checked)} /> Add every entry in the PDF, however old (keeps all entries for life instead of 4 months)</label> : <p className="mn-dim">Your Google Sheet keeps every row; older ones move to its Archive tab.</p>}
       <div className="mn-row">
@@ -787,7 +787,7 @@ function PasteCard({ onDone }) {
     finally { setBusy(false); }
   };
   return (
-    <Section title="Paste an SMS" subtitle="Add a single bank message by hand, for example one the phone could not read.">
+    <Section id="money-paste-sms" title="Paste an SMS" subtitle="Add a single bank message by hand, for example one the phone could not read.">
       <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder="Debited Rs 100.00 from a/c X9229 on 21Oct26 19:42 via UPI to … Ref …" aria-label="Bank SMS text" />
       <div className="mn-row"><button className="rd-btn rd-btn--primary" onClick={send} disabled={busy || text.trim().length < 20}>{busy ? "Adding…" : "Add"}</button></div>
       {result ? <p className="mn-line" role="status">{result}</p> : null}

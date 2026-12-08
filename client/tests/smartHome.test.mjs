@@ -1,6 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { stateOf, fmtBytes, ago, nowPlaying, signalWord, groupByRoom, lanName, parseCoords, batteryOf, fmtSpeed, fmtDuration, downloadRows } from "../src/lib/smartHome.js";
+import { stateOf, fmtBytes, ago, nowPlaying, signalWord, groupByRoom, lanName, parseCoords, batteryOf, fmtSpeed, fmtDuration, downloadRows, paginateItems } from "../src/lib/smartHome.js";
+
+test("pagination clamps page numbers and keeps stable slice metadata", () => {
+  const rows = Array.from({ length: 21 }, (_, i) => i + 1);
+  assert.deepEqual(paginateItems(rows, 1, 8), { items: [1, 2, 3, 4, 5, 6, 7, 8], page: 1, pageSize: 8, pages: 3, total: 21, start: 0, end: 8 });
+  assert.deepEqual(paginateItems(rows, 3, 8).items, [17, 18, 19, 20, 21]);
+  assert.equal(paginateItems(rows, 99, 8).page, 3);
+  assert.equal(paginateItems(rows, 0, 8).page, 1);
+  assert.deepEqual(paginateItems([], 4, 0), { items: [], page: 1, pageSize: 8, pages: 1, total: 0, start: 0, end: 0 });
+});
 
 test("a TV is off, in standby or on", () => {
   assert.equal(stateOf({ kind: "tv", online: false }), "off");

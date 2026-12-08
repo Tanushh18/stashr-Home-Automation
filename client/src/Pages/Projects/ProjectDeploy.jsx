@@ -323,7 +323,7 @@ export default function ProjectDeploy() {
         <form className="dp-form" onSubmit={submit}>
           <fieldset disabled={locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "contents" }}>
           <section className="card dp-section">
-            <h2>1 · Project</h2>
+            <h2 id="deployment-project">1 · Project</h2>
             <div className="dp-grid">
               <Field id="dp-name" label="Project name" placeholder="e.g. My Cool App" value={form.name} onChange={(e) => set({ name: e.target.value })} maxLength={80} autoComplete="off" hint={repoName ? "Repository: " + repoName : "Used for the repository and the Render service."} />
               <Field id="dp-desc" label="Description (optional)" value={form.description} onChange={(e) => set({ description: e.target.value })} maxLength={300} autoComplete="off" />
@@ -349,7 +349,7 @@ export default function ProjectDeploy() {
           </section>
 
           <section className="card dp-section">
-            <h2>2 · GitHub</h2>
+            <h2 id="deployment-github">2 · GitHub</h2>
             {noWrite ? (
               <div className="notice notice--err" role="alert"><Alert size={15} /> No connected GitHub token can create repositories yet. Add a classic token with the <code>repo</code> scope.</div>
             ) : null}
@@ -378,7 +378,7 @@ export default function ProjectDeploy() {
 
           {form.template === "existing" ? (
             <section className="card dp-section dp-scope">
-              <h2>Deploy what?</h2>
+              <h2 id="deployment-scope">Deploy what?</h2>
               <div className="dp-templates" role="group" aria-label="What to deploy">
                 {SCOPES.map(([id, label, hint]) => <button key={id} type="button" className="dp-template" aria-pressed={form.deployScope === id} onClick={() => set({ deployScope: id })}><strong>{label}</strong><small>{hint}</small></button>)}
               </div>
@@ -387,7 +387,7 @@ export default function ProjectDeploy() {
           ) : null}
 
           <section className="card dp-section">
-            <h2>{scope === "both" ? "3 · Server hosting" : "3 · Hosting"}</h2>
+            <h2 id="deployment-server-hosting">{scope === "both" ? "3 · Server hosting" : "3 · Hosting"}</h2>
             <div className="dp-templates" role="group" aria-label="Hosting provider">
               <button type="button" className="dp-template" aria-pressed={host === "render"} onClick={() => setHost("render")}><strong>Render</strong><small>Servers and static sites, free plan.</small></button>
               {HOSTS.map((h) => <button key={h.id} type="button" className="dp-template" aria-pressed={host === h.id} onClick={() => setHost(h.id)}><strong>{h.label}</strong><small>{h.best}</small></button>)}
@@ -415,7 +415,7 @@ export default function ProjectDeploy() {
           ) : null}
           {scope === "both" ? (
             <section className="card dp-section">
-              <h2>Client hosting</h2>
+              <h2 id="deployment-client-hosting">Client hosting</h2>
               <p className="field__note">The client is deployed on its own. Render serves it as a static site on the free plan; the other hosts take the repository’s client folder.</p>
               <div className="dp-templates" role="group" aria-label="Client hosting provider">
                 <button type="button" className="dp-template" aria-pressed={clientHost === "render"} onClick={() => setClientHost("render")}><strong>Render</strong><small>Static site, free plan.</small></button>
@@ -440,7 +440,7 @@ export default function ProjectDeploy() {
 
           {renderPart ? (
           <section className="card dp-section">
-            <h2>Render</h2>
+            <h2 id="deployment-render">Render</h2>
             <div className="dp-free"><Check size={16} /><span><strong>Free plan only.</strong> Stashr always creates the service on Render’s free plan; there is no option to choose a paid one. Free services sleep after about 15 minutes without traffic and wake on the next request.</span></div>
             <div className="dp-grid">
               <div className="field"><label className="field__label" htmlFor="dp-runtime">Framework / runtime</label><select id="dp-runtime" className="input" value={form.runtime} onChange={(e) => pickRuntime(e.target.value)}>{Object.entries(RUNTIMES).map(([k, r]) => <option key={k} value={k}>{r.label}</option>)}</select></div>
@@ -487,7 +487,7 @@ export default function ProjectDeploy() {
           ) : null}
 
           <section className="card dp-section">
-            <h2>4 · Environment variables</h2>
+            <h2 id="deployment-environment-variables">4 · Environment variables</h2>
             <p className="field__note">Sent straight to the host and saved, encrypted, in the Stashr project.</p>
             <div className="dp-env">
               {form.envVars.map((row, i) => (
@@ -509,7 +509,7 @@ export default function ProjectDeploy() {
 
           {repo ? (
             <section className="card dp-section" aria-live="polite">
-              <h2>5 · Push your code, then deploy</h2>
+              <h2 id="deployment-push">5 · Push your code, then deploy</h2>
               <p className="field__note">Repository: <a href={repo.url} target="_blank" rel="noreferrer noopener">{repo.url}</a></p>
               {!repo.existing ? (
                 <>
