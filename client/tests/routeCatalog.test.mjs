@@ -64,6 +64,9 @@ test("deep-link navigation opens collapsed Details ancestors before scrolling", 
 test("function-index deep links match actual page anchors or supported tab routes", async () => {
   const pageFiles = {
     "/dashboard": "../src/Pages/Dashboard/Dashboard.jsx",
+    "/projects": "../src/Pages/Projects/Projects.jsx",
+    "/projects/deploy": "../src/Pages/Projects/ProjectDeploy.jsx",
+    "/projects/:id": "../src/Pages/Projects/ProjectDetail.jsx",
     "/passwords": "../src/Pages/Passwords/Passwords.jsx",
     "/smart-home": "../src/Pages/SmartHome/SmartHome.jsx",
     "/whatsapp": "../src/Pages/WhatsApp/WhatsAppSender.jsx",
@@ -111,7 +114,8 @@ test("function-index deep links match actual page anchors or supported tab route
     assert.ok(source, `No source mapping for deep link: ${item.path}`);
     const staticAnchor = source.includes(`id="${anchor}"`);
     const generatedGgnAdminAnchor = route === "/ggnhome-admin" && /^ggnadmin-/.test(anchor) && source.includes("ggnadmin-${tab.id}");
-    assert.ok(staticAnchor || generatedGgnAdminAnchor, `Missing page anchor: ${item.path}`);
+    const projectTabAnchor = route === "/projects/:id" && ["overview", "servers", "deploys", "details"].includes(anchor) && source.includes("id={tab}");
+    assert.ok(staticAnchor || generatedGgnAdminAnchor || projectTabAnchor, `Missing page anchor: ${item.path}`);
   }
 });
 
