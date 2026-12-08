@@ -9,7 +9,7 @@ import {
   getTelegram, getShineCrmSummary, getPhotoCloudDashboard, getGmailStatements
 } from "../../api/client";
 import { sectionCounts } from "../../lib/vaultView";
-import { attentionItems, greeting } from "../../lib/dashboard";
+import { attentionItems, greeting, projectSummary } from "../../lib/dashboard";
 import {
   Arrow, Refresh, HeartLine as HomeIcon, ShieldCheck, Folder, Globe,
   Clock, Alert, Grid, KeyLine, Star, User, Gear, LockLine
@@ -98,11 +98,12 @@ function EmptyModule({ label = "Summary unavailable" }) {
 
 /** Stashr-wide command centre. Queue records and tablet task counters intentionally do not belong on this page. */
 export default function Dashboard() {
-  const { profile, items = [], trash = [], health = {}, breaches = {} } = useVault();
+  const { profile, items = [], trash = [], health = {}, breaches = {}, projects = [] } = useVault();
   const firstName = (profile?.name || "").trim().split(/\s+/)[0];
   const isAdmin = Boolean(profile?.isAdmin);
   const photosEnabled = profile?.features?.photos !== false;
   const vaultCounts = useMemo(() => sectionCounts(items, trash), [items, trash]);
+  const projectStats = useMemo(() => projectSummary(projects || [], 3), [projects]);
   const breachChecked = Object.keys(breaches || {}).length > 0;
   const vaultAttention = useMemo(() => attentionItems(health, { breachChecked }), [health, breachChecked]);
 
@@ -202,7 +203,7 @@ export default function Dashboard() {
     homeSettings.camera?.auto, homeSettings.history?.enabled,
     homeSettings.modelDriven?.on, homeSettings.eta?.enabled
   ].filter(Boolean).length;
-  const automationCount = activeSchedules.length + activeScenes.length + automationFlags;
+  const automationCount = activeSchedules.length + automationFlags;
 
   const waSheets = safeArray(wa?.sheets);
   const waSentToday = number(wa?.sentToday, ...waSheets.map((sheet) => sheet.sentToday).filter((value) => value !== undefined));
@@ -369,7 +370,7 @@ export default function Dashboard() {
               <>
                 <div className="ov-feature-line"><span>Configured routines</span><strong>{automationCount}</strong></div>
                 <SummaryRow label="Schedules" value={activeSchedules.length} />
-                <SummaryRow label="Scenes" value={activeScenes.length} />
+                <SummaryRow label="Scenes available" value={activeScenes.length} />
                 <SummaryRow label="Arrival / ETA automation" value={homeSettings.eta?.enabled ? "Enabled" : "Off"} tone={homeSettings.eta?.enabled ? "good" : "neutral"} />
               </>
             ) : <EmptyModule label="Home automation settings unavailable." />}
@@ -486,6 +487,19 @@ export default function Dashboard() {
             <SummaryRow label="Weak / reused" value={(number(health.weak) || 0) + " / " + (number(health.reused) || 0)} tone={health.weak || health.reused ? "warn" : "good"} />
             <SummaryRow label="Two-factor authentication" value={profile?.twoFactorEnabled ? "Enabled" : "Check security settings"} tone={profile?.twoFactorEnabled ? "good" : "neutral"} />
             {profile?.twoFactorEnabled === undefined ? <div className="ov-footnote">Security controls and device sessions are available in Security Centre.</div> : null}
+          </OverviewCard>
+
+          <OverviewCard title="Projects & Hosting" subtitle="Connected projects, deployments and environments" icon={Folder} to="/projects">
+            <div className="ov-big-stats">
+              <div><strong>{projectStats.total}</strong><small>Projects</small></div>
+              <div><strong>{projectStats.active}</strong><small>Active</small></div>
+              <div><strong>{projectStats.deployed}</strong><small>Deployed</small></div>
+            </div>
+            <div className="ov-divider" />
+            <SummaryRow label="Broken projects" value={projectStats.broken} tone={projectStats.broken ? "warn" : "good"} to="/projects" />
+            {projectStats.recent.length ? projectStats.recent.map((project) => (
+              <SummaryRow key={project.id} label={project.name || "Untitled project"} value={(project.status || "planning").replace(/_/g, " ")} to={"/projects/" + project.id} />
+            )) : <EmptyModule label="No projects have been added yet." />}
           </OverviewCard>
 
           {photosEnabled ? (
