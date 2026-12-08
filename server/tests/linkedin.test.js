@@ -219,6 +219,8 @@ describe("the dispatcher shares the tablet", () => {
         assert.equal(li.pickSearch({ searchIndex: 1, searchStats: stats }, [A, B], NOW).keywords, "AI engineer");
         assert.equal(li.pickSearch({ searchIndex: 0, searchStats: stats }, [A, B], NOW + 25 * 3600000).keywords, "data analyst");
         assert.equal(li.pickSearch({ searchIndex: 0, searchStats: stats }, [A], NOW).keywords, "data analyst");   // all resting: round-robin anyway
+        const fallbackStats = { [li.searchKey(A)]: { zero: 1, last: 2, window: "day", at: new Date(NOW) } };
+        assert.equal(li.pickSearch({ searchIndex: 1, searchStats: fallbackStats }, [A, B], NOW).keywords, "data analyst"); // finish its week fallback first
     });
 
     test("nothing LinkedIn starts while a WhatsApp or reminder message is waiting on the tablet", async () => {
