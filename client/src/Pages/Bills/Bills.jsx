@@ -138,7 +138,7 @@ export default function Bills() {
   const [unpaidData, setUnpaidData] = useState(null);
   const [paidData, setPaidData] = useState(null);
   const [error, setError] = useState("");
-  const [editing, setEditing] = useState(null);       // null | {} (new) | a bill
+  const [editing, setEditing] = useState(() => (typeof window !== "undefined" && window.location.hash === "#bill-editor") ? {} : null);       // null | {} (new) | a bill
   const [days, setDays] = useState(bannerDays());
   const [unpaidPage, setUnpaidPage] = useState(1);
   const [paidPage, setPaidPage] = useState(1);
