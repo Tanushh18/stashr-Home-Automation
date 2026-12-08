@@ -147,7 +147,7 @@ class JarvisActivity : Activity() {
         // SET PIN (no PIN yet) / LOCK (open) / LOCKED. Press and hold while open: change or remove the PIN.
         lockBtn = Hud.button(this, "Set PIN", Hud.DIM) { lockPressed() }.apply { setOnLongClickListener { pinOptions(); true } }
         top.addView(lockBtn)
-        // Jarvis is the only screen: the old dashboard (settings, switches) opens with a long press on the J.A.R.V.I.S. title.
+        // The Command Centre is the tablet home screen; long-press the title to open its full dashboard directly.
         titles.setOnLongClickListener { startActivity(Intent(this, DashboardActivity::class.java).putExtra(DashboardActivity.EXTRA_STAY, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)); true }
         col.addView(top)
         // Below the header: live tiles on the left, the core and the conversation on the right.
