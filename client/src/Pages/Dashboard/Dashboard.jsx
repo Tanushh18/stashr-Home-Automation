@@ -394,7 +394,9 @@ export default function Dashboard() {
         </section>
 
         <section className="ov-section-heading"><div><p className="ov-eyebrow">03 / WORKSPACE</p><h2>Your Stashr modules</h2></div><Link to="/apps" className="ov-section-link">Manage apps <Arrow size={14}/></Link></section>
-        <div className="ov-grid">
+        <details className="ov-details">
+          <summary><span><strong>Detailed module summaries</strong><small>Open for the full breakdown across Stashr</small></span><span className="ov-details__action">Expand <Arrow size={14}/></span></summary>
+          <div className="ov-grid">
           <OverviewCard title="Home & Family" subtitle="Presence, connected devices and the latest home activity" icon={HomeIcon} to="/smart-home" className="ov-card--home">
             {home ? (
               <>
@@ -572,7 +574,8 @@ export default function Dashboard() {
               ) : <EmptyModule label="Photo Cloud summary is unavailable." />}
             </OverviewCard>
           ) : null}
-        </div>
+          </div>
+        </details>
 
         <OverviewCard title="Home activity" subtitle="Latest events reported by your connected home devices" icon={Clock} to="/smart-home" className="ov-activity">
           {events.length ? (
@@ -588,7 +591,7 @@ export default function Dashboard() {
         </OverviewCard>
 
         <section className="ov-quick">
-          <div className="ov-quick__heading"><div><p className="ov-eyebrow">SHORTCUTS</p><h2>Quick access</h2></div><Link to="/apps" className="ov-card__link">All apps <Arrow size={14} /></Link></div>
+          <div className="ov-quick__heading"><div><p className="ov-eyebrow">04 / MODULES</p><h2>Quick access</h2></div><Link to="/apps" className="ov-card__link">All apps <Arrow size={14} /></Link></div>
           <div className="ov-quick__grid">
             {quickLinks.map((item) => {
               const Icon = item.icon;
