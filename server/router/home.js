@@ -127,6 +127,87 @@ function localDayBounds(date, timeZone) {
     return { date: dateText, start: midnight(wall), end: midnight(wall + 86400000) };
 }
 
+/**
+ * Read-only KPI snapshot for the paired Hub. The website queue uses the owner's login JWT;
+ * the tablet must use its own paired-device token, so expose only the aggregate counters here.
+ */
+router.get("/home/agent/tablet-queue/summary", agentLimiter, agentAuth, async (req, res) => {
+    try {
+        if (req.device.kind !== "hub") return res.status(403).json({ error: "Only the home tablet can read this summary." });
+        res.set("Cache-Control", "no-store");
+        const owner = req.device.owner;
+        const now = Date.now();
+        const settings = await automation.settingsOf(owner);
+        const tz = settings.timezone || "Asia/Kolkata";
+        const day = localDayBounds(now, tz);
+        const HomeTask = require("../models/tabletTask");
+        const LiJob = require("../models/liJob");
+        const LiSettings = require("../models/liSettings");
+        const NkSettings = require("../models/nkSettings");
+        const [queued, sent, doneToday, failedToday, linkedinTodayApplied, linkedinTodayReady, todayDone,
+            discoveredToday, liCounts, priorityRows, liSettings, nkSettings] = await Promise.all([
+            HomeTask.countDocuments({ owner, status: "queued" }),
+            HomeTask.countDocuments({ owner, status: "sent" }),
+            HomeTask.countDocuments({ owner, status: "done", doneAt: { $gte: day.start, $lt: day.end } }),
+            HomeTask.countDocuments({ owner, status: "failed", doneAt: { $gte: day.start, $lt: day.end } }),
+            LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: day.date, status: "applied" }),
+            LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: day.date, status: "ready" }),
+            LiJob.countDocuments({ owner, day: day.date, status: "applied" }),
+            LiJob.countDocuments({ owner, createdAt: { $gte: day.start, $lt: day.end } }),
+            LiJob.aggregate([{ $match: { owner } }, { $group: { _id: "$status", count: { $sum: 1 } } }]),
+            HomeTask.aggregate([{ $match: { owner, status: "queued" } }, { $group: { _id: "$priority", count: { $sum: 1 } } }]),
+            LiSettings.findOne({ owner }).select("enabled dailyLimit nextAt").lean(),
+            NkSettings.findOne({ owner }).select("enabled dailyLimit nextAt").lean()
+        ]);
+        const linkedin = Object.fromEntries(liCounts.map((x) => [x._id, x.count]));
+        const countJobs = (status) => Number(linkedin[status] || 0);
+        const nextCandidates = [liSettings, nkSettings]
+            .filter((x) => x && x.enabled && x.nextAt)
+            .map((x) => new Date(x.nextAt).getTime())
+            .filter(Number.isFinite);
+        const jobPipeline = {
+            total: Object.values(linkedin).reduce((sum, value) => sum + Number(value || 0), 0),
+            incoming: countJobs("found") + countJobs("queued"),
+            outgoing: countJobs("applying") + countJobs("acked"),
+            success: countJobs("applied"),
+            todayDone,
+            dailyTarget: (liSettings && liSettings.enabled ? Number(liSettings.dailyLimit || 0) : 0) +
+                (nkSettings && nkSettings.enabled ? Number(nkSettings.dailyLimit || 0) : 0),
+            discoveredToday,
+            successRate: (countJobs("applied") + countJobs("failed")) > 0
+                ? Math.round(countJobs("applied") / (countJobs("applied") + countJobs("failed")) * 100)
+                : 0,
+            ready: countJobs("ready"),
+            failed: countJobs("failed"),
+            waiting: countJobs("needs_answer"),
+            nextAt: nextCandidates.length ? new Date(Math.min(...nextCandidates)).toISOString() : null,
+            enabled: Boolean((liSettings && liSettings.enabled) || (nkSettings && nkSettings.enabled)),
+            enabledPlatforms: \`\${Number(Boolean(liSettings && liSettings.enabled)) + Number(Boolean(nkSettings && nkSettings.enabled))} / 2\`,
+            platformDetail: \`LinkedIn \${liSettings && liSettings.enabled ? "ON" : "OFF"} · Naukri \${nkSettings && nkSettings.enabled ? "ON" : "OFF"}\`,
+            platforms: {
+                linkedin: Boolean(liSettings && liSettings.enabled),
+                naukri: Boolean(nkSettings && nkSettings.enabled)
+            }
+        };
+        const priorityQueue = { tasks: 0, linkedin: 0, whatsapp: 0 };
+        for (const row of priorityRows) {
+            const priority = Number(row._id);
+            if (priority === 0) priorityQueue.tasks = row.count;
+            else if (priority === 1) priorityQueue.linkedin = row.count;
+            else if (priority === 2) priorityQueue.whatsapp = row.count;
+        }
+        return res.json({
+            generatedAt: new Date(now).toISOString(),
+            today: day.date,
+            timeZone: tz,
+            summary: {
+                queued, sent, doneToday, failedToday, completedToday: doneToday,
+                linkedinTodayApplied, linkedinTodayReady, linkedin, jobPipeline, priorityQueue
+            }
+        });
+    } catch (e) { return fail(res, e, "Could not load the tablet queue summary."); }
+});
+
 router.get("/home/tablet-queue", authenticate, async (req, res) => {
     try {
         res.set("Cache-Control", "no-store");
