@@ -387,7 +387,7 @@ async function searchNow(owner, now = now0()) {
     const window = windowFor(s, pick);
     const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "", window });
     if (!entry) throw refuse(409, "The tablet has too much queued already.");
-    await LiSettings.updateOne({ owner }, { $set: { searchIndex: (Number(s.searchIndex) || 0) + 1, lastSearchAt: new Date(now) } });
+    await LiSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, lastSearchAt: new Date(now) } });
     await runLog(owner, null, "dispatch", `Search now (asked on the website): “${pick.keywords}” in ${pick.location || "any place"}, posted in the last ${window === "week" ? "week" : "24 hours"}`);
     return { searching: pick.keywords, location: pick.location || "", window };
 }
