@@ -74,6 +74,22 @@ test("function-index deep links match actual page anchors or supported tab route
     "/linkedin": "../src/Pages/LinkedIn/LinkedInApply.jsx",
     "/photos": "../src/Pages/PhotoCloud/PhotoCloud.jsx",
     "/services": "../src/Pages/Services/Services.jsx",
+    "/ai": "../src/Pages/AIInfra/AIInfra.jsx",
+    "/groq": "../src/Pages/GroqPool/GroqPool.jsx",
+    "/ggnhome-admin": "../src/Pages/GgnAdmin/GgnAdmin.jsx",
+    "/deal-model": "../src/Pages/DealModel/DealModel.jsx",
+    "/security-center": "../src/Pages/SecurityCenter/SecurityCenter.jsx",
+    "/server-manager": "../src/Pages/ServerManager/ServerManager.jsx",
+    "/cron": "../src/Pages/Cron/Cron.jsx",
+    "/vehicles": "../src/Pages/Vehicles/Vehicles.jsx",
+    "/project-servers": "../src/Pages/ProjectServers/ProjectServers.jsx",
+    "/servers": "../src/Pages/Servers/Servers.jsx",
+    "/admin": "../src/Pages/Admin/Admin.jsx",
+    "/app-updates": "../src/Pages/AppUpdates/AppUpdates.jsx",
+    "/apps": "../src/Pages/Apps/Apps.jsx",
+    "/media": "../src/Pages/Media/Media.jsx",
+    "/shine/crm": "../src/Pages/ShineCrm/ShineCrm.jsx",
+    "/shine/ids": "../src/Pages/ShineCrm/ShineCrm.jsx",
   };
   const pages = new Map();
   for (const [route, file] of Object.entries(pageFiles)) {
