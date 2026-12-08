@@ -74,14 +74,14 @@ export default function ProjectServers() {
       </header>
       {renderNote && <p className="ps-note">{renderNote}</p>}
 
-      <section className="ps-kpis">
+      <section id="project-servers-summary" className="ps-kpis">
         <div><span>Servers</span><b>{sum.servers}</b><small>in {sum.projects} project{sum.projects === 1 ? "" : "s"}</small></div>
         <div><span>Switched on</span><b>{sum.enabled}</b><small>{sum.off} off · {sum.auto} automatic · {sum.manual} manual</small></div>
         <div><span>Need a look</span><b className={sum.problems ? "ps-bad" : ""}>{sum.problems}</b><small>{sum.down} not answering · {sum.suspended} suspended</small></div>
         <div><span>Public lists</span><b>{sum.lists}</b><small>{sum.up} answered · {sum.unchecked} not checked</small></div>
       </section>
 
-      <section className="ps-filters">
+      <section id="project-servers-filters" className="ps-filters">
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search project, address, list or host" aria-label="Search servers" />
         <select value={only} onChange={(e) => setOnly(e.target.value)} aria-label="Show">
           <option value="all">All servers</option>
@@ -99,7 +99,7 @@ export default function ProjectServers() {
       {rows.length > 0 && groups.length === 0 && <section className="ps-card"><p className="ps-dim">Nothing matches this filter.</p></section>}
 
       {groups.map((g) => (
-        <section key={g.id} className="ps-card">
+        <section id={"project-server-project-" + g.id} key={g.id} className="ps-card">
           <div className="ps-proj">
             <Link className="ps-proj-name" to={`/projects/${g.id}#servers`}>{g.name}</Link>
             {g.hosting && <span className="ps-chip">{g.hosting}</span>}
