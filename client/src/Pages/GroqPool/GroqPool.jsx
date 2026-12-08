@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { getGroqLimits, getGroqPool, refreshGroqLimits, saveGroqPool } from "../../api/client";
@@ -290,9 +290,9 @@ export default function GroqPool() {
       <nav className="gp-tabs" role="tablist" aria-label="Groq pool sections">
         {TABS.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "is-active" : ""} onClick={() => pick(id)}>{label}</button>)}
       </nav>
-      {tab === "services" && <ServicesTab pool={pool} lim={lim} draft={draft} setDraft={setDraft} dirty={dirty} saving={saving} onSave={save} onReset={() => setDraft(JSON.parse(base.current))} />}
-      {tab === "limits" && <LimitsTab lim={lim} onRefresh={refresh} refreshing={refreshing || Boolean(lim?.refreshing)} />}
-      {tab === "usage" && <UsageTab pool={pool} lim={lim} />}
+      {tab === "services" && <div id="groq-tab-services"><ServicesTab pool={pool} lim={lim} draft={draft} setDraft={setDraft} dirty={dirty} saving={saving} onSave={save} onReset={() => setDraft(JSON.parse(base.current))} /></div>}
+      {tab === "limits" && <div id="groq-tab-limits"><LimitsTab lim={lim} onRefresh={refresh} refreshing={refreshing || Boolean(lim?.refreshing)} /></div>}
+      {tab === "usage" && <div id="groq-tab-usage"><UsageTab pool={pool} lim={lim} /></div>}
     </main>
   );
 }
