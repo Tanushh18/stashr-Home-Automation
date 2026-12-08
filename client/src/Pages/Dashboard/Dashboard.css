@@ -233,3 +233,30 @@
   .ov-metric { padding: .6rem; gap: .45rem; }
   .ov-metric__copy small { white-space: normal; }
 }
+
+
+/* Stashr command-centre organisation pass */
+.ov-quick__heading > div { min-width: 0; }
+.ov-quick__heading > div > small { display: block; margin-top: .3rem; color: var(--text-faint); font-size: var(--fs-xs); }
+.ov-quick__groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; }
+.ov-quick__group { min-width: 0; padding: .75rem; border: 1px solid var(--line); border-radius: 13px; background: var(--surface-sunken); }
+.ov-quick__group h3 { margin: 0 0 .55rem; color: var(--heading); font-size: .76rem; font-weight: 750; }
+.ov-quick__group .ov-quick__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ov-quick__group .ov-quick-link { background: var(--surface); }
+.ov-quick__group .ov-quick-link > strong { font-size: .72rem; }
+.ov-module-groups { display: grid; gap: 1rem; min-width: 0; }
+.ov-module-group { display: grid; gap: .65rem; min-width: 0; padding: .85rem; border: 1px solid var(--line); border-radius: 15px; background: var(--surface-sunken); }
+.ov-module-group > header { display: flex; align-items: flex-start; gap: .65rem; }
+.ov-module-group > header > span { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 8px; background: rgba(var(--accent-rgb), .12); color: var(--accent); font-family: var(--font-mono); font-size: .68rem; font-weight: 700; }
+.ov-module-group > header h3 { margin: 0; color: var(--heading); font-size: .86rem; }
+.ov-module-group > header p { margin: .12rem 0 0; color: var(--text-faint); font-size: .68rem; }
+.ov-module-group .ov-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr)); }
+.ov-section-heading > div > p:not(.ov-eyebrow) { margin: .25rem 0 0; color: var(--text-faint); font-size: var(--fs-xs); }
+@media (max-width: 760px) {
+  .ov-quick__groups { grid-template-columns: 1fr; }
+  .ov-module-group { padding: .7rem; }
+  .ov-module-group .ov-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 480px) {
+  .ov-quick__group .ov-quick__grid { grid-template-columns: 1fr; }
+}
