@@ -94,20 +94,11 @@ async function tickOwner(owner, now = Date.now()) {
         });
         if (!send) {
             await Delivery.updateOne({ _id: batch._id }, {
-                $set: { ["items." + index + ".status"]: "failed", ["items." + index + ".result"]: "The tablet queue is full", ["items." + index + ".doneAt"]: new Date(now), processing: false, status: "queued" }
+                $set: { ["items." + index + ".status"]: "failed", ["items." + index + ".result"]: "The tablet queue is full", ["items." + index + ".doneAt"]: new Date(now), currentSendId: "", processing: false, status: "queued" }
             });
             return view(await Delivery.findById(batch._id).lean());
         }
-        await Delivery.updateOne({ _id: batch._id, processing: true }, {
-            $set: {
-                ["items." + index + ".status"]: "queued",
-                ["items." + index + ".sendId"]: String(send._id),
-                ["items." + index + ".queuedAt"]: new Date(now),
-                currentSendId: String(send._id),
-                processing: false,
-                status: "sending"
-            }
-        });
+        // dispatch persisted the batch/send relationship before exposing the tablet command.
         return view(await Delivery.findById(batch._id).lean());
     } catch (error) {
         await Delivery.updateOne({ _id: batch._id }, {
@@ -115,6 +106,7 @@ async function tickOwner(owner, now = Date.now()) {
                 ["items." + index + ".status"]: "failed",
                 ["items." + index + ".result"]: String(error.message || "Could not queue this document").slice(0, 180),
                 ["items." + index + ".doneAt"]: new Date(now),
+                currentSendId: "",
                 processing: false,
                 status: "queued"
             }
