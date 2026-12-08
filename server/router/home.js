@@ -182,8 +182,8 @@ router.get("/home/agent/tablet-queue/summary", agentLimiter, agentAuth, async (r
             waiting: countJobs("needs_answer"),
             nextAt: nextCandidates.length ? new Date(Math.min(...nextCandidates)).toISOString() : null,
             enabled: Boolean((liSettings && liSettings.enabled) || (nkSettings && nkSettings.enabled)),
-            enabledPlatforms: \`\${Number(Boolean(liSettings && liSettings.enabled)) + Number(Boolean(nkSettings && nkSettings.enabled))} / 2\`,
-            platformDetail: \`LinkedIn \${liSettings && liSettings.enabled ? "ON" : "OFF"} · Naukri \${nkSettings && nkSettings.enabled ? "ON" : "OFF"}\`,
+            enabledPlatforms: \`${Number(Boolean(liSettings && liSettings.enabled)) + Number(Boolean(nkSettings && nkSettings.enabled))} / 2\`,
+            platformDetail: \`LinkedIn ${liSettings && liSettings.enabled ? "ON" : "OFF"} · Naukri ${nkSettings && nkSettings.enabled ? "ON" : "OFF"}\`,
             platforms: {
                 linkedin: Boolean(liSettings && liSettings.enabled),
                 naukri: Boolean(nkSettings && nkSettings.enabled)
