@@ -109,8 +109,42 @@ function HomeOrDashboard() {
 function ScrollToTop() {
   const { pathname, hash } = useLocation();
   useEffect(() => {
-    if (hash) requestAnimationFrame(() => document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView({ block: "start" }));
-    else window.scrollTo(0, 0);
+    if (!hash) {
+      window.scrollTo(0, 0);
+      return undefined;
+    }
+
+    // Index links can target sections that mount after data loads. Keep watching
+    // the app tree until the requested anchor exists, then scroll exactly once.
+    let observer = null;
+    let timeout = null;
+    let frame = 0;
+    let settled = false;
+    const targetId = decodeURIComponent(hash.slice(1));
+    const scrollWhenReady = () => {
+      if (settled) return Boolean(document.getElementById(targetId));
+      const target = document.getElementById(targetId);
+      if (!target) return false;
+      settled = true;
+      target.scrollIntoView({ block: "start", behavior: "auto" });
+      observer?.disconnect();
+      if (timeout) window.clearTimeout(timeout);
+      if (frame) window.cancelAnimationFrame(frame);
+      return true;
+    };
+
+    if (!scrollWhenReady() && typeof MutationObserver !== "undefined") {
+      observer = new MutationObserver(scrollWhenReady);
+      observer.observe(document.getElementById("root") || document.body, { childList: true, subtree: true });
+      timeout = window.setTimeout(() => observer?.disconnect(), 12000);
+      frame = window.requestAnimationFrame(scrollWhenReady);
+    }
+
+    return () => {
+      observer?.disconnect();
+      if (timeout) window.clearTimeout(timeout);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
   }, [pathname, hash]);
   // Photos keeps its pre-redesign look: styles/system.css skips body.route-photos.
   useEffect(() => {
