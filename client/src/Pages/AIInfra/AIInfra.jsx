@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { aiAdmin, aiMine, errorMessage } from "../../api/client";
 import { useVault } from "../../state/vault";
@@ -336,14 +337,24 @@ const ADMIN_TABS = [["overview", "Overview"], ["keys", "API Manager"], ["users",
 export default function AIInfra() {
   const { profile } = useVault();
   const admin = Boolean(profile && profile.isAdmin);
-  const [tab, setTab] = useState(admin ? "overview" : "mine");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const [tab, setTab] = useState(() => ADMIN_TABS.some(([key]) => key === requestedTab) ? requestedTab : "overview");
   const [models, setModels] = useState([]), [users, setUsers] = useState([]), [base, setBase] = useState("");
+  useEffect(() => {
+    if (!admin) return;
+    if (ADMIN_TABS.some(([key]) => key === requestedTab)) setTab(requestedTab);
+  }, [admin, requestedTab]);
+  const pickTab = (next) => {
+    setTab(next);
+    setSearchParams((current) => { const updated = new URLSearchParams(current); updated.set("tab", next); return updated; });
+  };
   useEffect(() => { if (!admin) return; aiAdmin.models().then((r) => setModels(r.models.map((m) => m.name))).catch(() => {}); aiAdmin.users().then((r) => setUsers(r.users)).catch(() => {}); aiAdmin.settings().then((r) => setBase(r.settings.publicBaseUrl)).catch(() => {}); }, [admin, tab]);
   if (!admin) return <main className="aii-page"><header><h1>AI API</h1><p className="aii-dim">Your own keys, limits and usage for the Stashr AI API.</p></header><MyApi /></main>;
   return (
     <main className="aii-page">
       <header><h1>AI Infrastructure</h1><p className="aii-dim">Qwen 3.5 9B on this VM through Ollama (loopback only), served by the authenticated Stashr AI gateway.</p></header>
-      <nav className="aii-tabs" role="tablist">{ADMIN_TABS.map(([id, l]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "is-active" : ""} onClick={() => setTab(id)}>{l}</button>)}</nav>
+      <nav className="aii-tabs" role="tablist">{ADMIN_TABS.map(([id, l]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "is-active" : ""} onClick={() => pickTab(id)}>{l}</button>)}</nav>
       {tab === "overview" && <Overview />}{tab === "keys" && <ApiManager models={models} />}{tab === "users" && <Users models={models} />}{tab === "models" && <Models />}
       {tab === "analytics" && <Analytics />}{tab === "prompts" && <Prompts />}{tab === "settings" && <Settings />}{tab === "logs" && <Logs users={users} />}
       {tab === "mine" && <MyApi />}{tab === "docs" && <Docs baseUrl={base} models={models} />}
