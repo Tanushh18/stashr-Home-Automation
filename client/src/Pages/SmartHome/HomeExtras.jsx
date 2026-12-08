@@ -344,6 +344,7 @@ function StepPicker({ steps, setSteps }) {
 export function ScenesCard({ home }) {
   const { settings: s, setSettings } = home;
   const [draft, setDraft] = useState(null);
+  const scenesPage = useHomePagination(s?.scenes || [], 8);
   if (!s) return null;
   const run = async (sc) => { try { const r = await runHomeScene(sc.id); toast.success(r.sent ? `${sc.name}: sent ${r.sent} command${r.sent > 1 ? "s" : ""}.` : `${sc.name}: no device is ready for it.`); } catch (e) { toast.error(errorMessage(e, "Could not run it.")); } };
   const store = async (scenes) => {
@@ -352,7 +353,8 @@ export function ScenesCard({ home }) {
   };
   return (
     <Section title="Scenes" subtitle="One tap (or say its name to Ask Stashr or the tablet) runs several commands.">
-      <div className="sh-row">{s.scenes.map((sc) => <button key={sc.id} className="rd-btn rd-btn--primary" onClick={() => run(sc)} title={sc.steps.map(stepLabel).join(" → ")}>{sc.name}</button>)}</div>
+      <div className="sh-row">{scenesPage.items.map((sc) => <button key={sc.id} className="rd-btn rd-btn--primary" onClick={() => run(sc)} title={sc.steps.map(stepLabel).join(" → ")}>{sc.name}</button>)}</div>
+      <HomePagination pagination={scenesPage} label="scenes" />
       {draft ? (
         <form className="sh-editor" onSubmit={(e) => { e.preventDefault(); store(draft.index === -1 ? [...s.scenes, draft.scene] : s.scenes.map((x, i) => (i === draft.index ? draft.scene : x))); }}>
           <input value={draft.scene.name} onChange={(e) => setDraft({ ...draft, scene: { ...draft.scene, name: e.target.value } })} placeholder="Scene name, e.g. Movie night" maxLength={40} aria-label="Scene name" />
@@ -380,6 +382,7 @@ const WEEK = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export function SchedulesCard({ home }) {
   const { settings: s, setSettings } = home;
   const [draft, setDraft] = useState(null);
+  const schedulesPage = useHomePagination(s?.schedules || [], 8);
   if (!s) return null;
   const store = async (schedules) => {
     try { const r = await saveHomeSchedules(schedules); setSettings({ ...s, schedules: r.schedules }); setDraft(null); toast.success("Schedules saved."); }
@@ -389,13 +392,17 @@ export function SchedulesCard({ home }) {
   return (
     <Section title="Schedules" subtitle={`Commands at a time of day, in ${s.timezone}. E.g. 23:00 pause the TV, 07:30 open the news.`}>
       {s.schedules.length ? (
-        <ul className="sh-lan">{s.schedules.map((sc, i) => (
+        <ul className="sh-lan">{schedulesPage.items.map((sc, pageIndex) => {
+          const i = schedulesPage.start + pageIndex;
+          return (
           <li key={sc.id}>
             <div className="sh-lan__main"><b>{sc.time} · {sc.name}</b><span>{daysLabel(sc.days)} · {sc.steps.map(stepLabel).join(" → ")}</span></div>
             <label className="sh-switch"><input type="checkbox" checked={sc.enabled !== false} onChange={(e) => store(s.schedules.map((x, j) => (j === i ? { ...x, enabled: e.target.checked } : x)))} />On</label>
             <button className="rd-btn rd-btn--quiet" onClick={() => setDraft({ index: i, sc: JSON.parse(JSON.stringify(sc)) })}>Edit</button>
           </li>
-        ))}</ul>
+        );
+        })}</ul>
+        <HomePagination pagination={schedulesPage} label="schedules" />
       ) : <p className="sh-dim">No schedules yet.</p>}
       {draft ? (
         <form className="sh-editor" onSubmit={(e) => { e.preventDefault(); store(draft.index === -1 ? [...s.schedules, draft.sc] : s.schedules.map((x, i) => (i === draft.index ? draft.sc : x))); }}>
@@ -463,6 +470,7 @@ export function PlacesCard({ home, phones, hasSmartHub }) {
   const { settings: s, setSettings } = home;
   const [draft, setDraft] = useState(null);
   const [locating, setLocating] = useState(false);
+  const placesPage = useHomePagination(s?.places || [], 8);
   if (!s) return null;
   const places = s.places || [];
   const store = async (list) => {
@@ -508,7 +516,9 @@ export function PlacesCard({ home, phones, hasSmartHub }) {
       {!phones.length ? <p className="sh-dim">Link a family phone first (Family locations card on the Devices tab).</p> : null}
       {!hasSmartHub ? <p className="sh-dim">The tablet needs Stashr Hub, with its Accessibility switch on (the WhatsApp card on the tablet’s dashboard).</p> : null}
       {places.length ? (
-        <ul className="sh-lan">{places.map((pl, i) => (
+        <ul className="sh-lan">{placesPage.items.map((pl, pageIndex) => {
+          const i = placesPage.start + pageIndex;
+          return (
           <li key={pl.id}>
             <div className="sh-lan__main"><b>{pl.name} · {phoneName(pl.phone)}</b><span>{pl.tgLeave || pl.tgArrive ? `Telegram: ${pl.tgLeave && pl.tgArrive ? "leave + arrive" : pl.tgLeave ? "leave" : "arrive"} · ` : ""}{pl.group || "no WhatsApp group"} · “{pl.arriveText || "—"}” on arrive{pl.arriveFrom ? ` ${pl.arriveFrom}–${pl.arriveTo}` : ""} · “{pl.leaveText || "—"}” on leave{pl.leaveFrom ? ` ${pl.leaveFrom}–${pl.leaveTo}` : ""} · {pl.radius} m · now {pl.state === "in" ? "there" : pl.state === "out" ? "away" : "unknown"} · {pl.strictWindow ? "only inside these times" : "times are a guide"}</span></div>
             <label className="sh-switch"><input type="checkbox" checked={pl.enabled !== false} onChange={(e) => store(places.map((x, j) => (j === i ? { ...x, enabled: e.target.checked } : x)))} />On</label>
@@ -516,7 +526,9 @@ export function PlacesCard({ home, phones, hasSmartHub }) {
             <button className="rd-btn rd-btn--quiet" onClick={() => setDraft({ index: i, p: { ...pl } })}>Edit</button>
             <div className="pl-trail"><PlaceTrail place={pl} /></div>
           </li>
-        ))}</ul>
+        );
+        })}</ul>
+        <HomePagination pagination={placesPage} label="saved places" />
       ) : <p className="sh-dim">No places yet.</p>}
       {draft ? (
         <form className="sh-editor" onSubmit={(e) => { e.preventDefault(); store(draft.index === -1 ? [...places, draft.p] : places.map((x, i) => (i === draft.index ? draft.p : x))); }}>
@@ -569,6 +581,9 @@ function PlaceTrail({ place }) {
   }, [place.id]);
   useEffect(() => { if (open) load(); }, [open, load]);
   usePolling(load, 30000, open);
+  const trailRows = data?.trail ? [...data.trail].reverse() : [];
+  const trailPage = useHomePagination(trailRows, 20);
+  const eventPage = useHomePagination(data?.events || [], 8);
   const n = data && data.now;
   const day = data && data.summary;
   return (
@@ -596,7 +611,8 @@ function PlaceTrail({ place }) {
           {data && data.events.length ? (
             <>
               <h4 className="sh-sub">What Stashr decided (last 24 hours)</h4>
-              <ul className="sh-events">{data.events.slice(0, 12).map((e) => <li key={e.at + e.kind}><b>{clock(e.at)}</b> {e.text}</li>)}</ul>
+              <ul className="sh-events">{eventPage.items.map((e) => <li key={e.at + e.kind}><b>{clock(e.at)}</b> {e.text}</li>)}</ul>
+              <HomePagination pagination={eventPage} label="place events" />
             </>
           ) : data ? <p className="sh-dim">No crossing of the circle in the last 24 hours.</p> : null}
           {data && data.trail.length ? (
@@ -604,7 +620,7 @@ function PlaceTrail({ place }) {
               <summary>All positions of the last 24 hours with coordinates ({data.trail.length})</summary>
               <table className="pl-table">
                 <thead><tr><th>Time</th><th>Latitude, longitude</th><th>From centre</th><th>Circle</th><th>±</th></tr></thead>
-                <tbody>{[...data.trail].reverse().slice(0, 120).map((p) => (
+                <tbody>{trailPage.items.map((p) => (
                   <tr key={p.at} className={`is-${p.state}`}>
                     <td>{clock(p.at)}{p.same ? " (check-in)" : ""}</td>
                     <td>{p.lat.toFixed(6)}, {p.lon.toFixed(6)}</td>
@@ -614,6 +630,7 @@ function PlaceTrail({ place }) {
                   </tr>
                 ))}</tbody>
               </table>
+              <HomePagination pagination={trailPage} label="positions" />
             </details>
           ) : null}
         </div>
@@ -699,6 +716,7 @@ function LiveView({ hub, send, onClose }) {
 export function CameraCard({ hub, send, home }) {
   const [list, setList] = useState(null);
   const [live, setLive] = useState(false);
+  const mediaPage = useHomePagination(list || [], 12);
   const load = useCallback(async () => { try { setList((await getHomeMedia()).media); } catch { /* hidden */ } }, []);
   useEffect(() => { load(); }, [load]);
   usePolling(load, 30000);
@@ -730,7 +748,7 @@ export function CameraCard({ hub, send, home }) {
         </>
       ) : null}
       {cam.error ? <p className="sh-bad">{cam.error}</p> : null}
-      {list && list.length ? <ul className="sh-gallery">{list.map((m) => <MediaThumb key={m.id} item={m} onDelete={remove} />)}</ul> : <p className="sh-dim">No recordings yet.</p>}
+      {list && list.length ? <><ul className="sh-gallery">{mediaPage.items.map((m) => <MediaThumb key={m.id} item={m} onDelete={remove} />)}</ul><HomePagination pagination={mediaPage} label="recordings" /></> : <p className="sh-dim">No recordings yet.</p>}
       {s ? <p className="sh-dim">Tip: add “Tablet: security camera on” to a schedule (e.g. 23:00) or to an “Away” scene to start guarding automatically.</p> : null}
     </Section>
   );
