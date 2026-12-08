@@ -48,7 +48,7 @@ function WhatsAppReminders() {
     } catch (err) { toast.error(errorMessage(err, "Could not save.")); } finally { setBusy(false); }
   };
   return (
-    <Section title="WhatsApp group reminders" subtitle={"Before a paper runs out, Stashr sends the vehicle, the paper and its date to your WhatsApp group (from 9 am, once per step, never the numbers). Needs your home tablet online." + (cfg.fromBills ? " Using your bills' group until you save one here." : "")}>
+    <Section id="vehicles-whatsapp-reminders" title="WhatsApp group reminders" subtitle={"Before a paper runs out, Stashr sends the vehicle, the paper and its date to your WhatsApp group (from 9 am, once per step, never the numbers). Needs your home tablet online." + (cfg.fromBills ? " Using your bills' group until you save one here." : "")}>
       <form className="bl-form" onSubmit={save}>
         <label>Group name (exactly as in WhatsApp)<input value={cfg.group} maxLength={80} onChange={(e) => setCfg({ ...cfg, group: e.target.value })} placeholder="We three" /></label>
         <label>Days before expiry (0 = the day itself)<input value={cfg.daysText ?? cfg.days.join(", ")} onChange={(e) => setCfg({ ...cfg, daysText: e.target.value })} placeholder="15, 7, 3, 1, 0" /></label>
@@ -71,7 +71,7 @@ function VehicleForm({ initial, onDone, onCancel }) {
     } catch (err) { toast.error(errorMessage(err, "Could not save.")); } finally { setBusy(false); }
   };
   return (
-    <Section title={initial?.id ? "Edit vehicle" : "Add a vehicle"} subtitle="Registration, chassis and engine numbers are encrypted with your vault key.">
+    <Section id="vehicle-editor" title={initial?.id ? "Edit vehicle" : "Add a vehicle"} subtitle="Registration, chassis and engine numbers are encrypted with your vault key.">
       <form className="bl-form" onSubmit={save}>
         <label>Name<input value={f.name} onChange={set("name")} maxLength={60} placeholder="Creta, Papa's Activa" required autoFocus /></label>
         <label>Kind<select className="vh-select" value={f.kind} onChange={set("kind")}>{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
@@ -154,7 +154,7 @@ function VehicleCard({ vehicle, docTypes, onEdit, onChanged }) {
   };
   const done = () => { setDocForm(null); onChanged(); };
   return (
-    <section className={"vh-card is-" + (TONE[vehicle.state] || "none")}>
+    <section id={"vehicle-record-" + vehicle.id} className={"vh-card is-" + (TONE[vehicle.state] || "none")}>
       <header className="vh-card-head">
         <div className="vh-icon" aria-hidden>{ICON[vehicle.kind] || "🚘"}</div>
         <div className="vh-title">
