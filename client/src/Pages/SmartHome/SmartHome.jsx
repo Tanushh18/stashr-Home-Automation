@@ -361,7 +361,7 @@ function MoviesCard({ tvs }) {
   if (!data) return null;
   const chosen = data.connections.find((c) => c.id === account);
   return (
-    <Section title="Movies from Google Drive" subtitle="Put a movie in the Drive folder and the TV copies it to its USB drive on its own.">
+    <Section id="sh-google-drive-movies" title="Movies from Google Drive" subtitle="Put a movie in the Drive folder and the TV copies it to its USB drive on its own.">
       {data.connections.length === 0 ? (
         <div className="sh-movies-form">
           <p className="sh-dim">Connect the Google account whose Drive holds your movies. Photo Cloud is not needed.</p>
@@ -473,7 +473,7 @@ export default function SmartHome() {
         {(() => { const c = healthCounts(list); return c.bad ? <p className="sh-bad" role="status">{c.bad} thing{c.bad > 1 ? "s" : ""} on your devices need{c.bad > 1 ? "" : "s"} fixing. <button type="button" className="rd-btn rd-btn--quiet" onClick={() => goTo("health")}>Open the health check</button></p> : null; })()}
         <HomeScreenCard />
         <FeaturesCard home={home} devices={list} goTo={goTo} />
-        <Section title="What happened" subtitle="The last 60 days are kept">
+        <Section id="sh-home-events" title="What happened" subtitle="The last 60 days are kept">
           {events.length ? (
             <>
               <ul className="sh-events">{eventsPage.items.map((e) => <li key={e.id}><span>{ago(e.at)}</span><b>{e.text}</b></li>)}</ul>
