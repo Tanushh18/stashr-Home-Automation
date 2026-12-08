@@ -169,6 +169,7 @@ describe("job scoring", () => {
         assert.equal(li.scoreJob({ title: "Software Development Engineer - 3/4" }, s).score, 0);
         assert.ok(li.scoreJob({ title: "Associate AI Engineer" }, s).score >= 0.55);
         assert.equal(li.scoreJob({ title: "Machine Learning Engineer", experience: "3-5 years" }, s).score, 0);
+        assert.equal(li.scoreJob({ title: "Machine Learning Engineer", experience: "Mid-Senior level" }, s).score, 0);
         assert.equal(li.scoreJob({ title: "Machine Learning Engineer", easyApply: false }, s).score, 0);
     });
 });
