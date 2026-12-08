@@ -1119,7 +1119,6 @@ export function AppCostCard() {
   const MODE_LABEL = { drive: "Drive", walk: "Walk", bike: "Bike" };
   const modes = ["drive", "walk", "bike"].filter((m) => acc && acc.byMode && acc.byMode[m]);
   const arrivals = acc && acc.people ? acc.people.filter((p) => p.arrivals && (p.arrivals.arrOk || p.arrivals.arrFalse || p.arrivals.arrUnsure)) : [];
-  const dash = <span className="sh-dim">—</span>;
   return (
     <Section id="sh-battery-accuracy" title="Battery and accuracy" subtitle="What the Stashr Location app costs each phone (an estimate counted on the phone) and how right the times and alerts have been.">
       <h3 className="sh-h3">Battery cost per phone</h3>
