@@ -29,7 +29,7 @@ object WaLeadSender {
     fun packageOf(account: String) = if (account == "normal") NORMAL else PACKAGE
     private const val JOB_MS = 80_000L
 
-    class Job(val phone: String, val text: String, val withImage: Boolean, @Volatile var deadline: Long, val pkg: String = PACKAGE, val archiveAfter: Boolean = true) {
+    class Job(val phone: String, val text: String, val withAttachment: Boolean, @Volatile var deadline: Long, val pkg: String = PACKAGE, val archiveAfter: Boolean = true) {
         val archive: Boolean get() = pkg == NORMAL && archiveAfter   // Send lead passes archive=false, so this recipient chat is left in the chat list.
         @Volatile var archiveNote = ""                       // "archived", or why it could not be
         @Volatile var stage = 0            // 0 wait for the chat (then share the picture), 3 the picture preview's Send, 4 wait for the chat to come back, 5-7 archive the chat (normal WhatsApp)
@@ -64,22 +64,33 @@ object WaLeadSender {
         val text = args.optString("text").trim()
         val sendId = args.optString("sendId")
         val withImage = args.optBoolean("image", false)
+        val withDocument = args.optBoolean("document", false)
+        val withAttachment = withImage || withDocument
         val account = if (args.optString("account") == "normal") "normal" else "business"
         val pkg = packageOf(account)
         val label = if (account == "normal") "WhatsApp" else "WhatsApp Business"
         if (phone.length !in 10..14) throw IllegalArgumentException("That is not a valid number")
-        if (text.isEmpty() && !withImage) throw IllegalArgumentException("Nothing to send")
+        if (text.isEmpty() && !withAttachment) throw IllegalArgumentException("Nothing to send")
         if (!AccessibilityHeal.ensure(ctx)) throw IllegalStateException("Turn on Stashr Hub in Accessibility settings")
         if (!installed(ctx, pkg)) throw IllegalStateException("$label is not installed")
         if (isBusy()) throw IllegalStateException("Another message is being sent")
         if (WhatsAppSender.job?.done == false) throw IllegalStateException("Another message is being sent")
 
-        val shareFile: File? = if (withImage) {
-            val bytes = withContext(Dispatchers.IO) { Api(ctx).waImage(sendId) }
-            withContext(Dispatchers.IO) { writeShareFile(ctx, bytes, sendId) }
-        } else null
+        val shareFile: File? = when {
+            withImage -> {
+                val bytes = withContext(Dispatchers.IO) { Api(ctx).waImage(sendId) }
+                withContext(Dispatchers.IO) { writeShareFile(ctx, bytes, sendId) }
+            }
+            withDocument -> {
+                val bytes = withContext(Dispatchers.IO) { Api(ctx).waDocument(sendId) }
+                withContext(Dispatchers.IO) { writeDocumentShareFile(ctx, bytes, sendId, args.optString("fileName")) }
+            }
+            else -> null
+        }
+        val shareMimeType = if (withDocument) args.optString("mimeType").ifBlank { "application/octet-stream" }
+            else shareFile?.let { WaImage.mimeOfExt(it.extension) } ?: "text/plain"
         val wasOff = ScreenGuard.wasOff(ctx)
-        val j = Job(phone, text, withImage, System.currentTimeMillis() + JOB_MS, pkg, args.optBoolean("archive", true))
+        val j = Job(phone, text, withAttachment, System.currentTimeMillis() + JOB_MS, pkg, args.optBoolean("archive", true))
         job = j
         val wl = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(
             PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "stashr:wa-lead")
@@ -87,7 +98,7 @@ object WaLeadSender {
             wl.acquire(JOB_MS + 5_000)
             WhatsAppAccessibility.instance?.hideKeyboard(true)
             // With a picture the chat is opened empty (the text goes in as the picture's caption); without one the text is pre-filled.
-            val link = if (withImage) "https://wa.me/$phone" else "https://wa.me/$phone?text=" + Uri.encode(text)
+            val link = if (withAttachment) "https://wa.me/$phone" else "https://wa.me/$phone?text=" + Uri.encode(text)
             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(pkg)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
             while (System.currentTimeMillis() < j.deadline) {
@@ -96,7 +107,7 @@ object WaLeadSender {
                 if (j.shareWanted && !j.shared && shareFile != null) {
                     // The chat is open, so the number is on WhatsApp: share this message's own picture into that chat.
                     j.shared = true
-                    ctx.startActivity(shareIntent(ctx, shareFile, text, phone, pkg))
+                    ctx.startActivity(shareIntent(ctx, shareFile, text, phone, pkg, shareMimeType))
                     j.stageAt = System.currentTimeMillis()
                 }
                 WhatsAppAccessibility.instance?.poke()
@@ -107,7 +118,7 @@ object WaLeadSender {
             val sentSuccessfully = j.done
             j.done = true
             if (job === j) job = null
-            try { shareFile?.delete() } catch (e: Exception) { }
+            try { shareFile?.delete(); if (withDocument) shareFile?.parentFile?.delete() } catch (e: Exception) { }
             WhatsAppAccessibility.instance?.hideKeyboard(false)
             try { if (wl.isHeld) wl.release() } catch (e: Exception) { }
             // A failed send is announced by HubService; the old screen-off restore used to lock that alert 1.5 s later.
@@ -126,10 +137,25 @@ object WaLeadSender {
         return f
     }
 
-    /** "Send this file to that chat": the picture with the text as its caption, straight into the chat of this number. */
-    private fun shareIntent(ctx: Context, file: File, text: String, phone: String, pkg: String): Intent {
+
+    /** A downloaded Drive document is held in a send-specific private cache folder, never in the public gallery. */
+    private fun writeDocumentShareFile(ctx: Context, bytes: ByteArray, sendId: String, requestedName: String): File {
+        if (bytes.isEmpty()) throw IllegalStateException("The document is empty")
+        if (bytes.size > 20 * 1024 * 1024) throw IllegalStateException("The document is larger than 20 MB")
+        val safeId = sendId.filter { it.isLetterOrDigit() }.take(24).ifEmpty { System.currentTimeMillis().toString() }
+        val dir = File(ctx.cacheDir, WaImage.FOLDER + "/" + safeId).apply { mkdirs() }
+        val safeName = requestedName.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("[\\r\\n\\\\:*?\"<>|]"), "_").trim().take(150).ifBlank { "document.bin" }
+        val f = File(dir, safeName)
+        try { f.writeBytes(bytes) } catch (e: Exception) { throw IllegalStateException("Could not save the document: " + (e.message ?: "no space")) }
+        if (!f.isFile || f.length() == 0L) throw IllegalStateException("Could not save the document")
+        return f
+    }
+
+    /** "Send this file to that chat": the attachment with the text as its caption, straight into the chat of this number. */
+    private fun shareIntent(ctx: Context, file: File, text: String, phone: String, pkg: String, mimeType: String): Intent {
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
-        return Intent(Intent.ACTION_SEND).setPackage(pkg).setType(WaImage.mimeOfExt(file.extension))
+        return Intent(Intent.ACTION_SEND).setPackage(pkg).setType(mimeType)
             .putExtra(Intent.EXTRA_STREAM, uri)
             .apply { if (text.isNotEmpty()) putExtra(Intent.EXTRA_TEXT, text) }
             .putExtra("jid", "$phone@s.whatsapp.net")
