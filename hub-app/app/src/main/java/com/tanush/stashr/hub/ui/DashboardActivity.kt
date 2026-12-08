@@ -98,6 +98,13 @@ class DashboardActivity : Activity() {
     private lateinit var homeScenes: LinearLayout
     private lateinit var dock: LinearLayout
     private lateinit var batteryChip: TextView
+    private lateinit var queueMetrics: LinearLayout
+    private lateinit var queueStatus: TextView
+    private lateinit var todaySummary: LinearLayout
+    private lateinit var systemsSummary: LinearLayout
+    private lateinit var roomSummary: LinearLayout
+    private var commandCentreAt = 0L
+    @Volatile private var commandCentreLoading = false
     private val pages = ArrayList<View>()
     private val railItems = ArrayList<View>()
     private var pageIndex = 0
@@ -141,6 +148,7 @@ class DashboardActivity : Activity() {
         askPermissions()
         tick()
         refresh()
+        refreshCommandCentre(force = true)
     }
 
     /* ───────── layout ───────── */
@@ -249,6 +257,14 @@ class DashboardActivity : Activity() {
         addView(dockCard)
         renderDock()
 
+        // The Home screen is the Command Centre: job automation numbers sit above the household summaries.
+        val queueCard = ui.glassCard("Live Job Queue", "LinkedIn + Naukri · aggregate numbers · auto refresh", "briefcase")
+        queueStatus = ui.text("Connecting to the live queue…", 12f, 0xB3FFFFFF.toInt())
+        queueCard.addView(queueStatus)
+        queueMetrics = ui.column(8)
+        queueCard.addView(queueMetrics)
+        addView(queueCard)
+
         coming = ui.glassCard().apply { visibility = View.GONE; background = ui.rounded(Color.argb(70, 14, 127, 109), Color.argb(150, 43, 179, 177), 22) }
         addView(coming)
 
@@ -283,6 +299,16 @@ class DashboardActivity : Activity() {
         safar = ui.glassCard("Safar", null, "pin").apply { visibility = View.GONE }
         l.addView(safar)
 
+        val todayCard = ui.glassCard("Today at a glance", "Latest home, weather, device and network updates", "sun")
+        todaySummary = ui.column(8)
+        todayCard.addView(todaySummary)
+        l.addView(todayCard)
+
+        val roomCard = ui.glassCard("Room Status", "Live room model · read-only", "home")
+        roomSummary = ui.column(8)
+        roomCard.addView(roomSummary)
+        l.addView(roomCard)
+
         val peopleCard = ui.glassCard("Who is home", null, "users")
         people = ui.column(8)
         peopleCard.addView(people)
@@ -299,6 +325,11 @@ class DashboardActivity : Activity() {
         mini.addView(ui.pill(null, "home") { cmd("tv home", "TV home") })
         tvCard.addView(HorizontalScrollView(this@DashboardActivity).apply { isHorizontalScrollBarEnabled = false; addView(mini) })
         r.addView(tvCard)
+
+        val systemsCard = ui.glassCard("Systems, Money & Reminders", "Server health · family status · monthly totals · upcoming items", "activity")
+        systemsSummary = ui.column(8)
+        systemsCard.addView(systemsSummary)
+        r.addView(systemsCard)
 
         val tabletCard = ui.glassCard("Use as a normal tablet", "Stashr band, tablet ka apna launcher. Jo kaam aayega woh server pe ruk jaayega aur wapas on karte hi chalega.", "power")
         tabletCard.addView(ui.pill("Tablet mode", "power", strong = true) { TabletModeActivity.confirmEnter(this@DashboardActivity) })
@@ -392,7 +423,6 @@ class DashboardActivity : Activity() {
             prefs.wakeScreenOnly = on
             VoiceListener.stop(); VoiceListener.start(this@DashboardActivity)
         }
-        val homeSwitch = switch("Jarvis is the main screen (the Home button opens it)", prefs.jarvisHome) { on -> prefs.jarvisHome = on }
         val darkSwitch = switch("Keep the screen off (saves battery): it sleeps by itself and goes back to sleep after a WhatsApp message or announcement. Camera, voice and live view keep working.", prefs.screenOffAfter) { on ->
             prefs.screenOffAfter = on
             applyPower()
@@ -401,7 +431,7 @@ class DashboardActivity : Activity() {
             prefs.batterySaver = on
             applyPower()
         }
-        sw.addView(cameraSwitch); sw.addView(voiceSwitch); sw.addView(levelPill); sw.addView(wakeScreenSwitch); sw.addView(homeSwitch); sw.addView(darkSwitch); sw.addView(saverSwitch)
+        sw.addView(cameraSwitch); sw.addView(voiceSwitch); sw.addView(levelPill); sw.addView(wakeScreenSwitch); sw.addView(darkSwitch); sw.addView(saverSwitch)
         r.addView(sw)
 
         two.addView(l, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f))
@@ -587,8 +617,239 @@ class DashboardActivity : Activity() {
         if (jarvisCard.visibility != v) jarvisCard.visibility = v
     }
 
+
+    /**
+     * Refresh the read-only Command Centre datasets independently. One slow/missing subsystem must not hide
+     * the others, and the Hub uses its paired-device token for the aggregate queue endpoint.
+     */
+    private fun refreshCommandCentre(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (commandCentreLoading || (!force && now - commandCentreAt < 60_000)) return
+        commandCentreLoading = true
+        thread {
+            val api = Api(this)
+            val queue = runCatching { api.tabletQueueSummary() }.getOrNull()
+            val summary = runCatching { api.today() }.getOrNull()
+            val rooms = runCatching { api.roomLive() }.getOrNull()
+            val hud = runCatching { api.get("/home/agent/jarvis/hud") }.getOrNull()
+            main.post {
+                commandCentreLoading = false
+                if (queue != null) renderQueueSummary(queue) else if (!::queueMetrics.isInitialized || queueMetrics.childCount == 0) {
+                    queueMetrics.removeAllViews()
+                    queueMetrics.addView(ui.text("Live queue summary is temporarily unavailable.", 13f, ui.c.warn))
+                    queueStatus.text = "Queue connection unavailable · other home summaries continue to work"
+                }
+                if (summary != null) renderTodaySummary(summary)
+                if (rooms != null) renderRoomSummary(rooms)
+                if (hud != null) renderSystemsSummary(hud)
+                commandCentreAt = if (queue != null || summary != null || rooms != null || hud != null) System.currentTimeMillis() else System.currentTimeMillis() - 45_000
+            }
+        }
+    }
+
+    private data class QueueMetric(val label: String, val value: String, val detail: String, val tone: Int)
+
+    private fun renderQueueSummary(data: JSONObject) {
+        if (!::queueMetrics.isInitialized) return
+        val summary = data.optJSONObject("summary") ?: JSONObject()
+        val p = summary.optJSONObject("jobPipeline")
+        queueMetrics.removeAllViews()
+        if (p == null) {
+            queueMetrics.addView(ui.text("No job automation metrics returned yet.", 13f, 0xB3FFFFFF.toInt()))
+            queueStatus.text = "Queue metrics not available"
+            return
+        }
+        val nextAt = p.optString("nextAt", "").takeIf { it.isNotBlank() && it != "null" }
+        val nextLabel = if (!p.optBoolean("enabled")) "Paused" else if (nextAt == null) "Not set" else try {
+            clockFmt.format(Date.from(Instant.parse(nextAt)))
+        } catch (_: Exception) { "Scheduled" }
+        val nextDetail = when {
+            !p.optBoolean("enabled") -> "Automation is off"
+            nextAt == null -> "No next run scheduled"
+            else -> "Next scheduled run"
+        }
+        val metrics = listOf(
+            QueueMetric("TOTAL JOBS", p.optInt("total").toString(), "All saved records", 0xFF59CDEB.toInt()),
+            QueueMetric("INCOMING", p.optInt("incoming").toString(), "Found and queued", 0xFFFFC46B.toInt()),
+            QueueMetric("OUTGOING", p.optInt("outgoing").toString(), "Applying / sent", 0xFF70B9FF.toInt()),
+            QueueMetric("SUCCESSFUL", p.optInt("success").toString(), "\${p.optInt("ready")} forms ready · not submitted", 0xFF70DDA8.toInt()),
+            QueueMetric("APPLIED TODAY", p.optInt("todayDone").toString(), "Daily target activity", 0xFF70DDA8.toInt()),
+            QueueMetric("DAILY TARGET", p.optInt("dailyTarget").toString(), "Configured application limit", 0xFF59CDEB.toInt()),
+            QueueMetric("DISCOVERED TODAY", p.optInt("discoveredToday").toString(), "New job records", 0xFFFFC46B.toInt()),
+            QueueMetric("SUCCESS RATE", "\${p.optInt("successRate")}%", "Applied ÷ applied + failed", 0xFF70DDA8.toInt()),
+            QueueMetric("FAILED", p.optInt("failed").toString(), "Needs retry / review", 0xFFFF858C.toInt()),
+            QueueMetric("NEEDS ANSWER", p.optInt("waiting").toString(), "Waiting for your input", 0xFFB69AFF.toInt()),
+            QueueMetric("AUTOMATION", p.optString("enabledPlatforms", "0 / 2"), p.optString("platformDetail", "LinkedIn OFF · Naukri OFF"), 0xFF70B9FF.toInt()),
+            QueueMetric("NEXT APPLY", nextLabel, nextDetail, 0xFF59CDEB.toInt())
+        )
+        val widthDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
+        val columns = when { widthDp >= 1150 -> 4; widthDp >= 720 -> 3; else -> 2 }
+        for (chunk in metrics.chunked(columns)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
+            chunk.forEach { metric ->
+                val tile = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = ui.rounded(Color.argb(34, 255, 255, 255), Color.argb(55, 255, 255, 255), 16)
+                    setPadding(ui.dp(12), ui.dp(11), ui.dp(12), ui.dp(10))
+                    minimumHeight = ui.dp(96)
+                }
+                tile.addView(ui.text(metric.label, 10f, 0xB3FFFFFF.toInt(), bold = true).apply { letterSpacing = 0.06f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                tile.addView(ui.text(metric.value, if (metric.label == "NEXT APPLY") 20f else 25f, metric.tone, bold = true).apply {
+                    setPadding(0, ui.dp(5), 0, ui.dp(3)); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                tile.addView(ui.text(metric.detail, 10f, 0x99FFFFFF.toInt()).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+                row.addView(tile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                    setMargins(ui.dp(4), ui.dp(3), ui.dp(4), ui.dp(3))
+                })
+            }
+            repeat(columns - chunk.size) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                    setMargins(ui.dp(4), 0, ui.dp(4), 0)
+                })
+            }
+            queueMetrics.addView(row)
+        }
+        val updated = data.optString("generatedAt", "")
+        val time = if (updated.isNotBlank()) try { clockFmt.format(Date.from(Instant.parse(updated))) } catch (_: Exception) { "just now" } else "just now"
+        val q = summary.optInt("queued")
+        val s = summary.optInt("sent")
+        val d = summary.optInt("doneToday")
+        val f = summary.optInt("failedToday")
+        queueStatus.text = "LIVE  ·  Updated $time   |   Tablet tasks: $q queued · $s sent · $d done today · $f failed today"
+    }
+
+    private fun renderTodaySummary(data: JSONObject) {
+        if (!::todaySummary.isInitialized) return
+        todaySummary.removeAllViews()
+        val lines = data.optJSONArray("lines") ?: JSONArray()
+        if (lines.length() == 0) {
+            todaySummary.addView(ui.text("No new home updates right now.", 13f, 0xB3FFFFFF.toInt()))
+            return
+        }
+        for (i in 0 until minOf(lines.length(), 12)) {
+            val line = lines.optJSONObject(i) ?: continue
+            todaySummary.addView(ui.text(
+                "\${line.optString("icon", "•")}  \${line.optString("text")}",
+                13f, Color.WHITE
+            ).apply { setPadding(0, ui.dp(2), 0, ui.dp(3)) })
+        }
+    }
+
+    private fun renderRoomSummary(data: JSONObject) {
+        if (!::roomSummary.isInitialized) return
+        roomSummary.removeAllViews()
+        val s = data.optJSONObject("summary") ?: JSONObject()
+        val modelOn = data.optBoolean("running")
+        roomSummary.addView(ui.text(
+            "\${if (modelOn) "● MODEL RUNNING" else "○ MODEL STOPPED"}  ·  \${s.optInt("on")} / \${s.optInt("phones")} phones active  ·  \${data.optJSONArray("rooms")?.length() ?: 0} rooms",
+            12f, if (modelOn) 0xFF70DDA8.toInt() else 0xFFFFC46B.toInt(), bold = true
+        ))
+        val phones = data.optJSONArray("phones") ?: JSONArray()
+        if (phones.length() == 0) {
+            roomSummary.addView(ui.text("No Stashr Location phones are reporting room status yet.", 12f, 0x99FFFFFF.toInt()))
+            return
+        }
+        for (i in 0 until minOf(phones.length(), 8)) {
+            val phone = phones.optJSONObject(i) ?: continue
+            val current = phone.optJSONObject("current")
+            val cv = phone.optJSONObject("cv") ?: JSONObject()
+            val where = current?.optString("name").orEmpty().ifBlank { "Room not detected" }
+            val fresh = current?.optBoolean("fresh", false) == true
+            val age = current?.optInt("ageSec", 0) ?: 0
+            val accuracy = if (cv.isNull("accuracy")) "—" else "\${cv.optInt("accuracy")}%"
+            val samples = phone.optInt("total")
+            val status = if (!phone.optBoolean("on")) "off" else if (fresh) "live" else if (current == null) "waiting" else "\${age}s old"
+            roomSummary.addView(ui.text(
+                "\${phone.optString("person", "Phone")}: $where  ·  $status  ·  accuracy $accuracy  ·  $samples samples",
+                12f, Color.WHITE
+            ).apply { setPadding(0, ui.dp(3), 0, ui.dp(3)); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+        }
+        val cv = if (s.isNull("cvAccuracy")) "—" else "\${s.optInt("cvAccuracy")}%"
+        roomSummary.addView(ui.text(
+            "Model accuracy $cv  ·  trained \${s.optInt("trained")}  ·  auto-improve \${s.optInt("autoOn")} active",
+            11f, 0x99FFFFFF.toInt()
+        ))
+    }
+
+    private fun renderSystemsSummary(data: JSONObject) {
+        if (!::systemsSummary.isInitialized) return
+        systemsSummary.removeAllViews()
+        val servers = data.optJSONObject("servers")
+        if (servers == null) {
+            systemsSummary.addView(ui.text("Server check is warming up. The next health check will fill this panel.", 12f, 0x99FFFFFF.toInt()))
+        } else {
+            systemsSummary.addView(ui.text(
+                "SERVERS  ·  \${servers.optInt("up")} / \${servers.optInt("total")} UP",
+                13f, if (servers.optInt("up") == servers.optInt("total")) 0xFF70DDA8.toInt() else 0xFFFF858C.toInt(), bold = true
+            ))
+            val down = servers.optJSONArray("down") ?: JSONArray()
+            if (down.length() > 0) systemsSummary.addView(ui.text("Down: " + (0 until down.length()).joinToString(", ") { down.optString(it) }, 12f, 0xFFFF9A9F.toInt()))
+            val oracle = servers.optJSONObject("oracle")
+            if (oracle != null) appendJsonSummaryRows(systemsSummary, oracle, "Oracle", 5)
+            val specs = servers.optJSONObject("oracleSpecs")
+            if (specs != null) appendJsonSummaryRows(systemsSummary, specs, "Oracle specs", 9)
+        }
+
+        val phones = data.optJSONArray("phones") ?: JSONArray()
+        for (i in 0 until minOf(phones.length(), 6)) {
+            val phone = phones.optJSONObject(i) ?: continue
+            val battery = if (phone.isNull("battery")) "battery —" else "battery \${phone.optInt("battery")}%\${if (phone.optBoolean("charging")) " ⚡" else ""}"
+            val place = phone.optString("place").takeIf { it.isNotBlank() } ?: phone.optString("state", "unknown")
+            val distance = if (phone.isNull("km")) "" else " · \${String.format(Locale.getDefault(), "%.1f", phone.optDouble("km"))} km"
+            systemsSummary.addView(ui.text(
+                "👤 \${phone.optString("person", "Family")}: $place$distance · $battery",
+                12f, Color.WHITE
+            ).apply { setPadding(0, ui.dp(2), 0, ui.dp(2)); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+        }
+
+        val money = data.optJSONObject("money")
+        if (money != null) {
+            systemsSummary.addView(ui.text(
+                "MONEY · \${money.optString("month", "This month")}   Out ₹\${money.optLong("out")}   ·   In ₹\${money.optLong("in")}",
+                13f, 0xFF8EDFC2.toInt(), bold = true
+            ))
+        } else systemsSummary.addView(ui.text("Money: no totals available.", 12f, 0x99FFFFFF.toInt()))
+        val bills = data.optString("bills", "").trim()
+        systemsSummary.addView(ui.text("BILLS  ·  \${bills.ifBlank { "No bill summary available." }}", 12f, Color.WHITE).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END })
+        val reminder = data.optJSONObject("reminder")
+        if (reminder != null) {
+            val whenText = try { clockFmt.format(Date.from(Instant.parse(reminder.optString("at")))) } catch (_: Exception) { "Scheduled" }
+            systemsSummary.addView(ui.text(
+                "NEXT REMINDER  ·  $whenText  ·  \${reminder.optString("to")}  ·  \${reminder.optString("text")}",
+                12f, 0xFFFFD48B.toInt()
+            ).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+        } else systemsSummary.addView(ui.text("NEXT REMINDER  ·  Nothing scheduled", 12f, 0x99FFFFFF.toInt()))
+    }
+
+    /** Flatten the server's changing spec payload into readable, bounded rows instead of dumping raw JSON. */
+    private fun appendJsonSummaryRows(target: LinearLayout, data: JSONObject, prefix: String, limit: Int) {
+        var added = 0
+        fun walk(obj: JSONObject, path: String, depth: Int) {
+            if (depth > 2 || added >= limit) return
+            val keys = obj.keys()
+            while (keys.hasNext() && added < limit) {
+                val key = keys.next()
+                val value = obj.opt(key)
+                val label = (if (path.isBlank()) key else "$path · $key")
+                    .replace(Regex("([a-z])([A-Z])"), "$1 $2").replace('_', ' ')
+                when (value) {
+                    is JSONObject -> walk(value, label, depth + 1)
+                    is JSONArray -> {
+                        val text = (0 until minOf(value.length(), 4)).joinToString(", ") { value.optString(it) }
+                        if (text.isNotBlank()) { target.addView(ui.text("$prefix · $label: $text", 11f, 0xB3FFFFFF.toInt())); added++ }
+                    }
+                    null, JSONObject.NULL -> Unit
+                    else -> { target.addView(ui.text("$prefix · $label: $value", 11f, 0xB3FFFFFF.toInt()).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }); added++ }
+                }
+            }
+        }
+        walk(data, "", 0)
+    }
+
     private fun refresh() {
         applyJarvisSwitch()
+        refreshCommandCentre()
         thread {
             try {
                 val d = Api(this).dashboard()
@@ -867,7 +1128,7 @@ class DashboardActivity : Activity() {
     /* ───────── lifecycle ───────── */
 
     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean { lastTouch = System.currentTimeMillis(); com.tanush.stashr.hub.core.PinGate.touch(this); return super.dispatchTouchEvent(ev) }
-    override fun onResume() { super.onResume(); if (intent?.getBooleanExtra(EXTRA_STAY, false) == true && com.tanush.stashr.hub.core.PinGate.bounce(this)) return; resumed = true; lastTouch = System.currentTimeMillis(); renderChecks(); applyFullscreen(); applyJarvisSwitch(); renderDock() }
+    override fun onResume() { super.onResume(); if (intent?.getBooleanExtra(EXTRA_STAY, false) == true && com.tanush.stashr.hub.core.PinGate.bounce(this)) return; resumed = true; lastTouch = System.currentTimeMillis(); renderChecks(); applyFullscreen(); applyJarvisSwitch(); renderDock(); refreshCommandCentre() }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) applyFullscreen() }
 
@@ -888,13 +1149,8 @@ class DashboardActivity : Activity() {
     /** The Home button while this is the home app: back to the first page. */
     override fun onNewIntent(intent: Intent?) { super.onNewIntent(intent); if (pages.isNotEmpty()) select(0); openJarvisAsHome(intent) }
 
-    /** The Home button (or the tablet starting) opens Jarvis, the main screen, unless the dashboard itself was asked for. */
-    private fun openJarvisAsHome(i: Intent?): Boolean {
-        if (i == null || i.getBooleanExtra(EXTRA_STAY, false) || !prefs.jarvisHome || !prefs.jarvisOn) return false
-        if (i.action != Intent.ACTION_MAIN || i.categories?.contains(Intent.CATEGORY_HOME) != true) return false
-        JarvisActivity.open(this)
-        return true
-    }
+    /** The Command Centre is always the tablet home screen. Jarvis is an optional panel/voice activity, never a replacement for it. */
+    private fun openJarvisAsHome(i: Intent?): Boolean = false
 
     /** A home screen has nowhere to go back to. */
     @Deprecated("Deprecated in Java")
