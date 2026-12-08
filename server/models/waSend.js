@@ -9,9 +9,14 @@ const waSendSchema = new mongoose.Schema({
     phone: { type: String, default: "" },
     name: { type: String, default: "" },
     text: { type: String, default: "" },
-    kind: { type: String, enum: ["scheduled", "test", "report", "custom", "lead", "reminder"], default: "scheduled" },
+    kind: { type: String, enum: ["scheduled", "test", "report", "custom", "lead", "reminder", "document"], default: "scheduled" },
     account: { type: String, enum: ["business", "normal"], default: "business" },   // which WhatsApp sent it
-    imageIndex: { type: Number, default: 0 },                      // which of the sheet's pictures this message uses
+    imageIndex: { type: Number, default: 0 },
+    driveFileId: { type: String, default: "" },
+    fileName: { type: String, default: "" },
+    mimeType: { type: String, default: "" },
+    deliveryBatchId: { type: mongoose.Schema.Types.ObjectId, index: true },
+    deliveryItemId: { type: String, default: "" },                      // which of the sheet's pictures this message uses
     status: { type: String, enum: ["queued", "sent", "failed"], default: "queued", index: true },
     result: { type: String, default: "" },
     steps: { type: [{ key: String, label: String, state: String, note: String, at: Date, _id: false }], default: [] },   // what happened, in order (see utils/waSteps.js)
