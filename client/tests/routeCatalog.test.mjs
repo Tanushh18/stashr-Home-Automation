@@ -83,7 +83,7 @@ test("function-index deep links match actual page anchors or supported tab route
     const route = routeWithQuery.split("?")[0];
     if (route === "/settings") continue; // covered by the real SECTIONS config test above
     if (route === "/render") {
-      assert.match(renderSource, new RegExp(String.raw`\\["${anchor}","\\s*`), `Missing Render tab: ${anchor}`);
+      assert.ok(renderSource.includes(`["${anchor}"`), `Missing Render tab: ${anchor}`);
       continue;
     }
     const source = pages.get(route);
