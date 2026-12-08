@@ -90,7 +90,7 @@ export default function TabletQueue() {
         <div className="ltq-heading-copy">
           <span className="ltq-eyebrow">STASHR · AUTOMATION OVERVIEW</span>
           <h1>Live Job Queue</h1>
-          <p>LinkedIn and Naukri pipeline at a glance.</p>
+          <p>Live automation command centre · numbers only.</p>
         </div>
         <div className="ltq-head-actions">
           <span className="ltq-live"><i /> LIVE · 5s refresh</span>
@@ -111,54 +111,18 @@ export default function TabletQueue() {
         <div className="ltq-loading"><Skeleton lines={4} /></div>
       ) : (
         <section className="ltq-metrics" aria-label="Live job queue metrics" aria-live="polite">
-          <MetricCard
-            label="Total jobs"
-            value={pipeline.total ?? 0}
-            detail="All saved job records"
-            tone="is-total"
-          />
-          <MetricCard
-            label="Incoming"
-            value={pipeline.incoming ?? 0}
-            detail="Found and waiting in queue"
-            tone="is-incoming"
-          />
-          <MetricCard
-            label="Outgoing"
-            value={pipeline.outgoing ?? 0}
-            detail="Applying and sent to tablet"
-            tone="is-outgoing"
-          />
-          <MetricCard
-            label="Success"
-            value={pipeline.success ?? 0}
-            detail={`${pipeline.ready ?? 0} dry-run forms ready`}
-            tone="is-success"
-          />
-          <MetricCard
-            label="Today jobs done"
-            value={pipeline.todayDone ?? 0}
-            detail="Successfully applied today"
-            tone="is-today"
-          />
-          <MetricCard
-            label="Failed"
-            value={pipeline.failed ?? 0}
-            detail="Needs retry or review"
-            tone="is-failed"
-          />
-          <MetricCard
-            label="Needs answer"
-            value={pipeline.waiting ?? 0}
-            detail="Waiting for your input"
-            tone="is-waiting"
-          />
-          <MetricCard
-            label="Next apply"
-            value={nextApplyValue}
-            detail={nextApplyDetail}
-            tone="is-next"
-          />
+          <MetricCard label="Total jobs" value={pipeline.total ?? 0} detail="All saved job records" tone="is-total" />
+          <MetricCard label="Incoming" value={pipeline.incoming ?? 0} detail="Found and queued" tone="is-incoming" />
+          <MetricCard label="Outgoing" value={pipeline.outgoing ?? 0} detail="Applying and sent to tablet" tone="is-outgoing" />
+          <MetricCard label="Successful" value={pipeline.success ?? 0} detail={`${pipeline.ready ?? 0} dry-run forms ready · not submitted`} tone="is-success" />
+          <MetricCard label="Applied today" value={pipeline.todayDone ?? 0} detail={`${pipeline.dailyTarget ?? 0} daily target across enabled platforms`} tone="is-today" />
+          <MetricCard label="Daily target" value={pipeline.dailyTarget ?? 0} detail="Configured application limit" tone="is-target" />
+          <MetricCard label="Discovered today" value={pipeline.discoveredToday ?? 0} detail="New job records created today" tone="is-discovered" />
+          <MetricCard label="Success rate" value={`${pipeline.successRate ?? 0}%`} detail="Applied ÷ (applied + failed)" tone="is-rate" />
+          <MetricCard label="Failed" value={pipeline.failed ?? 0} detail="Needs retry or review" tone="is-failed" />
+          <MetricCard label="Needs answer" value={pipeline.waiting ?? 0} detail="Waiting for your input" tone="is-waiting" />
+          <MetricCard label="Automation status" value={pipeline.enabledPlatforms ?? "0 / 2"} detail={pipeline.platformDetail || "LinkedIn OFF · Naukri OFF"} tone="is-platforms" />
+          <MetricCard label="Next apply" value={nextApplyValue} detail={nextApplyDetail} tone="is-next" />
         </section>
       )}
 
