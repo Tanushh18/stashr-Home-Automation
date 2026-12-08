@@ -69,11 +69,11 @@ object LinkedInRunner {
         }
         val found = LinkedHashMap<String, LiScreen.Card>()
         var still = 0
-        for (round in 0 until 10) {
+        for (round in 0 until 16) {
             checkYield()
             val before = found.size
             LiScreen.cards().forEach { found.putIfAbsent(it.title + "|" + it.company, it) }
-            if (found.size >= 30) break
+            if (found.size >= 50) break
             // The end of the list: two scrolls in a row that show no new card.
             still = if (found.size == before && round > 0) still + 1 else 0
             if (still >= 2) break
