@@ -344,6 +344,7 @@ export default function Dashboard() {
           </div>
         </header>
 
+        <section className="ov-section-heading"><div><p className="ov-eyebrow">01 / SYSTEM PULSE</p><h2>Stashr at a glance</h2></div><span>Live module snapshot</span></section>
         <section className="ov-metrics" aria-label="Stashr at a glance">
           <MetricCard icon={HomeIcon} label="Home devices online" value={homeKpi} detail={home ? (atHome.length + " home · " + away.length + " away") : "Home status unavailable"} tone={homeStateTone} to="/smart-home" />
           <MetricCard icon={Gear} label="Automations" value={automationKpi} detail={rawSettings ? (activeSchedules.length + " schedules · " + activeScenes.length + " scenes available") : "Automation settings unavailable"} tone={automationCount ? "good" : "neutral"} to="/smart-home" />
@@ -366,6 +367,33 @@ export default function Dashboard() {
           </section>
         ) : null}
 
+        <section className="ov-focus">
+          <div className="ov-focus__heading"><div><p className="ov-eyebrow">02 / TODAY</p><h2>Today's focus</h2></div><span>{attention.length + (nextReminder ? 1 : 0)} items to check</span></div>
+          <div className="ov-focus__grid">
+            <Link to={attention[0]?.to || "/smart-home"} className={"ov-focus-card " + (attention.length ? "has-alert" : "is-clear")}>
+              <span className="ov-focus-card__icon"><Alert size={18} /></span>
+              <span><small>Priority</small><strong>{attention.length ? attention[0].label : "No urgent issues detected"}</strong><em>{attention.length ? "Review now" : "All loaded checks clear"}</em></span>
+              <Arrow size={15} />
+            </Link>
+            <Link to={nextReminder ? "/reminders" : "/bills"} className="ov-focus-card">
+              <span className="ov-focus-card__icon"><Clock size={18} /></span>
+              <span><small>Next reminder</small><strong>{nextReminder ? (nextReminder.title || nextReminder.label || "Scheduled reminder") : (dueBills.length ? dueBills.length + " bills due soon" : "Nothing upcoming")}</strong><em>{nextReminder ? new Date(nextReminder.dueAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : dueBills.length ? "Open bills" : "You're clear"}</em></span>
+              <Arrow size={15} />
+            </Link>
+            <Link to="/money" className="ov-focus-card">
+              <span className="ov-focus-card__icon"><Grid size={18} /></span>
+              <span><small>Monthly spending</small><strong>{moneyKpi}</strong><em>{overdueBills.length ? overdueBills.length + " overdue bills" : dueBills.length + " bills due in 30 days"}</em></span>
+              <Arrow size={15} />
+            </Link>
+            <Link to="/linkedin" className="ov-focus-card">
+              <span className="ov-focus-card__icon"><Folder size={18} /></span>
+              <span><small>Work queue</small><strong>{jobsWaiting ? jobsWaiting + " applications need answers" : compact(jobsApplied) + " applications submitted"}</strong><em>LinkedIn & Naukri</em></span>
+              <Arrow size={15} />
+            </Link>
+          </div>
+        </section>
+
+        <section className="ov-section-heading"><div><p className="ov-eyebrow">03 / WORKSPACE</p><h2>Your Stashr modules</h2></div><Link to="/apps" className="ov-section-link">Manage apps <Arrow size={14}/></Link></section>
         <div className="ov-grid">
           <OverviewCard title="Home & Family" subtitle="Presence, connected devices and the latest home activity" icon={HomeIcon} to="/smart-home" className="ov-card--home">
             {home ? (
@@ -546,7 +574,7 @@ export default function Dashboard() {
           ) : null}
         </div>
 
-        <OverviewCard title="Recent home activity" subtitle="Latest events reported by your connected home devices" icon={Clock} to="/smart-home" className="ov-activity">
+        <OverviewCard title="Home activity" subtitle="Latest events reported by your connected home devices" icon={Clock} to="/smart-home" className="ov-activity">
           {events.length ? (
             <div className="ov-activity-list">
               {events.slice(0, 5).map((event, index) => (
@@ -560,7 +588,7 @@ export default function Dashboard() {
         </OverviewCard>
 
         <section className="ov-quick">
-          <div className="ov-quick__heading"><div><p className="ov-eyebrow">YOUR WORKSPACE</p><h2>Quick access</h2></div><Link to="/apps" className="ov-card__link">All apps <Arrow size={14} /></Link></div>
+          <div className="ov-quick__heading"><div><p className="ov-eyebrow">SHORTCUTS</p><h2>Quick access</h2></div><Link to="/apps" className="ov-card__link">All apps <Arrow size={14} /></Link></div>
           <div className="ov-quick__grid">
             {quickLinks.map((item) => {
               const Icon = item.icon;
