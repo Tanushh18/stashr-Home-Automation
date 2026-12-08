@@ -40,8 +40,13 @@ class StatusService : Service() {
             Scheduler.uploadPassive(this@StatusService)
         }
         @Deprecated("Deprecated in Java") override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
-        override fun onProviderEnabled(provider: String) {}
-        override fun onProviderDisabled(provider: String) {}
+        override fun onProviderEnabled(provider: String) {
+            LocationRecovery.check(this@StatusService)
+            Scheduler.next(this@StatusService, 5)
+        }
+        override fun onProviderDisabled(provider: String) {
+            LocationRecovery.check(this@StatusService)
+        }
     }
 
     /** The same, from Google's fused location (used while ACTIVE when Google Play services are there). */
@@ -55,6 +60,8 @@ class StatusService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val prefs = Prefs(this)
         if (!wanted(prefs)) { stopListening(); stopForeground(STOP_FOREGROUND_REMOVE); cancelWatchdog(this); stopSelf(); return START_NOT_STICKY }
+        // Re-check on every service/watchdog wake so a stale phone gets a local recovery prompt.
+        LocationRecovery.check(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm?.createNotificationChannel(NotificationChannel(CHANNEL, "Connected to your home", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
