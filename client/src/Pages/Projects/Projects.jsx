@@ -197,7 +197,7 @@ export default function Projects() {
           </nav>
         ) : null}
 
-        <div className="vault__tools">
+        <div className="vault__tools" id="projects-search">
           <div className="vault__search field__wrap">
             <span className="vault__search-icon"><Search size={17} /></span>
             <input
@@ -219,7 +219,7 @@ export default function Projects() {
           </div>
         ))}
 
-        <nav className="folders" aria-label="Filters">
+        <nav id="projects-filters" className="folders" aria-label="Filters">
           {searching ? (
             <>
               <button type="button" className={`folder-chip ${view === "all" ? "is-active" : ""}`} onClick={() => setView("all")}>
@@ -258,7 +258,7 @@ export default function Projects() {
         </nav>
 
         {showValues ? (
-          <section className="card proj-values" aria-label="Matching values">
+          <section id="projects-matching-values" className="card proj-values" aria-label="Matching values">
             <h2 className="proj-values__title">Values matching “{search.trim()}”</h2>
             {results.values.slice(0, 50).map((hit, i) => (
               <div key={`${hit.project.id}-${i}`} className="proj-values__row">
@@ -291,7 +291,7 @@ export default function Projects() {
         ) : showProjects && visible.length ? (
           <>
             {searching ? <h2 className="proj-values__title proj-list__title">Projects</h2> : null}
-            <div className="vault__grid">
+            <div id="projects-grid" className="vault__grid">
               {visible.map((project) => (
                 <ProjectCard key={project.id} project={project} status={statuses[String(project.id)]} />
               ))}
