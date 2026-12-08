@@ -282,6 +282,7 @@ async function dispatch({ owner, tablet, sheet, recipient, phone, name, text, ki
     if (recipient) await WaRecipient.updateOne({ _id: recipient._id }, { $set: { account } });
     await addSteps(send._id, [steps.step("queued", "ok", "Tablet " + (tablet.name || "Hub"))], now);
     return send;
+}
 
 /** One minute of the sender for one account. Returns what it did, so tests and the website can show it. */
 async function tickOwner(owner, now = Date.now(), random = Math.random) {
