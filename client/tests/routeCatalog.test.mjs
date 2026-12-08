@@ -75,6 +75,7 @@ test("function-index deep links match actual page anchors or supported tab route
   for (const [route, file] of Object.entries(pageFiles)) {
     pages.set(route, await readFile(new URL(file, import.meta.url), "utf8"));
   }
+  pages.set("/smart-home", pages.get("/smart-home") + await readFile(new URL("../src/Pages/SmartHome/HomeExtras.jsx", import.meta.url), "utf8"));
   const renderSource = await readFile(new URL("../src/Pages/Render/RenderDashboard.jsx", import.meta.url), "utf8");
   const deepLinks = ROUTE_CATALOG.filter((item) => item.path.includes("#"));
   assert.ok(deepLinks.length >= 70, "The function index should include many direct in-page destinations");
