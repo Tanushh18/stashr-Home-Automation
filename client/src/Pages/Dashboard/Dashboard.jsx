@@ -298,6 +298,10 @@ export default function Dashboard() {
     ? phoneDevices.slice(0, 3).map((device) => device.person || device.name).filter(Boolean).join(", ")
     : "No family phones linked";
   const nextReminder = [...pendingReminders].sort((a, b) => new Date(a.dueAt || 0) - new Date(b.dueAt || 0))[0];
+  const nextReminderDate = nextReminder?.dueAt ? new Date(nextReminder.dueAt) : null;
+  const nextReminderDateLabel = nextReminderDate && !Number.isNaN(nextReminderDate.getTime())
+    ? nextReminderDate.toLocaleString([], { dateStyle: "medium", timeStyle: "short" })
+    : "Due date not available";
   const vm = serverLive?.vm || {};
   const vmMachine = vm.machine || {};
   const photoStorage = photos?.totals || {};
@@ -347,10 +351,10 @@ export default function Dashboard() {
         <section className="ov-section-heading"><div><p className="ov-eyebrow">01 / SYSTEM PULSE</p><h2>Stashr at a glance</h2></div><span>Live module snapshot</span></section>
         <section className="ov-metrics" aria-label="Stashr at a glance">
           <MetricCard icon={HomeIcon} label="Home devices online" value={homeKpi} detail={home ? (atHome.length + " home · " + away.length + " away") : "Home status unavailable"} tone={homeStateTone} to="/smart-home" />
-          <MetricCard icon={Gear} label="Automations" value={automationKpi} detail={rawSettings ? (activeSchedules.length + " schedules · " + activeScenes.length + " scenes available") : "Automation settings unavailable"} tone={automationCount ? "good" : "neutral"} to="/smart-home" />
-          {isAdmin ? <MetricCard icon={Globe} label="Infrastructure" value={serverKpi} detail={servers ? serverHealth + " · " + (serverRows.length || 0) + " registered" : "Admin server data unavailable"} tone={servers && !serverRows.length ? "neutral" : servers && serverUp < serverRows.length ? "warn" : servers ? "good" : "neutral"} to="/server-manager" /> : null}
-          <MetricCard icon={Star} label="WA / SMS today" value={messageKpi} detail="WA scheduled · SMS sent" tone="neutral" to="/whatsapp" />
-          <MetricCard icon={Grid} label="Spent this month" value={moneyKpi} detail={income === null ? "Income not available" : "Income " + money(income)} tone="neutral" to="/money" />
+          <MetricCard icon={Gear} label="Active automations" value={automationKpi} detail={rawSettings ? (activeSchedules.length + " schedules · " + activeScenes.length + " scenes") : "Automation settings unavailable"} tone={automationCount ? "good" : "neutral"} to="/smart-home" />
+          {isAdmin
+            ? <MetricCard icon={Globe} label="Infrastructure" value={serverKpi} detail={servers ? serverHealth + " · " + (serverRows.length || 0) + " registered" : "Admin server data unavailable"} tone={servers && !serverRows.length ? "neutral" : servers && serverUp < serverRows.length ? "warn" : servers ? "good" : "neutral"} to="/server-manager" />
+            : <MetricCard icon={ShieldCheck} label="Vault security" value={number(health?.score) === null ? "—" : number(health.score) + "/100"} detail={vaultAttention.length ? vaultAttention.length + " security checks to review" : items.length + " saved items"} tone={number(health?.score) === null ? "neutral" : health.score >= 80 ? "good" : health.score >= 55 ? "warn" : "bad"} to="/security-center" />}
           <MetricCard icon={Alert} label="Needs attention" value={attentionKpi} detail={attention.length ? "Items need your review" : "No flags in loaded summaries"} tone={attentionTone} to={attention[0]?.to || "/smart-home"} />
         </section>
 
@@ -368,34 +372,44 @@ export default function Dashboard() {
         ) : null}
 
         <section className="ov-focus">
-          <div className="ov-focus__heading"><div><p className="ov-eyebrow">02 / TODAY</p><h2>Today's focus</h2></div><span>{attention.length + (nextReminder ? 1 : 0)} items to check</span></div>
+          <div className="ov-focus__heading"><div><p className="ov-eyebrow">02 / TODAY</p><h2>Today's focus</h2></div><span>{attention.length ? attention.length + " flagged items" : "No flagged issues"}</span></div>
           <div className="ov-focus__grid">
-            <Link to={attention[0]?.to || "/smart-home"} className={"ov-focus-card " + (attention.length ? "has-alert" : "is-clear")}>
-              <span className="ov-focus-card__icon"><Alert size={18} /></span>
-              <span><small>Priority</small><strong>{attention.length ? attention[0].label : "No urgent issues detected"}</strong><em>{attention.length ? "Review now" : "All loaded checks clear"}</em></span>
-              <Arrow size={15} />
-            </Link>
             <Link to={nextReminder ? "/reminders" : "/bills"} className="ov-focus-card">
               <span className="ov-focus-card__icon"><Clock size={18} /></span>
-              <span><small>Next reminder</small><strong>{nextReminder ? (nextReminder.title || nextReminder.label || "Scheduled reminder") : (dueBills.length ? dueBills.length + " bills due soon" : "Nothing upcoming")}</strong><em>{nextReminder ? new Date(nextReminder.dueAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : dueBills.length ? "Open bills" : "You're clear"}</em></span>
+              <span><small>Next reminder</small><strong>{nextReminder ? (nextReminder.title || nextReminder.label || "Scheduled reminder") : (bills ? (dueBills.length ? dueBills.length + " bills due soon" : "Nothing upcoming") : "Bill summary unavailable")}</strong><em>{nextReminder ? nextReminderDateLabel : overdueBills.length ? overdueBills.length + " overdue bills" : "Open reminders & bills"}</em></span>
               <Arrow size={15} />
             </Link>
             <Link to="/money" className="ov-focus-card">
               <span className="ov-focus-card__icon"><Grid size={18} /></span>
-              <span><small>Monthly spending</small><strong>{moneyKpi}</strong><em>{overdueBills.length ? overdueBills.length + " overdue bills" : dueBills.length + " bills due in 30 days"}</em></span>
+              <span><small>Monthly spending</small><strong>{moneyKpi}</strong><em>{bills ? (overdueBills.length ? overdueBills.length + " overdue · " : "") + dueBills.length + " bills due in 30 days" : "Bill summary unavailable"}</em></span>
               <Arrow size={15} />
             </Link>
             <Link to="/linkedin" className="ov-focus-card">
               <span className="ov-focus-card__icon"><Folder size={18} /></span>
-              <span><small>Work queue</small><strong>{jobsWaiting ? jobsWaiting + " applications need answers" : compact(jobsApplied) + " applications submitted"}</strong><em>LinkedIn & Naukri</em></span>
+              <span><small>Work queue</small><strong>{jobs ? (jobsWaiting ? jobsWaiting + " applications need answers" : compact(jobsApplied) + " applications submitted") : "Job summary unavailable"}</strong><em>{jobs ? "LinkedIn & Naukri" : "No live job data returned"}</em></span>
+              <Arrow size={15} />
+            </Link>
+            <Link to="/whatsapp" className="ov-focus-card">
+              <span className="ov-focus-card__icon"><Star size={18} /></span>
+              <span><small>Messages today</small><strong>{messageKpi}</strong><em>WhatsApp scheduled · SMS sent</em></span>
               <Arrow size={15} />
             </Link>
           </div>
         </section>
 
-        <section className="ov-section-heading"><div><p className="ov-eyebrow">03 / WORKSPACE</p><h2>Your Stashr modules</h2></div><Link to="/apps" className="ov-section-link">Manage apps <Arrow size={14}/></Link></section>
+        <section className="ov-quick">
+          <div className="ov-quick__heading"><div><p className="ov-eyebrow">03 / MODULES</p><h2>Quick access</h2></div><Link to="/apps" className="ov-card__link">All apps <Arrow size={14} /></Link></div>
+          <div className="ov-quick__grid">
+            {quickLinks.map((item) => {
+              const Icon = item.icon;
+              return <Link className="ov-quick-link" to={item.to} key={item.label}><span><Icon size={17} /></span><strong>{item.label}</strong><Arrow size={13} /></Link>;
+            })}
+          </div>
+        </section>
+
+        <section className="ov-section-heading"><div><p className="ov-eyebrow">04 / MODULE DETAILS</p><h2>Explore Stashr health & data</h2></div><Link to="/apps" className="ov-section-link">Manage apps <Arrow size={14}/></Link></section>
         <details className="ov-details">
-          <summary><span><strong>Detailed module summaries</strong><small>Open for the full breakdown across Stashr</small></span><span className="ov-details__action">Expand <Arrow size={14}/></span></summary>
+          <summary><span><strong>Detailed module breakdown</strong><small>Expand only when you need the full operational details</small></span><span className="ov-details__action">Expand <Arrow size={14}/></span></summary>
           <div className="ov-grid">
           <OverviewCard title="Home & Family" subtitle="Presence, connected devices and the latest home activity" icon={HomeIcon} to="/smart-home" className="ov-card--home">
             {home ? (
@@ -577,7 +591,7 @@ export default function Dashboard() {
           </div>
         </details>
 
-        <OverviewCard title="Home activity" subtitle="Latest events reported by your connected home devices" icon={Clock} to="/smart-home" className="ov-activity">
+        <OverviewCard title="Recent home activity" subtitle="Latest events reported by your connected home devices" icon={Clock} to="/smart-home" className="ov-activity">
           {events.length ? (
             <div className="ov-activity-list">
               {events.slice(0, 5).map((event, index) => (
@@ -589,16 +603,6 @@ export default function Dashboard() {
             </div>
           ) : <EmptyModule label="No recent home events were returned." />}
         </OverviewCard>
-
-        <section className="ov-quick">
-          <div className="ov-quick__heading"><div><p className="ov-eyebrow">04 / MODULES</p><h2>Quick access</h2></div><Link to="/apps" className="ov-card__link">All apps <Arrow size={14} /></Link></div>
-          <div className="ov-quick__grid">
-            {quickLinks.map((item) => {
-              const Icon = item.icon;
-              return <Link className="ov-quick-link" to={item.to} key={item.label}><span><Icon size={17} /></span><strong>{item.label}</strong><Arrow size={13} /></Link>;
-            })}
-          </div>
-        </section>
 
         <footer className="ov-footer">
           <span>Stashr · Personal Home & Services Command Centre</span>
