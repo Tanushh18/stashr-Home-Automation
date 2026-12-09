@@ -61,18 +61,19 @@ describe("the answer model (liBrain)", () => {
         const r = await brain.answerField({ label: "Notice period in days?*", kind: "number", required: true }, { profile: P, bank, complete: noModel });
         assert.equal(r.answer, "30");
     });
-    test("an unknown personal question is pending (asked in Telegram), never sent to the model", async () => {
+    test("an unknown personal question is dismissed and never sent to a model", async () => {
         let called = false;
         const r = await brain.answerField({ label: "What is your expected CTC?", kind: "number", required: true }, { profile: { ...P, expectedCtcAnnual: null }, bank: [], complete: async () => { called = true; return { provider: "x", text: '{"answer":"900000","sure":true}' }; } });
-        assert.equal(r.pending, true);
+        assert.equal(r.skip, true);
+        assert.equal(r.discard, true);
         assert.equal(called, false);
     });
     test("the model answers what the rules do not know, only when it is sure and the answer fits", async () => {
         const field = { label: "Have you mentored junior developers?", kind: "choice", options: ["Yes", "No"], required: true };
-        const sure = await brain.answerField(field, { profile: P, bank: [], complete: async () => ({ provider: "claude", text: '{"answer":"Yes","sure":true}' }) });
+        const sure = await brain.answerField(field, { profile: P, bank: [], complete: async () => ({ provider: "claude", text: '{"answer":"Yes","sure":true,"evidence":"Total experience (years): 1"}' }) });
         assert.deepEqual([sure.answer, sure.source], ["Yes", "llm"]);
         const unsure = await brain.answerField(field, { profile: P, bank: [], complete: async () => ({ provider: "claude", text: '{"answer":"UNKNOWN","sure":false}' }) });
-        assert.equal(unsure.pending, true);
+        assert.equal(unsure.discard, true);
     });
     test("nightly plan: merges duplicates (keeps your answer), trusts model answers that went out twice, fills facts", () => {
         const bank = [
@@ -266,7 +267,7 @@ describe("the dispatcher shares the tablet", () => {
         assert.equal(dispatched.applying, String(next._id));
     });
 
-    test("an unknown question: job waits (not sent); your answer releases it and it is opened again", async () => {
+    test("resume-supported experience is auto-filled; unknown personal fields are dismissed without Telegram", async () => {
         await setup();
         await LiSettings.updateOne({ owner }, { $set: { profile: { expectedCtcAnnual: null } } });
         const job = await LiJob.create({ owner, key: "ml|acme", title: "ML Engineer", company: "Acme", status: "applying" });
@@ -275,14 +276,12 @@ describe("the dispatcher shares the tablet", () => {
             { label: "What is your expected CTC?", kind: "number" }
         ] }, { complete: noModel });
         assert.deepEqual(r.answers.map((a) => a.answer), ["2"]);
-        assert.deepEqual(r.missing, ["What is your expected CTC?"]);
-        assert.equal((await LiJob.findById(job._id)).status, "needs_answer");
-        const q = await LiQuestion.findOne({ owner, status: "pending" });
-        assert.equal(q.fact, "expectedCtcAnnual");
-        const reply = await li.answerFromTelegram(owner, { questionId: String(q._id), text: "900000" });
-        assert.match(reply, /Saved/);
-        assert.equal((await LiJob.findById(job._id)).status, "queued");
-        assert.equal((await LiSettings.findOne({ owner }).lean()).profile.expectedCtcAnnual, 900000);
+        assert.deepEqual(r.missing, []);
+        assert.equal((await LiJob.findById(job._id)).status, "applying");
+        const q = await LiQuestion.findOne({ owner, text: "What is your expected CTC?" }).lean();
+        assert.equal(q.status, "ignored");
+        assert.match(q.ignoredReason, /personal|profile/i);
+        assert.equal(await LiQuestion.countDocuments({ owner, status: "pending" }), 0);
     });
 
     test("an old rule answer the model no longer trusts is asked again (no loop), and the job waits for you", async () => {
@@ -373,7 +372,7 @@ describe("skills the resume does not name", () => {
         const label = "How many years of work experience do you have with Machine Tools?";
         const old = [{ _id: "x", norm: brainM.norm(label), kind: "number", status: "answered", answer: "1", source: "seed" }];
         const r = await brainM.answerField({ label, kind: "number", required: true }, { profile: p, bank: old, complete: async () => null });
-        assert.ok(r.pending, JSON.stringify(r));
+        assert.equal(r.discard, true, JSON.stringify(r));
         const mine = [{ ...old[0], answer: "0", source: "telegram" }];
         assert.equal((await brainM.answerField({ label, kind: "number", required: true }, { profile: p, bank: mine })).answer, "0");
     });
@@ -419,32 +418,74 @@ describe("sharing the tablet with WhatsApp", () => {
     });
 });
 
-describe("the local model only suggests", () => {
+describe("AI providers auto-answer supported questions", () => {
     let mongod; const owner = new mongoose.Types.ObjectId();
     beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
     afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
-    test("its guess is not filled in; the question waits for you with the guess as a one-tap answer, which saves it", async () => {
-        const brainM = require("../utils/liBrain"), seedM = require("../utils/liSeed");
-        // A fake provider list: "local" answers only when asked for alone; the form itself never asks it.
+
+    test("local Ollama is the final provider fallback and can fill a resume-grounded text field", async () => {
         const calls = [];
-        const local = async (sys, prompt, o) => { calls.push(o); return o.only === "local" ? { provider: "local", text: "{\"answer\":\"3\",\"sure\":true}" } : null; };
-        const cloud = async () => ({ provider: "gemini", text: "{\"answer\":\"3\",\"sure\":true}" });
-        const field = { label: "How many years of experience do you have leading customer workshops?", kind: "number", required: true, value: "" };
-        const r = await brainM.answerField(field, { profile: seedM.DEFAULT_PROFILE, bank: [], complete: local });
-        assert.equal(r.pending, true);
-        assert.equal(calls[0].exclude, "local");                                                 // the page reply never waits for the local model
-        assert.equal(await brainM.suggest(field, seedM.DEFAULT_PROFILE, [], { complete: local }), "3");
-        assert.equal((await brainM.answerField(field, { profile: seedM.DEFAULT_PROFILE, bank: [], complete: cloud })).answer, "3");     // a cloud model still answers
+        const complete = async (_system, _prompt, options) => {
+            calls.push(options);
+            if (options.only === "local") return { provider: "local", text: JSON.stringify({ answer: "I inspect logs, reproduce the issue, and test the fix.", sure: true, evidence: "production backend experience" }) };
+            return null;
+        };
+        const field = { label: "Describe your approach to debugging backend APIs", kind: "text", required: true, value: "" };
+        const result = await brain.answerField(field, { profile: P, bank: [], complete });
+        assert.equal(result.source, "llm");
+        assert.equal(result.provider, "local");
+        assert.match(result.answer, /inspect logs/);
+        assert.equal(calls[0].prefer, "groq");
+        assert.equal(calls[1].only, "local");
+
         await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28" });
-        const job = await LiJob.create({ owner, key: "w|s", title: "AI Engineer", company: "S", status: "applying" });
-        const p = await li.answerPage(owner, job._id, { page: "2/3", fields: [field] }, { complete: local, waitForAsks: true });
-        assert.deepEqual(p.missing, [field.label]);
-        const q = await LiQuestion.findOne({ owner, status: "pending" });
-        assert.equal(q.suggestion, "3");
-        const reply = await li.answerFromTelegram(owner, { questionId: String(q._id), useSuggestion: true });
-        assert.match(reply, /Saved/);
-        assert.equal((await LiQuestion.findById(q._id)).answer, "3");
-        assert.equal((await LiJob.findById(job._id)).status, "queued");
+        const job = await LiJob.create({ owner, key: "w|s", title: "Backend Engineer", company: "S", status: "applying" });
+        const page = await li.answerPage(owner, job._id, { page: "2/3", fields: [field] }, { complete });
+        assert.deepEqual(page.missing, []);
+        assert.equal(page.answers[0].source, "llm");
+        const saved = await LiQuestion.findOne({ owner, text: field.label }).lean();
+        assert.equal(saved.status, "answered");
+        assert.equal(saved.aiProvider, "local");
+    });
+
+    test("the next provider is tried when Groq returns UNKNOWN and model evidence must be quoted", async () => {
+        const attempts = [];
+        const field = { label: "Why does this backend role fit your experience?", kind: "text", required: true };
+        const result = await brain.askModel(field, { ...P, skillYears: { python: 1 } }, [], {
+            providers: ["groq", "claude"],
+            complete: async (_system, _prompt, options) => {
+                attempts.push(options.only);
+                if (options.only === "groq") return { provider: "groq", text: '{"answer":"UNKNOWN","sure":false}' };
+                return { provider: "claude", text: '{"answer":"The role aligns with my production backend experience.","sure":true,"evidence":"production backend experience"}' };
+            }
+        });
+        assert.deepEqual(attempts, ["groq", "claude"]);
+        assert.equal(result.provider, "claude");
+        const fabricated = await brain.askModel(field, { ...P, skillYears: { python: 1 } }, [], {
+            providers: ["claude"],
+            complete: async () => ({ provider: "claude", text: '{"answer":"I led a 20-person team","sure":true,"evidence":"20-person team"}' })
+        });
+        assert.equal(fabricated, null);
+    });
+
+    test("an old personal question is auto-dismissed and an AI-answerable question is saved and releases its job", async () => {
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28" });
+        const project = await LiQuestion.create({ owner, norm: brain.norm("Tell us about a machine learning project"), kind: "text", text: "Tell us about a machine learning project", status: "pending", source: "telegram" });
+        const gender = await LiQuestion.create({ owner, norm: brain.norm("What is your gender?"), kind: "text", text: "What is your gender?", status: "pending", source: "telegram" });
+        const j1 = await LiJob.create({ owner, key: "p|one", title: "ML Engineer", company: "One", status: "needs_answer", waitingFor: [project._id] });
+        const j2 = await LiJob.create({ owner, key: "p|two", title: "ML Engineer", company: "Two", status: "needs_answer", waitingFor: [gender._id] });
+        const result = await li.autoResolvePendingQuestions(owner, { limit: 10, complete: async (_system, _prompt, options) => options.only === "local" ? null : ({
+            provider: "groq",
+            text: JSON.stringify({ answer: "I built a network intrusion detector using scikit-learn and Flask.", sure: true, evidence: "network intrusion detector" })
+        }) });
+        assert.equal(result.answered, 1);
+        assert.equal(result.ignored, 1);
+        assert.equal(result.remaining, 0);
+        assert.equal((await LiQuestion.findById(project._id)).status, "answered");
+        assert.equal((await LiQuestion.findById(project._id)).source, "llm");
+        assert.equal((await LiQuestion.findById(gender._id)).status, "ignored");
+        assert.equal((await LiJob.findById(j1._id)).status, "queued");
+        assert.equal((await LiJob.findById(j2._id)).status, "queued");
     });
 });
 
