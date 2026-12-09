@@ -67,7 +67,8 @@ test("infrastructure children continue to respect their feature and admin permis
 test("admin entries need isAdmin; the admin panel also needs its feature", () => {
   assert.ok(!labels(navGroups({ features: {} })).includes("Server URLs"));
   const admin = labels(navGroups({ isAdmin: true, features: {} }));
-  assert.ok(admin.includes("Server URLs") && !admin.includes("Admin panel"));
+  assert.ok(!admin.includes("Server URLs") && !admin.includes("Admin panel"));
+  assert.ok(admin.includes("Server Manager"));
   assert.ok(labels(navGroups({ isAdmin: true, features: { adminPanel: true } })).includes("Admin panel"));
 });
 
@@ -92,9 +93,12 @@ test("the bottom bar keeps its compact destinations", () => {
   assert.deepEqual(bottomItems({ features: { projects: true } }).map((item) => item.to), ["/dashboard", "/passwords", "/security-center"]);
 });
 
-test("Smart home remains in Workspace and can be switched off", () => {
-  assert.ok(group({ features: {} }, "workspace").items.some((item) => item.to === "/smart-home"));
-  assert.ok(!group({ features: { smartHome: false } }, "workspace").items.some((item) => item.to === "/smart-home"));
+test("Devices replaces the Smart Home link and keeps TV and Phones in one dropdown", () => {
+  const devices = group({ features: {} }, "workspace").items.find((item) => item.to === "/devices");
+  assert.ok(devices);
+  assert.deepEqual(devices.children.map((child) => [child.to, child.label]), [["/devices/tv", "TV"], ["/devices/phones", "Phones"]]);
+  assert.ok(!group({ features: {} }, "workspace").items.some((item) => item.to === "/smart-home"));
+  assert.ok(!group({ features: { smartHome: false } }, "workspace").items.some((item) => item.to === "/devices"));
 });
 
 test("Products remain separate from Infrastructure and Admin", () => {
