@@ -124,7 +124,7 @@ async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch, pr
                 const j = await postJson(fetchImpl, "https://api.anthropic.com/v1/messages", { "x-api-key": key, "anthropic-version": "2023-06-01" }, { model: p.model, max_tokens: maxTokens, system, messages: [{ role: "user", content: prompt }] });
                 text = (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
             } else if (p.id === "gemini") {
-                const j = await postJson(fetchImpl, `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(p.model)}:generateContent`, { "x-goog-api-key": key }, { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: prompt }] }] });
+                const j = await postJson(fetchImpl, `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(p.model)}:generateContent`, { "x-goog-api-key": key }, { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: promptFor(provider) }] }] });
                 text = j?.candidates?.[0]?.content?.parts?.map((x) => x.text).join("\n") || "";
             } else {
                 const url = p.id === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
@@ -164,6 +164,11 @@ async function ollamaModelNames(fetchImpl = fetch) {
  * No API key or credential is included in the returned data.
  */
 async function completeAll(system, prompt, { maxTokens = 180, fetchImpl = fetch, consumer = "linkedin", localTimeoutMs = 25000 } = {}) {
+    const promptFor = (provider) => typeof prompt === "function"
+        ? String(prompt(provider) || "")
+        : prompt && typeof prompt === "object"
+            ? String(provider.id === "local" ? prompt.local || prompt.cloud || "" : prompt.cloud || "")
+            : String(prompt || "");
     const configured = available(consumer);
     const tasks = [];
     for (const provider of configured) {
@@ -185,11 +190,11 @@ async function completeAll(system, prompt, { maxTokens = 180, fetchImpl = fetch,
             try {
                 let text = "";
                 if (provider.id === "local") {
-                    text = await ollamaChat(fetchImpl, system, prompt, { model, maxTokens, json: true, timeoutMs: localTimeoutMs });
+                    text = await ollamaChat(fetchImpl, system, promptFor(provider), { model, maxTokens, json: true, timeoutMs: localTimeoutMs });
                 } else if (provider.id === "claude") {
                     const response = await postJson(fetchImpl, "https://api.anthropic.com/v1/messages",
                         { "x-api-key": key, "anthropic-version": "2023-06-01" },
-                        { model, max_tokens: maxTokens, system, messages: [{ role: "user", content: prompt }] });
+                        { model, max_tokens: maxTokens, system, messages: [{ role: "user", content: promptFor(provider) }] });
                     text = (response.content || []).filter((part) => part.type === "text").map((part) => part.text).join("\n");
                 } else if (provider.id === "gemini") {
                     const response = await postJson(fetchImpl, `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
@@ -200,7 +205,7 @@ async function completeAll(system, prompt, { maxTokens = 180, fetchImpl = fetch,
                     const url = provider.id === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
                     if (provider.id === "groq") require("./groqPool").record(consumer, { requests: 1 });
                     const response = await postJson(fetchImpl, url, { Authorization: `Bearer ${key}` },
-                        { model, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] });
+                        { model, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: promptFor(provider) }] });
                     if (provider.id === "groq") require("./groqPool").record(consumer, { requests: 0, tokens: Number(response?.usage?.total_tokens) || 0 });
                     text = response?.choices?.[0]?.message?.content || "";
                 }
