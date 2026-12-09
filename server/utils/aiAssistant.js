@@ -21,7 +21,7 @@ const LOCAL_TIMEOUT = 45000;      // a small model on the server's CPU is slower
 let localTagsCache = { at: 0, models: [] };
 /** Installed Ollama model names, ordered with the configured answer model first. Cached briefly to avoid repeated tag lookups. */
 async function localModels({ fetchImpl = fetch, force = false } = {}) {
-    const base = String(process.env.OLLAMA_URL || "").replace(/\\/+$/, "");
+    const base = String(process.env.OLLAMA_URL || "").replace(/\/+$/, "");
     if (!base) return [];
     if (!force && Date.now() - localTagsCache.at < 5 * 60 * 1000 && localTagsCache.models.length) return [...localTagsCache.models];
     const configured = [
