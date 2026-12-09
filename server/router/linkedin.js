@@ -39,21 +39,25 @@ const clampNum = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite
 const okTime = (t) => automation.okTime(t);
 
 const jobOut = (j) => ({ id: String(j._id), platform: j.platform || "linkedin", expMin: j.expMin ?? null, title: j.title, company: j.company, location: j.location, posted: j.posted, search: j.search, score: j.score, scoreWhy: j.scoreWhy, status: j.status, result: j.result, attempts: j.attempts, answers: j.answers || [], events: j.events || [], day: j.day, appliedAt: j.appliedAt || null, createdAt: j.createdAt, updatedAt: j.updatedAt });
-const qOut = (q) => ({ id: String(q._id), text: q.text, kind: q.kind, options: q.options || [], answer: q.answer, source: q.source, confidence: q.confidence, status: q.status, fact: q.fact, uses: q.uses || 0, sentUses: q.sentUses || 0, askedAt: q.askedAt || null, answeredAt: q.answeredAt || null, jobs: (q.jobs || []).length });
+const qOut = (q) => ({ id: String(q._id), text: q.text, kind: q.kind, options: q.options || [], answer: q.answer, source: q.source, aiProvider: q.aiProvider || "", ignoredReason: q.ignoredReason || "", confidence: q.confidence, status: q.status, fact: q.fact, uses: q.uses || 0, sentUses: q.sentUses || 0, askedAt: q.askedAt || null, answeredAt: q.answeredAt || null, jobs: (q.jobs || []).length });
 
 router.get("/linkedin", authenticate, async (req, res) => {
     try {
         const owner = req.rootUser._id;
+        li.schedulePendingQuestionSweep(owner);
         const s = await li.settingsOf(owner);
         const local = automation.localParts(Date.now(), s.timezone);
         const nk = await require("../utils/naukri").settingsOf(owner);
         // The jobs table is paged: GET /linkedin/jobs. The overview sends only a first page, and none with ?jobs=0 (the website asks that way).
-        const [jobs, questions, countRows, today, nkToday] = await Promise.all([
+        const [jobs, questions, countRows, today, nkToday, aiAnswered, totalAnswered, ignored] = await Promise.all([
             req.query.jobs === "0" ? Promise.resolve([]) : LiJob.find({ owner }).sort({ updatedAt: -1 }).limit(25).lean(),
             LiQuestion.find({ owner }).sort({ status: -1, updatedAt: -1 }).limit(500).lean(),
             LiJob.aggregate([{ $match: { owner } }, { $group: { _id: { p: { $cond: [{ $eq: ["$platform", "naukri"] }, "naukri", "linkedin"] }, s: "$status" }, n: { $sum: 1 } } }]),
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } }),
-            LiJob.countDocuments({ owner, platform: "naukri", day: local.date, status: { $in: nk.submit ? ["applied"] : ["applied", "ready"] } })
+            LiJob.countDocuments({ owner, platform: "naukri", day: local.date, status: { $in: nk.submit ? ["applied"] : ["applied", "ready"] } }),
+            LiQuestion.countDocuments({ owner, status: "answered", source: { $in: ["llm", "learned"] } }),
+            LiQuestion.countDocuments({ owner, status: "answered" }),
+            LiQuestion.countDocuments({ owner, status: "ignored" })
         ]);
         const byPlatform = { linkedin: {}, naukri: {} };
         for (const c of countRows) if (c._id && byPlatform[c._id.p]) byPlatform[c._id.p][c._id.s] = c.n;
@@ -63,6 +67,7 @@ router.get("/linkedin", authenticate, async (req, res) => {
             profile: li.profileOf(s),
             // LinkedIn's own numbers (they used to include the Naukri jobs); Naukri's are separate.
             today, counts: byPlatform.linkedin, naukriCounts: byPlatform.naukri,
+            questionStats: { aiAnswered, totalAnswered, ignored, pending: questions.filter((q) => q.status === "pending").length },
             jobs: jobs.map(jobOut), questions: questions.map(qOut)
         });
     } catch (e) { fail(res, e, "Could not load LinkedIn."); }
