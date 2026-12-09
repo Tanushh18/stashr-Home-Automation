@@ -213,7 +213,7 @@ function BoardTable({ rows, dateLabel = "Next", dayOnly }) {
         <thead><tr><th>What</th><th>To</th><th>Sent</th><th>Last sent</th><th>{dateLabel}</th><th>Still to go</th><th>Status</th></tr></thead>
         <tbody>{rows.map((r) => (
           <tr key={r.source + r.id}>
-            <td><b>{r.title}</b>{r.detail && <small>{r.detail}</small>}{(r.leads || []).length > 1 ? <small>Leads: {r.leads.map((l) => l.name).join(", ")}</small> : r.lead && <small>Lead: {r.lead.name}</small>}</td>
+            <td><b>{r.title}</b>{r.detail && <small>{r.detail}</small>}{(r.leads || []).length > 1 ? <small>Leads: {r.leads.map((l) => `${l.name}${l.sourceType ? ` (${l.sourceType})` : ""}`).join(", ")}</small> : r.lead && <small>Lead: {r.lead.name}{r.lead.sourceType ? ` · ${r.lead.sourceType}` : ""}</small>}</td>
             <td>{r.to}<small>{r.channel}</small></td>
             <td>{r.sentCount}×{r.sent && r.sent.length ? <small>{r.sent.join(", ")}</small> : null}</td>
             <td>{r.lastSentAt ? ago(r.lastSentAt) : "—"}</td>
