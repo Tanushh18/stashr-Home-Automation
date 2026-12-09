@@ -9,7 +9,10 @@ const liQuestionSchema = new mongoose.Schema({
     options: { type: [String], default: [] },
     answer: { type: String, default: null },
     source: { type: String, enum: ["seed", "profile", "telegram", "web", "llm", "learned"], default: "telegram" },
-    suggestion: { type: String, default: "" },       // the local model's guess, offered as a one-tap answer in Telegram (never sent by itself)
+    suggestion: { type: String, default: "" },
+    aiProvider: { type: String, default: "" },
+    aiModelsChecked: { type: Number, default: 0 },
+    aiAgreement: { type: Number, default: 0 },       // the local model's guess, offered as a one-tap answer in Telegram (never sent by itself)
     confidence: { type: Number, default: 0 },             // 1 = you said so; the model's own answers start lower and rise as they go out
     status: { type: String, enum: ["pending", "answered"], default: "pending", index: true },
     fact: { type: String, default: null },                // the profile fact this answers (an answer also fills the fact)
