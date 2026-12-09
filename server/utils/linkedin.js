@@ -288,10 +288,22 @@ async function releaseAnswered(owner) {
     return n;
 }
 
+
+/** Run a small, database-claimed AI sweep once per minute. It also runs when auto-apply itself is switched off,
+ * so already-pending questions are cleaned up after deployment without waiting for a new application. */
+function schedulePendingQuestionSweep(owner, now = now0()) {
+    const minute = Math.floor(now / 60000);
+    void automation.claim(`li-question-ai:${owner}:${minute}`).then((claimed) => {
+        if (!claimed) return;
+        setImmediate(() => autoResolvePendingQuestions(owner, { limit: 4 }).catch((e) => console.log("[linkedin] pending-question AI sweep failed:", e.message)));
+    }).catch((e) => console.log("[linkedin] pending-question AI claim failed:", e.message));
+}
+
 /** One minute of LinkedIn for one account. Returns what it did (for tests and logs). */
 async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const s = await settingsOf(owner);
     const local = automation.localParts(now, s.timezone);
+    schedulePendingQuestionSweep(owner, now);
 
     // The nightly learning run (once a day, after learnAt; one server only).
     const learnAt = automation.toMinutes(s.learnAt) ?? 150;
@@ -515,6 +527,15 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = 
         const f = fields[i] || {};
         const field = { label: String(f.label || "").slice(0, 400), kind: ["text", "number", "choice", "select", "check", "multi"].includes(f.kind) ? f.kind : "text", options: Array.isArray(f.options) ? f.options.slice(0, 30).map(String) : [], required: f.required !== false, value: String(f.value || "").slice(0, 300) };
         const r = await brain.answerField(field, { profile, bank, complete });
+        if (r.skip && r.discard) {
+            const q = await brain.remember(owner, field, {
+                status: "ignored", answer: "", source: "profile", confidence: 0,
+                ignoredReason: String(r.reason || "No resume-grounded answer is available.").slice(0, 240),
+                suggestion: ""
+            });
+            await clearQuestionMessage(owner, q);
+            continue;
+        }
         if (r.skip) continue;
         if (r.pending) {
             let q = await brain.remember(owner, field, { fact: r.fact || null });
@@ -536,7 +557,7 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = 
         if (r.source === "llm" || r.source === "seed") {
             const q = await brain.remember(owner, field, {});
             const stale = q.status === "answered" && q.source === "seed" && r.source === "seed" && q.answer !== String(r.answer);   // a rule answer that changed
-            if (q.status !== "answered" || stale) await LiQuestion.updateOne({ _id: q._id }, { $set: { answer: String(r.answer), status: "answered", source: r.source, confidence: r.source === "seed" ? 0.8 : 0.6, answeredAt: new Date() } });
+            if (q.status !== "answered" || stale) await LiQuestion.updateOne({ _id: q._id }, { $set: { answer: String(r.answer), status: "answered", source: r.source, aiProvider: r.provider || "", ignoredReason: "", confidence: r.source === "seed" ? 0.8 : 0.6, answeredAt: new Date() }, $unset: { autoResolvingAt: "" } });
         }
         await LiQuestion.updateOne({ owner, norm: brain.norm(field.label), kind: field.kind }, { $inc: { uses: 1 }, $set: { lastUsedAt: new Date() } });
     }
@@ -705,6 +726,63 @@ async function answerFromTelegram(owner, { replyToId, text, questionId, optionIn
     return `✅ Saved: “${esc(q.text.slice(0, 80))}” → <b>${esc(r.question.answer)}</b>.` + (released ? ` ${released} job${released > 1 ? "s" : ""} will be opened and filled again.` : "");
 }
 
+
+/**
+ * Revisit questions already waiting from older runs. Resume rules and the full configured AI chain are retried; a question
+ * is either answered, or moved out of the question queue as ignored when no truthful resume-backed answer exists. Never invents facts.
+ */
+async function autoResolvePendingQuestions(owner, { limit = 4, complete } = {}) {
+    const cap = Math.max(1, Math.min(10, Number(limit) || 4));
+    const pending = await LiQuestion.find({ owner, status: "pending" }).sort({ askedAt: 1, createdAt: 1 }).limit(cap).lean();
+    if (!pending.length) return { processed: 0, answered: 0, ignored: 0, remaining: 0, released: 0 };
+    const settings = await settingsOf(owner);
+    const profile = profileOf(settings);
+    const bank = await LiQuestion.find({ owner }).lean();
+    let answered = 0, ignored = 0, processed = 0;
+    await Promise.all(pending.map(async (row) => {
+        const leaseAt = new Date();
+        const leased = await LiQuestion.findOneAndUpdate({
+            _id: row._id, owner, status: "pending",
+            $or: [{ autoResolvingAt: null }, { autoResolvingAt: { $lt: new Date(Date.now() - 5 * 60 * 1000) } }]
+        }, { $set: { autoResolvingAt: leaseAt } }, { returnDocument: "after" }).lean();
+        if (!leased) return;
+        const field = { label: leased.text, kind: leased.kind || "text", options: leased.options || [], required: true, value: "" };
+        let result;
+        try { result = await brain.answerField(field, { profile, bank, complete }); }
+        catch (e) {
+            await LiQuestion.updateOne({ _id: leased._id, status: "pending" }, { $unset: { autoResolvingAt: "" } });
+            console.log("[linkedin] auto-answer failed for question:", e.message);
+            return;
+        }
+        if (result.answer !== undefined && result.answer !== null && String(result.answer).trim()) {
+            const source = result.source === "bank" ? "learned" : result.source || "llm";
+            const saved = await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, {
+                $set: { status: "answered", answer: String(result.answer).slice(0, 1000), source, aiProvider: result.provider || "", confidence: source === "seed" ? 0.8 : 0.85, answeredAt: new Date(), suggestion: "", ignoredReason: "" },
+                $unset: { autoResolvingAt: "" }
+            });
+            if (saved.modifiedCount) {
+                answered++; processed++;
+                await clearQuestionMessage(owner, leased);
+                if (leased.fact) await setFacts(owner, { [leased.fact]: result.answer });
+            }
+        } else if (result.discard || result.skip) {
+            const saved = await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, {
+                $set: { status: "ignored", answer: "", source: "profile", aiProvider: "", confidence: 0, suggestion: "", ignoredReason: String(result.reason || "No truthful resume-backed answer is available.").slice(0, 240) },
+                $unset: { autoResolvingAt: "" }
+            });
+            if (saved.modifiedCount) {
+                ignored++; processed++;
+                await clearQuestionMessage(owner, leased);
+            }
+        } else {
+            await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, { $unset: { autoResolvingAt: "" } });
+        }
+    }));
+    const released = await releaseAnswered(owner);
+    const remaining = await LiQuestion.countDocuments({ owner, status: "pending" });
+    return { processed, answered, ignored, remaining, released };
+}
+
 /* ---------------- the nightly learning ---------------- */
 
 /**
@@ -775,4 +853,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
