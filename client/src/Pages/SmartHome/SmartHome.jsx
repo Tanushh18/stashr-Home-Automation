@@ -3,16 +3,16 @@ import { useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
   getHomeDevices, removeHomeDevice, renameHomeDevice, sendHomeCommand, labelHomeLan, mergeHomeLan, forgetHomeLan,
-  getHomeEvents, getHomeMovies, saveHomeMovies, startHomeMoviesGoogle
+  getHomeEvents
 } from "../../api/client";
 import { Section, Skeleton, Empty, useConfirm } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
-import { stateOf, STATE_LABEL, fmtBytes, ago, fmtSpeed, fmtDuration, fmtClock, downloadRows, DOWNLOAD_LABEL, nowPlaying, signalWord, groupByRoom, lanName, splitStale, TAG_LABEL } from "../../lib/smartHome";
+import { stateOf, STATE_LABEL, fmtBytes, ago, nowPlaying, signalWord, groupByRoom, lanName, splitStale, TAG_LABEL } from "../../lib/smartHome";
 import { LiveMapCard } from "./HomeMap";
 import { RoomLabCard } from "./RoomLab";
 import LearnedPlacesCard from "./LearnedPlacesCard";
-import { InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, SpeedCard, SlideshowCard, useHomeSettings, useHomePagination, HomePagination } from "./HomeExtras";
+import { InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, useHomeSettings, useHomePagination, HomePagination } from "./HomeExtras";
 import "../Render/RenderDashboard.css";
 import "./SmartHome.css";
 
@@ -282,159 +282,6 @@ function DeviceMenu({ device, onChanged }) {
   );
 }
 
-/** Movies from a Google Drive folder to the TV's USB drive, through a Google account connected right here (Photo Cloud is not needed). */
-/** Every movie the TV is downloading or has downloaded lately: how much is here, the status, when it started, the speed, the time left. */
-function TvDownloads({ tv, rows }) {
-  const page = useHomePagination(rows, 8);
-  return (
-    <div className="sh-dl">
-      <h4 className="sh-dl__title">Downloads on {tv.name} <span className="sh-dim">· TV seen {ago(tv.lastSeen)}</span></h4>
-      <ul className="sh-movies">
-        {page.items.map((r) => (
-          <li key={r.name} className={"sh-dl__row is-" + r.status}>
-            <div className="sh-dl__main">
-              <b>{r.name}</b>
-              <span className={"sh-dl__state is-" + r.status}>{DOWNLOAD_LABEL[r.status]}{r.status === "downloading" || r.status === "failed" ? ` · ${r.pct}%` : ""}</span>
-              {r.status !== "waiting" ? <div className="sh-bar" role="progressbar" aria-valuenow={r.pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${r.name} ${r.pct}%`}><i style={{ width: r.pct + "%" }} /></div> : null}
-              <span>
-                {r.size ? `${fmtBytes(r.done)} of ${fmtBytes(r.size)}` : "Size unknown"}
-                {r.startedAt ? ` · started ${fmtClock(r.startedAt)}` : ""}
-                {r.speed ? ` · ${r.status === "done" ? "average " : ""}${fmtSpeed(r.speed)}` : ""}
-                {r.left ? ` · about ${fmtDuration(r.left)} left` : ""}
-                {r.took ? ` · took ${fmtDuration(r.took)}` : ""}
-                {r.status === "done" && r.finishedAt ? ` · finished ${fmtClock(r.finishedAt)}` : ""}
-              </span>
-              {r.error ? <span className="sh-bad">{r.error}</span> : null}
-            </div>
-          </li>
-        ))}
-      </ul>
-      <HomePagination pagination={page} label={`downloads on ${tv.name}`} />
-    </div>
-  );
-}
-
-function DownloadsList({ tvs }) {
-  const withRows = (tvs || []).map((tv) => ({ tv, rows: downloadRows(tv.status) })).filter((x) => x.rows.length);
-  if (!withRows.length) return null;
-  return withRows.map(({ tv, rows }) => <TvDownloads key={tv.id} tv={tv} rows={rows} />);
-}
-
-function MoviesCard({ tvs }) {
-  const [data, setData] = useState(null);
-  const [folder, setFolder] = useState("");
-  const [account, setAccount] = useState("");
-  const [del, setDel] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [fullAccess, setFullAccess] = useState(false);
-  // Back from Google's consent screen: say how it went, then drop the ?google= part of the address.
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    const r = url.searchParams.get("google");
-    if (!r) return;
-    const say = { connected: () => toast.success("Google Drive connected. Now paste the folder link."), cancelled: () => toast.info("Google connection cancelled."), missing_scope: () => toast.error("Google did not give Drive access. Connect again and allow it."), error: () => toast.error("Could not connect Google Drive. Try again.") };
-    (say[r] || say.error)();
-    url.searchParams.delete("google");
-    window.history.replaceState({}, "", url.pathname + url.search + url.hash);
-  }, []);
-  const connectGoogle = async () => {
-    if (busy) return;
-    setBusy(true);
-    try { const r = await startHomeMoviesGoogle(fullAccess); window.location.assign(r.url); }
-    catch (err) { toast.error(errorMessage(err, "Google sign-in is not set up on this server.")); setBusy(false); }
-  };
-  const load = useCallback(async () => {
-    try {
-      const d = await getHomeMovies();
-      setData(d);
-      setAccount((a) => a || d.settings.connectionId || d.connections[0]?.id || "");
-      setDel(d.settings.deleteAfterSync);
-      setFolder((f) => f || (d.settings.folderId ? "https://drive.google.com/drive/folders/" + d.settings.folderId : ""));
-    } catch { /* the card simply stays empty */ }
-  }, []);
-  useEffect(() => { load(); }, [load]);
-  usePolling(load, 20000);
-  const waitingPage = useHomePagination(data?.waiting || [], 8);
-
-  const save = async (e) => {
-    e.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    try { await saveHomeMovies({ connectionId: account, folder, deleteAfterSync: del }); toast.success("Saved. The TV picks up the movies within a few minutes."); await load(); }
-    catch (err) { toast.error(errorMessage(err, "Could not save.")); }
-    finally { setBusy(false); }
-  };
-  if (!data) return null;
-  const chosen = data.connections.find((c) => c.id === account);
-  return (
-    <Section id="sh-google-drive-movies" title="Movies from Google Drive" subtitle="Put a movie in the Drive folder and the TV copies it to its USB drive on its own.">
-      {data.connections.length === 0 ? (
-        <div className="sh-editor">
-          <div className="sh-field-section">
-            <h4 className="sh-h">Google Drive connection</h4>
-            <p className="sh-dim">Connect the Google account whose Drive holds your movies. Photo Cloud is not needed.</p>
-            <label className="sh-switch">
-              <input type="checkbox" checked={fullAccess} onChange={(e) => setFullAccess(e.target.checked)} />
-              Also allow removing a movie from Drive after it reaches the TV (asks for full Drive access)
-            </label>
-            <div className="sh-form-actions"><button className="rd-btn rd-btn--primary" type="button" onClick={connectGoogle} disabled={busy}>Connect Google Drive</button></div>
-          </div>
-        </div>
-      ) : (
-        <form className="sh-editor" onSubmit={save}>
-          <div className="sh-field-section">
-            <h4 className="sh-h">Drive source</h4>
-            <div className="sh-form-grid">
-              <label>Google account
-                <select value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Google account">
-                  {data.connections.map((c) => <option key={c.id} value={c.id}>{c.label}{c.email ? ` · ${c.email}` : ""}</option>)}
-                </select>
-              </label>
-              <label className="sh-form-grid__wide">Folder link
-                <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Paste the Drive folder link" aria-label="Drive folder link" />
-              </label>
-            </div>
-            <div className="sh-form-actions"><button className="rd-btn rd-btn--primary" type="submit" disabled={busy || !folder.trim()}>Save source</button></div>
-          </div>
-          <div className="sh-field-section">
-            <h4 className="sh-h">After a successful sync</h4>
-            <label className="sh-switch" title={chosen && !chosen.canDelete ? "This Google connection can only read Drive." : ""}>
-              <input type="checkbox" checked={del} disabled={chosen && !chosen.canDelete} onChange={(e) => setDel(e.target.checked)} />
-              Remove a movie from Drive once the TV has it on the USB drive
-            </label>
-            {chosen && !chosen.canDelete ? <p className="sh-dim">Removing needs full Drive access. This Google account was connected read-only, so movies stay in Drive and the USB drive mirrors the folder. Reconnect it with full Drive access to switch on removal.</p> : null}
-          </div>
-        </form>
-      )}
-      {data.needsReconnect ? (
-        <div className="sh-row" role="alert">
-          <p className="sh-bad" style={{ flex: "1 1 18rem" }}>{data.error}</p>
-          <button className="rd-btn rd-btn--primary" type="button" onClick={connectGoogle} disabled={busy}>Reconnect Google Drive</button>
-        </div>
-      ) : data.error ? <p className="sh-bad" role="alert">{data.error}</p> : null}
-      {data.connections.length > 0 ? (
-        <div className="sh-field-section">
-          <h4 className="sh-h">Additional Google account</h4>
-          <div className="sh-form-actions">
-            <label className="sh-switch"><input type="checkbox" checked={fullAccess} onChange={(e) => setFullAccess(e.target.checked)} /> Full Drive access for the next account (to remove movies after sync)</label>
-            <button className="rd-btn rd-btn--quiet" type="button" onClick={connectGoogle} disabled={busy}>{data.error && /401|reconnect|not connected/i.test(data.error) ? "Reconnect Google Drive" : "Connect another Google account"}</button>
-          </div>
-        </div>
-      ) : null}
-      {data.lastDelete?.error ? <p className="sh-bad">Could not remove “{data.lastDelete.name}” from Drive: {data.lastDelete.error}</p> : null}
-      <DownloadsList tvs={tvs} />
-      {data.waiting ? (
-        data.waiting.length ? (
-          <>
-            <ul className="sh-movies">{waitingPage.items.map((m) => <li key={m.name}><div><b>{m.name}</b><span>{fmtBytes(m.size)} · waiting in Drive for the TV</span></div></li>)}</ul>
-            <HomePagination pagination={waitingPage} label="movies waiting in Drive" />
-          </>
-        ) : <p className="sh-dim">The Drive folder has no movies waiting.</p>
-      ) : null}
-    </Section>
-  );
-}
-
 /** One card that fails to draw must not take the whole page down: it shows a short note instead and the rest keeps working. */
 class CardBoundary extends React.Component {
   constructor(props) { super(props); this.state = { failed: false }; }
@@ -462,7 +309,6 @@ export default function SmartHome() {
   usePolling(load, 15000);
   const send = useSend(load);
   const list = devices || [];
-  const smartHub = list.find((d) => d.kind === "hub" && d.status?.agent === "stashr-hub");
   const phones = list.filter((d) => d.kind === "phone");
   const eventsPage = useHomePagination(events, 12);
 
