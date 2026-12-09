@@ -6,7 +6,7 @@ import "./FunctionDirectory.css";
 export default function FunctionDirectory() {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("all");
-  const [expanded, setExpanded] = useState(() => new Set(["Overview", "Vault & account", "Home & automation"]));
+  const [expanded, setExpanded] = useState(() => new Set(["Overview"]));
   const needle = query.trim().toLowerCase();
 
   const visible = useMemo(() => ROUTE_CATALOG.filter((item) => {
