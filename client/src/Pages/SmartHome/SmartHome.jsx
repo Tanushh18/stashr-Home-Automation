@@ -235,7 +235,7 @@ function HubCard({ device, send, onChanged }) {
         {s.voice ? <span>🎤 “Hey Stashr” {s.voice === "on" ? "listening" : s.voice}</span> : null}
       </div>
       <p className="sh-dim">{smart
-        ? "The tablet finds each device's own name where the device shares it (router, Bonjour, Windows), so a phone keeps its row and your label when its IP changes. It cannot read battery or storage of a phone; pair that phone with Stashr Hub for those."
+        ? "The tablet finds each device's own name where the device shares it (router, Bonjour, Windows), so a phone keeps its row and your label when its IP changes. Phone-specific details are shown only when that phone is paired with Stashr Hub."
         : "This tablet runs the older hub app, which only sees IP addresses. Install Stashr Hub from /apps for device names, the camera, voice and speed tests."}</p>
       <div className="sh-row">
         <button className="rd-btn rd-btn--quiet" onClick={() => send(device.id, "scan_now", {}, "Scanning the Wi-Fi…")}>Scan now</button>
