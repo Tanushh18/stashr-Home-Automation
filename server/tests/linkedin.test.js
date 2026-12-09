@@ -491,7 +491,7 @@ describe("automatic resume question resolution", () => {
     });
 
     test("the auto worker answers resume rules and removes unrelated pending questions", async () => {
-        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28" });
+        await LiSettings.updateOne({ owner }, { $set: { enabled: true, lastLearnDay: "2026-11-28" } }, { upsert: true });
         const skillText = "How many years of work experience do you have with Machine Tools?";
         const genderText = "What is your gender?";
         const skill = await LiQuestion.create({ owner, text: skillText, norm: brain.norm(skillText), kind: "number", status: "pending", source: "telegram" });
@@ -510,7 +510,7 @@ describe("automatic resume question resolution", () => {
     });
 
     test("AI answer metadata is saved when a confident model answers a pending question", async () => {
-        await LiSettings.create({ owner });
+        await LiSettings.updateOne({ owner }, { $set: {} }, { upsert: true });
         const text = "Have you mentored junior developers?";
         const q = await LiQuestion.create({ owner, text, norm: brain.norm(text), kind: "choice", options: ["Yes", "No"], status: "pending" });
         const stats = await li.autoAnswerPending(owner, { limit: 10 });
