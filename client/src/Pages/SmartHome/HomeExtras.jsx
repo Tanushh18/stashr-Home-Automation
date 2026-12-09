@@ -7,10 +7,10 @@ import {
 import { Section, useConfirm } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
-import { ago, fmtBytes, fmtMinutes, daysLabel, stepLabel, STEP_CHOICES } from "../../lib/smartHome";
+import { ago, fmtMinutes, daysLabel, stepLabel, STEP_CHOICES } from "../../lib/smartHome";
 import { TvTimeChart, SpeedChart, CommuteChart, PlaceTrailChart } from "./HomeCharts";
 import { MapPicker, PlaceMap } from "./HomeMap";
-import { parseCoords, batteryOf, healthItems, healthReport, wakeState, paginateItems } from "../../lib/smartHome";
+import { parseCoords, healthItems, healthReport, wakeState, paginateItems } from "../../lib/smartHome";
 
 const HOME_PAGE_SIZES = [8, 12, 20, 24, 48];
 
