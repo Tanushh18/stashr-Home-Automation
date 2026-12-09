@@ -39,7 +39,7 @@ const clampNum = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite
 const okTime = (t) => automation.okTime(t);
 
 const jobOut = (j) => ({ id: String(j._id), platform: j.platform || "linkedin", expMin: j.expMin ?? null, title: j.title, company: j.company, location: j.location, posted: j.posted, search: j.search, score: j.score, scoreWhy: j.scoreWhy, status: j.status, result: j.result, attempts: j.attempts, answers: j.answers || [], events: j.events || [], day: j.day, appliedAt: j.appliedAt || null, createdAt: j.createdAt, updatedAt: j.updatedAt });
-const qOut = (q) => ({ id: String(q._id), text: q.text, kind: q.kind, options: q.options || [], answer: q.answer, source: q.source, confidence: q.confidence, status: q.status, fact: q.fact, uses: q.uses || 0, sentUses: q.sentUses || 0, askedAt: q.askedAt || null, answeredAt: q.answeredAt || null, jobs: (q.jobs || []).length });
+const qOut = (q) => ({ id: String(q._id), text: q.text, kind: q.kind, options: q.options || [], answer: q.answer, source: q.source, confidence: q.confidence, aiProvider: q.aiProvider || "", aiModelsChecked: q.aiModelsChecked || 0, aiAgreement: q.aiAgreement || 0, ignoredReason: q.ignoredReason || "", status: q.status, fact: q.fact, uses: q.uses || 0, sentUses: q.sentUses || 0, askedAt: q.askedAt || null, answeredAt: q.answeredAt || null, jobs: (q.jobs || []).length });
 
 router.get("/linkedin", authenticate, async (req, res) => {
     try {
@@ -161,6 +161,14 @@ router.put("/linkedin/settings", authenticate, writeLimiter, async (req, res) =>
         }
         res.json({ ok: true });
     } catch (e) { fail(res, e, "Could not save the settings."); }
+});
+
+router.post("/linkedin/questions/auto-answer", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const limit = clampNum((req.body || {}).limit, 1, 10, 6);
+        const result = await li.autoAnswerPending(req.rootUser._id, { limit });
+        res.json({ ok: true, ...result });
+    } catch (e) { fail(res, e, "Could not auto-answer pending questions."); }
 });
 
 router.post("/linkedin/questions/:id/suggest", authenticate, writeLimiter, async (req, res) => {
