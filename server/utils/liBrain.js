@@ -224,7 +224,7 @@ async function answerField(field, { profile, bank, complete } = {}) {
     const m = await askModel(field, profile, bank, { complete });
     // A cloud model's sure answer is used. The small local model never fills a form by itself: its guess is offered to you in
     // Telegram as a one-tap answer (see suggest; on held-out questions it is right about half the time).
-    if (m && m.provider !== "local") return { answer: m.answer, source: "llm", provider: m.provider };
+    if (m && m.provider !== "local") return { answer: m.answer, source: "llm", provider: m.provider, checkedModels: m.checkedModels || m.modelCount || 1, modelCount: m.modelCount || 1 };
     if (!field.required) return { skip: true };
     return { pending: true, fact: s ? s.fact : null };
 }
