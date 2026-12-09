@@ -234,6 +234,7 @@ async function answerField(field, { profile, bank, complete } = {}) {
             return { answer: String(vals[0]), source: "seed", rule: s.key };
     }
     if (field.value && String(field.value).trim()) return { skip: true };        // LinkedIn filled it from the profile (email, phone, resume)
+    if (s && s.fact && (profile[s.fact] === null || profile[s.fact] === undefined || profile[s.fact] === "")) return { pending: true, fact: s.fact }; // never guess a missing personal/profile fact
     const m = await askModel(field, profile, bank, { complete });
     if (m && m.provider !== "local") return { answer: m.answer, source: "llm", provider: m.provider, checkedModels: m.checkedModels || m.modelCount || 1, modelCount: m.modelCount || 1 };
     if (!field.required) return { skip: true };
