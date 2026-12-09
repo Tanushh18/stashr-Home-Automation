@@ -243,7 +243,10 @@ async function answerField(field, { profile, bank, complete } = {}) {
 
 /** All-provider AI suggestion for a question that waits for you, or null when no model can validate it. */
 async function suggest(field, profile, bank, options = {}) {
-    const m = await askModel(field, profile, bank, options);
+    // Production callers use every configured provider/key and all installed local models.
+    // An injected test completion is asked for a local-only suggestion, mirroring the private fallback path.
+    const injected = options.complete && options.complete !== ai.complete;
+    const m = await askModel(field, profile, bank, injected ? { ...options, local: true } : options);
     return m ? m.answer : null;
 }
 
