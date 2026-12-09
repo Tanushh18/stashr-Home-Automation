@@ -34,16 +34,12 @@ export const ROUTE_CATALOG = [
   entry("/passwords?new=1", "Create a vault item", "Vault & account", "Open the new-item editor in the vault.", "Sign in", "section", "/passwords?new=1", "add create login note"),
   entry("/passwords?import=1", "Import vault items", "Vault & account", "Open the vault import workflow.", "Sign in", "section", "/passwords?import=1", "csv import"),
 
-  // Home and automation
-  entry("/smart-home", "Smart Home", "Home & automation", "Home dashboard, linked devices, camera, alerts, automations, insights, media and health.", "Sign in", "route", "/smart-home", "home control tablet tv wifi family"),
-  entry("/places", "Places by phone", "Home & automation", "Family location and saved-place activity view.", "Sign in", "route", "/places", "location places geofence map family"),
-  entry("/smart-home?tab=overview", "Smart Home · Overview", "Home & automation", "Home snapshot, features and recent events.", "Sign in", "section", "/smart-home?tab=overview", "home snapshot status events"),
-  entry("/smart-home?tab=devices", "Smart Home · Devices", "Home & automation", "People at home, linked tablets, TVs and phones, device linking and health details.", "Sign in", "section", "/smart-home?tab=devices", "devices pair tablet tv phones wifi"),
-  entry("/smart-home?tab=security", "Smart Home · Camera & alerts", "Home & automation", "Tablet camera, Telegram checks, alerts and daily or weekly briefs.", "Sign in", "section", "/smart-home?tab=security", "camera security telegram alerts briefs"),
-  entry("/smart-home?tab=automations", "Smart Home · Automations", "Home & automation", "Scenes, schedules, geofenced places, arrival time and TV limits.", "Sign in", "section", "/smart-home?tab=automations", "scenes schedules triggers automation"),
-  entry("/smart-home?tab=insights", "Smart Home · Insights", "Home & automation", "House map, room model, trails, learned places and family insights.", "Sign in", "section", "/smart-home?tab=insights", "room lab map 3d insights trips"),
-  entry("/smart-home?tab=media", "Smart Home · Media & network", "Home & automation", "Internet speed, TV movie sync and the tablet photo frame.", "Sign in", "section", "/smart-home?tab=media", "network speed internet movies slideshow media"),
-  entry("/smart-home?tab=health", "Smart Home · Health", "Home & automation", "Device permissions, app versions, connectivity and repair guidance.", "Sign in", "section", "/smart-home?tab=health", "health diagnostics permissions tablet phone"),
+  // Devices: TV management and phone location tools.
+  entry("/devices/tv", "Devices · TV", "Home & automation", "Manage connected TVs, movie playback, USB libraries and the home-device code.", "Sign in", "route", "/devices/tv", "devices tv movies usb playback"),
+  entry("/devices/phones", "Devices · Phones", "Home & automation", "View live phone locations, trails and learned places grouped by phone.", "Sign in", "route", "/devices/phones", "phones locations live map places trail"),
+  entry("/smart-home", "Smart Home (legacy redirect)", "Home & automation", "Legacy link that redirects to Devices · TV.", "Sign in", "alias", "/devices/tv", "legacy smart home tv"),
+  entry("/places", "Places by phone (legacy redirect)", "Home & automation", "Legacy link that redirects to Devices · Phones.", "Sign in", "alias", "/devices/phones", "legacy places phone"),
+  entry("/jarvis", "Jarvis (legacy redirect)", "Home & automation", "Legacy link that redirects to Devices · TV.", "Sign in", "alias", "/devices/tv", "legacy jarvis tv"),
 
   // Projects, Photo Cloud and Chat
   entry("/projects", "Projects", "Workspace", "Project portfolio, status, hosting and deployment records.", "Sign in", "route", "/projects", "projects portfolio hosting"),
@@ -117,28 +113,6 @@ export const ROUTE_CATALOG = [
   entry("/settings#chat", "Settings · Chat & AI key", "In-page destinations", "Stashr Chat preferences and AI key.", "Sign in", "section", "/settings#chat", "chat api key ai"),
   entry("/settings#data", "Settings · Your data", "In-page destinations", "Backup, import/export and personal data controls.", "Sign in", "section", "/settings#data", "backup export import data"),
   entry("/settings#danger", "Settings · Danger zone", "In-page destinations", "Sensitive account actions and deletion controls.", "Sign in", "section", "/settings#danger", "delete account danger"),
-
-  // Smart Home card-level destinations: each anchor is rendered by the matching card.
-  entry("/smart-home?tab=devices#sh-link-home-device", "Smart Home · Link a tablet or TV", "Home & automation", "Pair a Hub tablet or TV, manage linked devices and merge or disconnect them.", "Sign in", "section", "/smart-home?tab=devices#sh-link-home-device", "pair hub tablet tv code"),
-  entry("/smart-home?tab=devices#sh-who-is-home", "Smart Home · Who is home", "Home & automation", "See household presence from the home Wi-Fi and assigned people.", "Sign in", "section", "/smart-home?tab=devices#sh-who-is-home", "people presence home wifi"),
-  entry("/smart-home?tab=devices#sh-family-phones", "Smart Home · Family phones", "Home & automation", "Manage paired family phones and their connectivity.", "Sign in", "section", "/smart-home?tab=devices#sh-family-phones", "family phone pairing"),
-  entry("/smart-home?tab=security#sh-alerts-daily-briefs", "Smart Home · Alerts and daily briefs", "Home & automation", "Configure Telegram alerts and daily or weekly brief delivery.", "Sign in", "section", "/smart-home?tab=security#sh-alerts-daily-briefs", "telegram alerts brief"),
-  entry("/smart-home?tab=automations#sh-tv-time-limit", "Smart Home · TV time limits", "Home & automation", "Review TV usage and configure daily screen-time limits.", "Sign in", "section", "/smart-home?tab=automations#sh-tv-time-limit", "tv time screen limit"),
-  entry("/smart-home?tab=automations#sh-scenes", "Smart Home · Scenes", "Home & automation", "Create and run multi-step home scenes.", "Sign in", "section", "/smart-home?tab=automations#sh-scenes", "scene run automation"),
-  entry("/smart-home?tab=automations#sh-schedules", "Smart Home · Schedules", "Home & automation", "Create and manage time-based device commands and schedules.", "Sign in", "section", "/smart-home?tab=automations#sh-schedules", "schedule time command"),
-  entry("/smart-home?tab=automations#sh-saved-places", "Smart Home · Saved places", "Home & automation", "Configure geofences, arrival and departure rules, and WhatsApp or Telegram messages.", "Sign in", "section", "/smart-home?tab=automations#sh-saved-places", "geofence office school location"),
-  entry("/smart-home?tab=media#sh-internet-speed", "Smart Home · Internet speed", "Home & automation", "Review internet speed tests reported by the Hub tablet.", "Sign in", "section", "/smart-home?tab=media#sh-internet-speed", "speed internet wifi"),
-  entry("/smart-home?tab=security#sh-security-camera", "Smart Home · Security camera", "Home & automation", "Control the tablet camera, live view, snapshots and recordings.", "Sign in", "section", "/smart-home?tab=security#sh-security-camera", "camera live snapshot recording"),
-  entry("/smart-home?tab=media#sh-tablet-photo-frame", "Smart Home · Tablet photo frame", "Home & automation", "Choose the Google Drive folder used by the tablet slideshow.", "Sign in", "section", "/smart-home?tab=media#sh-tablet-photo-frame", "slideshow photo frame drive"),
-  entry("/smart-home?tab=overview#sh-home-screen", "Smart Home · Home screen", "Home & automation", "Preview the live household and TV state shown on the tablet home screen.", "Sign in", "section", "/smart-home?tab=overview#sh-home-screen", "home screen tablet dashboard"),
-  entry("/smart-home?tab=overview#sh-enabled-features", "Smart Home · Feature status", "Home & automation", "See which Smart Home capabilities are enabled and their current state.", "Sign in", "section", "/smart-home?tab=overview#sh-enabled-features", "feature status switches"),
-  entry("/smart-home?tab=devices#sh-family-locations", "Smart Home · Family locations", "Home & automation", "View family phone locations, refresh positions and manage location sharing.", "Sign in", "section", "/smart-home?tab=devices#sh-family-locations", "family location tracking"),
-  entry("/smart-home?tab=insights#sh-battery-accuracy", "Smart Home · Battery and accuracy", "Home & automation", "Inspect location-app battery use, GPS accuracy and daily phone reports.", "Sign in", "section", "/smart-home?tab=insights#sh-battery-accuracy", "battery gps accuracy"),
-  entry("/smart-home?tab=insights#sh-family-insights", "Smart Home · Family insights", "Home & automation", "Review place activity, commute patterns and family location insights.", "Sign in", "section", "/smart-home?tab=insights#sh-family-insights", "family commute insights"),
-  entry("/smart-home?tab=health#sh-health-check", "Smart Home · Health check", "Home & automation", "Diagnose device permissions, app versions, connectivity and repair steps.", "Sign in", "section", "/smart-home?tab=health#sh-health-check", "device health diagnostics"),
-  entry("/smart-home?tab=media#sh-google-drive-movies", "Smart Home · Google Drive movies", "Home & automation", "Configure TV movie sync from connected Google Drive storage.", "Sign in", "section", "/smart-home?tab=media#sh-google-drive-movies", "google drive tv movies"),
-  entry("/smart-home?tab=overview#sh-home-events", "Smart Home · Home events", "Home & automation", "Browse and paginate the recent home activity event feed.", "Sign in", "section", "/smart-home?tab=overview#sh-home-events", "home events activity history"),
-
 
   // Stashr Overview: first screen shortcuts, live system blocks and detailed breakdown.
   entry("/dashboard#dashboard-system-pulse", "Overview · System pulse", "In-page destinations", "Jump to the live module snapshot for home, automations, infrastructure, messages, jobs, spending and attention.", "Sign in", "section", "/dashboard#dashboard-system-pulse", "overview metrics status snapshot"),
