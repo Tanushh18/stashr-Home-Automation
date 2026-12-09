@@ -60,6 +60,7 @@ describe("the answer model (liBrain)", () => {
         const bank = [{ _id: 1, norm: brain.norm("What is your notice period in days?"), kind: "number", status: "answered", answer: "30", source: "telegram" }];
         const r = await brain.answerField({ label: "Notice period in days?*", kind: "number", required: true }, { profile: P, bank, complete: noModel });
         assert.equal(r.answer, "30");
+        assert.equal(r.source, "telegram");
     });
     test("an unknown personal question is dismissed and never sent to a model", async () => {
         let called = false;
