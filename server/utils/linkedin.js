@@ -668,7 +668,7 @@ async function askInTelegram(owner, q, job, { force = false } = {}) {
     let fresh = await LiQuestion.findById(q._id).lean();
     if (!fresh || fresh.status !== "pending") return false;
     if (!force && fresh.askedAt && Date.now() - new Date(fresh.askedAt).getTime() < 24 * 3600 * 1000) return false;
-    if (force && fresh.tgMessageId) { await clearQuestionMessage(owner, fresh); fresh = await LiQuestion.findById(q._id).lean(); if (!fresh || fresh.status !== "pending") return false; }
+    if (force && fresh.tgMessageId) { await clearQuestionMessage(owner, fresh); fresh = await LiQuestion.findById(q._id).lean(); if (!fresh || fresh.status !== "pending" || fresh.tgMessageId) return false; }
     const User = require("../models/schema");
     const tb = require("./telegramBot");
     const user = await User.findById(owner).select("telegram telegramHookId dataKey name");
@@ -807,7 +807,7 @@ async function suggestPendingQuestions(owner, { limit = 30 } = {}) {
         const ignoredReason = brain.ignoredQuestionReason(question.text);
         if (ignoredReason) {
             const removed = await clearQuestionMessage(owner, question);
-            const result = await LiQuestion.updateOne({ _id: question._id, owner, status: "pending" }, { $set: { status: "ignored", ignoredReason, answer: null, suggestion: "", tgMessageId: null } });
+            const result = await LiQuestion.updateOne({ _id: question._id, owner, status: "pending" }, { $set: { status: "ignored", ignoredReason, answer: null, suggestion: "", ...(removed ? { tgMessageId: null } : {}) } });
             if (result.modifiedCount) stats.ignored++;
             if (removed) stats.telegramRemoved++;
             continue;
