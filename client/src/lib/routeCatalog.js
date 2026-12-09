@@ -10,7 +10,7 @@ export const ROUTE_CATALOG = [
   // Overview and navigation
   entry("/", "Home / landing", "Overview", "Public Stashr landing page; signed-in accounts are sent to the overview.", "Public", "route", "/", "welcome marketing"),
   entry("/dashboard", "Stashr Overview", "Overview", "Cross-product command centre for home, work, money, security, messaging and infrastructure.", "Sign in", "route", "/dashboard", "overview dashboard command centre summary"),
-  entry("/index", "All routes & functions", "Overview", "Search every registered screen, route pattern, redirect and major in-page destination.", "Sign in", "route", "/index", "directory sitemap navigation"),
+  entry("/index", "All functions (legacy link)", "Overview", "Legacy URL that now opens the searchable All Functions directory inside Overview.", "Sign in", "alias", "/dashboard#dashboard-all-functions", "directory sitemap navigation all functions"),
   entry("/apps", "Apps & downloads", "Overview", "Browse Stashr apps and available downloads.", "Public", "route", "/apps", "install downloads android hub"),
 
   // Vault and account routes
@@ -68,7 +68,7 @@ export const ROUTE_CATALOG = [
   // Messaging and work
   entry("/whatsapp", "WhatsApp sender", "Messaging & work", "Manage scheduled and manual WhatsApp sending through linked devices.", "Sign in", "route", "/whatsapp", "whatsapp messages automation"),
   entry("/sms", "SMS sender", "Messaging & work", "Manage linked SMS devices and message sending.", "Sign in", "route", "/sms", "sms text message"),
-  entry("/tablet-queue", "Tablet queue", "Messaging & work", "Inspect tablet command/task queue activity.", "Sign in", "route", "/tablet-queue", "tablet hub queue tasks"),
+  entry("/tablet-queue", "Live Tablet Queue (Overview)", "Overview", "Legacy URL that now opens the integrated live tablet queue metrics inside Overview.", "Sign in", "alias", "/dashboard#dashboard-live-tablet-queue", "tablet hub queue tasks live metrics"),
   entry("/linkedin", "Job auto-apply", "Messaging & work", "Manage LinkedIn and Naukri job discovery, applications, questions and logs.", "Sign in", "route", "/linkedin", "linkedin naukri jobs auto apply"),
   entry("/linkedin/company-sites", "Company-site jobs", "Messaging & work", "Track and apply to jobs hosted on company career sites.", "Sign in", "route", "/linkedin/company-sites", "company career sites jobs"),
   entry("/job-agent-test", "Visual form lab", "Messaging & work", "Test the AI-assisted visual job-application form flow.", "Sign in", "route", "/job-agent-test", "job form agent visual test"),
