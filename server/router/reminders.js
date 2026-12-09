@@ -21,13 +21,14 @@ const authenticate = require("../middlewares/authenticate");
 const rateLimit = require("../middlewares/rateLimit");
 const reminders = require("../utils/reminders");
 const board = require("../utils/reminderBoard");
+const { reminderTypeOf } = require("../utils/reminderKind");
 const registry = require("./registry");
 
 const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, message: "Too many changes. Slow down." });
 const validId = (id) => /^[a-f0-9]{24}$/.test(String(id || ""));
 const out = (r) => ({
     id: String(r._id), contact: r.contact, name: r.name, phone: ["custom", "lead"].includes(r.contact) ? r.phone : "", text: r.text, title: r.title || "",
-    kind: r.kind || "reminder", repeatDays: r.repeatDays || 0, dueAt: r.dueAt, status: r.status,
+    kind: r.kind || "reminder", reminderType: reminderTypeOf(r), repeatDays: r.repeatDays || 0, dueAt: r.dueAt, status: r.status,
     error: r.error || "", sentAt: r.sentAt || null, lastSentAt: r.lastSentAt || r.sentAt || null, sentCount: r.sentCount || (r.status === "sent" ? 1 : 0),
     history: (r.history || []).slice(-10), lead: r.leadId ? { id: String(r.leadId), name: r.leadName || "", phone: r.leadPhone || "", sourceType: (reminders.storedLeads(r)[0] || {}).sourceType || "" } : null,
     leads: reminders.storedLeads(r).map((l) => ({ id: String(l._id), name: l.name || "", phone: l.phone || "", sourceType: l.sourceType || "" })),
