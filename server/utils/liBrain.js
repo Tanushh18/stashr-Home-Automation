@@ -103,6 +103,26 @@ const SYSTEM = "You complete one candidate's job application. Use only facts exp
 /** What a cloud model (Groq, Gemini, ...) must never see: who you are, where you work and study, contact and links. */
 const CLOUD_HIDE = /name|e-?mail|phone|mobile|whatsapp|linkedin|github|portfolio|website|company|employer|organi[sz]ation|university|college|school|institute|cgpa|gpa|percent|city|location|reside|based|live in|state|country|pin ?code|zip|address|current ctc|expected/i;
 
+/** Remove identifying values from free-form resume text and saved answers before a cloud provider sees them. */
+function redactPrivateText(value, profile) {
+    let out = String(value || "");
+    const privateValues = [
+        profile.fullName, profile.firstName, profile.lastName, profile.email, profile.phone,
+        profile.currentCompany, profile.university, profile.city, profile.state, profile.country,
+        ...(profile.employers || [])
+    ].filter((v) => typeof v === "string" && v.trim().length >= 3).sort((a, b) => b.length - a.length);
+    for (const value of privateValues) {
+        const needle = value.toLowerCase();
+        while (needle && out.toLowerCase().includes(needle)) {
+            const index = out.toLowerCase().indexOf(needle);
+            out = out.slice(0, index) + "[redacted]" + out.slice(index + value.length);
+        }
+    }
+    return out.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[redacted email]")
+        .replace(/\b(?:\+?\d[\d ()-]{8,}\d)\b/g, "[redacted phone]")
+        .replace(/https?:\/\/\S+/gi, "[redacted link]");
+}
+
 /** The compact facts the model sees (a small local model answers faster with a short prompt; the bank adds what you told it).
  *  { cloud: true } keeps only what does not identify you (experience, skills, open to on-site/remote): it is what leaves the server. */
 function factsOf(p, { cloud = false } = {}) {
@@ -111,20 +131,7 @@ function factsOf(p, { cloud = false } = {}) {
     const line = (k, v) => (v === null || v === undefined || v === "" ? "" : k + ": " + (Array.isArray(v) ? v.join("; ") : v) + "\n");
     if (cloud) {
         // Send career facts without identifying contact, employer, university, or location details.
-        let summary = String(p.resumeSummary || "");
-        const privateValues = [p.fullName, p.firstName, p.lastName, p.email, p.phone, p.currentCompany, p.university, p.city, p.state, p.country, ...(p.employers || [])]
-            .filter((v) => typeof v === "string" && v.trim().length >= 3)
-            .sort((a, b) => b.length - a.length);
-        for (const value of privateValues) {
-            const needle = value.toLowerCase();
-            while (needle && summary.toLowerCase().includes(needle)) {
-                const index = summary.toLowerCase().indexOf(needle);
-                summary = summary.slice(0, index) + "[redacted]" + summary.slice(index + value.length);
-            }
-        }
-        summary = summary.replace(new RegExp("\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", "gi"), "[redacted email]")
-            .replace(new RegExp("\\b(?:\\+?\\d[\\d ()-]{8,}\\d)\\b", "g"), "[redacted phone]")
-            .replace(new RegExp("https?:\\/\\/\\S+", "gi"), "[redacted link]");
+        const summary = redactPrivateText(p.resumeSummary, p);
         return line("Total experience (years)", p.totalExperienceYears) +
             line("Degree", p.degree) +
             line("Certifications", (p.certifications || []).join("; ")) +
@@ -148,7 +155,7 @@ function modelPrompt(field, profile, bank = [], { cloud = false } = {}) {
     const shareable = (q) => !cloud || !(PERSONAL.test(q.text) || CLOUD_HIDE.test(q.text));
     const known = bank.filter((q) => q.status === "answered" && q.answer && q.norm !== n && shareable(q))
         .map((q) => ({ q, s: similarity(q.norm || norm(q.text), n) })).sort((a, b) => b.s - a.s).slice(0, 8)
-        .map(({ q }) => `- ${q.text} => ${q.answer}`).join("\n");
+        .map(({ q }) => `- ${q.text} => ${cloud ? redactPrivateText(q.answer, profile) : q.answer}`).join("\n");
     return `Candidate facts:\n${factsOf(profile, { cloud })}\nSimilar questions already answered:\n${known || "(none)"}\n\nQuestion: ${field.label}\nType: ${field.kind}` +
         (field.options && field.options.length ? `\nOptions: ${field.options.map((o) => JSON.stringify(o)).join(", ")}` : "");
 }
