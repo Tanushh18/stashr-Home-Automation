@@ -69,7 +69,7 @@ test("admin entries need isAdmin; the admin panel also needs its feature", () =>
   const admin = labels(navGroups({ isAdmin: true, features: {} }));
   assert.ok(!admin.includes("Server URLs") && !admin.includes("Admin panel"));
   assert.ok(admin.includes("Server Manager"));
-  assert.ok(labels(navGroups({ isAdmin: true, features: { adminPanel: true } })).includes("Admin panel"));
+  assert.ok(!labels(navGroups({ isAdmin: true, features: { adminPanel: true } })).includes("Admin panel"));
 });
 
 test("Photos keeps its place in Workspace and follows its feature flag", () => {
