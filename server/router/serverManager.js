@@ -242,6 +242,22 @@ function vmMachine(system) {
 /* ── Single VM inventory ─────────────────────────────────────────────────────────────────────────────────────
  * One local machine only. CPU/RAM/disk/network are sampled at VM level; service counters are supporting detail,
  * never added to those machine-wide readings (which would double-count shared resources). */
+router.get("/model-training", authenticate, adminOnly, async (req, res) => {
+    try {
+        res.set("Cache-Control", "no-store");
+        const owner = req.rootUser._id;
+        const [places, jarvis] = await Promise.all([require("../utils/placeLearn").trainingStatus(owner), require("../utils/jarvisTraining").status(owner)]);
+        let dealRadar = { running: false, step: "idle", lastTickAt: null, lastError: "" };
+        try {
+            const r = require("../utils/dealml/runner").runtime();
+            dealRadar = { running: Boolean(r.training), step: r.training ? "training" : (r.running ? r.step : "idle"), training: r.training || null, lastTickAt: r.lastTickAt ? new Date(r.lastTickAt).toISOString() : null, lastError: r.lastError || "" };
+        } catch (e) { dealRadar.lastError = "Deal Radar training worker is unavailable on this server."; }
+        return res.json({ generatedAt: new Date().toISOString(), models: { placesByPhone: places, dealRadar,
+            jarvis: { running: false, step: "scheduled", steps: jarvis.nightly && jarvis.nightly.steps || 0, lastCheckpoint: jarvis.nightly && jarvis.nightly.live && jarvis.nightly.live.at || null, monthlyDue: Boolean(jarvis.overdue), dueAt: jarvis.dueAt || null }
+        } });
+    } catch (e) { return res.status(500).json({ error: "Could not read model training status." }); }
+});
+
 router.get("/live", authenticate, adminOnly, async (req, res) => {
     try {
         res.set("Cache-Control", "no-store");
