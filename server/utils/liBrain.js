@@ -110,7 +110,7 @@ function redactPrivateText(value, profile) {
         profile.fullName, profile.firstName, profile.lastName, profile.email, profile.phone, profile.cgpa,
         profile.currentCompany, profile.university, profile.city, profile.state, profile.country,
         ...(profile.employers || [])
-    ].filter((v) => typeof v === "string" && v.trim().length >= 3).sort((a, b) => b.length - a.length);
+    ].filter((v) => v !== null && v !== undefined && String(v).trim().length >= 3).map((v) => String(v).trim()).sort((a, b) => b.length - a.length);
     for (const value of privateValues) {
         const needle = value.toLowerCase();
         while (needle && out.toLowerCase().includes(needle)) {
