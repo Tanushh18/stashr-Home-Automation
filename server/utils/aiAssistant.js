@@ -18,12 +18,12 @@ const PROVIDERS = [
 ];
 const LOCAL_TIMEOUT = 45000;      // a small model on the server's CPU is slower than the cloud ones
 
-let localTagsCache = { at: 0, models: [] };
+let localTagsCache = { at: 0, base: "", models: [] };
 /** Installed Ollama model names, ordered with the configured answer model first. Cached briefly to avoid repeated tag lookups. */
 async function localModels({ fetchImpl = fetch, force = false } = {}) {
     const base = String(process.env.OLLAMA_URL || "").replace(/\/+$/, "");
     if (!base) return [];
-    if (!force && Date.now() - localTagsCache.at < 5 * 60 * 1000 && localTagsCache.models.length) return [...localTagsCache.models];
+    if (!force && localTagsCache.base === base && Date.now() - localTagsCache.at < 5 * 60 * 1000 && localTagsCache.models.length) return [...localTagsCache.models];
     const configured = [
         ...String(process.env.LI_ANSWER_LOCAL_MODELS || process.env.OLLAMA_MODELS || "").split(","),
         process.env.OLLAMA_MODEL,
@@ -37,7 +37,7 @@ async function localModels({ fetchImpl = fetch, force = false } = {}) {
     } catch { /* configured models remain usable if the tags endpoint is unavailable */ }
     const models = [...new Set([...configured, ...installed])];
     if (!models.length) models.push(process.env.OLLAMA_MODEL || "stashr-qwen");
-    localTagsCache = { at: Date.now(), models };
+    localTagsCache = { at: Date.now(), base, models };
     return [...models];
 }
 
