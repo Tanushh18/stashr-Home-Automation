@@ -23,7 +23,7 @@ function idFileMime(file) {
 
     // The embedded public-Drive listing can expose only a type label (for example "PDF"), not a MIME string.
     // Prefer a real Drive MIME when available; otherwise infer it from the filename's final extension.
-    const extension = String(file.name || "").trim().match(/\\.([a-z0-9]{1,10})$/i)?.[1]?.toLowerCase() || "";
+    const extension = String(file.name || "").trim().match(/\.([a-z0-9]{1,10})$/i)?.[1]?.toLowerCase() || "";
     if (raw.includes("/") && raw !== "application/octet-stream") return raw;
     if (extension && ID_MIME_BY_EXT[extension]) return ID_MIME_BY_EXT[extension];
     if (raw.includes("/")) return raw;
