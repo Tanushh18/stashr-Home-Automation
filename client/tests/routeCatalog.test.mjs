@@ -13,12 +13,13 @@ test("every React Router path is listed in the Stashr directory", () => {
   assert.deepEqual(missing, []);
 });
 
-test("large route directory paginates after global search and filters", async () => {
-  const source = await readFile(new URL("../src/Pages/AppIndex/AppIndex.jsx", import.meta.url), "utf8");
-  assert.match(source, /const pageSize = 36/);
-  assert.match(source, /visible\.slice\(\(page - 1\) \* pageSize, page \* pageSize\)/);
-  assert.match(source, /aria-label="Destination pages"/);
-  assert.match(source, /\[visible, page\]/);
+test("Overview contains the searchable, grouped all-functions directory", async () => {
+  const source = await readFile(new URL("../src/Pages/Dashboard/FunctionDirectory.jsx", import.meta.url), "utf8");
+  assert.match(source, /ROUTE_CATALOG\.filter/);
+  assert.match(source, /DIRECTORY_CATEGORIES/);
+  assert.match(source, /const needle = query\.trim\(\)\.toLowerCase\(\)/);
+  assert.match(source, /item\.openTo/);
+  assert.match(source, /dashboard-all-functions/);
 });
 
 test("route directory entries have unique path keys", () => {
@@ -107,6 +108,9 @@ test("function-index deep links match actual page anchors or supported tab route
     pages.set(route, await readFile(new URL(file, import.meta.url), "utf8"));
   }
   pages.set("/smart-home", pages.get("/smart-home") + await readFile(new URL("../src/Pages/SmartHome/HomeExtras.jsx", import.meta.url), "utf8"));
+  pages.set("/dashboard", pages.get("/dashboard")
+    + await readFile(new URL("../src/Pages/Dashboard/FunctionDirectory.jsx", import.meta.url), "utf8")
+    + await readFile(new URL("../src/Pages/Dashboard/LiveTabletQueueOverview.jsx", import.meta.url), "utf8"));
   const renderSource = await readFile(new URL("../src/Pages/Render/RenderDashboard.jsx", import.meta.url), "utf8");
   const deepLinks = ROUTE_CATALOG.filter((item) => item.path.includes("#"));
   assert.ok(deepLinks.length >= 70, "The function index should include many direct in-page destinations");
