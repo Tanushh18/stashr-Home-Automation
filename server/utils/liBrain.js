@@ -155,7 +155,7 @@ function modelPrompt(field, profile, bank = [], { cloud = false } = {}) {
     const shareable = (q) => !cloud || !(PERSONAL.test(q.text) || CLOUD_HIDE.test(q.text));
     const known = bank.filter((q) => q.status === "answered" && q.answer && q.norm !== n && shareable(q))
         .map((q) => ({ q, s: similarity(q.norm || norm(q.text), n) })).sort((a, b) => b.s - a.s).slice(0, 8)
-        .map(({ q }) => `- ${q.text} => ${cloud ? redactPrivateText(q.answer, profile) : q.answer}`).join("\n");
+        .map(({ q }) => `- ${cloud ? redactPrivateText(q.text, profile) : q.text} => ${cloud ? redactPrivateText(q.answer, profile) : q.answer}`).join("\n");
     return `Candidate facts:\n${factsOf(profile, { cloud })}\nSimilar questions already answered:\n${known || "(none)"}\n\nQuestion: ${field.label}\nType: ${field.kind}` +
         (field.options && field.options.length ? `\nOptions: ${field.options.map((o) => JSON.stringify(o)).join(", ")}` : "");
 }
