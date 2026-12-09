@@ -19,7 +19,8 @@ test("feature flags hide personal and infrastructure dropdowns when their module
     photos: false, chat: false, projects: false, smartHome: false, money: false,
     servers: false, services: false, cron: false
   } });
-  assert.deepEqual(groups.map((item) => item.id), ["vault"]);
+  assert.deepEqual(groups.map((item) => item.id), ["vault", "workspace"]);
+  assert.deepEqual(group({ features: { photos: false, chat: false, projects: false, smartHome: false, money: false, servers: false, services: false, cron: false } }, "workspace").items.map((item) => item.to), ["/ai"]);
 });
 
 test("Money, reminders, bills and vehicles sit together inside the Personal dropdown", () => {
