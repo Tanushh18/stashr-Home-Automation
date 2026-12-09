@@ -9,7 +9,7 @@ const errText = (e, fallback) => api.errorMessage(e, fallback);
 
 function State({ value }) {
   const v = String(value || "unknown").toLowerCase();
-  const tone = ["completed", "approved", "ok", "running", "online", "tracking", "installed", "loaded"].includes(v) ? "good" : ["failed", "rejected", "error", "offline"].includes(v) ? "bad" : "wait";
+  const tone = ["completed", "approved", "ok", "running", "training", "online", "tracking", "installed", "loaded"].includes(v) ? "good" : ["failed", "rejected", "error", "offline"].includes(v) ? "bad" : "wait";
   return <span className={"aim__state aim__state--" + tone}>{value || "unknown"}</span>;
 }
 
@@ -28,6 +28,8 @@ function TrainingState({ label, data }) {
 export default function AIManagerPanel() {
   const [overview, setOverview] = useState(null);
   const [examples, setExamples] = useState([]);
+  const [modelStatus, setModelStatus] = useState(null);
+  const [modelStatusError, setModelStatusError] = useState("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -52,6 +54,15 @@ export default function AIManagerPanel() {
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
+  const refreshModelStatus = useCallback(async () => {
+    try { setModelStatus(await api.getModelTrainingStatus()); setModelStatusError(""); }
+    catch (e) { setModelStatusError(errText(e, "Could not read live model-training status.")); }
+  }, []);
+  useEffect(() => {
+    refreshModelStatus();
+    const timer = setInterval(refreshModelStatus, 5000);
+    return () => clearInterval(timer);
+  }, [refreshModelStatus]);
   const pullRunning = overview && overview.pullJob && overview.pullJob.status === "running";
   useEffect(() => {
     if (!pullRunning) return undefined;
@@ -135,6 +146,12 @@ export default function AIManagerPanel() {
   const learning = overview && overview.learning;
   const shared = learning && learning.sharedExamples || {};
   const pending = examples.filter((x) => x.status === "pending");
+  const trainingModels = modelStatus && modelStatus.models || {};
+  const trainingRows = [
+    { key: "placesByPhone", label: "Places by Phone", data: trainingModels.placesByPhone, detail: (d) => (d.samples || 0).toLocaleString() + " location samples · " + (d.phones == null ? "phone count available after run" : d.phones + " phones") + " · " + (d.places || 0) + " learned places", last: (d) => d.lastTrainedAt ? "Last trained " + when(d.lastTrainedAt) : "No completed training recorded yet" },
+    { key: "dealRadar", label: "Deal Radar", data: trainingModels.dealRadar, detail: (d) => d.training ? (d.training.labels || 0).toLocaleString() + " labels · epoch " + (d.training.epoch || 0) + "/" + (d.training.epochs || 0) : "Waiting for the next eligible training run", last: (d) => d.lastTickAt ? "Worker checked " + when(d.lastTickAt) : "Worker has not reported a completed tick yet" },
+    { key: "jarvis", label: "Jarvis", data: trainingModels.jarvis, detail: (d) => (d.steps || 0).toLocaleString() + " nightly training steps · monthly round " + (d.monthlyDue ? "due" : "not due"), last: (d) => d.lastCheckpoint ? "Last checkpoint " + when(d.lastCheckpoint) : "No nightly checkpoint recorded yet" }
+  ];
 
   return (
     <section className="aim card">
@@ -219,6 +236,19 @@ export default function AIManagerPanel() {
           <TrainingState label="LinkedIn / Stashr Qwen" data={learning && learning.linkedin} />
           <TrainingState label="Jarvis" data={learning && learning.jarvis} />
           <div className="aim__training-card"><div className="aim__row"><strong>Deal Radar</strong><State value="existing pipeline" /></div><p>Groq-labelled deal examples train the structured title, price and deal classifier; promotion is evaluated against a held-out split.</p><small>Managed on the existing Deal Model page.</small></div>
+        </div>
+      </div>
+
+      <div className="aim__section">
+        <div className="aim__section-head"><div><h3>Live model-training status</h3><p>Refreshes every 5 seconds. Status is reported by the running server, not inferred from whether a model is loaded in RAM.</p></div><span className="aim__hint">{modelStatus && modelStatus.generatedAt ? "Updated " + when(modelStatus.generatedAt) : "Connecting…"}</span></div>
+        {modelStatusError ? <p className="aim__alert aim__alert--error">{modelStatusError}</p> : null}
+        <div className="aim__training-status">
+          {trainingRows.map(({ key, label, data, detail, last }) => <article className="aim__training-card" key={key}>
+            <div className="aim__row"><strong>{label}</strong><State value={data && data.running ? "training" : key === "jarvis" ? "scheduled / idle" : "not training"} /></div>
+            <p>{data ? detail(data) : "Waiting for status…"}</p>
+            <small>{data ? last(data) : ""}{data && data.running && data.step ? " · " + data.step : ""}</small>
+            {data && data.lastError ? <small className="aim__training-error">{data.lastError}</small> : null}
+          </article>)}
         </div>
       </div>
 
