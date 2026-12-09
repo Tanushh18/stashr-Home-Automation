@@ -24,6 +24,7 @@ const DAY = 24 * 3600 * 1000;
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const paperName = (d) => d.label || vehicles.DOC_TYPES[d.type] || "Paper";
 const keyLabel = (k) => (k === "over" ? "after the due day" : k === "0" ? "on the day" : `${k} day${k === "1" ? "" : "s"} before`);
+const { reminderTypeOf } = require("./reminderKind");
 
 /** The group reminder steps (days before) still to go for something due in `left` days (see billsWhatsapp.keyFor). */
 function stepsToGo(left, days, sent) {
@@ -37,7 +38,7 @@ function stepsToGo(left, days, sent) {
 async function own(owner) {
     const rows = await Reminder.find({ owner, status: { $nin: ["draft"] } }).sort({ dueAt: 1 }).limit(300).lean();
     return rows.map((r) => ({
-        source: r.kind === "task" ? "task" : "reminder", id: String(r._id), title: r.title || r.text.slice(0, 80), to: r.name,
+        source: r.kind === "task" ? "task" : "reminder", reminderType: reminderTypeOf(r), id: String(r._id), title: r.title || r.text.slice(0, 80), to: r.name,
         channel: r.contact === "tanush" ? "Telegram" : r.contact === "wethree" ? "WhatsApp group" : "normal WhatsApp",
         sentCount: r.sentCount || (r.status === "sent" ? 1 : 0), lastSentAt: r.lastSentAt || r.sentAt || null,
         next: ["scheduled", "sending"].includes(r.status) ? r.dueAt : null, repeatDays: r.repeatDays || 0,
