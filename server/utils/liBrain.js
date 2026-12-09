@@ -166,7 +166,8 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
     const parse = (r) => {
         if (!r || !r.text) return null;
         let j = null;
-        try { j = JSON.parse((/\\{[\\s\\S]*\\}/.exec(r.text) || [""])[0]); } catch { return null; }
+        const json = String(r.text).match(/\{[\s\S]*\}/);
+        try { j = json ? JSON.parse(json[0]) : null; } catch { return null; }
         if (!j || j.sure !== true || !j.answer || /^unknown$/i.test(String(j.answer).trim())) return null;
         // A model must cite a verbatim phrase from the supplied resume facts/known answer bank; this rejects confident guesses.
         const evidence = norm(j.evidence || "");
