@@ -96,8 +96,9 @@ const SYSTEM = "You complete one candidate's job application. Use only facts exp
     "Write concise, natural first-person answers for text fields, and exact valid options for choices. For numeric fields return digits only. " +
     "Never invent a skill, project, employer, qualification, duration, achievement, preference, salary, notice period, relocation choice, " +
     "visa/work-authorisation fact, identity or personal detail. Do not turn total experience into experience with a specific skill. " +
-    "If the evidence is insufficient, respond with JSON {\\"answer\\":\\"UNKNOWN\\",\\"sure\\":false}. " +
-    "For supported answers return JSON {\\"answer\\":string,\\"sure\\":true} only.";
+    "Before answering, copy a short exact supporting phrase from Candidate facts or Similar questions already answered into the evidence property. " +
+    "If the evidence is insufficient, respond with JSON {\\"answer\\":\\"UNKNOWN\\",\\"sure\\":false,\\"evidence\\":\\"\\"}. " +
+    "For supported answers return JSON {\\"answer\\":string,\\"sure\\":true,\\"evidence\\":string} only.";
 
 /** Asks the AI model. -> { answer, provider } or null (no key, not sure, or no fitting answer). */
 /** What a cloud model (Groq, Gemini, ...) must never see: who you are, where you work and study, contact and links. */
@@ -155,6 +156,10 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
         let j = null;
         try { j = JSON.parse((/\\{[\\s\\S]*\\}/.exec(r.text) || [""])[0]); } catch { return null; }
         if (!j || j.sure !== true || !j.answer || /^unknown$/i.test(String(j.answer).trim())) return null;
+        // A model must cite a verbatim phrase from the supplied resume facts/known answer bank; this rejects confident guesses.
+        const evidence = norm(j.evidence || "");
+        const evidenceSource = norm(String(prompt).split("\\n\\nQuestion:")[0]);
+        if (evidence.length < 6 || !evidenceSource.includes(evidence)) return null;
         const answer = fit(j.answer, field);
         return answer === null ? null : { answer, provider: r.provider || "unknown" };
     };
