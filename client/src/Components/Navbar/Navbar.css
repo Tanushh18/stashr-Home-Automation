@@ -418,4 +418,4 @@
 
 /* The signed-in mobile bar must remain fully visible below Android/iOS status-bar insets. */
 .nav--app { top: 0; padding-top: env(safe-area-inset-top, 0px); }
-.nav--app .nav__inner { height: var(--nav-h); min-height: var(--nav-h); }
+.nav.nav--app.is-scrolled .nav__inner { height: var(--nav-h); min-height: var(--nav-h); }
