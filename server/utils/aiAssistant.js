@@ -130,8 +130,8 @@ async function web(query, { fetchImpl = fetch, count = 6 } = {}) {
 }
 
 /**
- * One completion with a caller's own system prompt (used by the LinkedIn answer model). -> { provider, text }. The same providers and
- * keys as ask(); the first that answers wins. Never throws for a missing key: returns null so the caller can fall back.
+ * One completion with a caller's own system prompt (used by the LinkedIn answer model). Returns { provider, text },
+ * null, or an array when collectAll is requested. The same provider/key rotation as ask().
  */
 async function complete(system, prompt, {
     maxTokens = 300, fetchImpl = fetch, prefer = null, only = null, exclude = null,
