@@ -11,7 +11,10 @@ const liQuestionSchema = new mongoose.Schema({
     source: { type: String, enum: ["seed", "profile", "telegram", "web", "llm", "learned"], default: "telegram" },
     suggestion: { type: String, default: "" },       // the local model's guess, offered as a one-tap answer in Telegram (never sent by itself)
     confidence: { type: Number, default: 0 },             // 1 = you said so; the model's own answers start lower and rise as they go out
-    status: { type: String, enum: ["pending", "answered"], default: "pending", index: true },
+    status: { type: String, enum: ["pending", "answered", "ignored"], default: "pending", index: true },
+    ignoredReason: { type: String, default: "" },
+    aiProvider: { type: String, default: "" },
+    autoResolvingAt: { type: Date, default: null },
     fact: { type: String, default: null },                // the profile fact this answers (an answer also fills the fact)
     jobs: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     tgMessageId: { type: Number, default: null, index: true },
