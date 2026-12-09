@@ -43,27 +43,24 @@ test("every indexed destination has a known category, kind and opening path", ()
   }
 });
 
-test("the directory indexes each Smart Home and Photo Cloud sub-view", () => {
-  for (const key of ["overview", "devices", "security", "automations", "insights", "media", "health"]) {
-    assert.ok(catalogPaths.includes(`/smart-home?tab=${key}`));
-  }
+test("the directory indexes the new Devices destinations and Photo Cloud sub-views", () => {
+  assert.ok(catalogPaths.includes("/devices/tv"));
+  assert.ok(catalogPaths.includes("/devices/phones"));
+  assert.ok(catalogPaths.includes("/smart-home"));
+  assert.ok(catalogPaths.includes("/places"));
   for (const key of ["photos", "videos", "drive", "all", "sync"]) {
     assert.ok(catalogPaths.includes(`/photos?view=${key}`));
   }
 });
 
-test("Smart Home card deep links point to real stable section anchors", async () => {
-  const extras = await readFile(new URL("../src/Pages/SmartHome/HomeExtras.jsx", import.meta.url), "utf8");
-  const smartHome = await readFile(new URL("../src/Pages/SmartHome/SmartHome.jsx", import.meta.url), "utf8");
-  const renderUi = await readFile(new URL("../src/Pages/Render/RenderUi.jsx", import.meta.url), "utf8");
-  const source = extras + smartHome;
-  const deepLinks = ROUTE_CATALOG.filter((item) => item.path.startsWith("/smart-home?") && item.path.includes("#sh-"));
-  assert.ok(deepLinks.length >= 15, "Expected card-level Smart Home destinations");
-  assert.match(renderUi, /<section id={id}/, "Shared Section component must render the anchor ID");
-  for (const item of deepLinks) {
-    const anchor = item.path.split("#")[1];
-    assert.ok(source.includes(`id="${anchor}"`), `Missing Smart Home card anchor: ${anchor}`);
-  }
+test("Devices pages replace the old Smart Home and Places pages", async () => {
+  const tv = await readFile(new URL("../src/Pages/SmartHome/SmartHome.jsx", import.meta.url), "utf8");
+  const phones = await readFile(new URL("../src/Pages/SmartHome/PlacesPage.jsx", import.meta.url), "utf8");
+  assert.match(tv, /<h1>TV<\/h1>/);
+  assert.match(phones, /<h1>Phones<\/h1>/);
+  assert.match(phones, /<LiveMapCard \/>/);
+  assert.doesNotMatch(phones, /HouseMapCard|LearnedPanel/);
+  assert.ok(!ROUTE_CATALOG.some((item) => item.path.startsWith("/smart-home?tab=")));
 });
 
 test("deep-link navigation opens collapsed Details ancestors before scrolling", () => {
@@ -77,7 +74,8 @@ test("function-index deep links match actual page anchors or supported tab route
     "/projects/deploy": "../src/Pages/Projects/ProjectDeploy.jsx",
     "/projects/:id": "../src/Pages/Projects/ProjectDetail.jsx",
     "/passwords": "../src/Pages/Passwords/Passwords.jsx",
-    "/smart-home": "../src/Pages/SmartHome/SmartHome.jsx",
+    "/devices/tv": "../src/Pages/SmartHome/SmartHome.jsx",
+    "/devices/phones": "../src/Pages/SmartHome/PlacesPage.jsx",
     "/whatsapp": "../src/Pages/WhatsApp/WhatsAppSender.jsx",
     "/sms": "../src/Pages/Sms/SmsSender.jsx",
     "/money": "../src/Pages/Money/Money.jsx",
@@ -107,7 +105,6 @@ test("function-index deep links match actual page anchors or supported tab route
   for (const [route, file] of Object.entries(pageFiles)) {
     pages.set(route, await readFile(new URL(file, import.meta.url), "utf8"));
   }
-  pages.set("/smart-home", pages.get("/smart-home") + await readFile(new URL("../src/Pages/SmartHome/HomeExtras.jsx", import.meta.url), "utf8"));
   pages.set("/dashboard", pages.get("/dashboard")
     + await readFile(new URL("../src/Pages/Dashboard/FunctionDirectory.jsx", import.meta.url), "utf8")
     + await readFile(new URL("../src/Pages/Dashboard/LiveTabletQueueOverview.jsx", import.meta.url), "utf8"));
