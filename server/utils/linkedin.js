@@ -685,7 +685,7 @@ async function askInTelegram(owner, q, job, { force = false } = {}) {
     for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
     if (!opts.length && sug) rows.push([{ text: `✅ Use: ${sug.slice(0, 40)}`, callback_data: `li:${fresh._id}:s` }]);
     const text = `💼 <b>LinkedIn needs your answer</b>\n${esc(job.title)} at ${esc(job.company)}\n\n❓ <b>${esc(fresh.text)}</b>` +
-        (fresh.kind === "number" ? "\n(a number)" : "") + (sug ? `\n\n🤖 AI suggestion${fresh.aiProvider ? ` (${esc(fresh.aiProvider)}${fresh.aiModelsChecked ? ` · ${fresh.aiModelsChecked} models checked` : ""})` : ""}: <b>${esc(sug.slice(0, 200))}</b>` : "") +
+        (fresh.kind === "number" ? "\n(a number)" : "") + (sug ? `\n\n🤖 AI suggestion${fresh.aiProvider ? ` (${esc(fresh.aiProvider)}${fresh.aiModelsChecked ? ` · ${fresh.aiModelsChecked} models checked` : ""})` : ""}: <b>${esc(sug.slice(0, 200))}</b>` : "\n\n🤖 <b>AI suggestion:</b> No confident answer could be verified from the saved resume/profile or available models; kept for review.") +
         `\n\n${opts.length ? "Tap an answer" : sug ? "Tap ✅ to use the suggestion, or reply to this message with your answer" : "Reply to this message with the answer"}. It is saved and used for every job that asks this; the application waits (not sent) until then.`;
     const r = await tb.send(state.botToken, state.chatId, text, rows.length ? { reply_markup: { inline_keyboard: rows } } : { reply_markup: { force_reply: true, input_field_placeholder: "Your answer" } });
     const mid = r && r.ok && r.result && r.result.message_id;
