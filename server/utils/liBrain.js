@@ -108,11 +108,25 @@ const CLOUD_HIDE = /name|e-?mail|phone|mobile|whatsapp|linkedin|github|portfolio
 function factsOf(p, { cloud = false } = {}) {
     const skills = Object.entries(p.skillYears || {}).filter(([, y]) => Number(y) > 0).map(([k, y]) => `${k} ${y}y`).join(", ");
     const no = Object.entries(p.skillYears || {}).filter(([, y]) => Number(y) === 0).map(([k]) => k).join(", ");
-    const line = (k, v) => (v === null || v === undefined || v === "" ? "" : `${k}: ${Array.isArray(v) ? v[0] : v}\n`);
+    const line = (k, v) => (v === null || v === undefined || v === "" ? "" : `${k}: ${Array.isArray(v) ? v.join("; ") : v}\n`);
     if (cloud) {
-        return line("Total experience (years)", p.totalExperienceYears) + line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
-            line("Open to remote", p.openToRemote === true ? "yes" : "") + line("Languages", "English (professional), Hindi (native)") +
-            line("Skills with years", skills) + line("Skills NOT on the resume", no);
+        // Send career facts without identifying contact, employer, university, or location details.
+        let summary = String(p.resumeSummary || "");
+        const privateValues = [p.fullName, p.firstName, p.lastName, p.email, p.phone, p.currentCompany, p.university, p.city, p.state, p.country, ...(p.employers || [])]
+            .filter((v) => typeof v === "string" && v.trim().length >= 3)
+            .sort((a, b) => b.length - a.length);
+        for (const value of privateValues) summary = summary.replace(new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig"), "[redacted]");
+        summary = summary.replace(/\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b/gi, "[redacted email]")
+            .replace(/\\b(?:\\+?\\d[\\d ()-]{8,}\\d)\\b/g, "[redacted phone]")
+            .replace(/https?:\\/\\/\\S+/gi, "[redacted link]");
+        return line("Total experience (years)", p.totalExperienceYears) +
+            line("Degree", p.degree) +
+            line("Certifications", (p.certifications || []).join("; ")) +
+            line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
+            line("Open to hybrid", p.openToHybrid === true ? "yes" : p.openToHybrid === false ? "no" : "") +
+            line("Open to remote", p.openToRemote === true ? "yes" : p.openToRemote === false ? "no" : "") +
+            line("Languages", "English (professional), Hindi (native)") +
+            line("Skills with years", skills) + line("Skills NOT on the resume", no) + line("Resume summary (identifiers removed)", summary);
     }
     return line("Name", p.fullName) + line("Location", [p.city, p.state, p.country].filter(Boolean).join(", ")) + line("Total experience (years)", p.totalExperienceYears) +
         line("Current company", p.currentCompany) + line("Current title", p.currentTitle) + line("Highest education", p.highestEducation) + line("Degree", p.degree) +
