@@ -312,8 +312,11 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
         await LiSettings.updateOne({ owner }, { $set: { nextAt: null } });
         s.nextAt = null;
     }
-    if (await LiQuestion.exists({ owner, status: "pending" }) && await automation.claim(`li-auto-answer:${owner}:${Math.floor(now / 300000)}`)) {
-        try { await autoAnswerPending(owner, { limit: 6 }); } catch (e) { console.log("[linkedin] auto-answer pending failed:", e.message); }
+    if ((await LiQuestion.exists({ owner, status: "pending" })) ||
+        (await LiQuestion.exists({ owner, status: { $in: ["answered", "ignored"] }, tgMessageId: { $ne: null, $exists: true } }))) {
+        if (await automation.claim(`li-auto-answer:${owner}:${Math.floor(now / 300000)}`)) {
+            try { await autoAnswerPending(owner, { limit: 6 }); } catch (e) { console.log("[linkedin] auto-answer pending failed:", e.message); }
+        }
     }
     await releaseAnswered(owner);
     if (!s.enabled) return { idle: "off" };
@@ -697,11 +700,20 @@ async function clearQuestionMessage(owner, q) {
         const User = require("../models/schema");
         const user = await User.findById(owner);
         if (user && await require("./telegramBot").deleteMessageFor(user, q.tgMessageId)) {
-            await LiQuestion.updateOne({ _id: q._id }, { $set: { tgMessageId: null } });
+            await LiQuestion.updateOne({ _id: q._id, tgMessageId: Number(q.tgMessageId) }, { $set: { tgMessageId: null } });
             return true;
         }
     } catch { /* the chat is optional; a saved answer remains valid */ }
     return false;
+}
+
+/** Retry deletion for answered/ignored questions whose Telegram delete failed temporarily. */
+async function cleanupResolvedQuestionMessages(owner, { limit = 40 } = {}) {
+    const rows = await LiQuestion.find({ owner, status: { $in: ["answered", "ignored"] }, tgMessageId: { $ne: null, $exists: true } })
+        .sort({ updatedAt: 1 }).limit(Math.min(100, Math.max(1, Number(limit) || 40))).lean();
+    let removed = 0;
+    for (const q of rows) if (await clearQuestionMessage(owner, q)) removed++;
+    return { checked: rows.length, removed };
 }
 
 
@@ -716,9 +728,10 @@ async function autoAnswerPending(owner, { limit = 6 } = {}) {
         LiQuestion.find({ owner, status: "pending" }).sort({ createdAt: 1 }).limit(max).lean(),
         LiQuestion.countDocuments({ owner, status: "pending" })
     ]);
+    const cleanup = await cleanupResolvedQuestionMessages(owner, { limit: 40 });
     const profile = profileOf(settings);
     const bank = await LiQuestion.find({ owner, status: "answered" }).lean();
-    const stats = { checked: 0, answered: 0, aiAnswered: 0, resumeAnswered: 0, bankAnswered: 0, ignored: 0, telegramRemoved: 0, unresolved: 0, released: 0 };
+    const stats = { checked: 0, answered: 0, aiAnswered: 0, resumeAnswered: 0, bankAnswered: 0, ignored: 0, telegramRemoved: cleanup.removed, telegramDeleteRetries: cleanup.checked, unresolved: 0, released: 0 };
     for (const question of pending) {
         stats.checked++;
         const field = {
@@ -733,7 +746,7 @@ async function autoAnswerPending(owner, { limit = 6 } = {}) {
             const removed = await clearQuestionMessage(owner, question);
             const result = await LiQuestion.updateOne(
                 { _id: question._id, owner, status: "pending" },
-                { $set: { status: "ignored", ignoredReason, answer: null, suggestion: "", tgMessageId: null } }
+                { $set: { status: "ignored", ignoredReason, answer: null, suggestion: "", ...(removed ? { tgMessageId: null } : {}) } }
             );
             if (result.modifiedCount) stats.ignored++;
             if (removed) stats.telegramRemoved++;
@@ -760,7 +773,7 @@ async function autoAnswerPending(owner, { limit = 6 } = {}) {
                 aiAgreement: aiAnswer ? Math.max(0, Number(answer.modelCount || (matched && matched.aiAgreement) || 0)) : 0,
                 suggestion: "",
                 ignoredReason: "",
-                tgMessageId: null,
+                ...(removed ? { tgMessageId: null } : {}),
                 answeredAt: new Date()
             } },
             { new: true }
@@ -907,4 +920,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, autoAnswerPending, suggestPendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, cleanupResolvedQuestionMessages, autoAnswerPending, suggestPendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
