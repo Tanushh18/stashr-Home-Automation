@@ -96,9 +96,8 @@ const SYSTEM = "You complete one candidate's job application. Use only facts exp
     "Write concise, natural first-person answers for text fields, and exact valid options for choices. For numeric fields return digits only. " +
     "Never invent a skill, project, employer, qualification, duration, achievement, preference, salary, notice period, relocation choice, " +
     "visa/work-authorisation fact, identity or personal detail. Do not turn total experience into experience with a specific skill. " +
-    "Before answering, copy a short exact supporting phrase from Candidate facts or Similar questions already answered into the evidence property. " +
-    "If the evidence is insufficient, respond with JSON {\\"answer\\":\\"UNKNOWN\\",\\"sure\\":false,\\"evidence\\":\\"\\"}. " +
-    "For supported answers return JSON {\\"answer\\":string,\\"sure\\":true,\\"evidence\\":string} only.";
+    "Return JSON only with answer, sure, and evidence fields. Evidence must be a short phrase copied exactly from Candidate facts or a prior saved answer. " +
+    "When evidence is insufficient, use answer UNKNOWN, sure false, and an empty evidence string.";
 
 /** Asks the AI model. -> { answer, provider } or null (no key, not sure, or no fitting answer). */
 /** What a cloud model (Groq, Gemini, ...) must never see: who you are, where you work and study, contact and links. */
