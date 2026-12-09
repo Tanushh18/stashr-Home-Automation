@@ -168,6 +168,7 @@ function ReminderCard({ r, onEdit, onChanged }) {
 }
 
 function Mine({ data, reload, prefillLead, editing, setEditing }) {
+  const [category, setCategory] = useState("follow-up");
   const [filter, setFilter] = useState("open");
   useEffect(() => {
     if (prefillLead) {
@@ -175,30 +176,46 @@ function Mine({ data, reload, prefillLead, editing, setEditing }) {
       setEditing({ ...EMPTY(), leads: prefillLead, title: `Follow up: ${one}`, text: prefillLead.length === 1 ? `Call ${one} back` : `Call these ${one} back` });
     }
   }, [prefillLead, setEditing]);
-  const list = useMemo(() => {
+  const categoryRows = useMemo(() => {
     const rows = data.reminders || [];
-    if (filter === "open") return rows.filter((r) => ["scheduled", "sending", "failed"].includes(r.status)).sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt));
-    if (filter === "tasks") return rows.filter((r) => r.kind === "task");
-    if (filter === "leads") return rows.filter((r) => r.lead);
-    return rows;
-  }, [data, filter]);
-  const counts = useMemo(() => {
+    return rows.filter((r) => category === "follow-up" ? r.reminderType === "follow-up" : r.reminderType !== "follow-up");
+  }, [data, category]);
+  const typeCounts = useMemo(() => {
     const rows = data.reminders || [];
-    return { open: rows.filter((r) => ["scheduled", "sending", "failed"].includes(r.status)).length, tasks: rows.filter((r) => r.kind === "task").length, leads: rows.filter((r) => r.lead).length, all: rows.length };
+    const followUps = rows.filter((r) => r.reminderType === "follow-up").length;
+    return { followUps, reminders: rows.length - followUps };
   }, [data]);
+  const list = useMemo(() => {
+    if (filter === "open") return categoryRows.filter((r) => ["scheduled", "sending", "failed"].includes(r.status)).sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt));
+    if (filter === "tasks") return categoryRows.filter((r) => r.kind === "task");
+    if (filter === "leads") return categoryRows.filter((r) => r.lead);
+    return categoryRows;
+  }, [categoryRows, filter]);
+  const counts = useMemo(() => ({
+    open: categoryRows.filter((r) => ["scheduled", "sending", "failed"].includes(r.status)).length,
+    tasks: categoryRows.filter((r) => r.kind === "task").length,
+    leads: categoryRows.filter((r) => r.lead).length,
+    all: categoryRows.length
+  }), [categoryRows]);
   const toForm = (r) => ({ ...EMPTY(), id: r.id, kind: r.kind, title: r.title, text: r.text, contact: r.contact, phone: r.phone || "", name: r.name, at: localInput(new Date(r.dueAt).getTime()), repeatDays: r.repeatDays, leads: r.leads || (r.lead ? [r.lead] : []), withLead: r.withLead });
   return (
     <>
       {editing && <ReminderForm contacts={data.contacts} canLinkLeads={data.canLinkLeads} initial={editing} onSaved={() => { setEditing(null); reload(); }} onCancel={() => setEditing(null)} />}
+      <div className="rm-listhead rm-listhead--types">
+        <div className="rm-seg" role="group" aria-label="Reminder category">
+          <button className={category === "follow-up" ? "on" : ""} onClick={() => { setCategory("follow-up"); setFilter("open"); }}>Follow-ups <span className="rm-count">{typeCounts.followUps}</span></button>
+          <button className={category === "reminder" ? "on" : ""} onClick={() => { setCategory("reminder"); setFilter("open"); }}>Reminders <span className="rm-count">{typeCounts.reminders}</span></button>
+        </div>
+      </div>
       <div className="rm-listhead">
-        <div className="rm-seg" role="group" aria-label="Show">
+        <div className="rm-seg" role="group" aria-label="Filter selected category">
           {[["open", "Waiting", counts.open], ["tasks", "Tasks", counts.tasks], ["leads", "Leads", counts.leads], ["all", "All", counts.all]].map(([k, t, n]) => (
             <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{t} <span className="rm-count">{n}</span></button>
           ))}
         </div>
       </div>
       {!list.length
-        ? <div className="rm-empty"><span aria-hidden="true">🔔</span><b>Nothing here yet</b><p className="bl-dim">Add a reminder or a task; it can repeat every few days and be linked to a lead.</p><button className="rd-btn rd-btn--primary" onClick={() => setEditing(EMPTY())}>New reminder</button></div>
+        ? <div className="rm-empty"><span aria-hidden="true">{category === "follow-up" ? "📞" : "🔔"}</span><b>{category === "follow-up" ? "No follow-ups here yet" : "No reminders here yet"}</b><p className="bl-dim">{category === "follow-up" ? "Follow-ups scheduled from the Leads page appear here, separately from ordinary reminders." : "Create a reminder or task; it can repeat every few days and can link to leads."}</p>{category === "reminder" && <button className="rd-btn rd-btn--primary" onClick={() => setEditing(EMPTY())}>New reminder</button>}</div>
         : <ul className="rm-list">{list.map((r) => <ReminderCard key={r.id} r={r} onEdit={(x) => { setEditing(toForm(x)); window.scrollTo({ top: 0, behavior: "smooth" }); }} onChanged={reload} />)}</ul>}
     </>
   );
@@ -213,7 +230,7 @@ function BoardTable({ rows, dateLabel = "Next", dayOnly }) {
         <thead><tr><th>What</th><th>To</th><th>Sent</th><th>Last sent</th><th>{dateLabel}</th><th>Still to go</th><th>Status</th></tr></thead>
         <tbody>{rows.map((r) => (
           <tr key={r.source + r.id}>
-            <td><b>{r.title}</b>{r.detail && <small>{r.detail}</small>}{(r.leads || []).length > 1 ? <small>Leads: {r.leads.map((l) => `${l.name}${l.sourceType ? ` (${l.sourceType})` : ""}`).join(", ")}</small> : r.lead && <small>Lead: {r.lead.name}{r.lead.sourceType ? ` · ${r.lead.sourceType}` : ""}</small>}</td>
+            <td><b>{r.title}</b>{r.reminderType && <small>{r.reminderType === "follow-up" ? "Lead follow-up" : "Reminder"}</small>}{r.detail && <small>{r.detail}</small>}{(r.leads || []).length > 1 ? <small>Leads: {r.leads.map((l) => `${l.name}${l.sourceType ? ` (${l.sourceType})` : ""}`).join(", ")}</small> : r.lead && <small>Lead: {r.lead.name}{r.lead.sourceType ? ` · ${r.lead.sourceType}` : ""}</small>}</td>
             <td>{r.to}<small>{r.channel}</small></td>
             <td>{r.sentCount}×{r.sent && r.sent.length ? <small>{r.sent.join(", ")}</small> : null}</td>
             <td>{r.lastSentAt ? ago(r.lastSentAt) : "—"}</td>
