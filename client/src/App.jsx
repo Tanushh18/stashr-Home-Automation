@@ -233,8 +233,10 @@ export default function App() {
           <Route path="/tablet-queue" element={<RequireVault><Navigate to="/dashboard#dashboard-live-tablet-queue" replace /></RequireVault>} />
           <Route path="/bills" element={<RequireVault><Suspense fallback={<Splash />}><Bills /></Suspense></RequireVault>} />
           <Route path="/vehicles" element={<RequireVault><Suspense fallback={<Splash />}><Vehicles /></Suspense></RequireVault>} />
-          <Route path="/smart-home" element={<RequireVault><Suspense fallback={<Splash />}><SmartHome /></Suspense></RequireVault>} />
-          <Route path="/places" element={<RequireVault><Suspense fallback={<Splash />}><PlacesPage /></Suspense></RequireVault>} />
+          <Route path="/devices/tv" element={<RequireVault><Suspense fallback={<Splash />}><SmartHome /></Suspense></RequireVault>} />
+          <Route path="/devices/phones" element={<RequireVault><Suspense fallback={<Splash />}><PlacesPage /></Suspense></RequireVault>} />
+          <Route path="/smart-home" element={<Navigate to="/devices/tv" replace />} />
+          <Route path="/places" element={<Navigate to="/devices/phones" replace />} />
           <Route path="/whatsapp" element={<RequireVault><Suspense fallback={<Splash />}><WhatsAppSender /></Suspense></RequireVault>} />
           <Route path="/ggnhome-admin" element={<RequireVault><Suspense fallback={<Splash />}><GgnAdmin /></Suspense></RequireVault>} />
           <Route path="/sms" element={<RequireVault><Suspense fallback={<Splash />}><SmsSender /></Suspense></RequireVault>} />
