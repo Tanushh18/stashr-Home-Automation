@@ -1,6 +1,4 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { Arrow } from "../../Components/Icons/Icons";
 import * as api from "../../api/client";
 import "./ServerManager.css";
 import AIManagerPanel from "./AIManagerPanel";
@@ -253,7 +251,6 @@ export default function ServerManager() {
     <div className="sm page">
       <div className="shell-narrow sm__wrap">
         <header className="settings__top">
-          <Link to="/servers" className="proj-back"><Arrow size={14} style={{ transform: "rotate(180deg)" }} /> Server URLs</Link>
           <h1 className="vault__title">VM Server Manager</h1>
           <p className="vault__count">One Oracle VM, all associated services, and combined live resource usage across the whole machine.</p>
           <p className="sm__live">
