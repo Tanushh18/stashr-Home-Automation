@@ -1003,7 +1003,7 @@ export function LocationsCard() {
         const phones = d.people.filter((p) => p.app === "Stashr Location");
         if (phones.length && phones.every((p) => p.fixAt && p.fixAt >= started - 2000)) { toast.success("Locations are fresh."); setAsking(false); return; }
       }
-      if (r.phones) toast.info("Some phones have not answered yet. A phone that is saving its battery answers within a few minutes; this page keeps updating.");
+      if (r.phones) toast.info("Some phones have not answered yet. A phone answers when its background location sync wakes; this page keeps updating.");
     } catch (e) { toast.error(errorMessage(e, "Could not refresh the locations.")); }
     setAsking(false);
   };
