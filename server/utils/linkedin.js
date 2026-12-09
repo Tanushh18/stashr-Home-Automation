@@ -299,7 +299,7 @@ function schedulePendingQuestionSweep(owner, now = now0()) {
     void automation.claim(`li-question-ai:${ownerKey}:${minute}`).then((claimed) => {
         if (!claimed || pendingQuestionSweepOwners.has(ownerKey)) return;
         pendingQuestionSweepOwners.add(ownerKey);
-        setImmediate(() => autoResolvePendingQuestions(owner, { limit: 2 })
+        setImmediate(() => autoResolvePendingQuestions(owner, { limit: 5 })
             .catch((e) => console.log("[linkedin] pending-question AI sweep failed:", e.message))
             .finally(() => pendingQuestionSweepOwners.delete(ownerKey)));
     }).catch((e) => console.log("[linkedin] pending-question AI claim failed:", e.message));
