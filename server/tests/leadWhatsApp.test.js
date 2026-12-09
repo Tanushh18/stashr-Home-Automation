@@ -123,7 +123,6 @@ describe("Send lead WhatsApp", () => {
         const list = await request(app).get("/api/shine/leads/share-batch").set(auth);
         assert.equal(list.status, 200);
     });
-    });
 
     test("document recipients include the three configured numbers and retain other saved people", async () => {
         const saved = await ShareContact.create({ name: "We Three", phone: "+919876543210" });
