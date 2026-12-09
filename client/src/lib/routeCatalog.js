@@ -64,9 +64,9 @@ export const ROUTE_CATALOG = [
   entry("/whatsapp", "WhatsApp sender", "Messaging & work", "Manage scheduled and manual WhatsApp sending through linked devices.", "Sign in", "route", "/whatsapp", "whatsapp messages automation"),
   entry("/sms", "SMS sender", "Messaging & work", "Manage linked SMS devices and message sending.", "Sign in", "route", "/sms", "sms text message"),
   entry("/tablet-queue", "Live Tablet Queue (Overview)", "Overview", "Legacy URL that now opens the integrated live tablet queue metrics inside Overview.", "Sign in", "alias", "/dashboard#dashboard-live-tablet-queue", "tablet hub queue tasks live metrics"),
-  entry("/linkedin", "Job auto-apply", "Messaging & work", "Manage LinkedIn and Naukri job discovery, applications, questions and logs.", "Sign in", "route", "/linkedin", "linkedin naukri jobs auto apply"),
-  entry("/linkedin/company-sites", "Company-site jobs", "Messaging & work", "Track and apply to jobs hosted on company career sites.", "Sign in", "route", "/linkedin/company-sites", "company career sites jobs"),
-  entry("/job-agent-test", "Visual form lab", "Messaging & work", "Test the AI-assisted visual job-application form flow.", "Sign in", "route", "/job-agent-test", "job form agent visual test"),
+  entry("/linkedin", "Jobs", "Messaging & work", "Manage LinkedIn and Naukri job discovery, applications, questions and logs.", "Sign in", "route", "/linkedin", "linkedin naukri jobs auto apply"),
+  entry("/linkedin/company-sites", "Company-site jobs (legacy redirect)", "Messaging & work", "Legacy URL redirects to Jobs.", "Sign in", "alias", "/linkedin", "company career sites jobs"),
+  entry("/job-agent-test", "Visual form lab (legacy redirect)", "Messaging & work", "Legacy URL redirects to Jobs.", "Sign in", "alias", "/linkedin", "job form agent visual test"),
 
   // Personal operations
   entry("/money", "Money & expenses", "Personal operations", "Income, spending, transactions, categories and Gmail-assisted statement data.", "Sign in", "route", "/money", "money expense income spending transactions"),

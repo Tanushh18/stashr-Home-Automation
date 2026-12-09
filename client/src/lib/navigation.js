@@ -57,11 +57,7 @@ export function navGroups(profile) {
           { to: "/whatsapp", label: "WhatsApp sender", icon: "send" },
           { to: "/sms", label: "SMS sender", icon: "sms" }
         ] }] : []),
-        ...(on(f, "smartHome") ? [{ to: "/linkedin", label: "Job auto-apply", icon: "work", children: [
-          { to: "/linkedin", label: "Auto-apply", icon: "work", end: true },
-          { to: "/linkedin/company-sites", label: "Company-site jobs", icon: "work" },
-          { to: "/job-agent-test", label: "Visual form lab", icon: "work" }
-        ] }] : []),
+        ...(on(f, "smartHome") ? [{ to: "/linkedin", label: "Jobs", icon: "work", end: true }] : []),
         ...(!admin ? [{ to: "/ai", label: "AI API", icon: "jarvis" }] : []),
       ],
     },

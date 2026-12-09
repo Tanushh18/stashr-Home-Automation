@@ -37,9 +37,7 @@ const PlacesPage = lazy(() => import("./Pages/SmartHome/PlacesPage"));
 const WhatsAppSender = lazy(() => import("./Pages/WhatsApp/WhatsAppSender"));
 const SmsSender = lazy(() => import("./Pages/Sms/SmsSender"));
 const LinkedInApply = lazy(() => import("./Pages/LinkedIn/LinkedInApply"));
-const CompanySiteJobs = lazy(() => import("./Pages/LinkedIn/CompanySiteJobs"));
 const LeadsApp = lazy(() => import("./Pages/LeadsApp/LeadsApp"));
-const JobAgentTest = lazy(() => import("./Pages/JobAgentTest/JobAgentTest"));
 const GgnAdmin = lazy(() => import("./Pages/GgnAdmin/GgnAdmin"));
 const Bills = lazy(() => import("./Pages/Bills/Bills"));
 const Reminders = lazy(() => import("./Pages/Reminders/Reminders"));
@@ -248,8 +246,8 @@ export default function App() {
           <Route path="/chat" element={<Suspense fallback={<Splash />}><ChatPage /></Suspense>} />{/* open: no sign-in needed (guest chat) */}
           <Route path="/jarvis" element={<Navigate to="/smart-home" replace />} />
           <Route path="/linkedin" element={<RequireVault><Suspense fallback={<Splash />}><LinkedInApply /></Suspense></RequireVault>} />
-          <Route path="/linkedin/company-sites" element={<RequireVault><Suspense fallback={<Splash />}><CompanySiteJobs /></Suspense></RequireVault>} />
-          <Route path="/job-agent-test" element={<RequireVault><Suspense fallback={<Splash />}><JobAgentTest /></Suspense></RequireVault>} />
+          <Route path="/linkedin/company-sites" element={<Navigate to="/linkedin" replace />} />
+          <Route path="/job-agent-test" element={<Navigate to="/linkedin" replace />} />
           <Route path="/security-center" element={<RequireVault><Suspense fallback={<Splash />}><SecurityCenter /></Suspense></RequireVault>} />
           <Route path="/app-updates" element={<RequireVault><RequireAdmin><Suspense fallback={<Splash />}><AppUpdates /></Suspense></RequireAdmin></RequireVault>} />
           <Route path="/servers" element={<RequireVault><RequireAdmin><Servers /></RequireAdmin></RequireVault>} />
