@@ -20,7 +20,7 @@ const DEFAULT_PROFILE = {
     state: "Haryana",
     country: "India",
     totalExperienceYears: 1,           // internships (Apr-Aug 2025) + CashKaro since July 2026
-    fullTimeExperienceYears: null,     // full-time only, without internships (CashKaro since July 2026): asked once
+    fullTimeExperienceYears: 0.4,      // approximately five months in the CashKaro full-time role since July 2026
     currentCompany: "CashKaro",
     currentTitle: "Backend Developer",
     currentCtcAnnual: 300000,          // stipend INR 25,000 a month (resume)
@@ -99,14 +99,14 @@ const NOT_INDIA = (q) => FOREIGN.test(q) && !/\bindia\b/.test(q);
  */
 const RULES = [
     // "Rate yourself 1-10": from the years with the skill (2+ -> 8, 1 -> 7); a skill the resume does not have is asked.
-    { key: "rate_skill", re: /scale of (1|one)|\b1 ?(-|to) ?10\b|out of 10|rate (yourself|your)/, answer: (p, q) => { const y = skillYears(p, q); return y === null || Number(y) === 0 ? null : Number(y) >= 2 ? "8" : "7"; } },
+    { key: "rate_skill", re: /scale of (1|one)|\b1 ?(-|to) ?10\b|out of 10|rate (yourself|your)/, answer: (p, q) => { const y = skillYears(p, q); return y === null ? null : Number(y) >= 2 ? "8" : Number(y) > 0 ? "7" : "1"; } },
     // "Do you have 3+ years of ... (Python)?": the years with the skill named (or in total) against the number asked.
     { key: "years_atleast", re: /^(do|have) you (have )?(at least |minimum |min\.? )?(\d+)\+? (or more )?years?\b/, answer: (p, q, m) => {
         const hits = skillsIn(p, q);
         const have = hits.length ? Math.min(...hits.map((h) => h.yrs)) : Number(p.totalExperienceYears);
         return Number.isFinite(have) ? (have >= Number(m[4]) ? "Yes" : "No") : null; } },
     // Full-time only / without internships: its own fact (asked once).
-    { key: "years_fulltime", re: /(excluding|without|not including) internships?|full[- ]time (professional )?(software )?(engineering )?experience/, fact: "fullTimeExperienceYears", answer: (p) => num(p.fullTimeExperienceYears) },
+    { key: "years_fulltime", re: /(excluding|without|not including) internships?|full[- ]time (professional )?(software )?(engineering )?experience/, fact: "fullTimeExperienceYears", answer: (p, q) => p.fullTimeExperienceYears === null || p.fullTimeExperienceYears === undefined ? null : /\bmonths?\b/.test(q) ? "5" : num(p.fullTimeExperienceYears) },
     // A salary the job states: Yes when it is at least what you expect.
     { key: "offer_ok", re: /(salary|ctc|compensation|package|stipend).*(offered|is|of) .*?(₹|rs\.?|inr)?\s*([\d,.]+)\s*(lpa|lakhs?|l\b)?.*(align|okay|ok|fine|acceptable|comfortable|agree)/, answer: (p, q, m) => {
         if (!p.expectedCtcAnnual) return null;
