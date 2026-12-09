@@ -195,10 +195,9 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
         return null;
     }
 
-    // Injected test/custom completions can specify a provider list, or use the same Groq-first fallback contract.
-    let providerIds = Array.isArray(providers) ? providers.slice() : [];
-    if (!local && providerIds.length) {
-        providerIds = [...new Set(["groq", ...providerIds.filter((id) => id !== "groq" && id !== "local")])];
+    // Injected test/custom completions can specify a provider list. Otherwise preserve the Groq-first completion contract.
+    if (Array.isArray(providers) && providers.length) {
+        const providerIds = local ? ["local"] : [...new Set(["groq", ...providers.filter((id) => id !== "groq" && id !== "local")])];
         for (const provider of providerIds) {
             const response = await complete(SYSTEM, prompt, { maxTokens: 220, only: provider, consumer: "linkedin" }).catch(() => null);
             const answer = parse(response);
