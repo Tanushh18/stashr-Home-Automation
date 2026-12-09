@@ -414,3 +414,8 @@
 
 /* 2026-10-30: sentence-case links for the visitor navigation (the signed-in app uses the sidebar). */
 .nav__link { text-transform: none !important; letter-spacing: 0 !important; font-size: 0.9rem !important; }
+
+
+/* The signed-in mobile bar must remain fully visible below Android/iOS status-bar insets. */
+.nav--app { top: 0; padding-top: env(safe-area-inset-top, 0px); }
+.nav--app .nav__inner { height: var(--nav-h); min-height: var(--nav-h); }
