@@ -258,7 +258,10 @@ async function answerField(field, { profile, bank, complete } = {}) {
     const hit = bestMatch([...seeded, ...(bank || []).filter((q) => q.source !== "seed" && q.source !== "profile")], n, field.kind);
     if (hit) {
         const answer = fit(hit.q.answer, field);
-        if (answer !== null) return { answer, source: hit.q.source === "llm" ? "learned" : "bank", questionId: hit.q._id };
+        if (answer !== null) {
+            const source = hit.q.source === "llm" || hit.q.source === "learned" ? "learned" : hit.q.source || "bank";
+            return { answer, source, questionId: hit.q._id };
+        }
     }
 
     if (rule && rule.answer !== null && rule.answer !== undefined) {
