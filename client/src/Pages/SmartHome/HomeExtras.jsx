@@ -1017,7 +1017,7 @@ export function LocationsCard() {
       </div>
       <div className="sh-row">
         <button className="rd-btn rd-btn--primary" onClick={refresh} disabled={asking}>{asking ? "Asking the phones…" : "🔄 Refresh location"}</button>
-        <span className="sh-dim">Asks every family phone for a fresh location now. Phones with a high battery answer within a minute or two.</span>
+        <span className="sh-dim">Asks every family phone for a fresh location now. Phones answer as their background location sync wakes.</span>
       </div>
       <LiveLinkCard people={data ? data.people : []} />
       {st ? <label className="sh-switch"><input type="checkbox" checked={st.tvLive?.enabled !== false} onChange={(e) => saveSettings({ tvLive: { enabled: e.target.checked } }, e.target.checked ? "The TV can show the live map." : "The live map on the TV is off.")} />Allow the live map on the TV (phones that are out then update every few seconds while it is open)</label> : null}
