@@ -42,7 +42,7 @@ export default function Sidebar() {
   const { theme, toggle } = useTheme();
   const { pathname } = useLocation();
   const [pinnedCollapsed, setPinnedCollapsed] = useState(readCollapsed);
-  const [expanded, setExpanded] = useState({ "/media": pathname.startsWith("/media") || pathname.startsWith("/shine/crm"), "/services": pathname.startsWith("/sms") || pathname.startsWith("/whatsapp") });
+  const [expanded, setExpanded] = useState({ "/media": pathname.startsWith("/media") || pathname.startsWith("/shine/crm"), "/messaging": pathname.startsWith("/sms") || pathname.startsWith("/whatsapp") });
   const show = (status === "ready" || status === "locked") && !phone;
   const collapsed = tablet || pinnedCollapsed;
   const groups = useMemo(() => navGroups(profile), [profile]);
@@ -53,6 +53,16 @@ export default function Sidebar() {
     document.body.classList.toggle("sidebar-collapsed", show && collapsed);
     return () => document.body.classList.remove("has-sidebar", "sidebar-collapsed");
   }, [show, collapsed]);
+
+  useEffect(() => {
+    const activeParents = {};
+    for (const group of groups) for (const item of group.items) {
+      if (item.children?.some((child) => pathname === child.to || pathname.startsWith(child.to + "/"))) {
+        activeParents[item.to] = true;
+      }
+    }
+    if (Object.keys(activeParents).length) setExpanded((current) => ({ ...current, ...activeParents }));
+  }, [groups, pathname]);
 
   if (!show) return null;
 

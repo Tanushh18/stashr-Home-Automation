@@ -7,14 +7,38 @@ const on = (features, key) => features?.[key] !== false;
 export function navGroups(profile) {
   const f = profile?.features || {};
   const admin = Boolean(profile?.isAdmin);
-  const infra = ["servers", "services", "cron"].some((k) => on(f, k));
+  const personalItems = on(f, "money") ? [{
+    to: "/personal-operations",
+    label: "Personal operations",
+    icon: "rupee",
+    children: [
+      { to: "/money", label: "My money", icon: "rupee", end: true },
+      { to: "/reminders", label: "My reminders", icon: "bell", end: true },
+      { to: "/bills", label: "My bills", icon: "clock", end: true },
+      { to: "/vehicles", label: "My vehicles", icon: "car", end: true },
+    ],
+  }] : [];
+
+  const infrastructureItems = [
+    ...(on(f, "projects") ? [{ to: "/projects", label: "Projects", icon: "folder" }] : []),
+    ...(on(f, "servers") ? [{ to: "/render", label: "Control Center", icon: "tower", end: true }] : []),
+    ...(on(f, "services") ? [
+      { to: "/services", label: "Usage", icon: "chart", end: true },
+      { to: "/services/map", label: "Service map", icon: "map", end: true },
+    ] : []),
+    ...(on(f, "cron") ? [{ to: "/cron", label: "Cron & alerts", icon: "clock", end: true }] : []),
+    ...(admin ? [
+      { to: "/ai", label: "AI Infrastructure", icon: "jarvis", end: true },
+      { to: "/groq", label: "Groq pool", icon: "chart", end: true },
+    ] : []),
+    ...(on(f, "projects") ? [{ to: "/project-servers", label: "Project server", icon: "server", end: true }] : []),
+  ];
   const groups = [
     {
       id: "vault",
       label: "Vault",
       items: [
         { to: "/dashboard", label: "Overview", icon: "home" },
-        { to: "/index", label: "All functions", icon: "apps" },
         { to: "/passwords", label: "Passwords", icon: "key" },
         { to: "/security-center", label: "Security", icon: "shield" },
       ],
@@ -24,11 +48,9 @@ export function navGroups(profile) {
       label: "Workspace",
       items: [
         ...(f.photos !== false ? [{ to: "/photos", label: "Photos", icon: "image" }] : []),
-        // Stashr Chat: a ChatGPT-style chat on the account's own API key (also installable on its own at /chat-app)
         ...(on(f, "chat") ? [{ to: "/chat", label: "Chat", icon: "chat" }] : []),
-        ...(on(f, "projects") ? [{ to: "/projects", label: "Projects", icon: "folder" }] : []),
         ...(on(f, "smartHome") ? [{ to: "/smart-home", label: "Smart home", icon: "tv" }, { to: "/places", label: "Places by phone", icon: "pin" }] : []),
-        ...(on(f, "smartHome") ? [{ to: "/services", label: "Services", icon: "send", children: [
+        ...(on(f, "smartHome") ? [{ to: "/messaging", label: "Messaging", icon: "send", children: [
           { to: "/whatsapp", label: "WhatsApp sender", icon: "send" },
           { to: "/sms", label: "SMS sender", icon: "sms" }
         ] }] : []),
@@ -37,17 +59,11 @@ export function navGroups(profile) {
           { to: "/linkedin/company-sites", label: "Company-site jobs", icon: "work" },
           { to: "/job-agent-test", label: "Visual form lab", icon: "work" }
         ] }] : []),
-        ...(on(f, "money") ? [{ to: "/money", label: "Money", icon: "rupee" }] : []),
-        ...(on(f, "money") ? [{ to: "/reminders", label: "Reminders", icon: "bell" }] : []),
-        ...(on(f, "smartHome") ? [{ to: "/tablet-queue", label: "Live Tablet Queue", icon: "tv" }] : []),
-        ...(on(f, "money") ? [{ to: "/bills", label: "My bills", icon: "clock" }] : []),
-        ...(on(f, "money") ? [{ to: "/vehicles", label: "My vehicles", icon: "car" }] : []),
-        // An administrator has the full AI Infrastructure page in the Infrastructure group; everyone else reaches their own API keys here (the page says so if no access was granted).
         ...(!admin ? [{ to: "/ai", label: "AI API", icon: "jarvis" }] : []),
       ],
     },
+    ...(personalItems.length ? [{ id: "personal", label: "Personal", items: personalItems }] : []),
     {
-      // The products Tanush runs: each keeps its own admin pages here instead of being spread over Workspace and Admin.
       id: "products",
       label: "Products",
       items: [
@@ -56,23 +72,16 @@ export function navGroups(profile) {
         ...(on(f, "smartHome") ? [{ to: "/ggnhome-admin", label: "ggnHome", icon: "folder" }] : []),
       ],
     },
-    {
+    ...(infrastructureItems.length ? [{
       id: "infra",
-      label: "Infrastructure",
-      items: [
-        ...(infra
-          ? [
-              ...(on(f, "servers") ? [{ to: "/render", label: "Control Center", icon: "tower" }] : []),
-              ...(on(f, "services") ? [{ to: "/services", label: "Usage", icon: "chart", end: true }, { to: "/services/map", label: "Service map", icon: "map" }] : []),
-              ...(on(f, "cron") ? [{ to: "/cron", label: "Cron & alerts", icon: "clock" }] : []),
-            ]
-          : []),
-        // Groq keys counted from the environment: who may use which, limits per service, usage
-        ...(admin ? [{ to: "/ai", label: "AI Infrastructure", icon: "jarvis" }, { to: "/groq", label: "Groq pool", icon: "chart" }] : []),
-        // every server set up from a project's Servers tab, in one place
-        ...(on(f, "projects") ? [{ to: "/project-servers", label: "Project servers", icon: "server" }] : []),
-      ],
-    },
+      label: "Infrastructure & AI",
+      items: [{
+        to: "/infrastructure",
+        label: "Infrastructure",
+        icon: "tower",
+        children: infrastructureItems,
+      }],
+    }] : []),
     {
       id: "admin",
       label: "Admin",
@@ -88,16 +97,15 @@ export function navGroups(profile) {
         : [],
     },
   ];
-  return groups.filter((g) => g.items.length);
+  return groups.filter((group) => group.items.length);
 }
 
 /* Thumb-reach destinations for the phone bottom bar (the rest live under "More"). */
 export function bottomItems(profile) {
-  const f = profile?.features || {};
   return [
     { to: "/dashboard", label: "Home", icon: "home" },
     { to: "/passwords", label: "Passwords", icon: "key" },
-    ...(on(f, "projects") ? [{ to: "/projects", label: "Projects", icon: "folder" }] : [{ to: "/security-center", label: "Security", icon: "shield" }]),
+    { to: "/security-center", label: "Security", icon: "shield" },
   ];
 }
 
@@ -109,12 +117,14 @@ export function isActivePath(entry, pathname) {
   return pathname.startsWith(entry.to + "/");
 }
 
-/* The most specific entry wins, so /services/map lights "Service map", not "Usage". */
+/* The most specific entry is active, including a child in a dropdown. */
 export function activeEntry(groups, pathname) {
   let best = null;
-  for (const g of groups) for (const it of g.items) {
-    if (isActivePath(it, pathname) && (!best || it.to.length > best.to.length)) best = it;
-    for (const child of it.children || []) if (isActivePath(child, pathname) && (!best || child.to.length > best.to.length)) best = child;
+  for (const group of groups) for (const item of group.items) {
+    if (isActivePath(item, pathname) && (!best || item.to.length > best.to.length)) best = item;
+    for (const child of item.children || []) {
+      if (isActivePath(child, pathname) && (!best || child.to.length > best.to.length)) best = child;
+    }
   }
   return best;
 }

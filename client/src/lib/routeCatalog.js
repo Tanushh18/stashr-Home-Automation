@@ -10,7 +10,7 @@ export const ROUTE_CATALOG = [
   // Overview and navigation
   entry("/", "Home / landing", "Overview", "Public Stashr landing page; signed-in accounts are sent to the overview.", "Public", "route", "/", "welcome marketing"),
   entry("/dashboard", "Stashr Overview", "Overview", "Cross-product command centre for home, work, money, security, messaging and infrastructure.", "Sign in", "route", "/dashboard", "overview dashboard command centre summary"),
-  entry("/index", "All routes & functions", "Overview", "Search every registered screen, route pattern, redirect and major in-page destination.", "Sign in", "route", "/index", "directory sitemap navigation"),
+  entry("/index", "All functions (legacy link)", "Overview", "Legacy URL that now opens the searchable All Functions directory inside Overview.", "Sign in", "alias", "/dashboard#dashboard-all-functions", "directory sitemap navigation all functions"),
   entry("/apps", "Apps & downloads", "Overview", "Browse Stashr apps and available downloads.", "Public", "route", "/apps", "install downloads android hub"),
 
   // Vault and account routes
@@ -68,7 +68,7 @@ export const ROUTE_CATALOG = [
   // Messaging and work
   entry("/whatsapp", "WhatsApp sender", "Messaging & work", "Manage scheduled and manual WhatsApp sending through linked devices.", "Sign in", "route", "/whatsapp", "whatsapp messages automation"),
   entry("/sms", "SMS sender", "Messaging & work", "Manage linked SMS devices and message sending.", "Sign in", "route", "/sms", "sms text message"),
-  entry("/tablet-queue", "Tablet queue", "Messaging & work", "Inspect tablet command/task queue activity.", "Sign in", "route", "/tablet-queue", "tablet hub queue tasks"),
+  entry("/tablet-queue", "Live Tablet Queue (Overview)", "Overview", "Legacy URL that now opens the integrated live tablet queue metrics inside Overview.", "Sign in", "alias", "/dashboard#dashboard-live-tablet-queue", "tablet hub queue tasks live metrics"),
   entry("/linkedin", "Job auto-apply", "Messaging & work", "Manage LinkedIn and Naukri job discovery, applications, questions and logs.", "Sign in", "route", "/linkedin", "linkedin naukri jobs auto apply"),
   entry("/linkedin/company-sites", "Company-site jobs", "Messaging & work", "Track and apply to jobs hosted on company career sites.", "Sign in", "route", "/linkedin/company-sites", "company career sites jobs"),
   entry("/job-agent-test", "Visual form lab", "Messaging & work", "Test the AI-assisted visual job-application form flow.", "Sign in", "route", "/job-agent-test", "job form agent visual test"),
@@ -144,7 +144,8 @@ export const ROUTE_CATALOG = [
   entry("/dashboard#dashboard-system-pulse", "Overview · System pulse", "In-page destinations", "Jump to the live module snapshot for home, automations, infrastructure, messages, jobs, spending and attention.", "Sign in", "section", "/dashboard#dashboard-system-pulse", "overview metrics status snapshot"),
   entry("/dashboard#dashboard-attention", "Overview · Needs attention", "In-page destinations", "Jump to loaded alerts and items that need review.", "Sign in", "section", "/dashboard#dashboard-attention", "overview attention alerts issues"),
   entry("/dashboard#dashboard-today-focus", "Overview · Today's focus", "In-page destinations", "Jump to the reminder, bill, work and messaging focus cards.", "Sign in", "section", "/dashboard#dashboard-today-focus", "today focus reminder bills jobs"),
-  entry("/dashboard#dashboard-area-navigation", "Overview · Stashr by area", "In-page destinations", "Jump to the grouped area launcher and quick navigation links.", "Sign in", "section", "/dashboard#dashboard-area-navigation", "quick navigation workspaces"),
+  entry("/dashboard#dashboard-live-tablet-queue", "Overview · Live Tablet Queue", "In-page destinations", "Jump to the live 5-second tablet, LinkedIn and Naukri pipeline counters.", "Sign in", "section", "/dashboard#dashboard-live-tablet-queue", "tablet queue jobs incoming outgoing applied live"),
+  entry("/dashboard#dashboard-all-functions", "Overview · All Functions", "In-page destinations", "Search every page, route and smaller section from the Overview directory.", "Sign in", "section", "/dashboard#dashboard-all-functions", "all functions routes directory search"),
   entry("/dashboard#dashboard-operational-breakdown", "Overview · Detailed module breakdown", "In-page destinations", "Expand the grouped operational details for home, infrastructure, messaging, personal operations, projects and storage.", "Sign in", "section", "/dashboard#dashboard-operational-breakdown", "overview modules breakdown details"),
   entry("/dashboard#dashboard-recent-activity", "Overview · Recent home activity", "In-page destinations", "Jump to recent events reported by connected home devices.", "Sign in", "section", "/dashboard#dashboard-recent-activity", "home recent activity events"),
 
