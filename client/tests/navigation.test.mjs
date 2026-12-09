@@ -57,7 +57,7 @@ test("projects, control centre, usage, service map, cron, AI, Groq and project s
 
 test("infrastructure children continue to respect their feature and admin permissions", () => {
   const member = group({ features: {} }, "infra").items[0].children.map((item) => item.to);
-  assert.deepEqual(member, ["/projects", "/project-servers"]);
+  assert.deepEqual(member, ["/projects", "/render", "/services", "/services/map", "/cron", "/project-servers"]);
   const noProjects = group({ isAdmin: true, features: { projects: false, servers: false, services: false, cron: false } }, "infra").items[0].children.map((item) => item.to);
   assert.deepEqual(noProjects, ["/ai", "/groq"]);
   assert.ok(!labels(navGroups({ features: {} })).includes("Groq pool"));
