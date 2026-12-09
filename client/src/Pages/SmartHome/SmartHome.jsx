@@ -2,13 +2,13 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
-  getHomeDevices, removeHomeDevice, renameHomeDevice, sendHomeCommand, labelHomeLan, mergeHomeLan, forgetHomeLan,
+  getHomeDevices, removeHomeDevice, renameHomeDevice, sendHomeCommand,
   getHomeEvents
 } from "../../api/client";
 import { Section, Skeleton, Empty, useConfirm } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
-import { stateOf, STATE_LABEL, fmtBytes, ago, nowPlaying, signalWord, groupByRoom, lanName, splitStale, TAG_LABEL } from "../../lib/smartHome";
+import { stateOf, STATE_LABEL, fmtBytes, ago, nowPlaying, signalWord } from "../../lib/smartHome";
 import { RoomLabCard } from "./RoomLab";
 import LearnedPlacesCard from "./LearnedPlacesCard";
 import { InsightsCard, AppCostCard, HomeScreenCard, FeaturesCard, PairCard, useHomeSettings, useHomePagination, HomePagination } from "./HomeExtras";
@@ -138,122 +138,6 @@ function TvCard({ device, send, onChanged }) {
         ) : <p className="sh-dim">No movies on the USB drive.</p>}
         <div className="sh-row"><button className="rd-btn rd-btn--quiet" onClick={() => cmd("sync_now", {}, "Asking the TV to sync…")}>Sync now</button></div>
       </div>
-      <Pending commands={device.commands} />
-    </Section>
-  );
-}
-
-function LanRow({ device, row, rows, onChanged, send }) {
-  const confirm = useConfirm();
-  const [edit, setEdit] = useState(false);
-  const [f, setF] = useState({ label: row.label || "", room: row.room || "", person: row.person || "", tag: row.tag || "", mac: row.wakeMac || "" });
-  const [into, setInto] = useState("");
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const save = async () => {
-    try { await labelHomeLan(device.id, row.key, f); setEdit(false); onChanged(); }
-    catch (e) { toast.error(errorMessage(e, "Could not save.")); }
-  };
-  const merge = async () => {
-    if (!into) return;
-    try { await mergeHomeLan(device.id, row.key, into); setEdit(false); onChanged(); toast.success("Merged into one device."); }
-    catch (e) { toast.error(errorMessage(e, "Could not merge.")); }
-  };
-  const forget = async () => {
-    if (!(await confirm.ask({ title: `Forget ${lanName(row)}?`, message: "It disappears from the list and its name is deleted. If it comes back on the Wi-Fi, it shows up as a new device.", confirmLabel: "Forget", danger: true }))) return;
-    try { await forgetHomeLan(device.id, row.key); onChanged(); } catch (e) { toast.error(errorMessage(e, "Could not remove it.")); }
-  };
-  const ph = row.phone;
-  return (
-    <li className={(row.up ? "" : "is-down") + (row.tag === "unknown" || (!row.tag && !row.label) ? " is-unknown" : "")}>
-      {confirm.dialog}
-      <Dot state={row.up ? "on" : "off"} />
-      <div className="sh-lan__main">
-        <b>{ph && !row.label ? ph.name : lanName(row)}{row.tag ? <em className={"sh-tag is-" + row.tag}>{TAG_LABEL[row.tag]}</em> : !row.label ? <em className="sh-tag is-new">Not named</em> : null}{row.person ? <em className="sh-tag">{row.person}</em> : null}</b>
-        <span>{row.ip}{row.name && row.name !== lanName(row) ? " · " + row.name : ""}{row.vendor ? " · " + row.vendor : ""}{row.wakeMac ? " · " + row.wakeMac : ""}</span>
-        <span>{row.up ? (row.pingMs ? `answers in ${row.pingMs} ms` : "online") : `last seen ${ago(row.lastSeen)}`} · first seen {ago(row.firstSeen)}{row.ports && row.ports.length ? ` · open ports ${row.ports.join(", ")}` : ""}</span>
-        {(row.risks || []).map((r) => <span key={r.port} className="sh-bad">⚠ Port {r.port} is open: {r.why}. Turn it off in that device's settings if you did not mean it.</span>)}
-      </div>
-      {edit ? (
-        <div className="sh-lan__edit">
-          <div className="sh-row">
-            <input value={f.label} onChange={set("label")} placeholder="Name" maxLength={60} aria-label="Device name" />
-            <input value={f.room} onChange={set("room")} placeholder="Room" maxLength={60} aria-label="Room" />
-            <input value={f.person} onChange={set("person")} placeholder="Whose? (for who is home)" maxLength={40} aria-label="Person" />
-            <select value={f.tag} onChange={set("tag")} aria-label="Kind of device">
-              <option value="">Not sorted</option><option value="mine">Mine</option><option value="family">Family</option><option value="guest">Guest</option><option value="unknown">Unknown</option>
-            </select>
-            <input value={f.mac} onChange={set("mac")} placeholder="MAC, for wake-up (optional)" maxLength={17} aria-label="MAC address" />
-          </div>
-          <div className="sh-row">
-            <button className="rd-btn rd-btn--primary" onClick={save}>Save</button>
-            <button className="rd-btn rd-btn--quiet" onClick={() => setEdit(false)}>Cancel</button>
-            <span className="sh-sep" />
-            <select value={into} onChange={(e) => setInto(e.target.value)} aria-label="Same device as">
-              <option value="">Same device as…</option>
-              {rows.filter((r) => r.key !== row.key).map((r) => <option key={r.key} value={r.key}>{lanName(r)} ({r.ip})</option>)}
-            </select>
-            <button className="rd-btn rd-btn--quiet" disabled={!into} onClick={merge}>Merge</button>
-            <button className="rd-btn rd-btn--danger-quiet" onClick={forget}>Forget</button>
-          </div>
-        </div>
-      ) : (
-        <div className="sh-row">
-          {row.wakeMac && !row.up && send ? <button className="rd-btn rd-btn--quiet" onClick={() => send(device.id, "wake", { mac: row.wakeMac }, `Waking ${lanName(row)}…`)}>Wake</button> : null}
-          <button className="rd-btn rd-btn--quiet" onClick={() => setEdit(true)}>Name / room</button>
-        </div>
-      )}
-    </li>
-  );
-}
-
-function HubCard({ device, send, onChanged }) {
-  const s = device.status || {};
-  const state = stateOf(device);
-  const [showOld, setShowOld] = useState(false);
-  const smart = s.agent === "stashr-hub";
-  const { fresh, old } = splitStale(device.lan);
-  const freshPage = useHomePagination(fresh, 24);
-  const oldPage = useHomePagination(old, 16);
-  const groups = groupByRoom(freshPage.items);
-  const up = (device.lan || []).filter((d) => d.up).length;
-  const unnamed = fresh.filter((d) => !d.label && !d.tag).length;
-  const sendHub = smart ? send : null;
-  // The tablet's readings and Wi-Fi list are only live while it is on and scanning. Otherwise they are what it last reported, and say so.
-  const scanAt = Number(s.scan?.at) || 0;
-  const live = device.lanLive !== undefined ? device.lanLive : state !== "off" && scanAt > 0 && Date.now() - scanAt < 15 * 60 * 1000;
-  const lk = live ? "" : "Last known · ";
-  return (
-    <Section title={device.name} subtitle={live ? `${STATE_LABEL[state]} · seen ${ago(device.lastSeen)} · ${up} of ${fresh.length} devices answering${unnamed ? ` · ${unnamed} not named yet` : ""}` : `${STATE_LABEL[state]} · last seen ${ago(device.lastSeen)} · not live`}
-      actions={<><Dot state={live ? state : "off"} /><DeviceMenu device={device} onChanged={onChanged} /></>}>
-      {!live ? <p className="sh-stale" role="status">⚠ {state === "off" ? "This tablet is off or not connected" : "This tablet has not scanned the Wi-Fi lately"}, so nothing here is live. The readings are what it last reported{scanAt ? `, ${ago(scanAt)}` : ""}, and devices it saw then are shown as “last seen”. Turn the tablet on to see the real Wi-Fi.</p> : null}
-      <div className={"sh-chips" + (live ? "" : " is-stale")}>
-        {s.wifi?.rssi ? <span>{lk}Wi-Fi {signalWord(s.wifi.rssi)} ({s.wifi.rssi} dBm)</span> : null}
-        {s.scan?.at ? <span>Last scan {ago(s.scan.at)}{s.scan.ms ? ` (${Math.round(s.scan.ms / 1000)} s)` : ""}</span> : null}
-        {s.scan?.subnet ? <span>{s.scan.subnet}</span> : null}
-        {s.version ? <span>Stashr Hub {s.version}{s.updateWaiting ? " · update waiting for a tap on the tablet" : ""}</span> : null}
-        {s.voice ? <span>🎤 “Hey Stashr” {s.voice === "on" ? "listening" : s.voice}</span> : null}
-      </div>
-      <p className="sh-dim">{smart
-        ? "The tablet finds each device's own name where the device shares it (router, Bonjour, Windows), so a phone keeps its row and your label when its IP changes. Phone-specific details are shown only when that phone is paired with Stashr Hub."
-        : "This tablet runs the older hub app, which only sees IP addresses. Install Stashr Hub from /apps for device names, the camera, voice and speed tests."}</p>
-      <div className="sh-row">
-        <button className="rd-btn rd-btn--quiet" onClick={() => send(device.id, "scan_now", {}, "Scanning the Wi-Fi…")}>Scan now</button>
-        {smart ? <button className="rd-btn rd-btn--quiet" onClick={() => send(device.id, "check_update", {}, "Checking for a Stashr Hub update…")}>Check for update</button> : null}
-        {smart ? <button className="rd-btn rd-btn--quiet" onClick={() => send(device.id, "screen_off", {}, "Putting the tablet screen to sleep…")}>Turn screen off</button> : null}
-      </div>
-      {groups.length ? groups.map(([room, rows]) => (
-        <div className="sh-block" key={room}>
-          <h4>{room}</h4>
-          <ul className="sh-lan">{rows.map((r) => <LanRow key={r.key} device={device} row={r} rows={device.lan} onChanged={onChanged} send={sendHub} />)}</ul>
-        </div>
-      )) : <p className="sh-dim">{live || !old.length ? "No devices seen yet. The first scan takes about a minute." : "No device was seen in the last day. They appear again when the tablet is on and has scanned."}</p>}
-      <HomePagination pagination={freshPage} label="Wi-Fi devices" />
-      {old.length ? (
-        <div className="sh-block">
-          <button className="rd-btn rd-btn--quiet" onClick={() => setShowOld(!showOld)} aria-expanded={showOld}>{showOld ? "Hide" : "Show"} {old.length} device{old.length > 1 ? "s" : ""} not seen for a day</button>
-          {showOld ? <><ul className="sh-lan">{oldPage.items.map((r) => <LanRow key={r.key} device={device} row={r} rows={device.lan} onChanged={onChanged} send={sendHub} />)}</ul><HomePagination pagination={oldPage} label="older Wi-Fi devices" /></> : null}
-        </div>
-      ) : null}
       <Pending commands={device.commands} />
     </Section>
   );
