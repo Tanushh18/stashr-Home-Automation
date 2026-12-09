@@ -49,7 +49,7 @@ function serializeLead(lead) {
         plotInFarukhNagar: lead.plotInFarukhNagar || "", plotManual: !!lead.plotManual,
         category: lead.category || "", status: lead.status || "", requirement: lead.requirement || "",
         address: lead.address || "", budget: lead.budget || "", notes: lead.notes || "",
-        sourceIds: (lead.sourceIds || []).map(asId), origin: lead.origin || "", originId: asId(lead.originId) || null,
+        sourceType: require("../utils/leadSourceType").leadSourceType(lead.origin), sourceIds: (lead.sourceIds || []).map(asId), origin: lead.origin || "", originId: asId(lead.originId) || null,
         sheetDate: lead.sheetDate || null, archived: !!lead.archived,
         alternatePhones: lead.alternatePhones || [], email: lead.email || "", info: lead.info || "",
         updatedByName: lead.updatedByName || "", statusUpdatedAt: lead.statusUpdatedAt || null,
