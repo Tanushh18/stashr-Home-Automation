@@ -289,13 +289,19 @@ async function releaseAnswered(owner) {
 }
 
 
+const pendingQuestionSweepOwners = new Set();
 /** Run a small, database-claimed AI sweep once per minute. It also runs when auto-apply itself is switched off,
  * so already-pending questions are cleaned up after deployment without waiting for a new application. */
 function schedulePendingQuestionSweep(owner, now = now0()) {
+    const ownerKey = String(owner);
+    if (pendingQuestionSweepOwners.has(ownerKey)) return;
     const minute = Math.floor(now / 60000);
-    void automation.claim(`li-question-ai:${owner}:${minute}`).then((claimed) => {
-        if (!claimed) return;
-        setImmediate(() => autoResolvePendingQuestions(owner, { limit: 4 }).catch((e) => console.log("[linkedin] pending-question AI sweep failed:", e.message)));
+    void automation.claim(`li-question-ai:${ownerKey}:${minute}`).then((claimed) => {
+        if (!claimed || pendingQuestionSweepOwners.has(ownerKey)) return;
+        pendingQuestionSweepOwners.add(ownerKey);
+        setImmediate(() => autoResolvePendingQuestions(owner, { limit: 2 })
+            .catch((e) => console.log("[linkedin] pending-question AI sweep failed:", e.message))
+            .finally(() => pendingQuestionSweepOwners.delete(ownerKey)));
     }).catch((e) => console.log("[linkedin] pending-question AI claim failed:", e.message));
 }
 
@@ -733,33 +739,43 @@ async function answerFromTelegram(owner, { replyToId, text, questionId, optionIn
  * Revisit questions already waiting from older runs. Resume rules and the full configured AI chain are retried; a question
  * is either answered, or moved out of the question queue as ignored when no truthful resume-backed answer exists. Never invents facts.
  */
-async function autoResolvePendingQuestions(owner, { limit = 4, complete } = {}) {
-    const cap = Math.max(1, Math.min(10, Number(limit) || 4));
+async function autoResolvePendingQuestions(owner, { limit = 2, complete } = {}) {
+    const cap = Math.max(1, Math.min(5, Number(limit) || 2));
     const pending = await LiQuestion.find({ owner, status: "pending" }).sort({ askedAt: 1, createdAt: 1 }).limit(cap).lean();
     if (!pending.length) return { processed: 0, answered: 0, ignored: 0, remaining: 0, released: 0 };
+
     const settings = await settingsOf(owner);
     const profile = profileOf(settings);
-    const bank = await LiQuestion.find({ owner }).lean();
     let answered = 0, ignored = 0, processed = 0;
-    await Promise.all(pending.map(async (row) => {
+
+    // Run model inference sequentially: the server may be CPU-only and local Ollama can be slow.
+    for (const row of pending) {
         const leaseAt = new Date();
         const leased = await LiQuestion.findOneAndUpdate({
             _id: row._id, owner, status: "pending",
             $or: [{ autoResolvingAt: null }, { autoResolvingAt: { $lt: new Date(Date.now() - 5 * 60 * 1000) } }]
         }, { $set: { autoResolvingAt: leaseAt } }, { returnDocument: "after" }).lean();
-        if (!leased) return;
+        if (!leased) continue;
+
         const field = { label: leased.text, kind: leased.kind || "text", options: leased.options || [], required: true, value: "" };
         let result;
-        try { result = await brain.answerField(field, { profile, bank, complete }); }
-        catch (e) {
-            await LiQuestion.updateOne({ _id: leased._id, status: "pending" }, { $unset: { autoResolvingAt: "" } });
+        try {
+            const bank = await LiQuestion.find({ owner }).lean();
+            result = await brain.answerField(field, { profile, bank, complete });
+        } catch (e) {
+            await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, { $unset: { autoResolvingAt: "" } });
             console.log("[linkedin] auto-answer failed for question:", e.message);
-            return;
+            continue;
         }
+
         if (result.answer !== undefined && result.answer !== null && String(result.answer).trim()) {
             const source = result.source === "bank" ? "learned" : result.source || "llm";
             const saved = await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, {
-                $set: { status: "answered", answer: String(result.answer).slice(0, 1000), source, aiProvider: result.provider || "", confidence: source === "seed" ? 0.8 : 0.85, answeredAt: new Date(), suggestion: "", ignoredReason: "" },
+                $set: {
+                    status: "answered", answer: String(result.answer).slice(0, 1000), source,
+                    aiProvider: result.provider || "", confidence: source === "seed" ? 0.8 : 0.85,
+                    answeredAt: new Date(), suggestion: "", ignoredReason: ""
+                },
                 $unset: { autoResolvingAt: "" }
             });
             if (saved.modifiedCount) {
@@ -769,7 +785,10 @@ async function autoResolvePendingQuestions(owner, { limit = 4, complete } = {}) 
             }
         } else if (result.discard || result.skip) {
             const saved = await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, {
-                $set: { status: "ignored", answer: "", source: "profile", aiProvider: "", confidence: 0, suggestion: "", ignoredReason: String(result.reason || "No truthful resume-backed answer is available.").slice(0, 240) },
+                $set: {
+                    status: "ignored", answer: "", source: "profile", aiProvider: "", confidence: 0,
+                    suggestion: "", ignoredReason: String(result.reason || "No truthful resume-backed answer is available.").slice(0, 240)
+                },
                 $unset: { autoResolvingAt: "" }
             });
             if (saved.modifiedCount) {
@@ -779,7 +798,8 @@ async function autoResolvePendingQuestions(owner, { limit = 4, complete } = {}) 
         } else {
             await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, { $unset: { autoResolvingAt: "" } });
         }
-    }));
+    }
+
     const released = await releaseAnswered(owner);
     const remaining = await LiQuestion.countDocuments({ owner, status: "pending" });
     return { processed, answered, ignored, remaining, released };
