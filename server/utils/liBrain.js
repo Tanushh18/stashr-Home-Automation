@@ -131,17 +131,55 @@ function modelPrompt(field, profile, bank = [], { cloud = false } = {}) {
         (field.options && field.options.length ? `\nOptions: ${field.options.map((o) => JSON.stringify(o)).join(", ")}` : "");
 }
 
-async function askModel(field, profile, bank, { complete = ai.complete, local = false } = {}) {
+async function askModel(field, profile, bank, { complete = ai.complete, completeAll = null, local = false } = {}) {
     if (PERSONAL.test(field.label)) return null;
-    const prompt = modelPrompt(field, profile, bank, { cloud: !local });   // only the local model sees who you are; the cloud ones get the trimmed prompt
-    // The form waits for the cloud models only; the local model (slow on a 1-core server) runs later, for suggestions (see suggest).
-    const r = await complete(SYSTEM, prompt, local ? { maxTokens: 150, only: "local" } : { maxTokens: 150, prefer: "groq", exclude: "local" }).catch(() => null);
+    const prompt = modelPrompt(field, profile, bank, { cloud: !local });
+    // Real requests compare every configured cloud provider/key and every installed local Ollama model.
+    // Unit tests and explicit injected callers can still provide a single deterministic completion function.
+    const fanOut = !local && (completeAll || (complete === ai.complete ? ai.completeAll : null));
+    if (fanOut) {
+        const prompts = {
+            cloud: modelPrompt(field, profile, bank, { cloud: true }),
+            local: modelPrompt(field, profile, bank, { cloud: false })
+        };
+        const replies = await fanOut(SYSTEM, prompts, { maxTokens: 150, consumer: "linkedin" }).catch(() => []);
+        const valid = [];
+        for (const reply of replies || []) {
+            const raw = String(reply && reply.text || "");
+            let parsed = null;
+            try { parsed = JSON.parse((/\{[\s\S]*\}/.exec(raw) || [""])[0]); } catch { /* invalid model output */ }
+            if (!parsed || parsed.sure !== true || !parsed.answer || /^unknown$/i.test(String(parsed.answer).trim())) continue;
+            const answer = fit(parsed.answer, field);
+            if (answer !== null) valid.push({ answer, provider: reply.provider || "AI", model: reply.model || "" });
+        }
+        if (!valid.length) return null;
+        const groups = new Map();
+        for (const item of valid) {
+            const key = String(item.answer).trim().toLocaleLowerCase();
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(item);
+        }
+        const ranked = [...groups.values()].sort((a, b) => b.length - a.length);
+        // If models disagree evenly, do not guess. One validated answer is enough when the other models decline to answer.
+        if (ranked.length > 1 && ranked[0].length === ranked[1].length) return null;
+        const winner = ranked[0];
+        return {
+            answer: winner[0].answer,
+            provider: [...new Set(winner.map((x) => x.provider))].join(" + "),
+            modelCount: winner.length,
+            checkedModels: replies.length
+        };
+    }
+
+    const r = await complete(SYSTEM, prompt, local
+        ? { maxTokens: 150, only: "local" }
+        : { maxTokens: 150, prefer: "groq", exclude: "local", consumer: "linkedin" }).catch(() => null);
     if (!r || !r.text) return null;
     let j = null;
     try { j = JSON.parse((/\{[\s\S]*\}/.exec(r.text) || [""])[0]); } catch { return null; }
     if (!j || j.sure !== true || !j.answer || /^unknown$/i.test(String(j.answer).trim())) return null;
-    const a = fit(j.answer, field);
-    return a === null ? null : { answer: a, provider: r.provider };
+    const answer = fit(j.answer, field);
+    return answer === null ? null : { answer, provider: r.provider, modelCount: 1, checkedModels: 1 };
 }
 
 /**
@@ -191,9 +229,9 @@ async function answerField(field, { profile, bank, complete } = {}) {
     return { pending: true, fact: s ? s.fact : null };
 }
 
-/** The local model's guess for a question that waits for you, or null. Never personal questions; never filled in by itself. */
-async function suggest(field, profile, bank, { complete = ai.complete } = {}) {
-    const m = await askModel(field, profile, bank, { complete, local: true });
+/** All-provider AI suggestion for a question that waits for you, or null when no model can validate it. */
+async function suggest(field, profile, bank, options = {}) {
+    const m = await askModel(field, profile, bank, options);
     return m ? m.answer : null;
 }
 
