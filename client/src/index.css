@@ -106,3 +106,10 @@ body {
     overscroll-behavior-y: auto;
   }
 }
+
+
+/* Keep the first page heading clear of the mobile app chrome and status-bar inset. */
+@media (max-width: 760px) {
+  .app-main { padding-top: max(.5rem, env(safe-area-inset-top, 0px)); }
+  .app-main > *:first-child { scroll-margin-top: calc(var(--nav-h, 56px) + env(safe-area-inset-top, 0px) + .5rem); }
+}
