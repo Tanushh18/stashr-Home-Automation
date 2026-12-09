@@ -49,7 +49,10 @@ export function navGroups(profile) {
       items: [
         ...(f.photos !== false ? [{ to: "/photos", label: "Photos", icon: "image" }] : []),
         ...(on(f, "chat") ? [{ to: "/chat", label: "Chat", icon: "chat" }] : []),
-        ...(on(f, "smartHome") ? [{ to: "/smart-home", label: "Smart home", icon: "tv" }, { to: "/places", label: "Places by phone", icon: "pin" }] : []),
+        ...(on(f, "smartHome") ? [{ to: "/devices", label: "Devices", icon: "tv", children: [
+          { to: "/devices/tv", label: "TV", icon: "tv" },
+          { to: "/devices/phones", label: "Phones", icon: "pin" },
+        ] }] : []),
         ...(on(f, "smartHome") ? [{ to: "/messaging", label: "Messaging", icon: "send", children: [
           { to: "/whatsapp", label: "WhatsApp sender", icon: "send" },
           { to: "/sms", label: "SMS sender", icon: "sms" }
