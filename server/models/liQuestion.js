@@ -5,7 +5,7 @@ const liQuestionSchema = new mongoose.Schema({
     owner: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
     text: { type: String, required: true },               // the question as the form shows it
     norm: { type: String, required: true },               // lower-cased, punctuation removed (what matching uses)
-    kind: { type: String, enum: ["text", "number", "choice", "select", "check"], default: "text" },
+    kind: { type: String, enum: ["text", "number", "choice", "select", "check", "multi"], default: "text" },
     options: { type: [String], default: [] },
     answer: { type: String, default: null },
     source: { type: String, enum: ["seed", "profile", "telegram", "web", "llm", "learned"], default: "telegram" },
