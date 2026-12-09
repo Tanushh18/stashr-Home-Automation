@@ -14,7 +14,7 @@ const ai = require("./aiAssistant");
 
 const STOP = new Set("a an the of to in on for and or with your you do are is be have has what how many much please enter this that at as by from our we can will would any if which".split(" "));
 const MATCH = 0.72;                        // how close two questions must be to share an answer
-const PERSONAL = /salary|ctc|compensation|stipend|notice|relocat|sponsor|visa|gender|disabilit|veteran|race|ethnic|religion|caste|date of birth|age\b|marital|address|aadhaar|pan\b|passport|reference|referr/i;
+const PERSONAL = /salary|ctc|compensation|stipend|notice|relocat|sponsor|visa|gender|disabilit|veteran|race|ethnic|religion|caste|date of birth|age\b|marital|address|aadhaar|pan\b|passport|reference|referr|nationality|citizenship|pronoun|sexual orientation|sexual identity|military service|criminal record/i;
 
 function norm(text) {
     return String(text || "").toLowerCase().replace(/\*/g, " ").replace(/[^a-z0-9+#. ]/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
@@ -92,25 +92,54 @@ function bestMatch(bank, n, kind) {
     return best && best.score >= MATCH ? best : null;
 }
 
-const SYSTEM = "You fill in job application forms for one candidate. Answer ONLY from the candidate profile and resume given. " +
-    "Reply with JSON only: {\"answer\": string, \"sure\": true|false}. For a choice question the answer must be exactly one of the options. " +
-    "For a number question answer with digits only. If the profile does not say, or the question is about salary, notice period, relocation, " +
-    "visa/sponsorship, personal identity, references or anything you would have to guess, reply {\"answer\": \"UNKNOWN\", \"sure\": false}. Never invent experience.";
+const SYSTEM = "You complete one candidate's job application. Use only facts explicitly supported by the supplied resume/profile and saved answers. " +
+    "Write concise, natural first-person answers for text fields, and exact valid options for choices. For numeric fields return digits only. " +
+    "Never invent a skill, project, employer, qualification, duration, achievement, preference, salary, notice period, relocation choice, " +
+    "visa/work-authorisation fact, identity or personal detail. Do not turn total experience into experience with a specific skill. " +
+    "Return JSON only with answer, sure, and evidence fields. Evidence must be a short phrase copied exactly from Candidate facts or a prior saved answer. " +
+    "When evidence is insufficient, use answer UNKNOWN, sure false, and an empty evidence string.";
 
 /** Asks the AI model. -> { answer, provider } or null (no key, not sure, or no fitting answer). */
 /** What a cloud model (Groq, Gemini, ...) must never see: who you are, where you work and study, contact and links. */
 const CLOUD_HIDE = /name|e-?mail|phone|mobile|whatsapp|linkedin|github|portfolio|website|company|employer|organi[sz]ation|university|college|school|institute|cgpa|gpa|percent|city|location|reside|based|live in|state|country|pin ?code|zip|address|current ctc|expected/i;
 
+/** Remove identifying values from free-form resume text and saved answers before a cloud provider sees them. */
+function redactPrivateText(value, profile) {
+    let out = String(value || "");
+    const privateValues = [
+        profile.fullName, profile.firstName, profile.lastName, profile.email, profile.phone, profile.cgpa,
+        profile.currentCompany, profile.university, profile.city, profile.state, profile.country,
+        ...(profile.employers || [])
+    ].filter((v) => v !== null && v !== undefined && String(v).trim().length >= 3).map((v) => String(v).trim()).sort((a, b) => b.length - a.length);
+    for (const value of privateValues) {
+        const needle = value.toLowerCase();
+        while (needle && out.toLowerCase().includes(needle)) {
+            const index = out.toLowerCase().indexOf(needle);
+            out = out.slice(0, index) + "[redacted]" + out.slice(index + value.length);
+        }
+    }
+    return out.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[redacted email]")
+        .replace(/\b(?:\+?\d[\d ()-]{8,}\d)\b/g, "[redacted phone]")
+        .replace(/https?:\/\/\S+/gi, "[redacted link]");
+}
+
 /** The compact facts the model sees (a small local model answers faster with a short prompt; the bank adds what you told it).
  *  { cloud: true } keeps only what does not identify you (experience, skills, open to on-site/remote): it is what leaves the server. */
 function factsOf(p, { cloud = false } = {}) {
-    const skills = Object.entries(p.skillYears || {}).filter(([, y]) => Number(y) > 0).map(([k, y]) => `${k} ${y}y`).join(", ");
+    const skills = Object.entries(p.skillYears || {}).filter(([, y]) => Number(y) > 0).map(([k, y]) => k + " " + y + "y").join(", ");
     const no = Object.entries(p.skillYears || {}).filter(([, y]) => Number(y) === 0).map(([k]) => k).join(", ");
-    const line = (k, v) => (v === null || v === undefined || v === "" ? "" : `${k}: ${Array.isArray(v) ? v[0] : v}\n`);
+    const line = (k, v) => (v === null || v === undefined || v === "" ? "" : k + ": " + (Array.isArray(v) ? v.join("; ") : v) + "\n");
     if (cloud) {
-        return line("Total experience (years)", p.totalExperienceYears) + line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
-            line("Open to remote", p.openToRemote === true ? "yes" : "") + line("Languages", "English (professional), Hindi (native)") +
-            line("Skills with years", skills) + line("Skills NOT on the resume", no);
+        // Send career facts without identifying contact, employer, university, or location details.
+        const summary = redactPrivateText(p.resumeSummary, p);
+        return line("Total experience (years)", p.totalExperienceYears) +
+            line("Degree", p.degree) +
+            line("Certifications", (p.certifications || []).join("; ")) +
+            line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
+            line("Open to hybrid", p.openToHybrid === true ? "yes" : p.openToHybrid === false ? "no" : "") +
+            line("Open to remote", p.openToRemote === true ? "yes" : p.openToRemote === false ? "no" : "") +
+            line("Languages", "English (professional), Hindi (native)") +
+            line("Skills with years", skills) + line("Skills NOT on the resume", no) + line("Resume summary (identifiers removed)", summary);
     }
     return line("Name", p.fullName) + line("Location", [p.city, p.state, p.country].filter(Boolean).join(", ")) + line("Total experience (years)", p.totalExperienceYears) +
         line("Current company", p.currentCompany) + line("Current title", p.currentTitle) + line("Highest education", p.highestEducation) + line("Degree", p.degree) +
@@ -126,22 +155,76 @@ function modelPrompt(field, profile, bank = [], { cloud = false } = {}) {
     const shareable = (q) => !cloud || !(PERSONAL.test(q.text) || CLOUD_HIDE.test(q.text));
     const known = bank.filter((q) => q.status === "answered" && q.answer && q.norm !== n && shareable(q))
         .map((q) => ({ q, s: similarity(q.norm || norm(q.text), n) })).sort((a, b) => b.s - a.s).slice(0, 8)
-        .map(({ q }) => `- ${q.text} => ${q.answer}`).join("\n");
+        .map(({ q }) => `- ${cloud ? redactPrivateText(q.text, profile) : q.text} => ${cloud ? redactPrivateText(q.answer, profile) : q.answer}`).join("\n");
     return `Candidate facts:\n${factsOf(profile, { cloud })}\nSimilar questions already answered:\n${known || "(none)"}\n\nQuestion: ${field.label}\nType: ${field.kind}` +
         (field.options && field.options.length ? `\nOptions: ${field.options.map((o) => JSON.stringify(o)).join(", ")}` : "");
 }
 
-async function askModel(field, profile, bank, { complete = ai.complete, local = false } = {}) {
+async function askModel(field, profile, bank, { complete = ai.complete, local = false, providers = null } = {}) {
     if (PERSONAL.test(field.label)) return null;
-    const prompt = modelPrompt(field, profile, bank, { cloud: !local });   // only the local model sees who you are; the cloud ones get the trimmed prompt
-    // The form waits for the cloud models only; the local model (slow on a 1-core server) runs later, for suggestions (see suggest).
-    const r = await complete(SYSTEM, prompt, local ? { maxTokens: 150, only: "local" } : { maxTokens: 150, prefer: "groq", exclude: "local" }).catch(() => null);
-    if (!r || !r.text) return null;
-    let j = null;
-    try { j = JSON.parse((/\{[\s\S]*\}/.exec(r.text) || [""])[0]); } catch { return null; }
-    if (!j || j.sure !== true || !j.answer || /^unknown$/i.test(String(j.answer).trim())) return null;
-    const a = fit(j.answer, field);
-    return a === null ? null : { answer: a, provider: r.provider };
+    const prompt = modelPrompt(field, profile, bank, { cloud: !local });
+    const parse = (r) => {
+        if (!r || !r.text) return null;
+        let j = null;
+        const json = String(r.text).match(/\{[\s\S]*\}/);
+        try { j = json ? JSON.parse(json[0]) : null; } catch { return null; }
+        if (!j || j.sure !== true || !j.answer || /^unknown$/i.test(String(j.answer).trim())) return null;
+        // A model must cite a verbatim phrase from the supplied resume facts/known answer bank; this rejects confident guesses.
+        const evidence = norm(j.evidence || "");
+        const evidenceSource = norm(String(prompt).split("\n\nQuestion:")[0]);
+        if (evidence.length < 6 || !evidenceSource.includes(evidence)) return null;
+        const answer = fit(j.answer, field);
+        return answer === null ? null : { answer, provider: r.provider || "unknown" };
+    };
+
+    // Production cloud mode collects one response from every configured key/provider. The gateway continues after
+    // a non-empty UNKNOWN response, so every Groq key and other configured cloud provider gets a chance.
+    if (!local && complete === ai.complete) {
+        const responses = await complete(SYSTEM, prompt, {
+            maxTokens: 220, prefer: "groq", exclude: "local", consumer: "linkedin", collectAll: true
+        }).catch(() => null);
+        for (const response of (Array.isArray(responses) ? responses : responses ? [responses] : [])) {
+            const answer = parse(response);
+            if (answer) return answer;
+        }
+        return null;
+    }
+
+    // Production local mode discovers installed Ollama models and tries each until a resume-evidenced answer fits.
+    if (local && complete === ai.complete) {
+        const models = await ai.localModels().catch(() => []);
+        for (const model of models) {
+            const response = await complete(SYSTEM, prompt, {
+                maxTokens: 180, only: "local", model, consumer: "linkedin"
+            }).catch(() => null);
+            const answer = parse(response);
+            if (answer) return answer;
+        }
+        return null;
+    }
+
+    // Injected test/custom completions can specify a provider list. Otherwise preserve the Groq-first completion contract.
+    if (Array.isArray(providers) && providers.length) {
+        const providerIds = local ? ["local"] : [...new Set(["groq", ...providers.filter((id) => id !== "groq" && id !== "local")])];
+        for (const provider of providerIds) {
+            const response = await complete(SYSTEM, prompt, { maxTokens: 220, only: provider, consumer: "linkedin" }).catch(() => null);
+            const answer = parse(response);
+            if (answer) return answer;
+        }
+        return null;
+    }
+
+    const response = await complete(SYSTEM, prompt, local
+        ? { maxTokens: 180, only: "local", model: process.env.OLLAMA_MODEL || "stashr-qwen", consumer: "linkedin" }
+        : { maxTokens: 220, prefer: "groq", exclude: "local", consumer: "linkedin" }).catch(() => null);
+    if (Array.isArray(response)) {
+        for (const candidate of response) {
+            const answer = parse(candidate);
+            if (answer) return answer;
+        }
+        return null;
+    }
+    return parse(response);
 }
 
 /**
@@ -151,44 +234,73 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
 async function answerField(field, { profile, bank, complete } = {}) {
     const n = norm(field.label);
     if (!n) return { skip: true };
-    // Several check boxes under one question ("Which tech stack…"): the options that are skills on the resume, if any are.
+
+    // Previously dismissed unsupported/personal fields stay out of Telegram and do not block later applications.
+    const ignored = (bank || []).find((q) => q.status === "ignored" && q.kind === field.kind && similarity(q.norm || norm(q.text), n) >= MATCH);
+    if (ignored) return { skip: true, ignored: true };
+
+    // For a multi-select skills field, select only skills explicitly present in the resume/skill map.
     if (field.kind === "multi") {
         const mine = bestMatch(bank, n, "multi");
-        if (mine && mine.q.answer) return { answer: mine.q.answer, source: "bank", questionId: mine.q._id };
-        const picks = (field.options || []).filter((o) => { const h = seed.skillsIn(profile, o); return h.length && h.some((x) => x.yrs > 0); });
+        if (mine && mine.q.answer) {
+            const source = mine.q.source === "llm" || mine.q.source === "learned" ? "learned" : mine.q.source || "bank";
+            return { answer: mine.q.answer, source, questionId: mine.q._id };
+        }
+        const picks = (field.options || []).filter((o) => {
+            const hits = seed.skillsIn(profile, o);
+            return hits.length && hits.some((x) => Number(x.yrs) > 0);
+        });
         if (picks.length) return { answer: picks.join("; "), source: "seed", rule: "multi_skills" };
         if (field.value && String(field.value).trim()) return { skip: true };
-        return field.required ? { pending: true, fact: null } : { skip: true };
+        return { skip: true, discard: true, reason: "No multi-select option is evidenced by the resume." };
     }
-    // Your saved written answers count like the bank (matched the same way; any bank entry with the same words wins).
+
     const seeded = seed.SEED_QA.map((x) => ({ _id: null, norm: norm(x.text), kind: "text", status: "answered", answer: x.answer, source: "seed" }));
-    const s = seed.seedAnswer(field.label, profile);
-    // Answers the resume rules wrote earlier are always worked out again (a fixed rule or a changed fact never leaves an old answer behind); your own and learned answers stay.
-    const hit = bestMatch([...seeded, ...bank.filter((q) => q.source !== "seed" && q.source !== "profile")], n, field.kind);
+    const rule = seed.seedAnswer(field.label, profile);
+
+    // Saved candidate-provided answers win; stale generated seed/profile answers are recalculated from current facts.
+    const hit = bestMatch([...seeded, ...(bank || []).filter((q) => q.source !== "seed" && q.source !== "profile")], n, field.kind);
     if (hit) {
-        const a = fit(hit.q.answer, field);
-        if (a !== null) return { answer: a, source: hit.q.source === "llm" ? "learned" : "bank", questionId: hit.q._id };
-    }
-    if (s && s.answer !== null) {
-        // A rule may give a few acceptable wordings ("Bachelor's Degree", "B.Tech"...): the first one the field takes is used.
-        const vals = Array.isArray(s.answer) ? s.answer : [s.answer];
-        for (const v of vals) {
-            const a = fit(v, field);
-            if (a !== null) return { answer: a, source: "seed", rule: s.key };
+        const answer = fit(hit.q.answer, field);
+        if (answer !== null) {
+            const source = hit.q.source === "llm" || hit.q.source === "learned" ? "learned" : hit.q.source || "bank";
+            return { answer, source, questionId: hit.q._id };
         }
-        // A long dropdown (countries, cities): the tablet reads only its first options, so the answer goes as it is and the
-        // tablet scrolls the open list to it.
-        if (field.kind === "select" && (field.options || []).length >= 8 && ["country", "phone_code", "city", "city_pref", "citizenship"].includes(s.key))
-            return { answer: String(vals[0]), source: "seed", rule: s.key };
     }
-    if (field.value && String(field.value).trim()) return { skip: true };        // LinkedIn filled it from the profile (email, phone, resume)
-    if (s && s.fact) return { pending: true, fact: s.fact };                         // a profile fact we do not know: ask you
-    const m = await askModel(field, profile, bank, { complete });
-    // A cloud model's sure answer is used. The small local model never fills a form by itself: its guess is offered to you in
-    // Telegram as a one-tap answer (see suggest; on held-out questions it is right about half the time).
-    if (m && m.provider !== "local") return { answer: m.answer, source: "llm", provider: m.provider };
+
+    if (rule && rule.answer !== null && rule.answer !== undefined) {
+        const values = Array.isArray(rule.answer) ? rule.answer : [rule.answer];
+        for (const value of values) {
+            const answer = fit(value, field);
+            if (answer !== null) return { answer, source: "seed", rule: rule.key };
+        }
+        // Country/city dropdowns can be long; the tablet can scroll to an exact known answer.
+        if (field.kind === "select" && (field.options || []).length >= 8 && ["country", "phone_code", "city", "city_pref", "citizenship"].includes(rule.key)) {
+            return { answer: String(values[0]), source: "seed", rule: rule.key };
+        }
+    }
+
+    if (field.value && String(field.value).trim()) return { skip: true }; // LinkedIn already filled a value from the candidate profile.
+
+    // Unknown sensitive/profile facts are never outsourced to an AI model or invented.
+    if (rule && rule.fact) return { skip: true, discard: true, reason: "This personal/profile fact is not present in the saved resume or answer bank." };
+    if (PERSONAL.test(field.label)) return { skip: true, discard: true, reason: "Personal or demographic information is not required to represent the resume and was not answered from saved facts." };
+
+    // A specific skill-duration question must use that skill's own resume fact. The candidate's total experience is not substituted.
+    const experienceQuestion = /(?:years?|duration|how many).{0,55}(?:experience|proficien|hands.?on)|(?:experience|proficien).{0,55}(?:years?|with|in|using)/i.test(field.label);
+    const skillHits = seed.skillsIn(profile, field.label);
+    if (experienceQuestion && !rule?.answer && !skillHits.length && !/total|overall|professional experience/i.test(field.label)) {
+        return { skip: true, discard: true, reason: "The requested skill or duration is not evidenced by the resume; no experience was invented." };
+    }
+
+    // Try every configured cloud provider (Groq first, then the others, rotating all configured keys), then local Ollama.
+    const cloud = await askModel(field, profile, bank || [], { complete });
+    if (cloud) return { answer: cloud.answer, source: "llm", provider: cloud.provider };
+    const local = await askModel(field, profile, bank || [], { complete, local: true });
+    if (local) return { answer: local.answer, source: "llm", provider: local.provider || "local" };
+
     if (!field.required) return { skip: true };
-    return { pending: true, fact: s ? s.fact : null };
+    return { skip: true, discard: true, reason: "No configured AI model produced a resume-grounded answer; the field was left blank instead of guessing." };
 }
 
 /** The local model's guess for a question that waits for you, or null. Never personal questions; never filled in by itself. */

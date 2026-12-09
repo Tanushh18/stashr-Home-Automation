@@ -35,7 +35,7 @@ const STATUS_TEXT = {
     "no searches set": "no searches are set",
     "searched recently": "nothing in line; it searches again soon",
 };
-const SOURCE = { telegram: "you (Telegram)", web: "you (website)", seed: "resume rules", profile: "profile", llm: "AI model", learned: "learned" };
+const SOURCE = { telegram: "you (Telegram)", web: "you (website)", seed: "resume rules", profile: "profile", llm: "AI answered", learned: "AI answered (learned)" };
 const FILTERS = [["all", "All"], ["needs_answer", "Waiting for you"], ["applied", "Applied"], ["ready", "Dry run"], ["found", "In line"], ["failed", "Failed"], ["skipped", "Skipped"]];
 const when = (v) => (v ? new Date(v).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "");
 
@@ -109,7 +109,8 @@ function QuestionRow({ q, onSaved }) {
         </span>
       </td>
       <td>
-        {q.status === "pending" ? <span className="wa-pill is-warn">waiting</span> : SOURCE[q.source] || q.source}
+        {q.status === "pending" ? <span className="wa-pill is-warn">waiting</span> : q.status === "ignored" ? <span className="wa-pill">ignored · not in resume</span> : (q.source === "llm" || q.source === "learned") ? <span className="wa-pill">AI answered{q.aiProvider ? ` · ${q.aiProvider}` : ""}</span> : SOURCE[q.source] || q.source}
+        {q.status === "ignored" && q.ignoredReason ? <div className="wa-muted">{q.ignoredReason}</div> : null}
         {q.status === "pending" ? <div><button className="rd-btn" disabled={suggesting || busy} onClick={suggest}>{suggesting ? "Preparing suggestion…" : suggestionSource && v ? "Regenerate suggestion" : "Try AI suggestion"}</button><div className="wa-muted">AI drafts from your resume and saved answers. Review or edit the answer before saving.</div></div> : null}
         {suggestionSource ? <div className="wa-muted">{suggestionSource}</div> : null}
         {q.sentUses ? <div className="wa-muted">in {q.sentUses} sent</div> : null}
@@ -306,7 +307,7 @@ export default function LinkedInApply() {
   const s = data.settings || {};
   const c = data.counts || {};
   const pending = data.questions.filter((q) => q.status === "pending");
-  const known = data.questions.filter((q) => q.status !== "pending");
+  const known = data.questions.filter((q) => q.status === "answered");
   const pendingPg = pageOf(pending, pendPage, pendSize);
   const knownPg = pageOf(known, knownPage, knownSize);
   const jobRows = (jobsData && jobsData.jobs) || [];
@@ -329,7 +330,7 @@ export default function LinkedInApply() {
 
   return (
     <div className="rd-page wa-page">
-      <header className="rd-pagehead"><h1>Job auto-apply: LinkedIn and Naukri</h1><p>The tablet searches LinkedIn (and Naukri) for jobs that fit your resume and fills their Easy Apply forms. Unknown questions get an AI draft from your saved resume and answer bank when it can. Review or edit each draft before saving; personal details it cannot verify are still left for you. It learns every night.</p></header>
+      <header className="rd-pagehead"><h1>Job auto-apply: LinkedIn and Naukri</h1><p>The tablet searches LinkedIn (and Naukri) for jobs that fit your resume and fills their Easy Apply forms. Every configured AI provider plus the local model is tried for resume-backed answers. Unsupported or personal fields are left blank and removed from the question queue rather than guessed; required fields may still prevent a form from submitting. It learns every night.</p></header>
       {error ? <p className="wa-error">{error}</p> : null}
 
       <Section id="linkedin-send-control" title={!s.enabled ? "Off" : s.submit ? "On: applying" : "On: dry run (fills forms, never submits)"}
@@ -345,6 +346,8 @@ export default function LinkedInApply() {
           <span><b>{(c.found || 0) + (c.queued || 0)}</b> in line</span>
           <span><b>{c.needs_answer || 0}</b> waiting for you</span>
           <span><b>{pending.length}</b> questions to answer</span>
+          <span><b>{data.questionStats?.aiAnswered || 0}</b> AI answered</span>
+          <span><b>{data.questionStats?.ignored || 0}</b> unsupported skipped</span>
         </div>
       </Section>
 
@@ -354,7 +357,7 @@ export default function LinkedInApply() {
         ready: nk.ready || 0 }} /> : null}
 
       {pending.length ? (
-        <Section id="linkedin-questions" title="Questions waiting for you" subtitle="Each unanswered field gets a resume-grounded AI draft when possible (Groq/cloud first, your trained local model as fallback). Review or edit before saving; personal or unknown facts are never guessed.">
+        <Section id="linkedin-questions" title="Questions waiting for you" subtitle="Stashr now tries every configured AI provider and the local model against your resume. Supported answers are filled automatically; personal, irrelevant and unsupported facts are dismissed instead of guessed or sent to Telegram.">
           <div className="wa-table-wrap"><table className="wa-table"><tbody>{pendingPg.rows.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} />)}</tbody></table></div>
           <Pager page={pendingPg.page} pages={pendingPg.pages} total={pending.length} pageSize={pendSize} shown={pendingPg.rows.length} onPage={setPendPage} onSize={(n) => { setPendSize(n); setPendPage(1); }} />
         </Section>
