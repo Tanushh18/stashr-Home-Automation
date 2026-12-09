@@ -36,6 +36,7 @@ async function localModels({ fetchImpl = fetch, force = false } = {}) {
         if (response.ok) installed = (body.models || []).map((m) => String(m.name || m.model || "").trim()).filter(Boolean);
     } catch { /* configured models remain usable if the tags endpoint is unavailable */ }
     const models = [...new Set([...configured, ...installed])];
+    if (!models.length) models.push(process.env.OLLAMA_MODEL || "stashr-qwen");
     localTagsCache = { at: Date.now(), models };
     return [...models];
 }
