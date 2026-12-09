@@ -26,6 +26,12 @@ const ago = (d) => {
   return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
 };
 const tomorrowNine = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); };
+const leadSourceType = (origin) => {
+  const value = String(origin || "").normalize("NFKC").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  if (value.includes("construction")) return "Construction form";
+  if (value.includes("sale") && (value.includes("lead") || value === "sale")) return "Sale of flat";
+  return "";
+};
 const STATUS_TONE = { scheduled: "is-warn", sending: "is-warn", sent: "is-ok", done: "is-ok", failed: "is-bad", cancelled: "is-dim", overdue: "is-bad", expired: "is-bad", unpaid: "is-warn", paid: "is-ok", active: "is-ok", on: "is-ok", off: "is-dim", running: "is-warn" };
 const EMPTY = () => ({ kind: "reminder", title: "", text: "", contact: "", phone: "", name: "", at: localInput(Date.now() + 3600000), repeatDays: 0, leads: [], withLead: true });
 
@@ -47,13 +53,13 @@ function LeadPicker({ leads, onChange }) {
       <span>Link leads <small className="bl-dim">optional · one or more (up to 10) · Stashr Leads or the Leads app</small></span>
       {leads.length > 0 && (
         <div className="rm-lead-chips">
-          {leads.map((l) => <span key={l.id} className="rm-lead-chip">🏠 {l.name || l.phone || "Lead"}{l.phone ? ` · ${l.phone}` : ""}<button type="button" aria-label="Remove lead" onClick={() => onChange(leads.filter((x) => x.id !== l.id))}>×</button></span>)}
+          {leads.map((l) => <span key={l.id} className="rm-lead-chip">🏠 {l.name || l.phone || "Lead"}{l.phone ? ` · ${l.phone}` : ""}{l.sourceType && <small>{l.sourceType}</small>}<button type="button" aria-label="Remove lead" onClick={() => onChange(leads.filter((x) => x.id !== l.id))}>×</button></span>)}
         </div>
       )}
       {!full && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={leads.length ? "Add another lead…" : "Search by name, number or list"} />}
       {rows.length > 0 && (
         <ul className="rm-suggest">
-          {rows.filter((l) => !have.has(l.id)).map((l) => <li key={l.id}><button type="button" onClick={() => { onChange([...leads, l]); setQ(""); setRows([]); }}>{l.name || "No name"} · {l.phone}{l.list ? ` · ${l.list}` : ""}</button></li>)}
+          {rows.filter((l) => !have.has(l.id)).map((l) => <li key={l.id}><button type="button" onClick={() => { onChange([...leads, l]); setQ(""); setRows([]); }}>{l.name || "No name"} · {l.phone}{l.sourceType ? ` · ${l.sourceType}` : l.list ? ` · ${l.list}` : ""}</button></li>)}
         </ul>
       )}
     </div>
@@ -147,7 +153,7 @@ function ReminderCard({ r, onEdit, onChanged }) {
           {r.status === "scheduled" && <span>🕒 {fmt(r.dueAt)}</span>}
           <span>🔁 {r.repeatDays ? `Every ${r.repeatDays} day${r.repeatDays === 1 ? "" : "s"}` : "Once"}</span>
           <span>📤 Sent {r.sentCount}×{r.lastSentAt ? ` · ${ago(r.lastSentAt)}` : ""}</span>
-          {(r.leads || (r.lead ? [r.lead] : [])).map((l) => <span key={l.id} className="rm-lead-chip">🏠 {l.name || l.phone || "Lead"}</span>)}
+          {(r.leads || (r.lead ? [r.lead] : [])).map((l) => <span key={l.id} className="rm-lead-chip">🏠 {l.name || l.phone || "Lead"}{l.sourceType ? ` · ${l.sourceType}` : ""}</span>)}
         </div>
         {r.error && <p className="rm-err">{r.error}</p>}
       </div>
@@ -265,7 +271,9 @@ export default function Reminders() {
     const ids = (params.get("lead") || "").split(",").filter(Boolean);
     if (!ids.length) return null;
     const names = (params.get("leadName") || "").split("|");
-    return ids.slice(0, 10).map((id, i) => ({ id, name: names[i] || "", phone: "" }));
+    const phones = (params.get("leadPhone") || "").split("|");
+    const origins = (params.get("leadOrigin") || "").split("|");
+    return ids.slice(0, 10).map((id, i) => ({ id, name: names[i] || "", phone: phones[i] || "", origin: origins[i] || "", sourceType: leadSourceType(origins[i]) }));
   }, [params]);
   const go = (t) => { setTab(t); const p = new URLSearchParams(params); p.set("tab", t); setParams(p, { replace: true }); };
   return (
