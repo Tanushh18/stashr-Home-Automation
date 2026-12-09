@@ -513,8 +513,8 @@ describe("automatic resume question resolution", () => {
 
     test("AI answer metadata is saved when a confident model answers a pending question", async () => {
         await LiSettings.updateOne({ owner }, { $set: { enabled: true } }, { upsert: true });
-        const text = "Have you mentored junior developers?";
-        const q = await LiQuestion.create({ owner, text, norm: brain.norm(text), kind: "choice", options: ["Yes", "No"], status: "pending" });
+        const text = "Describe a time you resolved an ambiguous technical delivery problem.";
+        const q = await LiQuestion.create({ owner, text, norm: brain.norm(text), kind: "text", options: [], status: "pending" });
         const stats = await li.autoAnswerPending(owner, { limit: 10 });
         // With no live API keys a model is allowed to decline; the question remains pending, not fabricated.
         assert.equal(stats.checked, 1);
