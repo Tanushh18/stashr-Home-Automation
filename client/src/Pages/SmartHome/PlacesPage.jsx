@@ -6,6 +6,8 @@ import { errorMessage } from "../Render/renderUtils";
 import { getPlacesByPhone, getModelStatus, renameLearnedPlace } from "../../api/client";
 import { ago } from "../../lib/smartHome";
 import ModelSwitch from "./ModelSwitch";
+import { HouseMapCard } from "./HouseMap";
+import { TrailCard } from "./TrailMap";
 import "../Render/RenderDashboard.css";
 import "./SmartHome.css";
 
@@ -125,6 +127,8 @@ export default function PlacesPage() {
         </div>
       </header>
       {error ? <p className="sh-bad" role="alert">{error}</p> : null}
+      <HouseMapCard />
+      <TrailCard />
       {!data && !error ? <p className="sh-dim">Loading…</p> : null}
       {data && data.pending ? <p className="sh-dim">Routines appear after tonight's training (03:00).</p> : null}
       {data && !data.phones.length ? <p className="sh-dim">No family phones are paired yet. Link one in Stashr Location.</p> : null}
