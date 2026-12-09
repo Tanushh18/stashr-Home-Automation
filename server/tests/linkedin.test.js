@@ -69,8 +69,8 @@ describe("the answer model (liBrain)", () => {
         assert.equal(called, false);
     });
     test("the model answers what the rules do not know, only when it is sure and the answer fits", async () => {
-        const field = { label: "Have you mentored junior developers?", kind: "choice", options: ["Yes", "No"], required: true };
-        const sure = await brain.answerField(field, { profile: P, bank: [], complete: async () => ({ provider: "claude", text: '{"answer":"Yes","sure":true,"evidence":"Total experience (years): 1"}' }) });
+        const field = { label: "Would you be able to contribute to a Node.js backend role?", kind: "choice", options: ["Yes", "No"], required: true };
+        const sure = await brain.answerField(field, { profile: P, bank: [], complete: async () => ({ provider: "claude", text: '{"answer":"Yes","sure":true,"evidence":"node.js 1y"}' }) });
         assert.deepEqual([sure.answer, sure.source], ["Yes", "llm"]);
         const unsure = await brain.answerField(field, { profile: P, bank: [], complete: async () => ({ provider: "claude", text: '{"answer":"UNKNOWN","sure":false}' }) });
         assert.equal(unsure.discard, true);
@@ -284,17 +284,17 @@ describe("the dispatcher shares the tablet", () => {
         assert.equal(await LiQuestion.countDocuments({ owner, status: "pending" }), 0);
     });
 
-    test("an old rule answer the model no longer trusts is asked again (no loop), and the job waits for you", async () => {
+    test("an unsupported old resume-rule experience value is discarded instead of repeatedly asking", async () => {
         await setup();
         const label = "How many years of work experience do you have with Software Engineering Practices?";
         await LiQuestion.create({ owner, norm: require("../utils/liBrain").norm(label), kind: "number", text: label, status: "answered", answer: "1", source: "seed" });
         const job = await LiJob.create({ owner, key: "ai|fin2", title: "AI Engineer", company: "Fin", status: "applying" });
         const r = await li.answerPage(owner, job._id, { page: "3/4", fields: [{ label, kind: "number" }] }, { complete: noModel });
-        assert.deepEqual(r.missing, [label]);
+        assert.deepEqual(r.missing, []);
         const q = await LiQuestion.findOne({ owner, text: label }).lean();
-        assert.equal(q.status, "pending");
-        assert.equal(await li.releaseAnswered(owner), 0);                     // not released until you answer
-        assert.equal((await LiJob.findById(job._id)).status, "needs_answer");
+        assert.equal(q.status, "ignored");
+        assert.match(q.ignoredReason, /not evidenced/i);
+        assert.equal((await LiJob.findById(job._id)).status, "applying");
     });
 
     test("the nightly run learns titles from outcomes and re-scores the jobs in line", async () => {
