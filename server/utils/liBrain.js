@@ -116,10 +116,16 @@ function factsOf(p, { cloud = false } = {}) {
         const privateValues = [p.fullName, p.firstName, p.lastName, p.email, p.phone, p.currentCompany, p.university, p.city, p.state, p.country, ...(p.employers || [])]
             .filter((v) => typeof v === "string" && v.trim().length >= 3)
             .sort((a, b) => b.length - a.length);
-        for (const value of privateValues) summary = summary.replace(new RegExp(value.replace(/[.*+?^$()|[\]\\]/g, "\\value.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")"), "ig"), "[redacted]");
-        summary = summary.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[redacted email]")
-            .replace(/\b(?:\+?\d[\d ()-]{8,}\d)\b/g, "[redacted phone]")
-            .replace(/https?:\/\/\S+/gi, "[redacted link]");
+        for (const value of privateValues) {
+            const needle = value.toLowerCase();
+            while (needle && summary.toLowerCase().includes(needle)) {
+                const index = summary.toLowerCase().indexOf(needle);
+                summary = summary.slice(0, index) + "[redacted]" + summary.slice(index + value.length);
+            }
+        }
+        summary = summary.replace(new RegExp("\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", "gi"), "[redacted email]")
+            .replace(new RegExp("\\b(?:\\+?\\d[\\d ()-]{8,}\\d)\\b", "g"), "[redacted phone]")
+            .replace(new RegExp("https?:\\/\\/\\S+", "gi"), "[redacted link]");
         return line("Total experience (years)", p.totalExperienceYears) +
             line("Degree", p.degree) +
             line("Certifications", (p.certifications || []).join("; ")) +
