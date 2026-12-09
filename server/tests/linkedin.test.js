@@ -128,7 +128,8 @@ describe("what leaves the server for a cloud model", () => {
     const bank = [
         { status: "answered", answer: "800000", text: "What is your expected CTC?", norm: "expected ctc" },
         { status: "answered", answer: "CashKaro", text: "Current company", norm: "current company" },
-        { status: "answered", answer: "Yes", text: "Have you worked with Python?", norm: "have you worked with python" }
+        { status: "answered", answer: "Yes", text: "Have you worked with Python?", norm: "have you worked with python" },
+        { status: "answered", answer: "I shipped backend APIs at CashKaro.", text: "Tell us about a backend project", norm: "tell us about a backend project" }
     ];
     const field = { label: "Do you know SQL?", kind: "choice", options: ["Yes", "No"] };
     test("the cloud prompt has skills, but not your name, employer, school, city, contacts or personal answers", () => {
