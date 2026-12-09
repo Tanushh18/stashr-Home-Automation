@@ -422,7 +422,8 @@ async function createScheduled(owner, fields, who = "", via = "web", now = Date.
     if (bad) return bad;
     const ok = checkFields(fields, now, tz, got.leads[0] || null);
     if (ok.error) return ok;
-    const doc = await Reminder.create({ owner, status: "scheduled", step: "ready", ...ok, ...leadFields(got.leads), createdBy: String(who).slice(0, 80), via });
+    const purpose = fields.purpose === "lead-follow-up" ? "lead-follow-up" : "reminder";
+    const doc = await Reminder.create({ owner, status: "scheduled", step: "ready", ...ok, purpose, ...leadFields(got.leads), createdBy: String(who).slice(0, 80), via });
     return { reminder: doc };
 }
 
