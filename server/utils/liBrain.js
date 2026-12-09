@@ -107,7 +107,7 @@ const CLOUD_HIDE = /name|e-?mail|phone|mobile|whatsapp|linkedin|github|portfolio
 function redactPrivateText(value, profile) {
     let out = String(value || "");
     const privateValues = [
-        profile.fullName, profile.firstName, profile.lastName, profile.email, profile.phone,
+        profile.fullName, profile.firstName, profile.lastName, profile.email, profile.phone, profile.cgpa,
         profile.currentCompany, profile.university, profile.city, profile.state, profile.country,
         ...(profile.employers || [])
     ].filter((v) => typeof v === "string" && v.trim().length >= 3).sort((a, b) => b.length - a.length);
