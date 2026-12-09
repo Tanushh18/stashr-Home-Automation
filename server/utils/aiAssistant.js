@@ -140,6 +140,87 @@ async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch, pr
     return null;
 }
 
+/**
+ * Lists every installed Ollama model so LinkedIn can compare answers instead of relying on a single default tag.
+ * If the server does not expose /api/tags, it safely falls back to the configured default model.
+ */
+async function ollamaModelNames(fetchImpl = fetch) {
+    const base = String(process.env.OLLAMA_URL || "").replace(/\/+$/, "");
+    if (!base) return [];
+    const fallback = String(process.env.OLLAMA_MODEL || "stashr-qwen").trim();
+    try {
+        const response = await fetchImpl(base + "/api/tags", { signal: AbortSignal.timeout(TIMEOUT) });
+        const body = await response.json().catch(() => ({}));
+        const names = (Array.isArray(body.models) ? body.models : []).map((item) => String(item && (item.name || item.model) || "").trim()).filter(Boolean);
+        return [...new Set([fallback, ...names])].slice(0, 30);
+    } catch {
+        return fallback ? [fallback] : [];
+    }
+}
+
+/**
+ * Ask every provider/key that the service is allowed to use, including every installed local Ollama model.
+ * It returns all usable raw replies so the caller can validate answers and compare model agreement.
+ * No API key or credential is included in the returned data.
+ */
+async function completeAll(system, prompt, { maxTokens = 180, fetchImpl = fetch, consumer = "linkedin", localTimeoutMs = 25000 } = {}) {
+    const promptFor = (provider) => typeof prompt === "function"
+        ? String(prompt(provider) || "")
+        : prompt && typeof prompt === "object"
+            ? String(provider.id === "local" ? prompt.local || prompt.cloud || "" : prompt.cloud || "")
+            : String(prompt || "");
+    const configured = available(consumer);
+    const tasks = [];
+    for (const provider of configured) {
+        const def = PROVIDERS.find((item) => item.id === provider.id);
+        if (!def) continue;
+        if (provider.id === "local") {
+            for (const model of await ollamaModelNames(fetchImpl)) tasks.push({ provider, def, key: "", model });
+        } else {
+            for (const key of keyOrder(def, consumer)) tasks.push({ provider, def, key, model: provider.model });
+        }
+    }
+    const results = new Array(tasks.length);
+    let cursor = 0;
+    const worker = async () => {
+        while (cursor < tasks.length) {
+            const index = cursor++;
+            const task = tasks[index];
+            const { provider, key, model } = task;
+            try {
+                let text = "";
+                if (provider.id === "local") {
+                    text = await ollamaChat(fetchImpl, system, promptFor(provider), { model, maxTokens, json: true, timeoutMs: localTimeoutMs });
+                } else if (provider.id === "claude") {
+                    const response = await postJson(fetchImpl, "https://api.anthropic.com/v1/messages",
+                        { "x-api-key": key, "anthropic-version": "2023-06-01" },
+                        { model, max_tokens: maxTokens, system, messages: [{ role: "user", content: promptFor(provider) }] });
+                    text = (response.content || []).filter((part) => part.type === "text").map((part) => part.text).join("\n");
+                } else if (provider.id === "gemini") {
+                    const response = await postJson(fetchImpl, `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+                        { "x-goog-api-key": key },
+                        { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: promptFor(provider) }] }] });
+                    text = response?.candidates?.[0]?.content?.parts?.map((part) => part.text).join("\n") || "";
+                } else {
+                    const url = provider.id === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
+                    if (provider.id === "groq") require("./groqPool").record(consumer, { requests: 1 });
+                    const response = await postJson(fetchImpl, url, { Authorization: `Bearer ${key}` },
+                        { model, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: promptFor(provider) }] });
+                    if (provider.id === "groq") require("./groqPool").record(consumer, { requests: 0, tokens: Number(response?.usage?.total_tokens) || 0 });
+                    text = response?.choices?.[0]?.message?.content || "";
+                }
+                if (typeof text === "string" && text.trim()) results[index] = {
+                    provider: provider.id, label: provider.label, model, text: text.trim().slice(0, 4000)
+                };
+            } catch {
+                // A key/model can be rate-limited or offline; keep checking the others.
+            }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, tasks.length) }, () => worker()));
+    return results.filter(Boolean);
+}
+
 /** One turn with a named model on this server's Ollama (Jarvis). Throws when OLLAMA_URL is not set or the model fails. */
 async function localChat(system, prompt, { model, maxTokens = 300, json = false, timeoutMs = LOCAL_TIMEOUT, fetchImpl = fetch } = {}) {
     if (!process.env.OLLAMA_URL) throw Object.assign(new Error("No local model on this server."), { status: 503 });
@@ -198,4 +279,4 @@ async function completeVision(system, prompt, { imageBase64, mimeType = "image/j
     }
     return null;
 }
-module.exports = { ask, web, available, webReady, clean, complete, completeVision, visionProviders, localChat, keysOf, keyOrder };
+module.exports = { ask, web, available, webReady, clean, complete, completeAll, ollamaModelNames, completeVision, visionProviders, localChat, keysOf, keyOrder };

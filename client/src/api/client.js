@@ -766,6 +766,7 @@ export const saveLinkedInSettings = (body) => instance.put("/linkedin/settings",
 export const saveNaukriSettings = (body) => instance.put("/naukri/settings", body).then((r) => r.data);
 export const answerLinkedInQuestion = (id, answer) => instance.post(`/linkedin/questions/${id}`, { answer }).then((r) => r.data);
 export const suggestLinkedInQuestion = (id) => instance.post(`/linkedin/questions/${id}/suggest`, {}).then((r) => r.data);
+export const autoAnswerLinkedInQuestions = (limit = 6) => instance.post("/linkedin/questions/auto-answer", { limit }, { timeout: 180000 }).then((r) => r.data);
 export const deleteLinkedInQuestion = (id) => instance.delete(`/linkedin/questions/${id}`).then((r) => r.data);
 export const linkedInJobAction = (id, action) => instance.post(`/linkedin/jobs/${id}/${action}`).then((r) => r.data);
 export const runLinkedInLearning = () => instance.post("/linkedin/learn").then((r) => r.data);

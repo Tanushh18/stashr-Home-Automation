@@ -312,6 +312,12 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
         await LiSettings.updateOne({ owner }, { $set: { nextAt: null } });
         s.nextAt = null;
     }
+    if ((await LiQuestion.exists({ owner, status: "pending" })) ||
+        (await LiQuestion.exists({ owner, status: { $in: ["answered", "ignored"] }, tgMessageId: { $ne: null, $exists: true } }))) {
+        if (await automation.claim(`li-auto-answer:${owner}:${Math.floor(now / 300000)}`)) {
+            try { await autoAnswerPending(owner, { limit: 6 }); } catch (e) { console.log("[linkedin] auto-answer pending failed:", e.message); }
+        }
+    }
     await releaseAnswered(owner);
     if (!s.enabled) return { idle: "off" };
     if (!inWindow(s, local.minutes)) return { idle: "outside the time window" };
@@ -514,6 +520,13 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = 
     for (let i = 0; i < Math.min(fields.length, 40); i++) {
         const f = fields[i] || {};
         const field = { label: String(f.label || "").slice(0, 400), kind: ["text", "number", "choice", "select", "check", "multi"].includes(f.kind) ? f.kind : "text", options: Array.isArray(f.options) ? f.options.slice(0, 30).map(String) : [], required: f.required !== false, value: String(f.value || "").slice(0, 300) };
+        const ignoredReason = brain.ignoredQuestionReason(field.label);
+        if (ignoredReason) {
+            const ignored = await brain.remember(owner, field, { status: "ignored", answer: null, source: "profile", fact: null, ignoredReason });
+            await LiQuestion.updateOne({ _id: ignored._id }, { $addToSet: { jobs: job._id } });
+            await clearQuestionMessage(owner, ignored);
+            continue;
+        }
         const r = await brain.answerField(field, { profile, bank, complete });
         if (r.skip) continue;
         if (r.pending) {
@@ -536,7 +549,7 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = 
         if (r.source === "llm" || r.source === "seed") {
             const q = await brain.remember(owner, field, {});
             const stale = q.status === "answered" && q.source === "seed" && r.source === "seed" && q.answer !== String(r.answer);   // a rule answer that changed
-            if (q.status !== "answered" || stale) await LiQuestion.updateOne({ _id: q._id }, { $set: { answer: String(r.answer), status: "answered", source: r.source, confidence: r.source === "seed" ? 0.8 : 0.6, answeredAt: new Date() } });
+            if (q.status !== "answered" || stale) await LiQuestion.updateOne({ _id: q._id }, { $set: { answer: String(r.answer), status: "answered", source: r.source, confidence: r.source === "seed" ? 0.85 : 0.7, aiProvider: r.provider || "", aiModelsChecked: r.checkedModels || 0, aiAgreement: r.modelCount || 0, suggestion: "", ignoredReason: "", answeredAt: new Date() } });
         }
         await LiQuestion.updateOne({ owner, norm: brain.norm(field.label), kind: field.kind }, { $inc: { uses: 1 }, $set: { lastUsedAt: new Date() } });
     }
@@ -651,10 +664,11 @@ async function notify(owner, html) {
 }
 
 /** Sends one question to Telegram (once; again only if it was asked more than a day ago). */
-async function askInTelegram(owner, q, job) {
-    const fresh = await LiQuestion.findById(q._id).lean();
+async function askInTelegram(owner, q, job, { force = false } = {}) {
+    let fresh = await LiQuestion.findById(q._id).lean();
     if (!fresh || fresh.status !== "pending") return false;
-    if (fresh.askedAt && Date.now() - new Date(fresh.askedAt).getTime() < 24 * 3600 * 1000) return false;
+    if (!force && fresh.askedAt && Date.now() - new Date(fresh.askedAt).getTime() < 24 * 3600 * 1000) return false;
+    if (force && fresh.tgMessageId) { await clearQuestionMessage(owner, fresh); fresh = await LiQuestion.findById(q._id).lean(); if (!fresh || fresh.status !== "pending" || fresh.tgMessageId) return false; }
     const User = require("../models/schema");
     const tb = require("./telegramBot");
     const user = await User.findById(owner).select("telegram telegramHookId dataKey name");
@@ -671,7 +685,7 @@ async function askInTelegram(owner, q, job) {
     for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
     if (!opts.length && sug) rows.push([{ text: `✅ Use: ${sug.slice(0, 40)}`, callback_data: `li:${fresh._id}:s` }]);
     const text = `💼 <b>LinkedIn needs your answer</b>\n${esc(job.title)} at ${esc(job.company)}\n\n❓ <b>${esc(fresh.text)}</b>` +
-        (fresh.kind === "number" ? "\n(a number)" : "") + (sug ? `\n\n🤖 Qwen suggests: <b>${esc(sug.slice(0, 200))}</b>` : "") +
+        (fresh.kind === "number" ? "\n(a number)" : "") + (sug ? `\n\n🤖 AI suggestion${fresh.aiProvider ? ` (${esc(fresh.aiProvider)}${fresh.aiModelsChecked ? ` · ${fresh.aiModelsChecked} models checked` : ""})` : ""}: <b>${esc(sug.slice(0, 200))}</b>` : "\n\n🤖 <b>AI suggestion:</b> No confident answer could be verified from the saved resume/profile or available models; kept for review.") +
         `\n\n${opts.length ? "Tap an answer" : sug ? "Tap ✅ to use the suggestion, or reply to this message with your answer" : "Reply to this message with the answer"}. It is saved and used for every job that asks this; the application waits (not sent) until then.`;
     const r = await tb.send(state.botToken, state.chatId, text, rows.length ? { reply_markup: { inline_keyboard: rows } } : { reply_markup: { force_reply: true, input_field_placeholder: "Your answer" } });
     const mid = r && r.ok && r.result && r.result.message_id;
@@ -682,11 +696,142 @@ async function askInTelegram(owner, q, job) {
 /** Once a question is answered (on the website or in Telegram), its question message leaves the chat too. Never throws. */
 async function clearQuestionMessage(owner, q) {
     try {
-        if (!q || !q.tgMessageId) return;
+        if (!q || !q.tgMessageId) return false;
         const User = require("../models/schema");
         const user = await User.findById(owner);
-        if (user && await require("./telegramBot").deleteMessageFor(user, q.tgMessageId)) await LiQuestion.updateOne({ _id: q._id }, { $set: { tgMessageId: null } });
-    } catch { /* the chat is optional */ }
+        if (user && await require("./telegramBot").deleteMessageFor(user, q.tgMessageId)) {
+            await LiQuestion.updateOne({ _id: q._id, tgMessageId: Number(q.tgMessageId) }, { $set: { tgMessageId: null } });
+            return true;
+        }
+    } catch { /* the chat is optional; a saved answer remains valid */ }
+    return false;
+}
+
+/** Retry deletion for answered/ignored questions whose Telegram delete failed temporarily. */
+async function cleanupResolvedQuestionMessages(owner, { limit = 40 } = {}) {
+    const rows = await LiQuestion.find({ owner, status: { $in: ["answered", "ignored"] }, tgMessageId: { $ne: null, $exists: true } })
+        .sort({ updatedAt: 1 }).limit(Math.min(100, Math.max(1, Number(limit) || 40))).lean();
+    let removed = 0;
+    for (const q of rows) if (await clearQuestionMessage(owner, q)) removed++;
+    return { checked: rows.length, removed };
+}
+
+
+/**
+ * Automatically resolves existing pending questions using resume rules, the saved answer bank and all configured AI providers/models.
+ * Demographic, ID, reference and marketing fields are ignored rather than asking for facts absent from the resume.
+ */
+async function autoAnswerPending(owner, { limit = 6 } = {}) {
+    const max = Math.min(10, Math.max(1, Number(limit) || 6));
+    const [settings, pending, totalPending] = await Promise.all([
+        settingsOf(owner),
+        LiQuestion.find({ owner, status: "pending" }).sort({ createdAt: 1 }).limit(max).lean(),
+        LiQuestion.countDocuments({ owner, status: "pending" })
+    ]);
+    const cleanup = await cleanupResolvedQuestionMessages(owner, { limit: 40 });
+    const profile = profileOf(settings);
+    const bank = await LiQuestion.find({ owner, status: "answered" }).lean();
+    const stats = { checked: 0, answered: 0, aiAnswered: 0, resumeAnswered: 0, bankAnswered: 0, ignored: 0, telegramRemoved: cleanup.removed, telegramDeleteRetries: cleanup.checked, unresolved: 0, released: 0 };
+    for (const question of pending) {
+        stats.checked++;
+        const field = {
+            label: String(question.text || "").slice(0, 400),
+            kind: ["text", "number", "choice", "select", "check", "multi"].includes(question.kind) ? question.kind : "text",
+            options: Array.isArray(question.options) ? question.options.slice(0, 30) : [],
+            required: true,
+            value: ""
+        };
+        const ignoredReason = brain.ignoredQuestionReason(field.label);
+        if (ignoredReason) {
+            const removed = await clearQuestionMessage(owner, question);
+            const result = await LiQuestion.updateOne(
+                { _id: question._id, owner, status: "pending" },
+                { $set: { status: "ignored", ignoredReason, answer: null, suggestion: "", ...(removed ? { tgMessageId: null } : {}) } }
+            );
+            if (result.modifiedCount) stats.ignored++;
+            if (removed) stats.telegramRemoved++;
+            continue;
+        }
+        const answer = await brain.answerField(field, { profile, bank });
+        if (!answer || answer.skip || answer.pending || answer.answer === undefined || answer.answer === null || !String(answer.answer).trim()) {
+            stats.unresolved++;
+            continue;
+        }
+        const matched = answer.questionId ? bank.find((item) => String(item._id) === String(answer.questionId)) : null;
+        const source = answer.source === "bank" ? (matched && matched.source || "seed") : answer.source;
+        const aiAnswer = source === "llm" || source === "learned";
+        const removed = await clearQuestionMessage(owner, question);
+        const saved = await LiQuestion.findOneAndUpdate(
+            { _id: question._id, owner, status: "pending" },
+            { $set: {
+                answer: String(answer.answer).slice(0, 1000),
+                status: "answered",
+                source: ["seed", "profile", "telegram", "web", "llm", "learned"].includes(source) ? source : "learned",
+                confidence: aiAnswer ? 0.7 : (source === "seed" ? 0.85 : 0.9),
+                aiProvider: aiAnswer ? String(answer.provider || (matched && matched.aiProvider) || "AI").slice(0, 160) : "",
+                aiModelsChecked: aiAnswer ? Math.max(0, Number(answer.checkedModels || (matched && matched.aiModelsChecked) || 0)) : 0,
+                aiAgreement: aiAnswer ? Math.max(0, Number(answer.modelCount || (matched && matched.aiAgreement) || 0)) : 0,
+                suggestion: "",
+                ignoredReason: "",
+                ...(removed ? { tgMessageId: null } : {}),
+                answeredAt: new Date()
+            } },
+            { new: true }
+        );
+        if (!saved) continue;
+        stats.answered++;
+        if (saved.source === "llm" || saved.source === "learned") stats.aiAnswered++;
+        else if (saved.source === "seed" || saved.source === "profile") stats.resumeAnswered++;
+        else stats.bankAnswered++;
+        if (removed) stats.telegramRemoved++;
+        if (saved.fact) await setFacts(owner, { [saved.fact]: saved.answer });
+        bank.push(saved.toObject ? saved.toObject() : saved);
+    }
+    stats.released = await releaseAnswered(owner);
+    stats.remaining = await LiQuestion.countDocuments({ owner, status: "pending" });
+    stats.totalPendingAtStart = totalPending;
+    return stats;
+}
+
+/** Telegram /lisuggest: auto-answer what is grounded and refresh the remaining question messages with model suggestions. */
+async function suggestPendingQuestions(owner, { limit = 30 } = {}) {
+    const auto = await autoAnswerPending(owner, { limit: 6 });
+    const [settings, pending] = await Promise.all([
+        settingsOf(owner),
+        LiQuestion.find({ owner, status: "pending" }).sort({ createdAt: 1 }).limit(Math.min(60, Math.max(1, Number(limit) || 30))).lean()
+    ]);
+    const profile = profileOf(settings);
+    const bank = await LiQuestion.find({ owner, status: "answered" }).lean();
+    const stats = { ...auto, suggestionsSent: 0, noSuggestion: 0 };
+    for (const question of pending) {
+        const ignoredReason = brain.ignoredQuestionReason(question.text);
+        if (ignoredReason) {
+            const removed = await clearQuestionMessage(owner, question);
+            const result = await LiQuestion.updateOne({ _id: question._id, owner, status: "pending" }, { $set: { status: "ignored", ignoredReason, answer: null, suggestion: "", ...(removed ? { tgMessageId: null } : {}) } });
+            if (result.modifiedCount) stats.ignored++;
+            if (removed) stats.telegramRemoved++;
+            continue;
+        }
+        const field = { label: question.text, kind: question.kind, options: question.options || [], required: true, value: "" };
+        const suggestion = await brain.askModel(field, profile, bank);
+        if (suggestion && suggestion.answer) {
+            await LiQuestion.updateOne({ _id: question._id, status: "pending" }, { $set: {
+                suggestion: String(suggestion.answer).slice(0, 300),
+                aiProvider: String(suggestion.provider || "AI").slice(0, 160),
+                aiModelsChecked: suggestion.checkedModels || 0,
+                aiAgreement: suggestion.modelCount || 0
+            } });
+        }
+        const job = await LiJob.findOne({ _id: { $in: question.jobs || [] } }).sort({ updatedAt: -1 }).lean() || { title: "Job application", company: "" };
+        const fresh = await LiQuestion.findById(question._id).lean();
+        if (fresh && fresh.status === "pending") {
+            const sent = await askInTelegram(owner, fresh, job, { force: true }).catch(() => false);
+            if (sent) stats.suggestionsSent++;
+            else if (!fresh.suggestion) stats.noSuggestion++;
+        }
+    }
+    stats.remaining = await LiQuestion.countDocuments({ owner, status: "pending" });
+    return stats;
 }
 
 /** You answered in Telegram (a reply to the question, or a button). -> the text to answer with, or null when it was not about LinkedIn. */
@@ -775,4 +920,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, cleanupResolvedQuestionMessages, autoAnswerPending, suggestPendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

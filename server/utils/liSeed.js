@@ -20,7 +20,7 @@ const DEFAULT_PROFILE = {
     state: "Haryana",
     country: "India",
     totalExperienceYears: 1,           // internships (Apr-Aug 2025) + CashKaro since July 2026
-    fullTimeExperienceYears: null,     // full-time only, without internships (CashKaro since July 2026): asked once
+    fullTimeExperienceYears: 0.4,      // approximately five months in the CashKaro full-time role since July 2026
     currentCompany: "CashKaro",
     currentTitle: "Backend Developer",
     currentCtcAnnual: 300000,          // stipend INR 25,000 a month (resume)
@@ -99,14 +99,15 @@ const NOT_INDIA = (q) => FOREIGN.test(q) && !/\bindia\b/.test(q);
  */
 const RULES = [
     // "Rate yourself 1-10": from the years with the skill (2+ -> 8, 1 -> 7); a skill the resume does not have is asked.
-    { key: "rate_skill", re: /scale of (1|one)|\b1 ?(-|to) ?10\b|out of 10|rate (yourself|your)/, answer: (p, q) => { const y = skillYears(p, q); return y === null || Number(y) === 0 ? null : Number(y) >= 2 ? "8" : "7"; } },
+    { key: "rate_skill", re: /scale of (1|one)|\b1 ?(-|to) ?10\b|out of 10|rate (yourself|your)/, answer: (p, q) => { const y = skillYears(p, q); return y === null ? null : Number(y) >= 2 ? "8" : Number(y) > 0 ? "7" : "1"; } },
     // "Do you have 3+ years of ... (Python)?": the years with the skill named (or in total) against the number asked.
     { key: "years_atleast", re: /^(do|have) you (have )?(at least |minimum |min\.? )?(\d+)\+? (or more )?years?\b/, answer: (p, q, m) => {
         const hits = skillsIn(p, q);
-        const have = hits.length ? Math.min(...hits.map((h) => h.yrs)) : Number(p.totalExperienceYears);
+        const general = /\b(total|overall|professional|work|industry|it)\s+experience\b/.test(q) && !/\b(?:in|with|using|on)\s+[a-z]/.test(q);
+        const have = hits.length ? Math.min(...hits.map((h) => h.yrs)) : general ? Number(p.totalExperienceYears) : 0;
         return Number.isFinite(have) ? (have >= Number(m[4]) ? "Yes" : "No") : null; } },
     // Full-time only / without internships: its own fact (asked once).
-    { key: "years_fulltime", re: /(excluding|without|not including) internships?|full[- ]time (professional )?(software )?(engineering )?experience/, fact: "fullTimeExperienceYears", answer: (p) => num(p.fullTimeExperienceYears) },
+    { key: "years_fulltime", re: /(excluding|without|not including) internships?|full[- ]time (professional )?(software )?(engineering )?experience/, fact: "fullTimeExperienceYears", answer: (p, q) => p.fullTimeExperienceYears === null || p.fullTimeExperienceYears === undefined ? null : /\bmonths?\b/.test(q) ? "5" : num(p.fullTimeExperienceYears) },
     // A salary the job states: Yes when it is at least what you expect.
     { key: "offer_ok", re: /(salary|ctc|compensation|package|stipend).*(offered|is|of) .*?(₹|rs\.?|inr)?\s*([\d,.]+)\s*(lpa|lakhs?|l\b)?.*(align|okay|ok|fine|acceptable|comfortable|agree)/, answer: (p, q, m) => {
         if (!p.expectedCtcAnnual) return null;
@@ -118,7 +119,7 @@ const RULES = [
     { key: "years_skill3", re: /how many years of (.+?) (dev |development |programming |engineering )?experience (do )?you have/, answer: (p, q, m) => (/^(total|relevant|work|professional|overall)$/.test(m[1]) ? null : skillYears(p, m[1])) },
     { key: "years_skill2", re: /^(?:years of experience|years|relevant years of experience|total years of experience) (?:in|with|using|on) (.+?)\??$|^experience (?:in|with|using|on) (.+?) (?:\(years\)|in years)\??$/, answer: (p, q, m) => skillYears(p, m[1] || m[2]) },
     { key: "years_skill", re: /how many years.*(experience|work).*(with|in|using|of)\s+(.+?)\??$/, answer: (p, q, m) => skillYears(p, m[3]) },
-    { key: "used_skill", re: /^((have|do|did) you (ever )?(have )?(any )?(worked|work|used|use|developed|built|deployed|maintained|designed|implemented|created|integrated|shipped|hands-on|experience|know|familiar)\b|are you (familiar|experienced|proficient|skilled) (with|in)\b|(have|do) you have (any )?(good |strong |solid )?(working |hands-on |prior |practical |commercial |professional |production )?(knowledge|exposure|experience|familiarity) (of|with|in|on)\b|(prior |previous |hands-on )?experience (with|in|using)\b).*/, answer: (p, q) => { const hits = skillsIn(p, q); if (!hits.length) return null; return hits.filter((h) => h.yrs > 0).length * 2 >= hits.length ? "Yes" : "No"; } },
+    { key: "used_skill", re: /^((have|do|did) you (ever )?(have )?(any )?(worked|work|used|use|developed|built|deployed|maintained|designed|implemented|created|integrated|shipped|hands-on|experience|know|familiar)\b|are you (familiar|experienced|proficient|skilled) (with|in)\b|(have|do) you have (any )?(good |strong |solid )?(working |hands-on |prior |practical |commercial |professional |production )?(knowledge|exposure|experience|familiarity) (of|with|in|on)\b|(prior |previous |hands-on )?experience (with|in|using)\b).*/, answer: (p, q) => { const hits = skillsIn(p, q); if (!hits.length) return "No"; return hits.filter((h) => h.yrs > 0).length * 2 >= hits.length ? "Yes" : "No"; } },
     { key: "years_total", re: /(total|overall|relevant|professional|work|it|industry) (it |industry )?(years? of )?experience|total (no\.? of |number of )?years?( of)? (exp|experience)\b|years of (work |professional |total )?experience\??$|how (many|much) (years of )?experience do you have\??$/, fact: "totalExperienceYears", answer: (p) => num(p.totalExperienceYears) },
     // "Are you serving your notice period? If yes, the last working day": not serving one (employed, 15 days' notice).
     { key: "serving_notice", re: /^(are|is) (you|the candidate) (currently )?serving (your |the )?notice|^(currently )?serving notice\??$/, fact: "servingNotice", answer: (p) => (p.servingNotice === true ? null : "No") },
@@ -238,7 +239,7 @@ function skillYears(p, phrase) {
         if (re.test(s) && (!best || name.length > best.name.length)) best = { name, yrs };
     }
     if (best) return String(best.yrs);
-    return null;   // an unknown skill: the model or you decide (never a made-up number)
+    return "0";   // the resume does not document this skill: report zero documented years rather than reusing total experience
 }
 
 /**

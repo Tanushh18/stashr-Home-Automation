@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
-import { getLinkedIn, saveLinkedInSettings, saveNaukriSettings, answerLinkedInQuestion, suggestLinkedInQuestion, deleteLinkedInQuestion, linkedInJobAction, runLinkedInLearning, runLinkedInSearchNow, getLinkedInLogs, getLinkedInJobs } from "../../api/client";
+import { getLinkedIn, saveLinkedInSettings, saveNaukriSettings, answerLinkedInQuestion, suggestLinkedInQuestion, autoAnswerLinkedInQuestions, deleteLinkedInQuestion, linkedInJobAction, runLinkedInLearning, runLinkedInSearchNow, getLinkedInLogs, getLinkedInJobs } from "../../api/client";
 import { Section, Skeleton } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import Pager from "../../Components/UI/Pager";
@@ -46,11 +46,11 @@ function pageOf(list, page, size) {
   return { rows: list.slice((p - 1) * size, p * size), page: p, pages };
 }
 
-function QuestionRow({ q, onSaved }) {
-  const [v, setV] = useState(q.answer || "");
+function QuestionRow({ q, onSaved, suggestionsEnabled = true }) {
+  const [v, setV] = useState(q.answer || q.suggestion || "");
   const [busy, setBusy] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
-  const [suggestionSource, setSuggestionSource] = useState("");
+  const [suggestionSource, setSuggestionSource] = useState(q.suggestion ? `AI suggestion · ${q.aiProvider || "available models"}${q.aiModelsChecked ? ` · ${q.aiModelsChecked} models checked` : ""}` : "");
   const suggest = async () => {
     setSuggesting(true);
     try {
@@ -62,12 +62,12 @@ function QuestionRow({ q, onSaved }) {
     finally { setSuggesting(false); }
   };
   useEffect(() => {
-    setV(q.answer || "");
-    setSuggestionSource("");
-  }, [q.answer]);
+    setV(q.answer || q.suggestion || "");
+    setSuggestionSource(q.suggestion ? `AI suggestion · ${q.aiProvider || "available models"}${q.aiModelsChecked ? ` · ${q.aiModelsChecked} models checked` : ""}` : "");
+  }, [q.answer, q.suggestion, q.aiProvider, q.aiModelsChecked]);
   // Automatically prepare a model suggestion for each unanswered question; the user reviews/edits it before saving.
   useEffect(() => {
-    if (q.status !== "pending" || q.answer) return undefined;
+    if (!suggestionsEnabled || q.status !== "pending" || q.answer || q.suggestion) return undefined;
     let live = true;
     setSuggesting(true);
     suggestLinkedInQuestion(q.id).then((r) => {
@@ -82,7 +82,7 @@ function QuestionRow({ q, onSaved }) {
       if (live) setSuggestionSource(errorMessage(e, "AI suggestion unavailable · you can retry"));
     }).finally(() => { if (live) setSuggesting(false); });
     return () => { live = false; };
-  }, [q.id, q.status, q.answer]);
+  }, [q.id, q.status, q.answer, q.suggestion, suggestionsEnabled]);
   const save = async (value) => {
     setBusy(true);
     try { const r = await answerLinkedInQuestion(q.id, value); toast.success(r.released ? `Saved. ${r.released} job(s) go back in line.` : "Saved."); await onSaved(); }
@@ -109,7 +109,7 @@ function QuestionRow({ q, onSaved }) {
         </span>
       </td>
       <td>
-        {q.status === "pending" ? <span className="wa-pill is-warn">waiting</span> : SOURCE[q.source] || q.source}
+        {q.status === "pending" ? <span className="wa-pill is-warn">waiting</span> : <>{SOURCE[q.source] || q.source}{(q.source === "llm" || q.source === "learned") ? <div><span className="wa-pill">AI answered</span>{q.aiProvider ? <div className="wa-muted">{q.aiProvider}{q.aiModelsChecked ? ` · ${q.aiModelsChecked} models checked` : ""}</div> : null}</div> : null}</>}
         {q.status === "pending" ? <div><button className="rd-btn" disabled={suggesting || busy} onClick={suggest}>{suggesting ? "Preparing suggestion…" : suggestionSource && v ? "Regenerate suggestion" : "Try AI suggestion"}</button><div className="wa-muted">AI drafts from your resume and saved answers. Review or edit the answer before saving.</div></div> : null}
         {suggestionSource ? <div className="wa-muted">{suggestionSource}</div> : null}
         {q.sentUses ? <div className="wa-muted">in {q.sentUses} sent</div> : null}
@@ -285,6 +285,9 @@ export default function LinkedInApply() {
   const [jobsSize, setJobsSize] = useState(25);
   const [jobsData, setJobsData] = useState(null);           // { jobs, total, page, pages, pageSize }: one page of the jobs table, paged by the server
   const [busy, setBusy] = useState(false);
+  const [autoAnswering, setAutoAnswering] = useState(false);
+  const autoAnswerRunning = useRef(false);
+  const processedPendingKey = useRef("");
   const load = useCallback(async () => {
     try { setData(await getLinkedIn()); setError(""); } catch (e) { setError(errorMessage(e, "Could not load LinkedIn.")); }
   }, []);
@@ -296,8 +299,26 @@ export default function LinkedInApply() {
     } catch (e) { setError(errorMessage(e, "Could not load the jobs.")); }
   }, [jobsPage, jobsSize, filter]);
   const reload = useCallback(() => Promise.all([load(), loadJobs()]), [load, loadJobs]);
+  const autoAnswer = useCallback(async () => {
+    if (autoAnswerRunning.current) return;
+    autoAnswerRunning.current = true;
+    setAutoAnswering(true);
+    try {
+      const result = await autoAnswerLinkedInQuestions(6);
+      if (result.answered || result.ignored) toast.success(`Auto-checked: ${result.answered || 0} answered from resume/AI, ${result.ignored || 0} removed as unrelated. ${result.remaining || 0} still need review.`);
+      await load();
+    } catch (e) { toast.error(errorMessage(e, "Could not auto-answer the question queue.")); }
+    finally { autoAnswerRunning.current = false; setAutoAnswering(false); }
+  }, [load]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { loadJobs(); }, [loadJobs]);
+  useEffect(() => {
+    const items = (data && data.questions || []).filter((q) => q.status === "pending");
+    const key = items.map((q) => q.id).join(",");
+    if (!key || key === processedPendingKey.current || autoAnswerRunning.current) return;
+    processedPendingKey.current = key;
+    autoAnswer();
+  }, [data, autoAnswer]);
   usePolling(load, 20000);
   usePolling(loadJobs, 20000);
 
@@ -306,7 +327,12 @@ export default function LinkedInApply() {
   const s = data.settings || {};
   const c = data.counts || {};
   const pending = data.questions.filter((q) => q.status === "pending");
-  const known = data.questions.filter((q) => q.status !== "pending");
+  const pendingBatchKey = pending.map((q) => q.id).join(",");
+  const automaticBatchPending = Boolean(pendingBatchKey && pendingBatchKey !== processedPendingKey.current);
+  const known = data.questions.filter((q) => q.status === "answered");
+  const ignoredCount = data.questions.filter((q) => q.status === "ignored").length;
+  const aiAnswered = known.filter((q) => q.source === "llm" || q.source === "learned").length;
+  const aiAnsweredMost = known.length > 0 && aiAnswered > known.length / 2;
   const pendingPg = pageOf(pending, pendPage, pendSize);
   const knownPg = pageOf(known, knownPage, knownSize);
   const jobRows = (jobsData && jobsData.jobs) || [];
@@ -345,6 +371,9 @@ export default function LinkedInApply() {
           <span><b>{(c.found || 0) + (c.queued || 0)}</b> in line</span>
           <span><b>{c.needs_answer || 0}</b> waiting for you</span>
           <span><b>{pending.length}</b> questions to answer</span>
+          <span><b>{aiAnswered}</b> AI answered</span>
+          {aiAnsweredMost ? <span className="wa-pill">AI answered most</span> : null}
+          {ignoredCount ? <span><b>{ignoredCount}</b> unrelated questions removed</span> : null}
         </div>
       </Section>
 
@@ -354,8 +383,9 @@ export default function LinkedInApply() {
         ready: nk.ready || 0 }} /> : null}
 
       {pending.length ? (
-        <Section id="linkedin-questions" title="Questions waiting for you" subtitle="Each unanswered field gets a resume-grounded AI draft when possible (Groq/cloud first, your trained local model as fallback). Review or edit before saving; personal or unknown facts are never guessed.">
-          <div className="wa-table-wrap"><table className="wa-table"><tbody>{pendingPg.rows.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} />)}</tbody></table></div>
+        <Section id="linkedin-questions" title="Questions waiting for you" subtitle="Stashr automatically checks the saved resume, answer bank, all configured cloud/Groq providers and installed Ollama models. Demographic, government-ID, reference and marketing questions are removed from the queue.">
+          <div className="wa-row" style={{ margin: "0 0 12px" }}><span className="wa-pill">{autoAnswering ? "AI checking models…" : "Automatic AI checking enabled"}</span><span className="wa-muted">{aiAnswered} AI answers saved · {ignoredCount} unrelated questions removed</span></div>
+          <div className="wa-table-wrap"><table className="wa-table"><tbody>{pendingPg.rows.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} suggestionsEnabled={!autoAnswering && !automaticBatchPending} />)}</tbody></table></div>
           <Pager page={pendingPg.page} pages={pendingPg.pages} total={pending.length} pageSize={pendSize} shown={pendingPg.rows.length} onPage={setPendPage} onSize={(n) => { setPendSize(n); setPendPage(1); }} />
         </Section>
       ) : null}

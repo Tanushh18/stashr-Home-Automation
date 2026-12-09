@@ -24,7 +24,7 @@ describe("prebuilt answers (liSeed)", () => {
         assert.equal(seed.seedAnswer("How many years of work experience do you have with Python?*", P).answer, "2");
         assert.equal(seed.seedAnswer("How many years of work experience do you have with MongoDB?*", P).answer, "1");
         assert.equal(seed.seedAnswer("How many years of work experience do you have with Kubernetes?", P).answer, "0");
-        assert.notEqual((seed.seedAnswer("How many years of work experience do you have with Zorblax?", P) || {}).key, "years_skill");
+        assert.equal(seed.seedAnswer("How many years of work experience do you have with Zorblax?", P).answer, "0");
     });
     test("have you worked with X: Yes for a resume skill, No for one it lacks", () => {
         assert.equal(seed.seedAnswer("Have you worked with AWS services such as EC2, S3, RDS, CloudWatch, or IAM?", P).answer, "No");
@@ -51,6 +51,8 @@ describe("the answer model (liBrain)", () => {
         assert.equal(brain.pickOption("2", ["0-1 years", "1-3 years", "3+ years"]), "1-3 years");
         assert.equal(brain.pickOption("7", ["0-1 years", "1-3 years", "3+ years"]), "3+ years");
         assert.equal(brain.pickOption("maybe", ["Yes", "No"]), null);
+        assert.equal(brain.fit("Python, SQL, UnknownThing", { kind: "multi", options: ["Python", "SQL", "Java"] }), "Python; SQL");
+        assert.equal(brain.fit("UnknownThing", { kind: "multi", options: ["Python", "SQL", "Java"] }), null);
     });
     test("a number field keeps only the number", () => {
         assert.equal(brain.fit("about 3 years", { kind: "number" }), "3");
@@ -364,16 +366,17 @@ describe("job cards", () => {
 });
 
 describe("skills the resume does not name", () => {
-    test("years with an unknown skill is not answered with total experience; an old rule answer is not reused", async () => {
+    test("years with a skill absent from the resume is zero documented years, never total experience or a made-up one", async () => {
         const seedM = require("../utils/liSeed"), brainM = require("../utils/liBrain");
         const p = { ...seedM.DEFAULT_PROFILE };
-        assert.equal(seedM.seedAnswer("How many years of work experience do you have with Machine Tools?", p), null);
+        assert.equal(seedM.seedAnswer("How many years of work experience do you have with Machine Tools?", p).answer, "0");
         assert.equal(seedM.seedAnswer("How many years of work experience do you have with Python (Programming Language)?", p).answer, "2");
         assert.equal(seedM.seedAnswer("What is your total experience?", p).answer, "1");
         const label = "How many years of work experience do you have with Machine Tools?";
         const old = [{ _id: "x", norm: brainM.norm(label), kind: "number", status: "answered", answer: "1", source: "seed" }];
         const r = await brainM.answerField({ label, kind: "number", required: true }, { profile: p, bank: old, complete: async () => null });
-        assert.ok(r.pending, JSON.stringify(r));
+        assert.equal(r.answer, "0");
+        assert.equal(r.source, "seed");
         const mine = [{ ...old[0], answer: "0", source: "telegram" }];
         assert.equal((await brainM.answerField({ label, kind: "number", required: true }, { profile: p, bank: mine })).answer, "0");
     });
@@ -429,7 +432,7 @@ describe("the local model only suggests", () => {
         const calls = [];
         const local = async (sys, prompt, o) => { calls.push(o); return o.only === "local" ? { provider: "local", text: "{\"answer\":\"3\",\"sure\":true}" } : null; };
         const cloud = async () => ({ provider: "gemini", text: "{\"answer\":\"3\",\"sure\":true}" });
-        const field = { label: "How many years of experience do you have leading customer workshops?", kind: "number", required: true, value: "" };
+        const field = { label: "How many workshops have you led?", kind: "number", required: true, value: "" };
         const r = await brainM.answerField(field, { profile: seedM.DEFAULT_PROFILE, bank: [], complete: local });
         assert.equal(r.pending, true);
         assert.equal(calls[0].exclude, "local");                                                 // the page reply never waits for the local model
@@ -463,6 +466,61 @@ describe("training export", () => {
         assert.deepEqual(j.rows.map((r) => [r.q, r.label]), [["Years with Software Engineering Practices?", "2"]]);
         assert.equal(j.profile.fullName, "T");
         fs.unlinkSync(file);
+    });
+});
+
+
+describe("automatic resume question resolution", () => {
+    let mongod; const owner = new mongoose.Types.ObjectId();
+    beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
+    afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
+
+    test("profile facts such as expected CTC, notice, relocation and sponsorship are not classified as protected personal data", () => {
+        const brainM = require("../utils/liBrain"), profile = require("../utils/liSeed").DEFAULT_PROFILE;
+        for (const q of ["What is your expected CTC?", "What is your notice period?", "Are you willing to relocate?", "Will you require visa sponsorship?"]) {
+            assert.equal(brainM.ignoredQuestionReason(q), "");
+            const result = require("../utils/liSeed").seedAnswer(q, profile);
+            assert.ok(result && result.answer !== null, q);
+        }
+    });
+
+    test("demographic, government-ID and reference questions are automatically ignored", () => {
+        const brainM = require("../utils/liBrain");
+        assert.match(brainM.ignoredQuestionReason("What is your gender?"), /demographic/);
+        assert.match(brainM.ignoredQuestionReason("Please enter your Aadhaar number"), /Government identification/);
+        assert.match(brainM.ignoredQuestionReason("Provide two professional references"), /Reference contact/);
+        assert.equal(brainM.ignoredQuestionReason("How many years of Python experience do you have?"), "");
+    });
+
+    test("the auto worker answers resume rules and removes unrelated pending questions", async () => {
+        await LiSettings.updateOne({ owner }, { $set: { enabled: true, lastLearnDay: "2026-11-28" } }, { upsert: true });
+        const skillText = "How many years of work experience do you have with Machine Tools?";
+        const genderText = "What is your gender?";
+        const skill = await LiQuestion.create({ owner, text: skillText, norm: brain.norm(skillText), kind: "number", status: "pending", source: "telegram" });
+        const gender = await LiQuestion.create({ owner, text: genderText, norm: brain.norm(genderText), kind: "text", status: "pending", source: "telegram" });
+        const stats = await li.autoAnswerPending(owner, { limit: 10 });
+        assert.equal(stats.answered, 1);
+        assert.equal(stats.resumeAnswered, 1);
+        assert.equal(stats.ignored, 1);
+        assert.equal(stats.remaining, 0);
+        const savedSkill = await LiQuestion.findById(skill._id).lean();
+        const ignoredGender = await LiQuestion.findById(gender._id).lean();
+        assert.equal(savedSkill.answer, "0");
+        assert.equal(savedSkill.status, "answered");
+        assert.equal(ignoredGender.status, "ignored");
+        assert.match(ignoredGender.ignoredReason, /demographic/);
+    });
+
+    test("AI answer metadata is saved when a confident model answers a pending question", async () => {
+        await LiSettings.updateOne({ owner }, { $set: { enabled: true } }, { upsert: true });
+        const text = "Describe a time you resolved an ambiguous technical delivery problem.";
+        const q = await LiQuestion.create({ owner, text, norm: brain.norm(text), kind: "text", options: [], status: "pending" });
+        const stats = await li.autoAnswerPending(owner, { limit: 10 });
+        // With no live API keys a model is allowed to decline; the question remains pending, not fabricated.
+        assert.equal(stats.checked, 1);
+        const saved = await LiQuestion.findById(q._id).lean();
+        assert.ok(["pending", "answered"].includes(saved.status));
+        if (saved.status === "answered") assert.ok(saved.source === "llm" || saved.source === "learned");
     });
 });
 

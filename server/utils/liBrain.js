@@ -14,7 +14,19 @@ const ai = require("./aiAssistant");
 
 const STOP = new Set("a an the of to in on for and or with your you do are is be have has what how many much please enter this that at as by from our we can will would any if which".split(" "));
 const MATCH = 0.72;                        // how close two questions must be to share an answer
-const PERSONAL = /salary|ctc|compensation|stipend|notice|relocat|sponsor|visa|gender|disabilit|veteran|race|ethnic|religion|caste|date of birth|age\b|marital|address|aadhaar|pan\b|passport|reference|referr/i;
+const PERSONAL = /gender|pronoun|disabilit|veteran|race|ethnic|religion|caste|date of birth|birth date|age\b|marital|sexual orientation|aadhaar|pan\b|passport|social security|national id|criminal record/i;
+const IGNORE_QUESTION_RULES = [
+    { re: /gender|pronoun|disabilit|veteran|race|ethnic|religion|caste|sexual orientation|date of birth|birth date|\bage\b|marital status|pregnan|eeo|equal employment opportunity/, reason: "Optional demographic/equal-opportunity information is not part of the job-resume profile." },
+    { re: /aadhaar|pan number|passport number|social security number|national id number|government id/, reason: "Government identification numbers are not stored in the job resume." },
+    { re: /professional references?|reference contact|referee|reference phone|reference email/, reason: "Reference contact details are not included in the resume." },
+    { re: /subscribe|newsletter|marketing emails?|promotional updates?|job alert preferences?/, reason: "Optional marketing or notification preference is not a job qualification." }
+];
+function ignoredQuestionReason(label) {
+    const q = String(label || "").replace(/\s+/g, " ").trim();
+    if (!q) return "";
+    const match = IGNORE_QUESTION_RULES.find((rule) => rule.re.test(q));
+    return match ? match.reason : "";
+}
 
 function norm(text) {
     return String(text || "").toLowerCase().replace(/\*/g, " ").replace(/[^a-z0-9+#. ]/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
@@ -70,6 +82,11 @@ function fit(answer, field) {
     if (!s) return null;
     if (field.kind === "number") { const m = /-?\d+(?:\.\d+)?/.exec(s.replace(/,/g, "")); return m ? m[0] : null; }
     if (field.kind === "choice" || field.kind === "select") return pickOption(s, field.options);
+    if (field.kind === "multi") {
+        const raw = s.split(/[;,|\\n]+/).map((part) => part.trim()).filter(Boolean);
+        const selected = (field.options || []).filter((option) => raw.some((part) => norm(part) === norm(option) || norm(option).startsWith(norm(part)) || norm(part).startsWith(norm(option))));
+        return selected.length ? selected.join("; ") : null;
+    }
     // A single tick box (a one-option question such as "I consent"): the tablet ticks it for "Yes", so every way of saying yes, or
     // the box's own text, becomes "Yes". Without this the one-tap "I consent" answer in Telegram was refused ("Pick one of: I consent").
     if (field.kind === "check") {
@@ -92,10 +109,12 @@ function bestMatch(bank, n, kind) {
     return best && best.score >= MATCH ? best : null;
 }
 
-const SYSTEM = "You fill in job application forms for one candidate. Answer ONLY from the candidate profile and resume given. " +
-    "Reply with JSON only: {\"answer\": string, \"sure\": true|false}. For a choice question the answer must be exactly one of the options. " +
-    "For a number question answer with digits only. If the profile does not say, or the question is about salary, notice period, relocation, " +
-    "visa/sponsorship, personal identity, references or anything you would have to guess, reply {\"answer\": \"UNKNOWN\", \"sure\": false}. Never invent experience.";
+const SYSTEM = "You answer job application fields for this candidate using only the supplied resume/profile and saved answers. " +
+    "Reply with JSON only: {\"answer\": string, \"sure\": true|false}. For choice fields choose an exact supplied option; for numeric fields return digits only. " +
+    "Use explicit profile facts for salary, notice, relocation, work authorisation and sponsorship when present. " +
+    "For total experience use totalExperienceYears; for a named skill use only its own skillYears value, and use 0 when that skill is not documented in the resume. " +
+    "Never convert a skill question into total work experience. Do not invent employers, projects, qualifications, dates or skills. " +
+    "For protected/demographic identity data, government IDs, criminal history or references not supplied in the resume, reply {\"answer\": \"UNKNOWN\", \"sure\": false}.";
 
 /** Asks the AI model. -> { answer, provider } or null (no key, not sure, or no fitting answer). */
 /** What a cloud model (Groq, Gemini, ...) must never see: who you are, where you work and study, contact and links. */
@@ -131,17 +150,55 @@ function modelPrompt(field, profile, bank = [], { cloud = false } = {}) {
         (field.options && field.options.length ? `\nOptions: ${field.options.map((o) => JSON.stringify(o)).join(", ")}` : "");
 }
 
-async function askModel(field, profile, bank, { complete = ai.complete, local = false } = {}) {
+async function askModel(field, profile, bank, { complete = ai.complete, completeAll = null, local = false } = {}) {
     if (PERSONAL.test(field.label)) return null;
-    const prompt = modelPrompt(field, profile, bank, { cloud: !local });   // only the local model sees who you are; the cloud ones get the trimmed prompt
-    // The form waits for the cloud models only; the local model (slow on a 1-core server) runs later, for suggestions (see suggest).
-    const r = await complete(SYSTEM, prompt, local ? { maxTokens: 150, only: "local" } : { maxTokens: 150, prefer: "groq", exclude: "local" }).catch(() => null);
+    const prompt = modelPrompt(field, profile, bank, { cloud: !local });
+    // Real requests compare every configured cloud provider/key and every installed local Ollama model.
+    // Unit tests and explicit injected callers can still provide a single deterministic completion function.
+    const fanOut = !local && (completeAll || (complete === ai.complete ? ai.completeAll : null));
+    if (fanOut) {
+        const prompts = {
+            cloud: modelPrompt(field, profile, bank, { cloud: true }),
+            local: modelPrompt(field, profile, bank, { cloud: false })
+        };
+        const replies = await fanOut(SYSTEM, prompts, { maxTokens: 150, consumer: "linkedin" }).catch(() => []);
+        const valid = [];
+        for (const reply of replies || []) {
+            const raw = String(reply && reply.text || "");
+            let parsed = null;
+            try { parsed = JSON.parse((/\{[\s\S]*\}/.exec(raw) || [""])[0]); } catch { /* invalid model output */ }
+            if (!parsed || parsed.sure !== true || !parsed.answer || /^unknown$/i.test(String(parsed.answer).trim())) continue;
+            const answer = fit(parsed.answer, field);
+            if (answer !== null) valid.push({ answer, provider: reply.provider || "AI", model: reply.model || "" });
+        }
+        if (!valid.length) return null;
+        const groups = new Map();
+        for (const item of valid) {
+            const key = String(item.answer).trim().toLocaleLowerCase();
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(item);
+        }
+        const ranked = [...groups.values()].sort((a, b) => b.length - a.length);
+        // If models disagree evenly, do not guess. One validated answer is enough when the other models decline to answer.
+        if (ranked.length > 1 && ranked[0].length === ranked[1].length) return null;
+        const winner = ranked[0];
+        return {
+            answer: winner[0].answer,
+            provider: [...new Set(winner.map((x) => x.provider))].join(" + "),
+            modelCount: winner.length,
+            checkedModels: replies.length
+        };
+    }
+
+    const r = await complete(SYSTEM, prompt, local
+        ? { maxTokens: 150, only: "local" }
+        : { maxTokens: 150, prefer: "groq", exclude: "local", consumer: "linkedin" }).catch(() => null);
     if (!r || !r.text) return null;
     let j = null;
     try { j = JSON.parse((/\{[\s\S]*\}/.exec(r.text) || [""])[0]); } catch { return null; }
     if (!j || j.sure !== true || !j.answer || /^unknown$/i.test(String(j.answer).trim())) return null;
-    const a = fit(j.answer, field);
-    return a === null ? null : { answer: a, provider: r.provider };
+    const answer = fit(j.answer, field);
+    return answer === null ? null : { answer, provider: r.provider, modelCount: 1, checkedModels: 1 };
 }
 
 /**
@@ -158,6 +215,8 @@ async function answerField(field, { profile, bank, complete } = {}) {
         const picks = (field.options || []).filter((o) => { const h = seed.skillsIn(profile, o); return h.length && h.some((x) => x.yrs > 0); });
         if (picks.length) return { answer: picks.join("; "), source: "seed", rule: "multi_skills" };
         if (field.value && String(field.value).trim()) return { skip: true };
+        const m = await askModel(field, profile, bank, { complete });
+        if (m && m.provider !== "local") return { answer: m.answer, source: "llm", provider: m.provider, checkedModels: m.checkedModels || m.modelCount || 1, modelCount: m.modelCount || 1 };
         return field.required ? { pending: true, fact: null } : { skip: true };
     }
     // Your saved written answers count like the bank (matched the same way; any bank entry with the same words wins).
@@ -182,18 +241,19 @@ async function answerField(field, { profile, bank, complete } = {}) {
             return { answer: String(vals[0]), source: "seed", rule: s.key };
     }
     if (field.value && String(field.value).trim()) return { skip: true };        // LinkedIn filled it from the profile (email, phone, resume)
-    if (s && s.fact) return { pending: true, fact: s.fact };                         // a profile fact we do not know: ask you
+    if (s && s.fact && (profile[s.fact] === null || profile[s.fact] === undefined || profile[s.fact] === "")) return { pending: true, fact: s.fact }; // never guess a missing personal/profile fact
     const m = await askModel(field, profile, bank, { complete });
-    // A cloud model's sure answer is used. The small local model never fills a form by itself: its guess is offered to you in
-    // Telegram as a one-tap answer (see suggest; on held-out questions it is right about half the time).
-    if (m && m.provider !== "local") return { answer: m.answer, source: "llm", provider: m.provider };
+    if (m && m.provider !== "local") return { answer: m.answer, source: "llm", provider: m.provider, checkedModels: m.checkedModels || m.modelCount || 1, modelCount: m.modelCount || 1 };
     if (!field.required) return { skip: true };
     return { pending: true, fact: s ? s.fact : null };
 }
 
-/** The local model's guess for a question that waits for you, or null. Never personal questions; never filled in by itself. */
-async function suggest(field, profile, bank, { complete = ai.complete } = {}) {
-    const m = await askModel(field, profile, bank, { complete, local: true });
+/** All-provider AI suggestion for a question that waits for you, or null when no model can validate it. */
+async function suggest(field, profile, bank, options = {}) {
+    // Production callers use every configured provider/key and all installed local models.
+    // An injected test completion is asked for a local-only suggestion, mirroring the private fallback path.
+    const injected = options.complete && options.complete !== ai.complete;
+    const m = await askModel(field, profile, bank, injected ? { ...options, local: true } : options);
     return m ? m.answer : null;
 }
 
@@ -272,4 +332,4 @@ function learnTitles(jobs, protect = []) {
     return { weights, avoid, liked: Object.values(good).length ? jobs.filter((j) => j.status === "applied" || j.status === "ready").length : 0 };
 }
 
-module.exports = { learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };
+module.exports = { learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, ignoredQuestionReason, PERSONAL, MATCH, SYSTEM };

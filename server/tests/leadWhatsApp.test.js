@@ -123,4 +123,14 @@ describe("Send lead WhatsApp", () => {
         const list = await request(app).get("/api/shine/leads/share-batch").set(auth);
         assert.equal(list.status, 200);
     });
+
+    test("document recipients include the three configured numbers and retain other saved people", async () => {
+        const saved = await ShareContact.create({ name: "We Three", phone: "+919876543210" });
+        const contacts = await require("../utils/leadWhatsApp").contacts();
+        const phones = new Set(contacts.map((c) => c.phone));
+        const savedPhones = contacts.filter((contact) => contact.id !== String(saved._id));
+        assert.equal(savedPhones.length, 3, "the three configured recipients are added using the WhatsApp normalizer");
+        assert.ok(phones.has(saved.phone));
+        assert.ok(contacts.some((c) => c.id === String(saved._id) && c.name === "We Three"));
+    });
 });
