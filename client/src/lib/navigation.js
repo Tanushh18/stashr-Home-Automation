@@ -10,7 +10,7 @@ export function navGroups(profile) {
   const personalItems = on(f, "money") ? [{
     to: "/personal-operations",
     label: "Personal operations",
-    icon: "wallet",
+    icon: "rupee",
     children: [
       { to: "/money", label: "My money", icon: "rupee", end: true },
       { to: "/reminders", label: "My reminders", icon: "bell", end: true },
@@ -102,11 +102,10 @@ export function navGroups(profile) {
 
 /* Thumb-reach destinations for the phone bottom bar (the rest live under "More"). */
 export function bottomItems(profile) {
-  const f = profile?.features || {};
   return [
     { to: "/dashboard", label: "Home", icon: "home" },
     { to: "/passwords", label: "Passwords", icon: "key" },
-    ...(on(f, "projects") ? [{ to: "/projects", label: "Projects", icon: "folder" }] : [{ to: "/security-center", label: "Security", icon: "shield" }]),
+    { to: "/security-center", label: "Security", icon: "shield" },
   ];
 }
 
