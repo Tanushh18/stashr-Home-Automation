@@ -135,7 +135,7 @@ export function PairCard({ devices = [], onChanged = () => {} }) {
         <form className="sh-row" onSubmit={make}>
           <select value={old.kind} onChange={(e) => setOld({ ...old, kind: e.target.value })} aria-label="What are you adding">
             <option value="hub">The home tablet</option>
-            <option value="phone">A family phone running Stashr Hub (battery and storage only)</option>
+            <option value="phone">A family phone running Stashr Hub</option>
           </select>
           <input value={old.name} onChange={(e) => setOld({ ...old, name: e.target.value })} placeholder="Name" maxLength={60} aria-label="Name" />
           <button className="rd-btn rd-btn--primary" type="submit">Make a code</button>
@@ -931,7 +931,7 @@ const whereText = (p) => {
   if (p.state === "home") return "At home";
   if (p.state === "coming") return `${p.etaMinutes <= 1 ? "Almost home" : `About ${p.etaMinutes} min away`} · ${p.distanceKm} km · heading home${p.traffic ? " · live traffic" : ""}`;
   if (p.state === "away") return `${p.distanceKm} km from home${p.etaMinutes ? ` · about ${p.etaMinutes} min if they head home now${p.traffic ? " (live traffic)" : ""}` : ""}`;
-  if (p.state === "unset") return "Set your home location (Automations → Places) to see the distance";
+  if (p.state === "unset") return "Waiting for a location reference";
   return "Waiting for the first location";
 };
 
