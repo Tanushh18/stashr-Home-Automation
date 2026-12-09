@@ -245,6 +245,21 @@ function StartDateLine({ settings, onChanged }) {
 
 /* ───────── 3. month, totals, categories ───────── */
 
+/** A clearly labelled inbox reader for the downloaded Stashr Web Android app. */
+function SmsReaderCard({ phone, onRead, busy }) {
+  const nativeAvailable = typeof window !== "undefined" && Boolean(window.StashrNativeSMS && window.StashrNativeSMS.supported);
+  return (
+    <Section id="money-sms-reader" title="SMS reader" subtitle={nativeAvailable
+      ? "Read Federal Bank transaction messages directly from this Android device."
+      : "Ask your paired Stashr phone to sync bank messages. A normal browser cannot access the device inbox."}
+      actions={<button type="button" className="rd-btn rd-btn--primary" onClick={onRead} disabled={busy}>{busy ? "Reading…" : nativeAvailable ? "Read bank SMS now" : "Sync from phone"}</button>}>
+      <p className="mn-dim">Only Federal Bank debit and credit transaction SMS are imported. OTPs, promotional messages and other banks are filtered out. Stashr does not send or delete your SMS.</p>
+      {nativeAvailable ? <p className="mn-dim">If this is the first read, Android will ask you to allow SMS access. Grant it to continue.</p> : <p className="mn-dim">For direct inbox reading, open the downloaded Stashr Web Android app and allow SMS permission. Otherwise, open the paired Stashr phone app to sync.</p>}
+      {phone.text ? <p className={phone.phase === "done" ? "mn-ok" : phone.phase === "problem" ? "mn-bad" : "mn-dim"} role="status">{phone.text}</p> : null}
+    </Section>
+  );
+}
+
 /** What the phone is doing about Refresh, in plain words. */
 function PhoneStatus({ phone, settings }) {
   const at = Number(settings && settings.syncAckAt) || 0;
@@ -257,7 +272,7 @@ function PhoneStatus({ phone, settings }) {
   );
 }
 
-function MonthBar({ month, months, onChange, onRefresh, busy }) {
+function MonthBar({ month, months, onChange }) {
   const list = months && months.length ? months : [month];
   return (
     <div className="mn-monthbar">
@@ -266,7 +281,6 @@ function MonthBar({ month, months, onChange, onRefresh, busy }) {
         {(list.includes(month) ? list : [month, ...list]).map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
       </select>
       <button type="button" className="rd-btn rd-btn--quiet" onClick={() => onChange(shiftMonth(month, 1))} aria-label="Next month" disabled={month >= monthNow()}>›</button>
-      <button type="button" className="rd-btn rd-btn--quiet" onClick={onRefresh} disabled={busy}>{busy ? "Refreshing…" : "Refresh"}</button>
     </div>
   );
 }
@@ -970,7 +984,8 @@ export default function Money() {
           {settings.configured && !settings.needsStartDate ? (
             <>
               <StartDateLine settings={settings} onChanged={async () => { await loadSettings(); refreshWithPhone(); }} />
-              <MonthBar month={month} months={data && data.months} onChange={(m) => { setMonth(m); setFilter(""); setPage(1); setFlaggedPage(1); }} onRefresh={refreshWithPhone} busy={busy || asking} />
+              <SmsReaderCard phone={phone} onRead={refreshWithPhone} busy={busy || asking} />
+              <MonthBar month={month} months={data && data.months} onChange={(m) => { setMonth(m); setFilter(""); setPage(1); setFlaggedPage(1); }} />
               <PhoneStatus phone={phone} settings={settings} />
               {!data ? <Skeleton lines={5} /> : (
                 <>
