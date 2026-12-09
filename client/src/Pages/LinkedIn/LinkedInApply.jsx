@@ -307,7 +307,7 @@ export default function LinkedInApply() {
   const s = data.settings || {};
   const c = data.counts || {};
   const pending = data.questions.filter((q) => q.status === "pending");
-  const known = data.questions.filter((q) => q.status !== "pending");
+  const known = data.questions.filter((q) => q.status === "answered");
   const pendingPg = pageOf(pending, pendPage, pendSize);
   const knownPg = pageOf(known, knownPage, knownSize);
   const jobRows = (jobsData && jobsData.jobs) || [];
