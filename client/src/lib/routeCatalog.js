@@ -39,7 +39,6 @@ export const ROUTE_CATALOG = [
   entry("/devices/phones", "Devices · Phones", "Home & automation", "View live phone locations, trails and learned places grouped by phone.", "Sign in", "route", "/devices/phones", "phones locations live map places trail"),
   entry("/smart-home", "Smart Home (legacy redirect)", "Home & automation", "Legacy link that redirects to Devices · TV.", "Sign in", "alias", "/devices/tv", "legacy smart home tv"),
   entry("/places", "Places by phone (legacy redirect)", "Home & automation", "Legacy link that redirects to Devices · Phones.", "Sign in", "alias", "/devices/phones", "legacy places phone"),
-  entry("/jarvis", "Jarvis (legacy redirect)", "Home & automation", "Legacy link that redirects to Devices · TV.", "Sign in", "alias", "/devices/tv", "legacy jarvis tv"),
 
   // Projects, Photo Cloud and Chat
   entry("/projects", "Projects", "Workspace", "Project portfolio, status, hosting and deployment records.", "Sign in", "route", "/projects", "projects portfolio hosting"),
@@ -101,7 +100,7 @@ export const ROUTE_CATALOG = [
 
   // Public and legacy routes
   entry("/privacy", "Privacy", "Public & system", "Stashr privacy information.", "Public", "route", "/privacy", "privacy policy"),
-  entry("/jarvis", "Jarvis legacy redirect", "Public & system", "Legacy Jarvis URL redirects to Smart Home.", "Sign in", "alias", "/jarvis", "jarvis assistant redirect legacy"),
+  entry("/jarvis", "Jarvis legacy redirect", "Public & system", "Legacy Jarvis URL redirects to Devices · TV.", "Sign in", "alias", "/devices/tv", "jarvis assistant redirect legacy"),
   entry("*", "Unknown route fallback", "Public & system", "Any URL not matched above redirects to the home page.", "System", "system", "/index", "404 fallback not found"),
 
   // Deep links into Settings sections (all IDs exist in Settings.jsx)
