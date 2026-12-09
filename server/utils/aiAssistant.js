@@ -124,7 +124,7 @@ async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch, pr
                 const j = await postJson(fetchImpl, "https://api.anthropic.com/v1/messages", { "x-api-key": key, "anthropic-version": "2023-06-01" }, { model: p.model, max_tokens: maxTokens, system, messages: [{ role: "user", content: prompt }] });
                 text = (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
             } else if (p.id === "gemini") {
-                const j = await postJson(fetchImpl, `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(p.model)}:generateContent`, { "x-goog-api-key": key }, { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: promptFor(provider) }] }] });
+                const j = await postJson(fetchImpl, `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(p.model)}:generateContent`, { "x-goog-api-key": key }, { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: prompt }] }] });
                 text = j?.candidates?.[0]?.content?.parts?.map((x) => x.text).join("\n") || "";
             } else {
                 const url = p.id === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
@@ -199,7 +199,7 @@ async function completeAll(system, prompt, { maxTokens = 180, fetchImpl = fetch,
                 } else if (provider.id === "gemini") {
                     const response = await postJson(fetchImpl, `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
                         { "x-goog-api-key": key },
-                        { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: prompt }] }] });
+                        { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: promptFor(provider) }] }] });
                     text = response?.candidates?.[0]?.content?.parts?.map((part) => part.text).join("\n") || "";
                 } else {
                     const url = provider.id === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
