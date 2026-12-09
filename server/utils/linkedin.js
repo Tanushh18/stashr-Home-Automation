@@ -558,6 +558,8 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = 
             const q = await brain.remember(owner, field, {});
             const stale = q.status === "answered" && q.source === "seed" && r.source === "seed" && q.answer !== String(r.answer);   // a rule answer that changed
             if (q.status !== "answered" || stale) await LiQuestion.updateOne({ _id: q._id }, { $set: { answer: String(r.answer), status: "answered", source: r.source, aiProvider: r.provider || "", ignoredReason: "", confidence: r.source === "seed" ? 0.8 : 0.6, answeredAt: new Date() }, $unset: { autoResolvingAt: "" } });
+            // If this field was already waiting in Telegram from an earlier run, remove its stale prompt now.
+            await clearQuestionMessage(owner, q);
         }
         await LiQuestion.updateOne({ owner, norm: brain.norm(field.label), kind: field.kind }, { $inc: { uses: 1 }, $set: { lastUsedAt: new Date() } });
     }
