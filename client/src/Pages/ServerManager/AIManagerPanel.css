@@ -62,3 +62,9 @@
 }
 
 .aim__model-foot { display:flex; align-items:center; justify-content:space-between; gap:.5rem; flex-wrap:wrap; margin-top:.35rem; }
+
+.aim__training-status { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.55rem; }
+.aim__training-status .aim__training-card { display:grid; align-content:start; gap:.35rem; }
+.aim__training-status .aim__training-card p { color:var(--text-muted); }
+.aim__training-error { color:var(--danger)!important; overflow-wrap:anywhere; }
+@media(max-width:760px) { .aim__training-status { grid-template-columns:1fr; } }
