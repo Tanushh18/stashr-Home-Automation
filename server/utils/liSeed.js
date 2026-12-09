@@ -238,7 +238,7 @@ function skillYears(p, phrase) {
         if (re.test(s) && (!best || name.length > best.name.length)) best = { name, yrs };
     }
     if (best) return String(best.yrs);
-    return null;   // an unknown skill: the model or you decide (never a made-up number)
+    return "0";   // the resume does not document this skill: report zero documented years rather than reusing total experience
 }
 
 /**
