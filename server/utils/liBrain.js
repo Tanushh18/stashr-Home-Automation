@@ -92,10 +92,12 @@ function bestMatch(bank, n, kind) {
     return best && best.score >= MATCH ? best : null;
 }
 
-const SYSTEM = "You fill in job application forms for one candidate. Answer ONLY from the candidate profile and resume given. " +
-    "Reply with JSON only: {\"answer\": string, \"sure\": true|false}. For a choice question the answer must be exactly one of the options. " +
-    "For a number question answer with digits only. If the profile does not say, or the question is about salary, notice period, relocation, " +
-    "visa/sponsorship, personal identity, references or anything you would have to guess, reply {\"answer\": \"UNKNOWN\", \"sure\": false}. Never invent experience.";
+const SYSTEM = "You complete one candidate's job application. Use only facts explicitly supported by the supplied resume/profile and saved answers. " +
+    "Write concise, natural first-person answers for text fields, and exact valid options for choices. For numeric fields return digits only. " +
+    "Never invent a skill, project, employer, qualification, duration, achievement, preference, salary, notice period, relocation choice, " +
+    "visa/work-authorisation fact, identity or personal detail. Do not turn total experience into experience with a specific skill. " +
+    "If the evidence is insufficient, respond with JSON {\\"answer\\":\\"UNKNOWN\\",\\"sure\\":false}. " +
+    "For supported answers return JSON {\\"answer\\":string,\\"sure\\":true} only.";
 
 /** Asks the AI model. -> { answer, provider } or null (no key, not sure, or no fitting answer). */
 /** What a cloud model (Groq, Gemini, ...) must never see: who you are, where you work and study, contact and links. */
@@ -131,17 +133,41 @@ function modelPrompt(field, profile, bank = [], { cloud = false } = {}) {
         (field.options && field.options.length ? `\nOptions: ${field.options.map((o) => JSON.stringify(o)).join(", ")}` : "");
 }
 
-async function askModel(field, profile, bank, { complete = ai.complete, local = false } = {}) {
+async function askModel(field, profile, bank, { complete = ai.complete, local = false, providers = null } = {}) {
     if (PERSONAL.test(field.label)) return null;
-    const prompt = modelPrompt(field, profile, bank, { cloud: !local });   // only the local model sees who you are; the cloud ones get the trimmed prompt
-    // The form waits for the cloud models only; the local model (slow on a 1-core server) runs later, for suggestions (see suggest).
-    const r = await complete(SYSTEM, prompt, local ? { maxTokens: 150, only: "local" } : { maxTokens: 150, prefer: "groq", exclude: "local" }).catch(() => null);
-    if (!r || !r.text) return null;
-    let j = null;
-    try { j = JSON.parse((/\{[\s\S]*\}/.exec(r.text) || [""])[0]); } catch { return null; }
-    if (!j || j.sure !== true || !j.answer || /^unknown$/i.test(String(j.answer).trim())) return null;
-    const a = fit(j.answer, field);
-    return a === null ? null : { answer: a, provider: r.provider };
+    const prompt = modelPrompt(field, profile, bank, { cloud: !local });
+    const parse = (r) => {
+        if (!r || !r.text) return null;
+        let j = null;
+        try { j = JSON.parse((/\\{[\\s\\S]*\\}/.exec(r.text) || [""])[0]); } catch { return null; }
+        if (!j || j.sure !== true || !j.answer || /^unknown$/i.test(String(j.answer).trim())) return null;
+        const answer = fit(j.answer, field);
+        return answer === null ? null : { answer, provider: r.provider || "unknown" };
+    };
+
+    // Try configured providers individually: complete() rotates every key for the selected provider. An UNKNOWN or
+    // malformed response from one provider must not prevent the next configured model from trying.
+    let providerIds = Array.isArray(providers) ? providers.slice() : [];
+    if (!providerIds.length) {
+        try { providerIds = (ai.available("linkedin") || []).map((p) => p.id); }
+        catch { providerIds = []; }
+    }
+    if (local) providerIds = ["local"];
+    else providerIds = [...new Set(["groq", ...providerIds.filter((id) => id !== "groq" && id !== "local")])];
+
+    // Injectable completions in tests/custom setups may have no provider environment variables.
+    if (!providerIds.length || (!local && providerIds.length === 1 && providerIds[0] === "groq" && !((ai.available("linkedin") || []).some((p) => p.id === "groq")))) {
+        const r = await complete(SYSTEM, prompt, local
+            ? { maxTokens: 220, only: "local", consumer: "linkedin" }
+            : { maxTokens: 220, prefer: "groq", exclude: "local", consumer: "linkedin" }).catch(() => null);
+        return parse(r);
+    }
+    for (const provider of providerIds) {
+        const r = await complete(SYSTEM, prompt, { maxTokens: 220, only: provider, consumer: "linkedin" }).catch(() => null);
+        const answer = parse(r);
+        if (answer) return answer;
+    }
+    return null;
 }
 
 /**
@@ -151,44 +177,35 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
 async function answerField(field, { profile, bank, complete } = {}) {
     const n = norm(field.label);
     if (!n) return { skip: true };
-    // Several check boxes under one question ("Which tech stack…"): the options that are skills on the resume, if any are.
+    // An ignored question is remembered so the tablet will not keep reopening the same unsupported field.
+    const ignored = (bank || []).find((q) => q.status === "ignored" && q.kind === field.kind && similarity(q.norm || norm(q.text), n) >= MATCH);
+    if (ignored) return { skip: true, ignored: true };
+    // Several check boxes under one question ("Which tech stack…"): choose only skills explicitly present on the resume.
     if (field.kind === "multi") {
         const mine = bestMatch(bank, n, "multi");
         if (mine && mine.q.answer) return { answer: mine.q.answer, source: "bank", questionId: mine.q._id };
         const picks = (field.options || []).filter((o) => { const h = seed.skillsIn(profile, o); return h.length && h.some((x) => x.yrs > 0); });
         if (picks.length) return { answer: picks.join("; "), source: "seed", rule: "multi_skills" };
-        if (field.value && String(field.value).trim()) return { skip: true };
-        return field.required ? { pending: true, fact: null } : { skip: true };
+        if (field.value && String(field.value).trim()) return { skip: true };        // LinkedIn filled it from the profile (email, phone, resume)
+
+    // Known facts have already been answered above. Unknown personal/demographic details are not sent to an AI model or Telegram.
+    if (s && s.fact) return { skip: true, discard: true, reason: "This personal/profile fact is not present in the saved resume." };
+    if (PERSONAL.test(field.label)) return { skip: true, discard: true, reason: "Personal or demographic question not answered by the saved resume." };
+
+    // A specific years-of-experience question needs an explicit resume skill fact. Total experience is never substituted.
+    const experienceQuestion = /(?:years?|duration|how many).{0,55}(?:experience|proficien|hands.?on)|(?:experience|proficien).{0,55}(?:years?|with|in|using)/i.test(field.label);
+    if (experienceQuestion && !s?.answer && !seed.skillsIn(profile, field.label).length && !/total|overall|professional experience/i.test(field.label)) {
+        return { skip: true, discard: true, reason: "The requested experience is not evidenced in the resume; no duration was invented." };
     }
-    // Your saved written answers count like the bank (matched the same way; any bank entry with the same words wins).
-    const seeded = seed.SEED_QA.map((x) => ({ _id: null, norm: norm(x.text), kind: "text", status: "answered", answer: x.answer, source: "seed" }));
-    const s = seed.seedAnswer(field.label, profile);
-    // Answers the resume rules wrote earlier are always worked out again (a fixed rule or a changed fact never leaves an old answer behind); your own and learned answers stay.
-    const hit = bestMatch([...seeded, ...bank.filter((q) => q.source !== "seed" && q.source !== "profile")], n, field.kind);
-    if (hit) {
-        const a = fit(hit.q.answer, field);
-        if (a !== null) return { answer: a, source: hit.q.source === "llm" ? "learned" : "bank", questionId: hit.q._id };
-    }
-    if (s && s.answer !== null) {
-        // A rule may give a few acceptable wordings ("Bachelor's Degree", "B.Tech"...): the first one the field takes is used.
-        const vals = Array.isArray(s.answer) ? s.answer : [s.answer];
-        for (const v of vals) {
-            const a = fit(v, field);
-            if (a !== null) return { answer: a, source: "seed", rule: s.key };
-        }
-        // A long dropdown (countries, cities): the tablet reads only its first options, so the answer goes as it is and the
-        // tablet scrolls the open list to it.
-        if (field.kind === "select" && (field.options || []).length >= 8 && ["country", "phone_code", "city", "city_pref", "citizenship"].includes(s.key))
-            return { answer: String(vals[0]), source: "seed", rule: s.key };
-    }
-    if (field.value && String(field.value).trim()) return { skip: true };        // LinkedIn filled it from the profile (email, phone, resume)
-    if (s && s.fact) return { pending: true, fact: s.fact };                         // a profile fact we do not know: ask you
-    const m = await askModel(field, profile, bank, { complete });
-    // A cloud model's sure answer is used. The small local model never fills a form by itself: its guess is offered to you in
-    // Telegram as a one-tap answer (see suggest; on held-out questions it is right about half the time).
-    if (m && m.provider !== "local") return { answer: m.answer, source: "llm", provider: m.provider };
+
+    // First try every configured cloud provider (all keys per provider), then the on-server Ollama model.
+    const cloud = await askModel(field, profile, bank, { complete });
+    if (cloud) return { answer: cloud.answer, source: "llm", provider: cloud.provider };
+    const local = await askModel(field, profile, bank, { complete, local: true });
+    if (local) return { answer: local.answer, source: "llm", provider: local.provider || "local" };
+
     if (!field.required) return { skip: true };
-    return { pending: true, fact: s ? s.fact : null };
+    return { skip: true, discard: true, reason: "No configured AI model could produce a resume-grounded answer; left blank rather than guessing." };
 }
 
 /** The local model's guess for a question that waits for you, or null. Never personal questions; never filled in by itself. */
