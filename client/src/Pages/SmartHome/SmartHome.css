@@ -323,3 +323,7 @@
 .sh-field-section .sh-form-grid input:focus-visible,
 .sh-field-section .sh-form-grid select:focus-visible,
 .sh-field-section > label:not(.sh-switch) input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+
+/* Compact TV usage summary on the Smart Home overview. */
+.sh-tv-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0;padding:14px 16px;border:1px solid var(--line,rgba(128,128,128,.22));border-radius:14px;background:var(--surface-soft,rgba(128,128,128,.06))}.sh-tv-summary>div{display:flex;flex-direction:column;gap:4px;min-width:0}.sh-tv-summary span{font-size:.78rem;color:var(--muted, #888)}.sh-tv-summary b{font-size:1.15rem;font-variant-numeric:tabular-nums}@media(max-width:480px){.sh-tv-summary{gap:8px;padding:12px}.sh-tv-summary b{font-size:1rem}}
