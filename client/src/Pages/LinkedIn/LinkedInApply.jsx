@@ -327,6 +327,8 @@ export default function LinkedInApply() {
   const s = data.settings || {};
   const c = data.counts || {};
   const pending = data.questions.filter((q) => q.status === "pending");
+  const pendingBatchKey = pending.map((q) => q.id).join(",");
+  const automaticBatchPending = Boolean(pendingBatchKey && pendingBatchKey !== processedPendingKey.current);
   const known = data.questions.filter((q) => q.status === "answered");
   const ignoredCount = data.questions.filter((q) => q.status === "ignored").length;
   const aiAnswered = known.filter((q) => q.source === "llm" || q.source === "learned").length;
@@ -383,7 +385,7 @@ export default function LinkedInApply() {
       {pending.length ? (
         <Section id="linkedin-questions" title="Questions waiting for you" subtitle="Stashr automatically checks the saved resume, answer bank, all configured cloud/Groq providers and installed Ollama models. Demographic, government-ID, reference and marketing questions are removed from the queue.">
           <div className="wa-row" style={{ margin: "0 0 12px" }}><span className="wa-pill">{autoAnswering ? "AI checking models…" : "Automatic AI checking enabled"}</span><span className="wa-muted">{aiAnswered} AI answers saved · {ignoredCount} unrelated questions removed</span></div>
-          <div className="wa-table-wrap"><table className="wa-table"><tbody>{pendingPg.rows.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} suggestionsEnabled={!autoAnswering} />)}</tbody></table></div>
+          <div className="wa-table-wrap"><table className="wa-table"><tbody>{pendingPg.rows.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} suggestionsEnabled={!autoAnswering && !automaticBatchPending} />)}</tbody></table></div>
           <Pager page={pendingPg.page} pages={pendingPg.pages} total={pending.length} pageSize={pendSize} shown={pendingPg.rows.length} onPage={setPendPage} onSize={(n) => { setPendSize(n); setPendPage(1); }} />
         </Section>
       ) : null}
