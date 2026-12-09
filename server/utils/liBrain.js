@@ -177,35 +177,67 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
 async function answerField(field, { profile, bank, complete } = {}) {
     const n = norm(field.label);
     if (!n) return { skip: true };
-    // An ignored question is remembered so the tablet will not keep reopening the same unsupported field.
+
+    // Previously dismissed unsupported/personal fields stay out of Telegram and do not block later applications.
     const ignored = (bank || []).find((q) => q.status === "ignored" && q.kind === field.kind && similarity(q.norm || norm(q.text), n) >= MATCH);
     if (ignored) return { skip: true, ignored: true };
-    // Several check boxes under one question ("Which tech stack…"): choose only skills explicitly present on the resume.
+
+    // For a multi-select skills field, select only skills explicitly present in the resume/skill map.
     if (field.kind === "multi") {
         const mine = bestMatch(bank, n, "multi");
         if (mine && mine.q.answer) return { answer: mine.q.answer, source: "bank", questionId: mine.q._id };
-        const picks = (field.options || []).filter((o) => { const h = seed.skillsIn(profile, o); return h.length && h.some((x) => x.yrs > 0); });
+        const picks = (field.options || []).filter((o) => {
+            const hits = seed.skillsIn(profile, o);
+            return hits.length && hits.some((x) => Number(x.yrs) > 0);
+        });
         if (picks.length) return { answer: picks.join("; "), source: "seed", rule: "multi_skills" };
-        if (field.value && String(field.value).trim()) return { skip: true };        // LinkedIn filled it from the profile (email, phone, resume)
-
-    // Known facts have already been answered above. Unknown personal/demographic details are not sent to an AI model or Telegram.
-    if (s && s.fact) return { skip: true, discard: true, reason: "This personal/profile fact is not present in the saved resume." };
-    if (PERSONAL.test(field.label)) return { skip: true, discard: true, reason: "Personal or demographic question not answered by the saved resume." };
-
-    // A specific years-of-experience question needs an explicit resume skill fact. Total experience is never substituted.
-    const experienceQuestion = /(?:years?|duration|how many).{0,55}(?:experience|proficien|hands.?on)|(?:experience|proficien).{0,55}(?:years?|with|in|using)/i.test(field.label);
-    if (experienceQuestion && !s?.answer && !seed.skillsIn(profile, field.label).length && !/total|overall|professional experience/i.test(field.label)) {
-        return { skip: true, discard: true, reason: "The requested experience is not evidenced in the resume; no duration was invented." };
+        if (field.value && String(field.value).trim()) return { skip: true };
+        return { skip: true, discard: true, reason: "No multi-select option is evidenced by the resume." };
     }
 
-    // First try every configured cloud provider (all keys per provider), then the on-server Ollama model.
-    const cloud = await askModel(field, profile, bank, { complete });
+    const seeded = seed.SEED_QA.map((x) => ({ _id: null, norm: norm(x.text), kind: "text", status: "answered", answer: x.answer, source: "seed" }));
+    const rule = seed.seedAnswer(field.label, profile);
+
+    // Saved candidate-provided answers win; stale generated seed/profile answers are recalculated from current facts.
+    const hit = bestMatch([...seeded, ...(bank || []).filter((q) => q.source !== "seed" && q.source !== "profile")], n, field.kind);
+    if (hit) {
+        const answer = fit(hit.q.answer, field);
+        if (answer !== null) return { answer, source: hit.q.source === "llm" ? "learned" : "bank", questionId: hit.q._id };
+    }
+
+    if (rule && rule.answer !== null && rule.answer !== undefined) {
+        const values = Array.isArray(rule.answer) ? rule.answer : [rule.answer];
+        for (const value of values) {
+            const answer = fit(value, field);
+            if (answer !== null) return { answer, source: "seed", rule: rule.key };
+        }
+        // Country/city dropdowns can be long; the tablet can scroll to an exact known answer.
+        if (field.kind === "select" && (field.options || []).length >= 8 && ["country", "phone_code", "city", "city_pref", "citizenship"].includes(rule.key)) {
+            return { answer: String(values[0]), source: "seed", rule: rule.key };
+        }
+    }
+
+    if (field.value && String(field.value).trim()) return { skip: true }; // LinkedIn already filled a value from the candidate profile.
+
+    // Unknown sensitive/profile facts are never outsourced to an AI model or invented.
+    if (rule && rule.fact) return { skip: true, discard: true, reason: "This personal/profile fact is not present in the saved resume or answer bank." };
+    if (PERSONAL.test(field.label)) return { skip: true, discard: true, reason: "Personal or demographic information is not required to represent the resume and was not answered from saved facts." };
+
+    // A specific skill-duration question must use that skill's own resume fact. The candidate's total experience is not substituted.
+    const experienceQuestion = /(?:years?|duration|how many).{0,55}(?:experience|proficien|hands.?on)|(?:experience|proficien).{0,55}(?:years?|with|in|using)/i.test(field.label);
+    const skillHits = seed.skillsIn(profile, field.label);
+    if (experienceQuestion && !rule?.answer && !skillHits.length && !/total|overall|professional experience/i.test(field.label)) {
+        return { skip: true, discard: true, reason: "The requested skill or duration is not evidenced by the resume; no experience was invented." };
+    }
+
+    // Try every configured cloud provider (Groq first, then the others, rotating all configured keys), then local Ollama.
+    const cloud = await askModel(field, profile, bank || [], { complete });
     if (cloud) return { answer: cloud.answer, source: "llm", provider: cloud.provider };
-    const local = await askModel(field, profile, bank, { complete, local: true });
+    const local = await askModel(field, profile, bank || [], { complete, local: true });
     if (local) return { answer: local.answer, source: "llm", provider: local.provider || "local" };
 
     if (!field.required) return { skip: true };
-    return { skip: true, discard: true, reason: "No configured AI model could produce a resume-grounded answer; left blank rather than guessing." };
+    return { skip: true, discard: true, reason: "No configured AI model produced a resume-grounded answer; the field was left blank instead of guessing." };
 }
 
 /** The local model's guess for a question that waits for you, or null. Never personal questions; never filled in by itself. */
