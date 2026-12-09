@@ -241,7 +241,10 @@ async function answerField(field, { profile, bank, complete } = {}) {
     // For a multi-select skills field, select only skills explicitly present in the resume/skill map.
     if (field.kind === "multi") {
         const mine = bestMatch(bank, n, "multi");
-        if (mine && mine.q.answer) return { answer: mine.q.answer, source: "bank", questionId: mine.q._id };
+        if (mine && mine.q.answer) {
+            const source = mine.q.source === "llm" || mine.q.source === "learned" ? "learned" : mine.q.source || "bank";
+            return { answer: mine.q.answer, source, questionId: mine.q._id };
+        }
         const picks = (field.options || []).filter((o) => {
             const hits = seed.skillsIn(profile, o);
             return hits.length && hits.some((x) => Number(x.yrs) > 0);
