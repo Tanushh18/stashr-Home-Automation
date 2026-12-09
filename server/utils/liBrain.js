@@ -107,19 +107,19 @@ const CLOUD_HIDE = /name|e-?mail|phone|mobile|whatsapp|linkedin|github|portfolio
 /** The compact facts the model sees (a small local model answers faster with a short prompt; the bank adds what you told it).
  *  { cloud: true } keeps only what does not identify you (experience, skills, open to on-site/remote): it is what leaves the server. */
 function factsOf(p, { cloud = false } = {}) {
-    const skills = Object.entries(p.skillYears || {}).filter(([, y]) => Number(y) > 0).map(([k, y]) => `${k} ${y}y`).join(", ");
+    const skills = Object.entries(p.skillYears || {}).filter(([, y]) => Number(y) > 0).map(([k, y]) => k + " " + y + "y").join(", ");
     const no = Object.entries(p.skillYears || {}).filter(([, y]) => Number(y) === 0).map(([k]) => k).join(", ");
-    const line = (k, v) => (v === null || v === undefined || v === "" ? "" : `${k}: ${Array.isArray(v) ? v.join("; ") : v}\n`);
+    const line = (k, v) => (v === null || v === undefined || v === "" ? "" : k + ": " + (Array.isArray(v) ? v.join("; ") : v) + "\n");
     if (cloud) {
         // Send career facts without identifying contact, employer, university, or location details.
         let summary = String(p.resumeSummary || "");
         const privateValues = [p.fullName, p.firstName, p.lastName, p.email, p.phone, p.currentCompany, p.university, p.city, p.state, p.country, ...(p.employers || [])]
             .filter((v) => typeof v === "string" && v.trim().length >= 3)
             .sort((a, b) => b.length - a.length);
-        for (const value of privateValues) summary = summary.replace(new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig"), "[redacted]");
-        summary = summary.replace(/\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b/gi, "[redacted email]")
-            .replace(/\\b(?:\\+?\\d[\\d ()-]{8,}\\d)\\b/g, "[redacted phone]")
-            .replace(/https?:\\/\\/\\S+/gi, "[redacted link]");
+        for (const value of privateValues) summary = summary.replace(new RegExp(value.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&"), "ig"), "[redacted]");
+        summary = summary.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[redacted email]")
+            .replace(/\b(?:\+?\d[\d ()-]{8,}\d)\b/g, "[redacted phone]")
+            .replace(/https?:\/\/\S+/gi, "[redacted link]");
         return line("Total experience (years)", p.totalExperienceYears) +
             line("Degree", p.degree) +
             line("Certifications", (p.certifications || []).join("; ")) +
@@ -158,7 +158,7 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
         if (!j || j.sure !== true || !j.answer || /^unknown$/i.test(String(j.answer).trim())) return null;
         // A model must cite a verbatim phrase from the supplied resume facts/known answer bank; this rejects confident guesses.
         const evidence = norm(j.evidence || "");
-        const evidenceSource = norm(String(prompt).split("\\n\\nQuestion:")[0]);
+        const evidenceSource = norm(String(prompt).split("\n\nQuestion:")[0]);
         if (evidence.length < 6 || !evidenceSource.includes(evidence)) return null;
         const answer = fit(j.answer, field);
         return answer === null ? null : { answer, provider: r.provider || "unknown" };
