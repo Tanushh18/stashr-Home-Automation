@@ -87,8 +87,8 @@ test("the most specific entry inside a dropdown is active", () => {
 });
 
 test("the bottom bar keeps its compact destinations", () => {
-  assert.deepEqual(bottomItems({ features: {} }).map((item) => item.to), ["/dashboard", "/passwords", "/projects"]);
-  assert.deepEqual(bottomItems({ features: { projects: false } }).map((item) => item.to), ["/dashboard", "/passwords", "/security-center"]);
+  assert.deepEqual(bottomItems({ features: {} }).map((item) => item.to), ["/dashboard", "/passwords", "/security-center"]);
+  assert.deepEqual(bottomItems({ features: { projects: true } }).map((item) => item.to), ["/dashboard", "/passwords", "/security-center"]);
 });
 
 test("Smart home remains in Workspace and can be switched off", () => {
