@@ -2,14 +2,14 @@
   "expo": {
     "name": "Stashr Web",
     "slug": "stashr-web",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#08121a",
     "icon": "../client/public/icons/icon-512.png",
     "android": {
       "package": "com.tanush.stashr.web",
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": {
         "foregroundImage": "../client/public/icons/maskable-512.png",
         "backgroundColor": "#08121a"
@@ -24,6 +24,6 @@
     "extra": {
       "webUrl": "https://stashr.tanush.qd.je"
     },
-    "description": "Stashr Web — Android app with Federal Bank transaction SMS import for Money."
+    "description": "Stashr Web — Android app with direct Federal Bank transaction SMS reader in Money."
   }
 }
