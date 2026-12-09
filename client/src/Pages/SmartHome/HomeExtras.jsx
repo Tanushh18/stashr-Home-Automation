@@ -193,7 +193,7 @@ export function PhonesCard({ phones, onChanged }) {
     <Section id="sh-family-phones" title="Family phones" subtitle="Each phone with Stashr Hub reports its health about every 15 minutes, and when it joins the Wi-Fi.">
       {confirm.dialog}
       <ul className="sh-phones">{phonesPage.items.map((p) => {
-        const s = p.status || {}, used = pct(s.storage), bat = batteryOf(s);
+        const s = p.status || {}, used = pct(s.storage);
         return (
           <li key={p.id}>
             <div className="sh-lan__main">
@@ -201,10 +201,8 @@ export function PhonesCard({ phones, onChanged }) {
               <span>{s.agent === "stashr-where" ? "Stashr Location" : (s.model || "Phone")}{s.android ? ` · Android ${s.android}` : ""} · {p.online ? `reported ${ago(p.lastSeen)}` : `last report ${ago(p.lastSeen)}`}{s.wifi ? ` · ${p.online ? "on" : "was on"} Wi-Fi (${s.ip || "?"})` : s.network ? ` · ${p.online ? "on" : "was on"} ${s.network}` : ""}</span>
             </div>
             <div className="sh-chips">
-              {bat ? <span className={bat.pct <= 15 && !bat.charging ? "is-bad" : ""}>🔋 {p.online ? "" : "last known "}{bat.pct}%{bat.charging && p.online ? " charging" : ""}{s.batteryTemp ? ` · ${s.batteryTemp}°C` : ""}</span> : null}
               {used != null ? <span className={used >= 90 ? "is-bad" : ""}>💾 {used}% full · {fmtBytes(s.storage.free)} free</span> : null}
               {s.ram && s.ram.total ? <span>RAM {Math.round(100 * (1 - s.ram.free / s.ram.total))}% used</span> : null}
-              {s.batteryHealth ? <span>Battery health: {s.batteryHealth}</span> : null}
               {s.uptimeH != null ? <span>Up {s.uptimeH} h</span> : null}
             </div>
             <div className="sh-row">
@@ -864,9 +862,12 @@ export function HomeScreenCard() {
       <div className="sh-row" role="list" aria-label="Who is home">
         {d.people.length ? d.people.map((p) => <span key={p.person} role="listitem" className={"sh-chip" + (p.home ? " is-on" : "")}>{p.home ? "● " : "○ "}{p.person} · {p.home ? "home" : "out"}</span>) : <span className="sh-dim">Give a Wi-Fi device a person, or pair a family phone.</span>}
       </div>
+      <div className="sh-tv-summary" aria-label="TV viewing time">
+        <div><span>Today</span><b>{fmtMinutes(d.tvMinutesToday || 0)}</b></div>
+        <div><span>Total hours</span><b>{fmtMinutes(d.tvMinutesTotal || 0)}</b></div>
+      </div>
       <ul className="sh-lan">
         {d.tvs.map((t) => <li key={t.name}><div className="sh-lan__main"><b>📺 {t.name}</b><span>{!t.online ? "off or not connected" : t.screen === "off" ? "standby" : `on${t.app ? ` · ${t.app}` : ""}${t.title ? ` · ${t.title}` : ""}`}</span></div></li>)}
-        <li><div className="sh-lan__main"><b>⏱ TV today</b><span>{fmtMinutes(d.tvMinutesToday || 0)}</span></div></li>
         {d.speed ? <li><div className="sh-lan__main"><b>🚀 Internet</b><span>{d.speed.down} Mbit/s down · {d.speed.up} up · {d.speed.ping} ms · {ago(d.speed.at)}</span></div></li> : null}
       </ul>
       {d.events.length ? <ul className="sh-events">{d.events.slice(0, 6).map((e, i) => <li key={i}><span>{ago(e.at)}</span><b>{e.text}</b></li>)}</ul> : null}
@@ -883,42 +884,13 @@ export function FeaturesCard({ home, devices, goTo }) {
   const hub = devices.find((d) => d.kind === "hub" && d.status?.agent === "stashr-hub");
   const phones = devices.filter((d) => d.kind === "phone");
   const sharing = phones.filter((p) => p.status?.location && Date.now() - Number(p.status.location.at) < 45 * 60 * 1000);
-  const a = s.alerts || {};
   const rows = [
     ["Devices", [
       ["Home tablet (Stashr Hub)", hub ? (hub.online ? "on" : "offline") : "off", hub ? "" : "Pair it under Devices", "devices"],
       ["Family phones", phones.length ? "on" : "off", phones.length ? `${phones.length} paired` : "None paired yet", "devices"],
-      ["Phone locations (Stashr Location)", sharing.length ? "on" : "off", sharing.length ? `${sharing.length} sharing` : "Link phones with the Stashr Location app (Devices tab)", "devices"],
+      ["Phone locations (Stashr Location)", sharing.length ? "on" : "off", sharing.length ? `${sharing.length} sharing` : "Link phones with the Stashr Location app", "devices"],
       ["Jarvis", s.jarvis?.enabled === false ? "off" : "on", s.jarvis?.enabled === false ? "Off on every device: the tablet does not listen or answer" : "Answers on the tablet, Telegram and the phones", "jarvis"],
       ["Voice “Hey Jarvis”", ...(hub ? wakeState(hub) : ["off", ""]), "devices"]
-    ]],
-    ["Camera and alerts", [
-      ["Security camera", hub?.status?.camera?.armed ? "on" : "off", "Start it on the Camera & alerts tab", "security"],
-      ["Camera on when everyone is out", s.camera?.auto ? "on" : "off", "", "security"],
-      ["Movement alerts (photo and clip)", a.camera !== false ? "on" : "off", "", "security"],
-      ["New device on the Wi-Fi", a.newDevice !== false ? "on" : "off", "", "security"],
-      ["Unknown device at night", a.night !== false ? "on" : "off", `${a.nightFrom || "00:00"}–${a.nightTo || "05:00"}`, "security"],
-      ["Every update to Telegram", a.everything !== false ? "on" : "off", "", "security"],
-      ["Someone came home or left", a.presence ? "on" : "off", "", "security"],
-      ["Nobody home but the TV is on", a.emptyHomeTv !== false ? "on" : "off", "", "security"],
-      ["Morning brief", s.brief?.enabled ? "on" : "off", s.brief?.enabled ? `at ${s.brief.time}` : "", "security"],
-      ["Weekly report", s.weekly?.enabled ? "on" : "off", "Sunday 20:00", "security"]
-    ]],
-    ["Automations", [
-      ["Scenes", (s.scenes || []).length ? "on" : "off", `${(s.scenes || []).length} ready`, "automations"],
-      ["Schedules", (s.schedules || []).some((x) => x.enabled !== false) ? "on" : "off", `${(s.schedules || []).filter((x) => x.enabled !== false).length} running`, "automations"],
-      ["Daily TV limit", s.tvLimit?.minutes ? "on" : "off", s.tvLimit?.minutes ? `${fmtMinutes(s.tvLimit.minutes)}, then ${s.tvLimit.action}` : "", "automations"],
-      ["Late-night TV warning", s.tvLimit?.lateNight !== false ? "on" : "off", "", "automations"],
-      ["Places and WhatsApp messages", (s.places || []).some((x) => x.enabled !== false) ? "on" : "off", `${(s.places || []).length} places`, "automations"],
-      ["Who is on the way home", s.homeSpot && s.eta?.enabled !== false ? "on" : "off", s.homeSpot ? "" : "Set your home location under Places", "automations"],
-      ["Location history and insights", s.history?.enabled ? "on" : "off", "Off until you turn it on", "insights"]
-    ]],
-    ["Media and network", [
-      ["Weather", s.weather?.city ? "on" : "off", s.weather?.city || "Set a city under Alerts and daily briefs", "security"],
-      ["Morning headlines on the TV", s.news?.enabled !== false ? "on" : "off", "", "security"],
-      ["Umbrella reminder when leaving", s.rain !== false ? "on" : "off", "Needs the weather city", "security"],
-      ["Internet speed tests", hub?.status?.speed ? "on" : "off", "Every hour from the tablet", "media"],
-      ["Photo frame (slideshow)", s.slideshowFolder ? "on" : "off", "", "media"]
     ]]
   ];
   // Jarvis's master switch (the website's Jarvis page, where it used to be, is gone).
@@ -929,7 +901,7 @@ export function FeaturesCard({ home, devices, goTo }) {
     finally { setSwitching(false); }
   };
   return (
-    <Section id="sh-enabled-features" title="What is switched on" subtitle="Everything you can turn on, and whether it is on right now.">
+    <Section id="sh-enabled-features" title="Connected devices" subtitle="A quick status of the home tablet, family phones and Jarvis.">
       {rows.map(([group, items]) => (
         <div key={group} className="sh-feat">
           <h3>{group}</h3>
@@ -953,8 +925,7 @@ export function FeaturesCard({ home, devices, goTo }) {
 
 const whereText = (p) => {
   if (p.stale && (p.state === "home" || p.state === "away" || p.state === "coming")) {
-    const low = p.battery?.pct != null && p.battery.pct <= 20 && !p.battery.charging;
-    return `${low ? "Location stopped (battery low)" : "Location not updating"} · last seen ${p.state === "home" ? "at home" : `${p.distanceKm} km from home`}, ${ago(Date.now() - (p.ageSec || 0) * 1000)}`;
+    return `Location not updating · last seen ${p.state === "home" ? "at home" : `${p.distanceKm} km from home`}, ${ago(Date.now() - (p.ageSec || 0) * 1000)}`;
   }
   if (p.state === "paused") return "Syncing is off";
   if (p.state === "home") return "At home";
@@ -1054,7 +1025,7 @@ export function LocationsCard() {
       {data && data.people.length ? (<>
         <ul className="sh-lan">{locationPage.items.map((p) => (
           <li key={p.id}>
-            <div className="sh-lan__main"><b>{p.state === "coming" ? "🚗" : p.state === "home" ? "🏠" : "📍"} {p.name}</b><span>{whereText(p)}{p.battery?.pct != null ? ` · battery ${p.battery.pct}%${p.battery.charging ? " (charging)" : ""}` : ""}{p.lastSeen ? ` · updated ${ago(p.lastSeen)}` : ""}{p.app === "Stashr Hub" ? " · via Stashr Hub" : ""}</span></div>
+            <div className="sh-lan__main"><b>{p.state === "coming" ? "🚗" : p.state === "home" ? "🏠" : "📍"} {p.name}</b><span>{whereText(p)}{p.lastSeen ? ` · updated ${ago(p.lastSeen)}` : ""}{p.app === "Stashr Hub" ? " · via Stashr Hub" : ""}</span></div>
             <button className="rd-btn rd-btn--danger-quiet" onClick={() => drop(p)}>Disconnect</button>
           </li>
         ))}</ul>
