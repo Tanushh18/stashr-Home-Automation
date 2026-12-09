@@ -15,6 +15,7 @@ export default function BottomNav() {
   const { pathname } = useLocation();
   const { theme, toggle } = useTheme();
   const [sheet, setSheet] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState({});
   const show = status === "ready" && narrow;
   const groups = useMemo(() => navGroups(profile), [profile]);
   const items = useMemo(() => {
@@ -30,6 +31,13 @@ export default function BottomNav() {
     return () => document.body.classList.remove("has-bottomnav");
   }, [show]);
   useEffect(() => { setSheet(false); }, [pathname]);
+  useEffect(() => {
+    const active = {};
+    for (const group of groups) for (const item of group.items) {
+      if (item.children?.some((child) => pathname === child.to || pathname.startsWith(child.to + "/"))) active[item.to] = true;
+    }
+    if (Object.keys(active).length) setExpandedGroups((old) => ({ ...old, ...active }));
+  }, [groups, pathname]);
 
   if (!show) return null;
   return (
@@ -60,12 +68,31 @@ export default function BottomNav() {
               <section key={g.id} className="moresheet__group">
                 <h3>{g.label}</h3>
                 <ul>
-                  {g.items.flatMap((it) => it.children?.length ? it.children : [it]).map((it) => (
-                    <li key={it.to}>
-                      <Link to={it.to} className={`moresheet__link ${active?.to === it.to ? "is-active" : ""}`} aria-current={active?.to === it.to ? "page" : undefined}>
-                        <NavIcon name={it.icon} /> {it.label}
-                      </Link>
-                    </li>
+                  {g.items.map((it) => (
+                    <React.Fragment key={it.to}>
+                      {it.children?.length ? (
+                        <li className="moresheet__parentrow">
+                          <button type="button" className={`moresheet__link moresheet__parent ${it.children.some((child) => active?.to === child.to) ? "is-active" : ""}`} aria-expanded={Boolean(expandedGroups[it.to])} onClick={() => setExpandedGroups((old) => ({ ...old, [it.to]: !old[it.to] }))}>
+                            <NavIcon name={it.icon} /> <span>{it.label}</span><span className="moresheet__chevron" aria-hidden="true">{expandedGroups[it.to] ? "⌄" : "›"}</span>
+                          </button>
+                          {expandedGroups[it.to] ? <ul className="moresheet__children">
+                            {it.children.map((child) => (
+                              <li key={child.to}>
+                                <Link to={child.to} className={`moresheet__link moresheet__child ${active?.to === child.to ? "is-active" : ""}`} aria-current={active?.to === child.to ? "page" : undefined}>
+                                  <NavIcon name={child.icon} /> {child.label}
+                                </Link>
+                              </li>
+                            ))}
+                          </ul> : null}
+                        </li>
+                      ) : (
+                        <li key={it.to}>
+                          <Link to={it.to} className={`moresheet__link ${active?.to === it.to ? "is-active" : ""}`} aria-current={active?.to === it.to ? "page" : undefined}>
+                            <NavIcon name={it.icon} /> {it.label}
+                          </Link>
+                        </li>
+                      )}
+                    </React.Fragment>
                   ))}
                 </ul>
               </section>
