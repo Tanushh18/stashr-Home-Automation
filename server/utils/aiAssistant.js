@@ -166,7 +166,8 @@ async function complete(system, prompt, {
                         text = j?.choices?.[0]?.message?.content || "";
                     }
                     if (typeof text === "string" && text.trim()) {
-                        const item = { provider: p.id, model: p.id === "local" ? modelName : p.model, text: text.trim() };
+                        const item = { provider: p.id, text: text.trim() };
+                        if (collectAll) item.model = p.id === "local" ? modelName : p.model;
                         if (!collectAll) return item;
                         results.push(item);
                     }
