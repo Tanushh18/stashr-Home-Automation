@@ -116,7 +116,7 @@ function factsOf(p, { cloud = false } = {}) {
         const privateValues = [p.fullName, p.firstName, p.lastName, p.email, p.phone, p.currentCompany, p.university, p.city, p.state, p.country, ...(p.employers || [])]
             .filter((v) => typeof v === "string" && v.trim().length >= 3)
             .sort((a, b) => b.length - a.length);
-        for (const value of privateValues) summary = summary.replace(new RegExp(value.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&"), "ig"), "[redacted]");
+        for (const value of privateValues) summary = summary.replace(new RegExp(value.replace(/[.*+?^$()|[\]\\]/g, "\\value.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")"), "ig"), "[redacted]");
         summary = summary.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[redacted email]")
             .replace(/\b(?:\+?\d[\d ()-]{8,}\d)\b/g, "[redacted phone]")
             .replace(/https?:\/\/\S+/gi, "[redacted link]");
