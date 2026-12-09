@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  makeHomePairCode, getHomeSettings, saveHomeSettings, saveHomeSchedules, saveHomePlaces, testHomePlace, getHomePlaceTest, getHomeDashboard, getHomeInsights, saveHomeHistory, deleteHomeHistory, saveHomeSpots, getLocationCode, rotateLocationCode, getHubCode, rotateHubCode, getHomeWhere, getHomeAppCost, getHomeEtaAccuracy, downloadHomeTrainingData, locateNow, saveHomeScenes, runHomeScene,
-  getHomeShare, saveHomeShare, getHomePlaceTrail, getHomeUsage, getHomeSpeed, getHomeMedia, getHomeMediaBlob, deleteHomeMedia, getHomeLiveFrame, testHomeBrief, setHomePhonePerson, removeHomeDevice, mergeHomeDevice, setHomeSyncPaused, saveJarvisEnabled
+  getHomeSettings, saveHomeSettings, saveHomeSchedules, saveHomePlaces, testHomePlace, getHomePlaceTest, getHomeDashboard, getHomeInsights, saveHomeHistory, deleteHomeHistory, saveHomeSpots, getHubCode, getHomeAppCost, getHomeEtaAccuracy, downloadHomeTrainingData, saveHomeScenes, runHomeScene,
+  getHomePlaceTrail, getHomeUsage, getHomeSpeed, getHomeMedia, getHomeMediaBlob, deleteHomeMedia, getHomeLiveFrame, testHomeBrief, saveJarvisEnabled
 } from "../../api/client";
 import { Section, useConfirm } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
@@ -53,166 +53,21 @@ export function useHomeSettings() {
   return { settings, setSettings, save, reload: load };
 }
 
-/* ───────── add a tablet or a family phone ───────── */
+/* ───────── home-device pairing code ───────── */
 
-const KIND_LABEL = { hub: "Home tablet", tv: "TV", phone: "Family phone" };
-
-export function PairCard({ devices = [], onChanged = () => {} }) {
+export function PairCard() {
   const [code, setCode] = useState("");
-  const [old, setOld] = useState({ kind: "hub", name: "", code: null });
-  const { ask, dialog } = useConfirm();
-  const [merging, setMerging] = useState({ id: "", into: "" });
-  const linked = devices.filter((d) => d.kind === "hub" || d.kind === "tv" || d.kind === "phone");
-  const linkedPage = useHomePagination(linked, 8);
   useEffect(() => { getHubCode().then((r) => setCode(r.code)).catch(() => {}); }, []);
-  const copy = async () => { try { await navigator.clipboard.writeText(code); toast.success("Code copied."); } catch { toast.error("Could not copy. Select the code and copy it."); } };
-  const renew = async () => {
-    if (!(await ask({ title: "Make a new tablet code?", message: "A tablet that is already linked stays linked. Only a new tablet needs the new code.", confirmLabel: "New code" }))) return;
-    try { setCode((await rotateHubCode()).code); toast.success("New code ready."); } catch (e) { toast.error(errorMessage(e, "Could not make a new code.")); }
-  };
-  const disconnect = async (d) => {
-    if (!(await ask({ title: `Disconnect ${d.name || "this device"}?`, message: d.kind === "phone" ? "This phone stops sharing its location and leaves the family list. To bring it back, link it again in Stashr Location with a new code." : "It stops syncing with Stashr. To bring it back, type the home-device code on it again.", confirmLabel: "Disconnect", danger: true }))) return;
-    try { await removeHomeDevice(d.id); toast.success("Disconnected."); onChanged(); } catch (e) { toast.error(errorMessage(e, "Could not disconnect.")); }
-  };
-  const merge = async (d) => {
-    const keep = linked.find((x) => x.id === merging.into);
-    if (!keep) return;
-    if (!(await ask({ title: `Merge "${d.name || "this device"}" into "${keep.name || "the other one"}"?`, message: `Everything recorded for "${d.name || "this device"}" (history, places, trail, room samples) moves to "${keep.name || "the other one"}", which keeps its own name. Then "${d.name || "this device"}" is removed. This cannot be undone.`, confirmLabel: "Merge", danger: true }))) return;
-    try { await mergeHomeDevice(d.id, keep.id); toast.success("Merged."); setMerging({ id: "", into: "" }); onChanged(); } catch (e) { toast.error(errorMessage(e, "Could not merge.")); }
-  };
-  const togglePause = async (d) => {
-    const pause = !d.syncPaused;
-    if (pause && !(await ask({ title: `Turn off syncing for ${d.name || "this device"}?`, message: d.kind === "phone" ? "The phone stays linked, but its location stops being saved: no trail, no places, no home or away updates for this phone until you turn it back on. The phone picks this up within about 15 minutes." : "The device stays linked but is treated as disconnected: no Wi-Fi scan results, no camera or messages, and WhatsApp place messages will not be sent. Resume any time.", confirmLabel: "Turn off syncing" }))) return;
-    try { await setHomeSyncPaused(d.id, pause); toast.success(pause ? "Syncing is off for this device. It picks this up within a few minutes." : "Syncing is back on."); onChanged(); } catch (e) { toast.error(errorMessage(e, "Could not change syncing.")); }
-  };
-  const make = async (e) => {
-    e.preventDefault();
-    try { setOld({ ...old, code: await makeHomePairCode(old.kind, old.name.trim()) }); }
-    catch (err) { toast.error(errorMessage(err, "Could not make a code.")); }
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(code); toast.success("Code copied."); }
+    catch { toast.error("Could not copy. Select the code and copy it."); }
   };
   return (
-    <Section id="sh-link-home-device" title="Link the home tablet or TV" subtitle="Install Stashr Hub on the always-on tablet, or Stashr TV on the TV (Apps page), then type this code and a name. No password is needed on them.">
-      <div className="sh-editor">
-        <b>Home-device code (Stashr Hub and Stashr TV)</b>
-        <div className="sh-row"><code className="sh-code" aria-label="Home-device code">{code || "…"}</code><button className="rd-btn rd-btn--quiet" onClick={copy} disabled={!code}>Copy</button><button className="rd-btn rd-btn--quiet" onClick={renew}>New code</button></div>
-        <p className="sh-dim">The same code every time, until you make a new one. A tablet or TV can see the home dashboard and your slideshow photos, so keep this code to yourself. It is not the code for family phones (that is under Family locations).</p>
+    <Section id="sh-link-home-device" title="Home-device code" subtitle="Use this code to link Stashr Hub or Stashr TV.">
+      <div className="sh-row">
+        <code className="sh-code" aria-label="Home-device code">{code || "…"}</code>
+        <button className="rd-btn rd-btn--quiet" onClick={copy} disabled={!code}>Copy</button>
       </div>
-      <div className="sh-editor">
-        <b>Linked now</b>
-        {linked.length ? (
-          <>
-          <ul className="sh-people sh-linked">{linkedPage.items.map((d) => {
-            const others = linked.filter((x) => x.id !== d.id && x.kind === d.kind && !x.viaHub);
-            const open = merging.id === d.id;
-            return (
-              <li key={d.id || d.name} className={d.online ? "is-home" : ""}>
-                <span className="sh-avatar" aria-hidden="true">{d.kind === "tv" ? "TV" : d.kind === "phone" ? "PH" : "TB"}</span>
-                <div className="sh-linked__info"><b>{d.name || "Unnamed"}</b><span>{KIND_LABEL[d.kind] || d.kind} · {d.syncPaused ? "syncing off" : d.online ? "online" : "offline"}{d.lastSeen ? ` · seen ${ago(d.lastSeen)}` : ""}</span></div>
-                <div className="sh-linked__actions">
-                  {!d.viaHub ? <button type="button" className={"rd-btn " + (d.syncPaused ? "rd-btn--primary" : "rd-btn--quiet")} onClick={() => togglePause(d)} aria-pressed={!d.syncPaused}>{d.syncPaused ? "Turn syncing on" : "Turn syncing off"}</button> : null}
-                  {!d.viaHub && others.length ? <button type="button" className="rd-btn rd-btn--quiet" onClick={() => setMerging(open ? { id: "", into: "" } : { id: d.id, into: "" })}>{open ? "Cancel merge" : "Merge into…"}</button> : null}
-                  {!d.viaHub ? <button type="button" className="rd-btn rd-btn--quiet" onClick={() => disconnect(d)}>Disconnect</button> : null}
-                </div>
-                {open ? (
-                  <div className="sh-linked__merge">
-                    <label>Keep this one (it keeps its name; "{d.name || "this device"}" is removed):
-                      <select value={merging.into} onChange={(e) => setMerging({ id: d.id, into: e.target.value })}>
-                        <option value="">Choose…</option>
-                        {others.map((x) => <option key={x.id} value={x.id}>{x.name || "Unnamed"} ({x.online ? "online" : "offline"})</option>)}
-                      </select>
-                    </label>
-                    <button type="button" className="rd-btn rd-btn--primary" disabled={!merging.into} onClick={() => merge(d)}>Merge</button>
-                  </div>
-                ) : null}
-              </li>
-            );
-          })}</ul>
-          <HomePagination pagination={linkedPage} label="linked devices" />
-          </>
-        ) : <p className="sh-dim">Nothing is linked yet. Type the code above on the tablet or TV.</p>}
-      </div>
-      <details className="sh-table"><summary>One-time code instead (15 minutes, works once)</summary>
-        <form className="sh-row" onSubmit={make}>
-          <select value={old.kind} onChange={(e) => setOld({ ...old, kind: e.target.value })} aria-label="What are you adding">
-            <option value="hub">The home tablet</option>
-            <option value="phone">A family phone running Stashr Hub</option>
-          </select>
-          <input value={old.name} onChange={(e) => setOld({ ...old, name: e.target.value })} placeholder="Name" maxLength={60} aria-label="Name" />
-          <button className="rd-btn rd-btn--primary" type="submit">Make a code</button>
-        </form>
-        {old.code ? <div className="sh-token" role="status"><span>Type this in Stashr Hub:</span><code className="sh-code">{old.code.code}</code></div> : null}
-      </details>
-      {dialog}
-    </Section>
-  );
-}
-
-/* ───────── who is home ───────── */
-
-export function PeopleCard({ people }) {
-  const peoplePage = useHomePagination(people || [], 8);
-  return (
-    <Section id="sh-who-is-home" title="Who is home" subtitle="From the Wi-Fi: give a device a person in its Name / room, or pair that person's phone.">
-      {people && people.length ? (<>
-        <ul className="sh-people">{peoplePage.items.map((p) => {
-          // A location older than 12 minutes is where the phone last was, not where it is: it is worded and dimmed as "last known".
-          const lastKnown = Boolean(p.stale) || (!p.home && p.fixAgeMin !== undefined && p.fixAgeMin > 12);
-          const fixAge = p.fixAgeMin !== undefined ? ago(Date.now() - p.fixAgeMin * 60000) : "";
-          return (
-            <li key={p.person} className={(p.home ? "is-home" : "") + (lastKnown ? " is-stale" : "")}>
-              <span className="sh-avatar" aria-hidden="true">{p.person.slice(0, 1).toUpperCase()}</span>
-              <div><b>{p.person}</b><span>{p.home ? (lastKnown ? "Home · last known" : "Home") : lastKnown ? "Out · last known" : "Out"}{lastKnown ? "" : p.by ? ` (${p.by === "wifi+gps" ? "Wi-Fi + location" : p.by === "gps" ? "location" : p.by === "nowifi" ? "not on the home Wi-Fi" : "Wi-Fi"})` : ""}{!p.home && p.distanceKm !== undefined ? (lastKnown ? ` · ${p.distanceKm} km from home` : ` · ${p.distanceKm} km away`) : ""}{fixAge ? ` · ${lastKnown ? "" : "location "}${fixAge}` : p.lastSeen ? ` · seen ${ago(p.lastSeen)}` : ""}{p.stale ? " · location not updating" : ""} · {p.devices.join(", ")}</span></div>
-            </li>
-          );
-        })}</ul>
-        <HomePagination pagination={peoplePage} label="people" />
-        </>
-      ) : <p className="sh-dim">Nobody is set up yet. Open a Wi-Fi device's Name / room and type whose it is.</p>}
-    </Section>
-  );
-}
-
-/* ───────── family phones ───────── */
-
-const pct = (s) => (s && s.total ? Math.round(100 * (1 - s.free / s.total)) : null);
-
-export function PhonesCard({ phones, onChanged }) {
-  const confirm = useConfirm();
-  const phonesPage = useHomePagination(phones || [], 8);
-  if (!phones.length) return null;
-  const rename = async (p) => {
-    const who = window.prompt("Whose phone is this?", p.person || p.name);
-    if (who === null) return;
-    try { await setHomePhonePerson(p.id, who.trim()); onChanged(); } catch (e) { toast.error(errorMessage(e, "Could not save.")); }
-  };
-  const remove = async (p) => {
-    if (!(await confirm.ask({ title: `Remove ${p.name}?`, message: "The phone stops reporting. Pair it again with a new code to bring it back.", confirmLabel: "Remove", danger: true }))) return;
-    try { await removeHomeDevice(p.id); onChanged(); } catch (e) { toast.error(errorMessage(e, "Could not remove it.")); }
-  };
-  return (
-    <Section id="sh-family-phones" title="Family phones" subtitle="Each phone with Stashr Hub reports its health about every 15 minutes, and when it joins the Wi-Fi.">
-      {confirm.dialog}
-      <ul className="sh-phones">{phonesPage.items.map((p) => {
-        const s = p.status || {}, used = pct(s.storage);
-        return (
-          <li key={p.id}>
-            <div className="sh-lan__main">
-              <b>{p.name}{p.person && p.person !== p.name ? ` · ${p.person}` : ""}</b>
-              <span>{s.agent === "stashr-where" ? "Stashr Location" : (s.model || "Phone")}{s.android ? ` · Android ${s.android}` : ""} · {p.online ? `reported ${ago(p.lastSeen)}` : `last report ${ago(p.lastSeen)}`}{s.wifi ? ` · ${p.online ? "on" : "was on"} Wi-Fi (${s.ip || "?"})` : s.network ? ` · ${p.online ? "on" : "was on"} ${s.network}` : ""}</span>
-            </div>
-            <div className="sh-chips">
-              {used != null ? <span className={used >= 90 ? "is-bad" : ""}>💾 {used}% full · {fmtBytes(s.storage.free)} free</span> : null}
-              {s.ram && s.ram.total ? <span>RAM {Math.round(100 * (1 - s.ram.free / s.ram.total))}% used</span> : null}
-              {s.uptimeH != null ? <span>Up {s.uptimeH} h</span> : null}
-            </div>
-            <div className="sh-row">
-              <button className="rd-btn rd-btn--quiet" onClick={() => rename(p)}>Person</button>
-              <button className="rd-btn rd-btn--danger-quiet" onClick={() => remove(p)}>Remove</button>
-            </div>
-          </li>
-        );
-      })}</ul>
-      <HomePagination pagination={phonesPage} label="family phones" />
     </Section>
   );
 }
