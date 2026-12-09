@@ -18,6 +18,28 @@ const PROVIDERS = [
 ];
 const LOCAL_TIMEOUT = 45000;      // a small model on the server's CPU is slower than the cloud ones
 
+let localTagsCache = { at: 0, models: [] };
+/** Installed Ollama model names, ordered with the configured answer model first. Cached briefly to avoid repeated tag lookups. */
+async function localModels({ fetchImpl = fetch, force = false } = {}) {
+    const base = String(process.env.OLLAMA_URL || "").replace(/\\/+$/, "");
+    if (!base) return [];
+    if (!force && Date.now() - localTagsCache.at < 5 * 60 * 1000 && localTagsCache.models.length) return [...localTagsCache.models];
+    const configured = [
+        ...String(process.env.LI_ANSWER_LOCAL_MODELS || process.env.OLLAMA_MODELS || "").split(","),
+        process.env.OLLAMA_MODEL,
+        ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => process.env["OLLAMA_MODEL_" + n])
+    ].map((x) => String(x || "").trim()).filter(Boolean);
+    let installed = [];
+    try {
+        const response = await fetchImpl(base + "/api/tags", { signal: AbortSignal.timeout(6000) });
+        const body = await response.json().catch(() => ({}));
+        if (response.ok) installed = (body.models || []).map((m) => String(m.name || m.model || "").trim()).filter(Boolean);
+    } catch { /* configured models remain usable if the tags endpoint is unavailable */ }
+    const models = [...new Set([...configured, ...installed])];
+    localTagsCache = { at: Date.now(), models };
+    return [...models];
+}
+
 /** One chat turn with the local Ollama model. -> text */
 async function ollamaChat(fetchImpl, system, prompt, { model, maxTokens = 300, json = false, timeoutMs = LOCAL_TIMEOUT } = {}) {
     const url = String(process.env.OLLAMA_URL || "").replace(/\/+$/, "") + "/api/chat";
@@ -110,34 +132,48 @@ async function web(query, { fetchImpl = fetch, count = 6 } = {}) {
  * One completion with a caller's own system prompt (used by the LinkedIn answer model). -> { provider, text }. The same providers and
  * keys as ask(); the first that answers wins. Never throws for a missing key: returns null so the caller can fall back.
  */
-async function complete(system, prompt, { maxTokens = 300, fetchImpl = fetch, prefer = null, only = null, exclude = null, consumer = "linkedin" } = {}) {
-    const all = available(consumer).filter((p) => (!only || p.id === only) && p.id !== exclude);
-    const list = prefer ? [...all.filter((p) => p.id === prefer), ...all.filter((p) => p.id !== prefer)] : all;
+async function complete(system, prompt, {
+    maxTokens = 300, fetchImpl = fetch, prefer = null, only = null, exclude = null,
+    consumer = "linkedin", collectAll = false, model = null, allLocalModels = false
+} = {}) {
+    const providers = available(consumer).filter((p) => (!only || p.id === only) && p.id !== exclude);
+    const list = prefer ? [...providers.filter((p) => p.id === prefer), ...providers.filter((p) => p.id !== prefer)] : providers;
+    const results = [];
     for (const p of list) {
         const def = PROVIDERS.find((x) => x.id === p.id);
-        for (const key of keyOrder(def, consumer)) {
-        try {
-            let text = "";
-            if (p.id === "local") {
-                text = await ollamaChat(fetchImpl, system, prompt, { model: p.model, maxTokens, json: true });
-            } else if (p.id === "claude") {
-                const j = await postJson(fetchImpl, "https://api.anthropic.com/v1/messages", { "x-api-key": key, "anthropic-version": "2023-06-01" }, { model: p.model, max_tokens: maxTokens, system, messages: [{ role: "user", content: prompt }] });
-                text = (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
-            } else if (p.id === "gemini") {
-                const j = await postJson(fetchImpl, `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(p.model)}:generateContent`, { "x-goog-api-key": key }, { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: prompt }] }] });
-                text = j?.candidates?.[0]?.content?.parts?.map((x) => x.text).join("\n") || "";
-            } else {
-                const url = p.id === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
-                if (p.id === "groq") require("./groqPool").record(consumer, { requests: 1 });
-                const j = await postJson(fetchImpl, url, { Authorization: `Bearer ${key}` }, { model: p.model, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] });
-                if (p.id === "groq") require("./groqPool").record(consumer, { requests: 0, tokens: (j && j.usage && j.usage.total_tokens) || 0 });
-                text = j?.choices?.[0]?.message?.content || "";
+        const keys = keyOrder(def, consumer);
+        const models = p.id === "local" && allLocalModels
+            ? await localModels({ fetchImpl })
+            : [model || p.model];
+        for (const key of keys) {
+            for (const modelName of models) {
+                try {
+                    let text = "";
+                    if (p.id === "local") {
+                        text = await ollamaChat(fetchImpl, system, prompt, { model: modelName, maxTokens, json: true });
+                    } else if (p.id === "claude") {
+                        const j = await postJson(fetchImpl, "https://api.anthropic.com/v1/messages", { "x-api-key": key, "anthropic-version": "2023-06-01" }, { model: p.model, max_tokens: maxTokens, system, messages: [{ role: "user", content: prompt }] });
+                        text = (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
+                    } else if (p.id === "gemini") {
+                        const j = await postJson(fetchImpl, "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(p.model) + ":generateContent", { "x-goog-api-key": key }, { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: prompt }] }] });
+                        text = j?.candidates?.[0]?.content?.parts?.map((x) => x.text).join("\n") || "";
+                    } else {
+                        const url = p.id === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
+                        if (p.id === "groq") require("./groqPool").record(consumer, { requests: 1 });
+                        const j = await postJson(fetchImpl, url, { Authorization: "Bearer " + key }, { model: p.model, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] });
+                        if (p.id === "groq") require("./groqPool").record(consumer, { requests: 0, tokens: (j && j.usage && j.usage.total_tokens) || 0 });
+                        text = j?.choices?.[0]?.message?.content || "";
+                    }
+                    if (typeof text === "string" && text.trim()) {
+                        const item = { provider: p.id, model: p.id === "local" ? modelName : p.model, text: text.trim() };
+                        if (!collectAll) return item;
+                        results.push(item);
+                    }
+                } catch { /* try the next key, then the next model/provider */ }
             }
-            if (text.trim()) return { provider: p.id, text: text.trim() };
-        } catch { /* a limited or failing key: the next key, then the next provider */ }
         }
     }
-    return null;
+    return collectAll ? results : null;
 }
 
 /** One turn with a named model on this server's Ollama (Jarvis). Throws when OLLAMA_URL is not set or the model fails. */
@@ -198,4 +234,4 @@ async function completeVision(system, prompt, { imageBase64, mimeType = "image/j
     }
     return null;
 }
-module.exports = { ask, web, available, webReady, clean, complete, completeVision, visionProviders, localChat, keysOf, keyOrder };
+module.exports = { ask, web, available, webReady, clean, complete, completeVision, visionProviders, localChat, localModels, keysOf, keyOrder };
