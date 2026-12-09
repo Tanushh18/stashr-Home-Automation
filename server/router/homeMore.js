@@ -438,6 +438,7 @@ async function buildDashboardNow(owner) {
         weatherCache.set(String(owner), w);
     }
     const today = ((s.usage || {})[automation.localParts(Date.now(), s.timezone).date] || {}).minutes || 0;
+    const tvMinutesTotal = Object.values(s.usage || {}).reduce((sum, day) => sum + Math.max(0, Number(day && day.minutes) || 0), 0);
     const events = await HomeEvent.find({ owner }).sort({ at: -1 }).limit(8).lean();
     const speed = await HomeSpeed.findOne({ owner }).sort({ at: -1 }).lean();
     const tvs = devices.filter((d) => d.kind === "tv").map((d) => {
@@ -453,7 +454,7 @@ async function buildDashboardNow(owner) {
         return { id: String(d._id), name: p.name, person: p.person || "", online: Boolean(p.online), battery: bat ? bat.pct : null, charging: Boolean(bat && bat.charging), wifi: Boolean(st.wifi), canLock: st.agent === "stashr-where" && Boolean(st.health && st.health.remoteLock === true), remoteLock: st.health && typeof st.health.remoteLock === "boolean" ? st.health.remoteLock : null };
     }).slice(0, 6);
     return {
-        time: new Date().toISOString(), timezone: s.timezone, weather: w.value, tvs, phones, tvMinutesToday: today,
+        time: new Date().toISOString(), timezone: s.timezone, weather: w.value, tvs, phones, tvMinutesToday: today, tvMinutesTotal,
         people: home.presence(devices.filter((d) => d.kind === "hub"), devices.filter((d) => d.kind === "phone"), Date.now(), s.homeSpot),
         coming: automation.comingList(s),
         events: events.map((e) => ({ text: e.text, at: e.at })), speed: speed ? { down: speed.down, up: speed.up, ping: speed.ping, at: speed.at } : null,
