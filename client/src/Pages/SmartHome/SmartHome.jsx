@@ -8,18 +8,15 @@ import {
 import { Section, Skeleton, Empty, useConfirm } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
-import { stateOf, STATE_LABEL, fmtBytes, ago, fmtSpeed, fmtDuration, fmtClock, downloadRows, DOWNLOAD_LABEL, nowPlaying, signalWord, groupByRoom, lanName, splitStale, TAG_LABEL, batteryOf } from "../../lib/smartHome";
+import { stateOf, STATE_LABEL, fmtBytes, ago, fmtSpeed, fmtDuration, fmtClock, downloadRows, DOWNLOAD_LABEL, nowPlaying, signalWord, groupByRoom, lanName, splitStale, TAG_LABEL } from "../../lib/smartHome";
 import { LiveMapCard } from "./HomeMap";
-import { HouseMapCard } from "./HouseMap";
 import { RoomLabCard } from "./RoomLab";
-import { TrailCard } from "./TrailMap";
-import { TelegramCheckCard } from "./TelegramCheck";
 import LearnedPlacesCard from "./LearnedPlacesCard";
-import { HealthCard, healthCounts, AppCostCard, InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, AlertsCard, TvTimeCard, ScenesCard, SchedulesCard, PlacesCard, SpeedCard, CameraCard, SlideshowCard, useHomeSettings, useHomePagination, HomePagination } from "./HomeExtras";
+import { InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, SpeedCard, SlideshowCard, useHomeSettings, useHomePagination, HomePagination } from "./HomeExtras";
 import "../Render/RenderDashboard.css";
 import "./SmartHome.css";
 
-const SMART_HOME_TABS = [["overview", "Overview"], ["devices", "Devices"], ["security", "Camera & alerts"], ["automations", "Automations"], ["insights", "Insights"], ["media", "Media & network"], ["health", "Health"]];
+const SMART_HOME_TABS = [["overview", "Overview"], ["devices", "Devices"], ["insights", "Insights"]];
 
 const APPS = [
   ["Netflix", "com.netflix.ninja"], ["Prime Video", "com.amazon.amazonvideo.livingroom"], ["JioHotstar", "in.startv.hotstar"],
@@ -175,7 +172,6 @@ function LanRow({ device, row, rows, onChanged, send }) {
         <b>{ph && !row.label ? ph.name : lanName(row)}{row.tag ? <em className={"sh-tag is-" + row.tag}>{TAG_LABEL[row.tag]}</em> : !row.label ? <em className="sh-tag is-new">Not named</em> : null}{row.person ? <em className="sh-tag">{row.person}</em> : null}</b>
         <span>{row.ip}{row.name && row.name !== lanName(row) ? " · " + row.name : ""}{row.vendor ? " · " + row.vendor : ""}{row.wakeMac ? " · " + row.wakeMac : ""}</span>
         <span>{row.up ? (row.pingMs ? `answers in ${row.pingMs} ms` : "online") : `last seen ${ago(row.lastSeen)}`} · first seen {ago(row.firstSeen)}{row.ports && row.ports.length ? ` · open ports ${row.ports.join(", ")}` : ""}</span>
-        {ph ? <span className="sh-health">📱 {ph.name}: 🔋 {ph.battery ?? "?"}%{ph.charging ? " charging" : ""}{ph.storage && ph.storage.total ? ` · 💾 ${Math.round(100 * (1 - ph.storage.free / ph.storage.total))}% full` : ""} · reported {ago(ph.lastSeen)}</span> : null}
         {(row.risks || []).map((r) => <span key={r.port} className="sh-bad">⚠ Port {r.port} is open: {r.why}. Turn it off in that device's settings if you did not mean it.</span>)}
       </div>
       {edit ? (
@@ -232,7 +228,6 @@ function HubCard({ device, send, onChanged }) {
       actions={<><Dot state={live ? state : "off"} /><DeviceMenu device={device} onChanged={onChanged} /></>}>
       {!live ? <p className="sh-stale" role="status">⚠ {state === "off" ? "This tablet is off or not connected" : "This tablet has not scanned the Wi-Fi lately"}, so nothing here is live. The readings are what it last reported{scanAt ? `, ${ago(scanAt)}` : ""}, and devices it saw then are shown as “last seen”. Turn the tablet on to see the real Wi-Fi.</p> : null}
       <div className={"sh-chips" + (live ? "" : " is-stale")}>
-        {batteryOf(s) ? <span>{lk}Battery {batteryOf(s).pct}%{batteryOf(s).charging ? " · charging" : ""}</span> : null}
         {s.wifi?.rssi ? <span>{lk}Wi-Fi {signalWord(s.wifi.rssi)} ({s.wifi.rssi} dBm)</span> : null}
         {s.scan?.at ? <span>Last scan {ago(s.scan.at)}{s.scan.ms ? ` (${Math.round(s.scan.ms / 1000)} s)` : ""}</span> : null}
         {s.scan?.subnet ? <span>{s.scan.subnet}</span> : null}
@@ -500,7 +495,6 @@ export default function SmartHome() {
         {SMART_HOME_TABS.map(([k, label]) => <button key={k} type="button" className={"sh-tab" + (tab === k ? " is-on" : "")} aria-current={tab === k ? "page" : undefined} onClick={() => goTo(k)}>{label}</button>)}
       </nav>
       {tab === "overview" ? (<CardBoundary key="overview"><>
-        {(() => { const c = healthCounts(list); return c.bad ? <p className="sh-bad" role="status">{c.bad} thing{c.bad > 1 ? "s" : ""} on your devices need{c.bad > 1 ? "" : "s"} fixing. <button type="button" className="rd-btn rd-btn--quiet" onClick={() => goTo("health")}>Open the health check</button></p> : null; })()}
         <HomeScreenCard />
         <FeaturesCard home={home} devices={list} goTo={goTo} />
         <Section id="sh-home-events" title="What happened" subtitle="The last 60 days are kept">
@@ -520,36 +514,14 @@ export default function SmartHome() {
           ? <TvCard key={d.id} device={d} send={send} onChanged={load} />
           : <HubCard key={d.id} device={d} send={send} onChanged={load} />)}
         <LocationsCard />
-        <AppCostCard />
         <LiveMapCard />
         <PhonesCard phones={phones} onChanged={load} />
         <PairCard devices={list} onChanged={load} />
       </></CardBoundary>) : null}
-      {tab === "security" ? (<CardBoundary key="security"><>
-        <CameraCard hub={smartHub} send={send} home={home} />
-        <TelegramCheckCard />
-        <AlertsCard home={home} />
-      </></CardBoundary>) : null}
-      {tab === "automations" ? (<CardBoundary key="automations"><>
-        <ScenesCard home={home} />
-        <SchedulesCard home={home} />
-        <PlacesCard home={home} phones={phones} hasSmartHub={Boolean(smartHub)} />
-        <TvTimeCard home={home} />
-      </></CardBoundary>) : null}
-      {tab === "health" ? (<CardBoundary key="health"><>
-        <HealthCard devices={list} />
-      </></CardBoundary>) : null}
       {tab === "insights" ? (<CardBoundary key="insights"><>
-        <HouseMapCard />
         <RoomLabCard />
-        <TrailCard />
         <LearnedPlacesCard phones={phones} />
         <InsightsCard />
-      </></CardBoundary>) : null}
-      {tab === "media" ? (<CardBoundary key="media"><>
-        <SpeedCard hasSmartHub={Boolean(smartHub)} send={send} hubId={smartHub?.id} />
-        <MoviesCard tvs={list.filter((d) => d.kind === "tv")} />
-        <SlideshowCard home={home} hub={smartHub} send={send} />
       </></CardBoundary>) : null}
     </main>
   );
