@@ -54,6 +54,16 @@ export default function Sidebar() {
     return () => document.body.classList.remove("has-sidebar", "sidebar-collapsed");
   }, [show, collapsed]);
 
+  useEffect(() => {
+    const activeParents = {};
+    for (const group of groups) for (const item of group.items) {
+      if (item.children?.some((child) => pathname === child.to || pathname.startsWith(child.to + "/"))) {
+        activeParents[item.to] = true;
+      }
+    }
+    if (Object.keys(activeParents).length) setExpanded((current) => ({ ...current, ...activeParents }));
+  }, [groups, pathname]);
+
   if (!show) return null;
 
   const toggleCollapsed = () => {
