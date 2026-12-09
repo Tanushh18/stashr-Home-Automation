@@ -13,9 +13,11 @@ import { sectionCounts } from "../../lib/vaultView";
 import { attentionItems, greeting, projectSummary } from "../../lib/dashboard";
 import {
   Arrow, Refresh, HeartLine as HomeIcon, ShieldCheck, Folder, Globe,
-  Clock, Alert, Grid, KeyLine, Star, User, Gear, LockLine
+  Clock, Alert, Grid, Star, Gear
 } from "../../Components/Icons/Icons";
 import "./Dashboard.css";
+import FunctionDirectory from "./FunctionDirectory";
+import LiveTabletQueueOverview from "./LiveTabletQueueOverview";
 
 const number = (...values) => {
   for (const value of values) {
@@ -313,55 +315,14 @@ export default function Dashboard() {
   const photoFreeGb = number(photoStorage.freeGb);
     const updateLabel = updatedAt ? "Updated " + updatedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Waiting for first sync";
 
-  const quickGroups = [
-    { title: "Home & automation", items: [
-      { label: "Smart Home", to: "/smart-home", icon: HomeIcon, feature: "smartHome" },
-      { label: "Family places", to: "/places", icon: User, feature: "smartHome" },
-      { label: "Tablet queue", to: "/tablet-queue", icon: Clock, feature: "smartHome" },
-    ] },
-    { title: "Communication & work", items: [
-      { label: "WhatsApp", to: "/whatsapp", icon: Star, feature: "smartHome" },
-      { label: "SMS", to: "/sms", icon: Clock, feature: "smartHome" },
-      { label: "Job auto-apply", to: "/linkedin", icon: Folder, feature: "smartHome" },
-      { label: "Company-site jobs", to: "/linkedin/company-sites", icon: Globe, feature: "smartHome" },
-    ] },
-    { title: "Personal operations", items: [
-      { label: "Money & expenses", to: "/money", icon: Grid, feature: "money" },
-      { label: "Bills", to: "/bills", icon: Clock, feature: "money" },
-      { label: "Reminders", to: "/reminders", icon: Alert, feature: "money" },
-      { label: "Vehicles", to: "/vehicles", icon: Globe, feature: "money" },
-    ] },
-    { title: "Workspace & vault", items: [
-      { label: "Projects", to: "/projects", icon: Folder, feature: "projects" },
-      { label: "Password vault", to: "/passwords", icon: KeyLine },
-      { label: "Security centre", to: "/security-center", icon: ShieldCheck },
-      { label: "Photo Cloud", to: "/photos", icon: User, feature: "photos" },
-      { label: "Stashr Chat", to: "/chat", icon: LockLine, feature: "chat" },
-      { label: "Password generator", to: "/generator", icon: KeyLine },
-    ] },
-    ...(isAdmin ? [{ title: "Infrastructure & products", items: [
-      { label: "Server Manager", to: "/server-manager", icon: Globe },
-      { label: "AI Infrastructure", to: "/ai", icon: Star },
-      { label: "Render Control Center", to: "/render", icon: Gear },
-      { label: "Project servers", to: "/project-servers", icon: Folder },
-      { label: "ShineOne Estate", to: "/media", icon: User },
-      { label: "ggnHome admin", to: "/ggnhome-admin", icon: HomeIcon },
-    ] }] : []),
-    { title: "Navigation", items: [
-      { label: "All functions & routes", to: "/index", icon: Grid },
-      { label: "Apps & downloads", to: "/apps", icon: Arrow },
-      { label: "Account settings", to: "/settings", icon: Gear },
-    ] },
-  ].map((group) => ({ ...group, items: group.items.filter((item) => !item.feature || profile?.features?.[item.feature] !== false) })).filter((group) => group.items.length);
-
   return (
     <main className="page dash stashr-overview" aria-labelledby="dash-title">
       <div className="ui-page">
         <header className="ov-hero">
           <div className="ov-hero__copy">
             <p className="ov-eyebrow"><span /> STASHR / OVERVIEW</p>
-            <h1 id="dash-title">{greeting(clock.getHours())}{firstName ? ", " + firstName : ""}</h1>
-            <p>One place for your home, automations, infrastructure and everyday operations.</p>
+            <h1 id="dash-title">Overview</h1>
+            <p>{greeting(clock.getHours())}{firstName ? ", " + firstName : ""}. One place for your home, work, money, automations and infrastructure.</p>
             <div className="ov-clock">
               <strong>{clock.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</strong>
               <span>{clock.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</span>
@@ -372,7 +333,6 @@ export default function Dashboard() {
             <button type="button" className="btn btn--quiet" onClick={() => void loadOverview(true)} disabled={refreshing || loading}>
               <Refresh size={15} /> {refreshing ? "Refreshing" : "Refresh"}
             </button>
-            <Link to="/index" className="btn btn--primary"><Grid size={15} /> All functions</Link>
             <Link to="/apps" className="btn btn--quiet"><Arrow size={15} /> App downloads</Link>
           </div>
         </header>
@@ -387,7 +347,7 @@ export default function Dashboard() {
           <MetricCard icon={Star} label="Messages today" value={messageKpi} detail="WhatsApp / SMS activity" tone={waFailed ? "warn" : "neutral"} to="/whatsapp" />
           <MetricCard icon={Folder} label="Jobs to review" value={compact(jobsWaiting)} detail={jobs ? compact(jobsApplied) + " submitted" : "Job summary unavailable"} tone={jobsWaiting ? "warn" : "neutral"} to="/linkedin" />
           <MetricCard icon={Grid} label="Monthly spending" value={moneyKpi} detail={moneyMonth} tone={flaggedExpenses ? "warn" : "neutral"} to="/money" />
-          <MetricCard icon={Alert} label="Needs attention" value={attentionKpi} detail={attention.length ? "Items need your review" : "No flags in loaded summaries"} tone={attentionTone} to={attention[0]?.to || "/index"} />
+          <MetricCard icon={Alert} label="Needs attention" value={attentionKpi} detail={attention.length ? "Items need your review" : "No flags in loaded summaries"} tone={attentionTone} to={attention[0]?.to || "/dashboard#dashboard-all-functions"} />
         </section>
 
         {attention.length ? (
@@ -429,21 +389,10 @@ export default function Dashboard() {
           </div>
         </section>
 
-        <section id="dashboard-area-navigation" className="ov-quick">
-          <div className="ov-quick__heading"><div><p className="ov-eyebrow">03 / NAVIGATION</p><h2>Stashr by area</h2><small>Related functions are grouped together. The route index contains every smaller destination.</small></div><Link to="/index" className="ov-card__link">Full index <Arrow size={14} /></Link></div>
-          <div className="ov-quick__groups">
-            {quickGroups.map((group) => (
-              <section className="ov-quick__group" key={group.title}>
-                <h3>{group.title}</h3>
-                <div className="ov-quick__grid">
-                  {group.items.map((item) => { const Icon = item.icon; return <Link className="ov-quick-link" to={item.to} key={item.label}><span><Icon size={17} /></span><strong>{item.label}</strong><Arrow size={13} /></Link>; })}
-                </div>
-              </section>
-            ))}
-          </div>
-        </section>
+        <LiveTabletQueueOverview />
+        <FunctionDirectory />
 
-        <section className="ov-section-heading"><div><p className="ov-eyebrow">04 / LIVE MODULES</p><h2>Operational breakdown</h2><p>Each area is grouped by what it manages. Open any card to go to its full screen.</p></div><Link to="/index" className="ov-section-link">Browse every route <Arrow size={14}/></Link></section>
+        <section className="ov-section-heading"><div><p className="ov-eyebrow">05 / LIVE MODULES</p><h2>Operational breakdown</h2><p>Each area is grouped by what it manages. Open any card to go to its full screen.</p></div></section>
         <details id="dashboard-operational-breakdown" className="ov-details">
           <summary><span><strong>Detailed module breakdown</strong><small>Expand only when you need the full operational details</small></span><span className="ov-details__action">Expand <Arrow size={14}/></span></summary>
           <div className="ov-module-groups">
