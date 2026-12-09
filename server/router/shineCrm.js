@@ -18,6 +18,7 @@ const WhatsAppTemplate = require("../models/WhatsAppTemplate");
 const SharedDocument = require("../models/SharedDocument");
 const ShineIdConfig = require("../models/ShineIdConfig");
 const ShineIdDelivery = require("../models/ShineIdDelivery");
+const { idFileMime } = require("../utils/driveDocumentMime");
 
 const router = express.Router();
 const STATUS_SUGGESTIONS = [
@@ -212,28 +213,6 @@ router.post("/shine/crm/ids/download", limiter, async (req, res) => {
 
 
 const MAX_ID_SEND_FILES = 10, MAX_ID_SEND_PEOPLE = 10, MAX_ID_SEND_BYTES = 20 * 1024 * 1024;
-const ID_MIME_BY_EXT = {
-    pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp",
-    doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    xls: "application/vnd.ms-excel", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    ppt: "application/vnd.ms-powerpoint", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    txt: "text/plain", rtf: "application/rtf", zip: "application/zip", csv: "text/csv"
-};
-function idFileMime(file) {
-    if (!file || file.isFolder || file.mimeType === "application/vnd.google-apps.folder") {
-        const e = new Error("Folders cannot be sent as WhatsApp documents."); e.status = 400; throw e;
-    }
-    const raw = String(file.mimeType || "").trim();
-    if (raw.startsWith("application/vnd.google-apps.") || /google docs|google sheets|google slides|google drawings/i.test(raw)) {
-        const e = new Error((file.name || "This item") + " is a Google Workspace document. Download or export it as PDF first, then select the PDF."); e.status = 415; throw e;
-    }
-    if (raw.includes("/")) return raw;
-    const ext = (String(file.name || "").match(/\\.([a-z0-9]{1,10})$/i) || [])[1];
-    if (!ext) { const e = new Error((file.name || "This item") + " has no file extension and cannot be sent as a document."); e.status = 415; throw e; }
-    return ID_MIME_BY_EXT[ext.toLowerCase()] || "application/octet-stream";
-}
-
-/** Send selected files to saved Stashr people. Each file/person pair is a separate, sequential tablet task. */
 router.post("/shine/crm/ids/send", limiter, async (req, res) => {
     try {
         const fileIds = [...new Set((Array.isArray(req.body && req.body.ids) ? req.body.ids : []).map(String))];
