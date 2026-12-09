@@ -22,6 +22,7 @@ const reminderSchema = new mongoose.Schema({
     // reminders and tasks that repeat, and their lead
     title: { type: String, default: "", maxlength: 120 },
     kind: { type: String, enum: ["reminder", "task"], default: "reminder" },
+    purpose: { type: String, enum: ["reminder", "lead-follow-up"], default: "reminder", index: true },
     repeatDays: { type: Number, default: 0, min: 0, max: 365 },   // 0 = once; n = again every n days until done or cancelled
     sentCount: { type: Number, default: 0 },
     lastSentAt: { type: Date, default: null },
