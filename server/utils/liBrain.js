@@ -14,7 +14,19 @@ const ai = require("./aiAssistant");
 
 const STOP = new Set("a an the of to in on for and or with your you do are is be have has what how many much please enter this that at as by from our we can will would any if which".split(" "));
 const MATCH = 0.72;                        // how close two questions must be to share an answer
-const PERSONAL = /salary|ctc|compensation|stipend|notice|relocat|sponsor|visa|gender|disabilit|veteran|race|ethnic|religion|caste|date of birth|age\b|marital|address|aadhaar|pan\b|passport|reference|referr/i;
+const PERSONAL = /gender|pronoun|disabilit|veteran|race|ethnic|religion|caste|date of birth|birth date|age\b|marital|sexual orientation|aadhaar|pan\b|passport|social security|national id|criminal record/i;
+const IGNORE_QUESTION_RULES = [
+    { re: /gender|pronoun|disabilit|veteran|race|ethnic|religion|caste|sexual orientation|date of birth|birth date|\bage\b|marital status|pregnan|eeo|equal employment opportunity/, reason: "Optional demographic/equal-opportunity information is not part of the job-resume profile." },
+    { re: /aadhaar|pan number|passport number|social security number|national id number|government id/, reason: "Government identification numbers are not stored in the job resume." },
+    { re: /professional references?|reference contact|referee|reference phone|reference email/, reason: "Reference contact details are not included in the resume." },
+    { re: /subscribe|newsletter|marketing emails?|promotional updates?|job alert preferences?/, reason: "Optional marketing or notification preference is not a job qualification." }
+];
+function ignoredQuestionReason(label) {
+    const q = String(label || "").replace(/\s+/g, " ").trim();
+    if (!q) return "";
+    const match = IGNORE_QUESTION_RULES.find((rule) => rule.re.test(q));
+    return match ? match.reason : "";
+}
 
 function norm(text) {
     return String(text || "").toLowerCase().replace(/\*/g, " ").replace(/[^a-z0-9+#. ]/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
@@ -92,10 +104,12 @@ function bestMatch(bank, n, kind) {
     return best && best.score >= MATCH ? best : null;
 }
 
-const SYSTEM = "You fill in job application forms for one candidate. Answer ONLY from the candidate profile and resume given. " +
-    "Reply with JSON only: {\"answer\": string, \"sure\": true|false}. For a choice question the answer must be exactly one of the options. " +
-    "For a number question answer with digits only. If the profile does not say, or the question is about salary, notice period, relocation, " +
-    "visa/sponsorship, personal identity, references or anything you would have to guess, reply {\"answer\": \"UNKNOWN\", \"sure\": false}. Never invent experience.";
+const SYSTEM = "You answer job application fields for this candidate using only the supplied resume/profile and saved answers. " +
+    "Reply with JSON only: {\"answer\": string, \"sure\": true|false}. For choice fields choose an exact supplied option; for numeric fields return digits only. " +
+    "Use explicit profile facts for salary, notice, relocation, work authorisation and sponsorship when present. " +
+    "For total experience use totalExperienceYears; for a named skill use only its own skillYears value, and use 0 when that skill is not documented in the resume. " +
+    "Never convert a skill question into total work experience. Do not invent employers, projects, qualifications, dates or skills. " +
+    "For protected/demographic identity data, government IDs, criminal history or references not supplied in the resume, reply {\"answer\": \"UNKNOWN\", \"sure\": false}.";
 
 /** Asks the AI model. -> { answer, provider } or null (no key, not sure, or no fitting answer). */
 /** What a cloud model (Groq, Gemini, ...) must never see: who you are, where you work and study, contact and links. */
@@ -220,10 +234,7 @@ async function answerField(field, { profile, bank, complete } = {}) {
             return { answer: String(vals[0]), source: "seed", rule: s.key };
     }
     if (field.value && String(field.value).trim()) return { skip: true };        // LinkedIn filled it from the profile (email, phone, resume)
-    if (s && s.fact) return { pending: true, fact: s.fact };                         // a profile fact we do not know: ask you
     const m = await askModel(field, profile, bank, { complete });
-    // A cloud model's sure answer is used. The small local model never fills a form by itself: its guess is offered to you in
-    // Telegram as a one-tap answer (see suggest; on held-out questions it is right about half the time).
     if (m && m.provider !== "local") return { answer: m.answer, source: "llm", provider: m.provider, checkedModels: m.checkedModels || m.modelCount || 1, modelCount: m.modelCount || 1 };
     if (!field.required) return { skip: true };
     return { pending: true, fact: s ? s.fact : null };
@@ -310,4 +321,4 @@ function learnTitles(jobs, protect = []) {
     return { weights, avoid, liked: Object.values(good).length ? jobs.filter((j) => j.status === "applied" || j.status === "ready").length : 0 };
 }
 
-module.exports = { learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };
+module.exports = { learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, ignoredQuestionReason, PERSONAL, MATCH, SYSTEM };
