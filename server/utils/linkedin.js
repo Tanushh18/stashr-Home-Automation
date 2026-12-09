@@ -791,6 +791,14 @@ async function suggestPendingQuestions(owner, { limit = 30 } = {}) {
     const bank = await LiQuestion.find({ owner, status: "answered" }).lean();
     const stats = { ...auto, suggestionsSent: 0, noSuggestion: 0 };
     for (const question of pending) {
+        const ignoredReason = brain.ignoredQuestionReason(question.text);
+        if (ignoredReason) {
+            const removed = await clearQuestionMessage(owner, question);
+            const result = await LiQuestion.updateOne({ _id: question._id, owner, status: "pending" }, { $set: { status: "ignored", ignoredReason, answer: null, suggestion: "", tgMessageId: null } });
+            if (result.modifiedCount) stats.ignored++;
+            if (removed) stats.telegramRemoved++;
+            continue;
+        }
         const field = { label: question.text, kind: question.kind, options: question.options || [], required: true, value: "" };
         const suggestion = await brain.askModel(field, profile, bank);
         if (suggestion && suggestion.answer) {
