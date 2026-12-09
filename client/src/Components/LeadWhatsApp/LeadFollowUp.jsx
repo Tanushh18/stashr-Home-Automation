@@ -10,14 +10,14 @@ const inDays = (n, h = 11) => { const x = new Date(); x.setDate(x.getDate() + n)
 export default function LeadFollowUp({ leads, onClose, onDone }) {
   const one = leads.length === 1 ? leads[0] : null;
   const [at, setAt] = useState(one && one.followUpAt ? localInput(one.followUpAt) : inDays(1));
-  const [note, setNote] = useState(one ? one.followUpNote || "" : "");
+  const [notesByLead, setNotesByLead] = useState(() => Object.fromEntries(leads.map((lead) => [lead.id, lead.followUpNote || ""])));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const save = async (clear = false) => {
     setBusy(true); setError("");
     try {
-      const r = await setLeadFollowUp({ leadIds: leads.map((l) => l.id), at: clear ? "" : whenOf(at), note: clear ? "" : note });
+      const r = await setLeadFollowUp({ leadIds: leads.map((l) => l.id), at: clear ? "" : whenOf(at), notesByLead: clear ? {} : notesByLead });
       onDone && onDone(r, clear); onClose();
     } catch (e) { setError(e?.response?.data?.error || e.message || "Could not save."); }
     finally { setBusy(false); }
@@ -39,7 +39,22 @@ export default function LeadFollowUp({ leads, onClose, onDone }) {
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {[["Tomorrow 11 am", 1], ["In 3 days", 3], ["Next week", 7], ["In 15 days", 15], ["In a month", 30]].map(([t, d]) => <button key={t} type="button" style={chip} onClick={() => setAt(inDays(d))}>{t}</button>)}
         </div>
-        <input style={field} placeholder="What to talk about (optional)" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
+        <div style={{ display: "grid", gap: 9 }}>
+          <strong>Person-specific descriptions</strong>
+          <small style={{ opacity: 0.75 }}>Add a separate note for each person. It will be included in that person's WhatsApp follow-up reminder.</small>
+          {leads.map((lead) => (
+            <label key={lead.id} style={{ display: "grid", gap: 4 }}>
+              <span style={{ fontWeight: 600 }}>{lead.name || lead.phone}{lead.sourceType ? ` · ${lead.sourceType}` : ""}</span>
+              <textarea
+                style={{ ...field, minHeight: 72, resize: "vertical" }}
+                value={notesByLead[lead.id] || ""}
+                maxLength={300}
+                onChange={(e) => setNotesByLead((current) => ({ ...current, [lead.id]: e.target.value }))}
+                placeholder={`What should we discuss with ${lead.name || "this person"}? (optional)`}
+              />
+            </label>
+          ))}
+        </div>
         {error && <small style={{ color: "#d33" }}>{error}</small>}
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
           {leads.some((l) => l.followUpAt) && <button className="btn btn--ghost btn--sm" type="button" disabled={busy} onClick={() => save(true)}>Remove follow-up</button>}
