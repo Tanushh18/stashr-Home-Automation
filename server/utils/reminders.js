@@ -10,6 +10,7 @@
  * while the tablet is offline waits and goes out when the tablet is back.
  */
 const Reminder = require("../models/reminder");
+const { leadSourceType } = require("./leadSourceType");
 const WaSend = require("../models/waSend");
 const sender = require("./waSender");
 const home = require("./home");
@@ -402,13 +403,13 @@ async function leadsOf(ids) {
     return { leads: found };
 }
 /** The leads stored on a reminder (older ones have only leadId). */
-const storedLeads = (r) => (r.leads && r.leads.length ? r.leads.map((l) => ({ _id: l.id, name: l.name, phone: l.phone }))
-    : r.leadId ? [{ _id: r.leadId, name: r.leadName, phone: r.leadPhone }] : []);
+const storedLeads = (r) => (r.leads && r.leads.length ? r.leads.map((l) => ({ _id: l.id, name: l.name, phone: l.phone, sourceType: l.sourceType || "" }))
+    : r.leadId ? [{ _id: r.leadId, name: r.leadName, phone: r.leadPhone, sourceType: "" }] : []);
 const leadFields = (leads) => {
     const first = leads[0];
     return {
         leadId: first ? first._id : null, leadName: first ? first.name || "" : "", leadPhone: first ? first.phone || "" : "",
-        leads: leads.map((l) => ({ id: l._id, name: l.name || "", phone: l.phone || "" }))
+        leads: leads.map((l) => ({ id: l._id, name: l.name || "", phone: l.phone || "", sourceType: leadSourceType(l.origin) }))
     };
 };
 const oneLeadForContact = (f, leads) => (f.contact === "lead" && leads.length > 1 ? { error: "To send it to the lead, link just one lead." } : null);
