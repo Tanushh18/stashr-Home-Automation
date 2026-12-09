@@ -87,12 +87,9 @@ export function navGroups(profile) {
       label: "Admin",
       items: admin
         ? [
-            ...(f.adminPanel ? [{ to: "/admin", label: "Admin panel", icon: "users" }] : []),
-            { to: "/servers", label: "Server URLs", icon: "server" },
             { to: "/server-manager", label: "Server Manager", icon: "server" },
             { to: "/shine/ids", label: "IDs", icon: "folder" },
             { to: "/shine/leads-app-users", label: "Leads app users", icon: "users" },
-            { to: "/security", label: "Security scans", icon: "scan" },
           ]
         : [],
     },
