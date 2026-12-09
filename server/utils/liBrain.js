@@ -82,6 +82,11 @@ function fit(answer, field) {
     if (!s) return null;
     if (field.kind === "number") { const m = /-?\d+(?:\.\d+)?/.exec(s.replace(/,/g, "")); return m ? m[0] : null; }
     if (field.kind === "choice" || field.kind === "select") return pickOption(s, field.options);
+    if (field.kind === "multi") {
+        const raw = s.split(/[;,|\\n]+/).map((part) => part.trim()).filter(Boolean);
+        const selected = (field.options || []).filter((option) => raw.some((part) => norm(part) === norm(option) || norm(option).startsWith(norm(part)) || norm(part).startsWith(norm(option))));
+        return selected.length ? selected.join("; ") : null;
+    }
     // A single tick box (a one-option question such as "I consent"): the tablet ticks it for "Yes", so every way of saying yes, or
     // the box's own text, becomes "Yes". Without this the one-tap "I consent" answer in Telegram was refused ("Pick one of: I consent").
     if (field.kind === "check") {
@@ -210,6 +215,8 @@ async function answerField(field, { profile, bank, complete } = {}) {
         const picks = (field.options || []).filter((o) => { const h = seed.skillsIn(profile, o); return h.length && h.some((x) => x.yrs > 0); });
         if (picks.length) return { answer: picks.join("; "), source: "seed", rule: "multi_skills" };
         if (field.value && String(field.value).trim()) return { skip: true };
+        const m = await askModel(field, profile, bank, { complete });
+        if (m && m.provider !== "local") return { answer: m.answer, source: "llm", provider: m.provider, checkedModels: m.checkedModels || m.modelCount || 1, modelCount: m.modelCount || 1 };
         return field.required ? { pending: true, fact: null } : { skip: true };
     }
     // Your saved written answers count like the bank (matched the same way; any bank entry with the same words wins).
