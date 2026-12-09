@@ -1,21 +1,15 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
-  getHomeDevices, removeHomeDevice, renameHomeDevice, sendHomeCommand,
-  getHomeEvents
+  getHomeDevices, removeHomeDevice, renameHomeDevice, sendHomeCommand
 } from "../../api/client";
 import { Section, Skeleton, Empty, useConfirm } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
 import { stateOf, STATE_LABEL, fmtBytes, ago, nowPlaying, signalWord } from "../../lib/smartHome";
-import { RoomLabCard } from "./RoomLab";
-import LearnedPlacesCard from "./LearnedPlacesCard";
-import { InsightsCard, AppCostCard, HomeScreenCard, FeaturesCard, PairCard, useHomeSettings, useHomePagination, HomePagination } from "./HomeExtras";
+import { AppCostCard, PairCard, useHomePagination, HomePagination } from "./HomeExtras";
 import "../Render/RenderDashboard.css";
 import "./SmartHome.css";
-
-const SMART_HOME_TABS = [["overview", "Overview"], ["devices", "Devices"], ["insights", "Insights"]];
 
 const APPS = [
   ["Netflix", "com.netflix.ninja"], ["Prime Video", "com.amazon.amazonvideo.livingroom"], ["JioHotstar", "in.startv.hotstar"],
@@ -178,75 +172,46 @@ class CardBoundary extends React.Component {
 
 export default function SmartHome() {
   const [devices, setDevices] = useState(null);
-  const [events, setEvents] = useState([]);
   const [error, setError] = useState("");
-  const home = useHomeSettings();
+
   const load = useCallback(async () => {
     try {
-      const [d, e] = await Promise.all([getHomeDevices(), getHomeEvents(30)]);
-      setDevices(d.devices); setEvents(e.events); setError("");
-    } catch (e) { setError(errorMessage(e, "Could not load your devices.")); }
+      const d = await getHomeDevices();
+      setDevices(d.devices || []);
+      setError("");
+    } catch (e) {
+      setError(errorMessage(e, "Could not load your TVs."));
+    }
   }, []);
+
   useEffect(() => { load(); }, [load]);
   usePolling(load, 15000);
+
   const send = useSend(load);
   const list = devices || [];
-  const phones = list.filter((d) => d.kind === "phone");
-  const tvDevices = list.filter((d) => d.kind === "tv").sort((a, b) => String(a.room || a.name || "").localeCompare(String(b.room || b.name || ""), undefined, { numeric: true, sensitivity: "base" }) || String(a.name || "").localeCompare(String(b.name || ""), undefined, { numeric: true, sensitivity: "base" }));
-  const eventsPage = useHomePagination(events, 12);
-
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [tab, setTabState] = useState(() => {
-    const fromUrl = searchParams.get("tab");
-    if (SMART_HOME_TABS.some(([key]) => key === fromUrl)) return fromUrl;
-    try { const stored = localStorage.getItem("smartHomeTab"); return SMART_HOME_TABS.some(([key]) => key === stored) ? stored : "overview"; }
-    catch { return "overview"; }
-  });
-  useEffect(() => {
-    const fromUrl = searchParams.get("tab");
-    if (SMART_HOME_TABS.some(([key]) => key === fromUrl)) setTabState(fromUrl);
-    else if (fromUrl) setTabState("overview");
-  }, [searchParams]);
-  const goTo = (t) => {
-    setTabState(t);
-    try { localStorage.setItem("smartHomeTab", t); } catch { /* optional */ }
-    setSearchParams((current) => { const next = new URLSearchParams(current); next.set("tab", t); return next; });
-    window.scrollTo?.({ top: 0 });
-  };
+  const tvDevices = list
+    .filter((d) => d.kind === "tv")
+    .sort((a, b) =>
+      String(a.room || a.name || "").localeCompare(String(b.room || b.name || ""), undefined, { numeric: true, sensitivity: "base" }) ||
+      String(a.name || "").localeCompare(String(b.name || ""), undefined, { numeric: true, sensitivity: "base" })
+    );
 
   return (
     <main className="sh-page">
       <header className="sh-head">
-        <div><h1>Smart home</h1><p className="sh-dim">Your TV, the Wi-Fi, the family's phones and the tablet camera, from anywhere.</p></div>
+        <div>
+          <h1>TV</h1>
+          <p className="sh-dim">Manage connected TVs, playback and movies stored on their USB drives.</p>
+        </div>
       </header>
       {error ? <p className="sh-bad" role="alert">{error}</p> : null}
-      <nav className="sh-tabs" aria-label="Smart home sections">
-        {SMART_HOME_TABS.map(([k, label]) => <button key={k} type="button" className={"sh-tab" + (tab === k ? " is-on" : "")} aria-current={tab === k ? "page" : undefined} onClick={() => goTo(k)}>{label}</button>)}
-      </nav>
-      {tab === "overview" ? (<CardBoundary key="overview"><>
-        <HomeScreenCard />
-        <FeaturesCard home={home} devices={list} goTo={goTo} />
-        <Section id="sh-home-events" title="What happened" subtitle="The last 60 days are kept">
-          {events.length ? (
-            <>
-              <ul className="sh-events">{eventsPage.items.map((e) => <li key={e.id}><span>{ago(e.at)}</span><b>{e.text}</b></li>)}</ul>
-              <HomePagination pagination={eventsPage} label="home events" />
-            </>
-          ) : <p className="sh-dim">Nothing yet.</p>}
-        </Section>
-      </></CardBoundary>) : null}
-      {tab === "devices" ? (<CardBoundary key="devices"><>
+      <CardBoundary>
         {devices === null ? <Skeleton lines={5} /> : tvDevices.length === 0 ? (
           <Empty icon="📺" title="No TVs connected yet">Open Stashr TV on your television and link it with the home-device code below.</Empty>
         ) : tvDevices.map((d) => <TvCard key={d.id} device={d} send={send} onChanged={load} />)}
         <PairCard />
         <AppCostCard />
-      </></CardBoundary>) : null}
-      {tab === "insights" ? (<CardBoundary key="insights"><>
-        <RoomLabCard />
-        <LearnedPlacesCard phones={phones} />
-        <InsightsCard />
-      </></CardBoundary>) : null}
+      </CardBoundary>
     </main>
   );
 }
