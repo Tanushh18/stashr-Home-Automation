@@ -51,6 +51,8 @@ describe("the answer model (liBrain)", () => {
         assert.equal(brain.pickOption("2", ["0-1 years", "1-3 years", "3+ years"]), "1-3 years");
         assert.equal(brain.pickOption("7", ["0-1 years", "1-3 years", "3+ years"]), "3+ years");
         assert.equal(brain.pickOption("maybe", ["Yes", "No"]), null);
+        assert.equal(brain.fit("Python, SQL, UnknownThing", { kind: "multi", options: ["Python", "SQL", "Java"] }), "Python; SQL");
+        assert.equal(brain.fit("UnknownThing", { kind: "multi", options: ["Python", "SQL", "Java"] }), null);
     });
     test("a number field keeps only the number", () => {
         assert.equal(brain.fit("about 3 years", { kind: "number" }), "3");
@@ -510,7 +512,7 @@ describe("automatic resume question resolution", () => {
     });
 
     test("AI answer metadata is saved when a confident model answers a pending question", async () => {
-        await LiSettings.updateOne({ owner }, { $set: {} }, { upsert: true });
+        await LiSettings.updateOne({ owner }, { $set: { enabled: true } }, { upsert: true });
         const text = "Have you mentored junior developers?";
         const q = await LiQuestion.create({ owner, text, norm: brain.norm(text), kind: "choice", options: ["Yes", "No"], status: "pending" });
         const stats = await li.autoAnswerPending(owner, { limit: 10 });
