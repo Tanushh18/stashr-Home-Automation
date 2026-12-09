@@ -43,7 +43,7 @@ async function own(owner) {
         next: ["scheduled", "sending"].includes(r.status) ? r.dueAt : null, repeatDays: r.repeatDays || 0,
         toGo: ["scheduled", "sending"].includes(r.status) ? [r.repeatDays ? `every ${r.repeatDays} day${r.repeatDays === 1 ? "" : "s"}` : "once"] : [],
         status: r.status, lead: r.leadId ? { id: String(r.leadId), name: r.leadName, phone: r.leadPhone } : null,
-        leads: require("./reminders").storedLeads(r).map((l) => ({ id: String(l._id), name: l.name, phone: l.phone })), error: r.error || ""
+        leads: require("./reminders").storedLeads(r).map((l) => ({ id: String(l._id), name: l.name, phone: l.phone, sourceType: l.sourceType || "" })), error: r.error || ""
     }));
 }
 
