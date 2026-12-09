@@ -20,7 +20,7 @@ export function navGroups(profile) {
   }] : [];
 
   const infrastructureItems = [
-    ...(on(f, "projects") ? [{ to: "/projects", label: "Projects", icon: "folder", end: true }] : []),
+    ...(on(f, "projects") ? [{ to: "/projects", label: "Projects", icon: "folder" }] : []),
     ...(on(f, "servers") ? [{ to: "/render", label: "Control Center", icon: "tower", end: true }] : []),
     ...(on(f, "services") ? [
       { to: "/services", label: "Usage", icon: "chart", end: true },
