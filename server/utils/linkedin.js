@@ -309,7 +309,6 @@ function schedulePendingQuestionSweep(owner, now = now0()) {
 async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const s = await settingsOf(owner);
     const local = automation.localParts(now, s.timezone);
-    schedulePendingQuestionSweep(owner, now);
 
     // The nightly learning run (once a day, after learnAt; one server only).
     const learnAt = automation.toMinutes(s.learnAt) ?? 150;
@@ -417,6 +416,7 @@ const lastStatus = new Map();      // owner -> the last status written (so a tic
 async function tickAll(now = now0()) {
     for (const owner of await LiSettings.distinct("owner")) {
         try {
+            schedulePendingQuestionSweep(owner, now);
             const r = await tickOwner(owner, now);
             const text = r.idle ? r.idle : r.applying ? "applying" : r.searching ? `searching “${r.searching}”` : "";
             if (text && text !== "another server took it" && text !== "another server searches" && lastStatus.get(String(owner)) !== text) {
