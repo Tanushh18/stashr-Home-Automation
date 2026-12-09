@@ -231,6 +231,8 @@ function autoName(place, cfg) {
 
 /* ───────── training ───────── */
 
+const trainingJobs = new Map();
+
 /** Trains the owner's model from the last 120 days of samples. Returns a short report, or null when there is nothing to learn from. */
 async function train(owner, { now = Date.now(), force = false, notify = false } = {}) {
     const cfg = await cfgOf(owner, now);
@@ -238,6 +240,7 @@ async function train(owner, { now = Date.now(), force = false, notify = false } 
     // The newest samples if there are more than the limit (the oldest were dropped before: a month of the newest matters more than the first month).
     const rows = (await PlaceSample.find({ owner, at: { $gte: new Date(now - KEEP_MS) } }).sort({ at: -1 }).limit(MAX_TRAIN_SAMPLES).lean()).reverse();
     if (rows.length < 30) return null;
+    trainingJobs.set(String(owner), { startedAt: Date.now(), step: "preparing", samples: rows.length, phones: new Set(rows.map((r) => String(r.phone))).size });
     const byPhone = new Map();
     for (const r of rows) {
         if (!byPhone.has(String(r.phone))) byPhone.set(String(r.phone), []);
@@ -248,9 +251,11 @@ async function train(owner, { now = Date.now(), force = false, notify = false } 
     const say = notify ? (t) => require("./homeAutomation").sendTelegram(owner, t).catch(() => false) : async () => false;
     await say(`🧠 <b>Place model training started</b>\n${rows.length.toLocaleString("en-IN")} location points from ${series.length} phone${series.length === 1 ? "" : "s"}. Running on <code>${require("./leader").hostOf ? require("os").hostname() : "this server"}</code> in the background — I'll update you at the halfway mark and when it is done.`);
     await new Promise((res) => setImmediate(res));
+    trainingJobs.set(String(owner), { ...trainingJobs.get(String(owner)), step: "fitting model" });
     const trained = model.train(series, { tz: cfg.tz, prior: old ? old.places : [] });
     for (const p of trained.places) if (!p.name) { const n = autoName(p, cfg); if (n) { p.name = n; p.source = "auto"; } }
     let halfSaid = false;
+    trainingJobs.set(String(owner), { ...trainingJobs.get(String(owner)), step: "validating model" });
     const cv = await model.crossValidateAsync(series, { tz: cfg.tz, full: trained, holdOut: 14 }, async ({ done, total }) => {
         if (!halfSaid && total >= 4 && done >= total / 2) { halfSaid = true; await say(`⏳ Training <b>50%</b> — found ${trained.places.length} place${trained.places.length === 1 ? "" : "s"} so far, now testing it on the last ${total} days.`); }
     });
@@ -291,11 +296,27 @@ async function train(owner, { now = Date.now(), force = false, notify = false } 
         const ins = require("./modelInsights").nightly({ before: old, after: { places: set.places || (old && old.places) || [], routines: set.routines || (old && old.routines) || {}, accuracy }, people, now });
         set.insights = { at: now, changed: ins.changed, text: ins.text, sentDay: "" };
     } catch (e) { console.log("[places] report failed:", e.message); }
+    trainingJobs.set(String(owner), { ...trainingJobs.get(String(owner)), step: "saving model" });
     await LearnedPlace.updateOne({ owner }, { $set: set, $setOnInsert: { owner, phones: {}, asked: {} } }, { upsert: true });
     forget(owner);
+    trainingJobs.delete(String(owner));
     const pct = (v) => (v == null ? "—" : Math.round(v * 100) + "%");
     await say(`✅ <b>Place model ready</b>\n${(worse ? old.places : trained.places).length} places · arrivals found ${pct(cv.overall.recall)} · correct ${pct(cv.overall.precision)}${worse ? "\nThe new one could not be shown to be better, so the previous places were kept." : ""}`);
     return { samples: rows.length, stays: trained.stays.length, places: (worse ? old.places : trained.places).length, overall: cv.overall, kept: Boolean(worse) };
+}
+
+async function trainingStatus(owner) {
+    const [doc, samples] = await Promise.all([
+        LearnedPlace.findOne({ owner }).select("trainedAt places accuracy").lean(),
+        PlaceSample.countDocuments({ owner, at: { $gte: new Date(Date.now() - KEEP_MS) } })
+    ]);
+    const job = trainingJobs.get(String(owner));
+    const active = Boolean(job && Date.now() - job.startedAt < 60 * 60 * 1000);
+    if (job && !active) trainingJobs.delete(String(owner));
+    return { running: active, step: active ? job.step : "idle", startedAt: active ? new Date(job.startedAt).toISOString() : null,
+        samples: active ? job.samples : samples, phones: active ? job.phones : null,
+        lastTrainedAt: doc && doc.trainedAt || null, places: doc && Array.isArray(doc.places) ? doc.places.length : 0,
+        accuracy: doc && doc.accuracy && doc.accuracy.overall ? doc.accuracy.overall : null };
 }
 
 const lastTry = new Map();         // owner -> ms of the last first-model attempt
@@ -508,4 +529,4 @@ function headingHomeProb(owner, deviceId, loc) {
     return row ? row.p : null;
 }
 
-module.exports = { announceLive, keepPoints, headingHomeProb, planFor, agreement, verdictFor, drivenSync, clearCfg, observe, train, tickAll, overview, setName, nameFromTelegram, removePlace, mergePlaces, setSettings, wipe, hintFor, autoName, keep, wifiOf, connOf, NAMES, forget, docOf, cfgOf };
+module.exports = { announceLive, keepPoints, headingHomeProb, planFor, agreement, verdictFor, drivenSync, clearCfg, observe, train, trainingStatus, tickAll, overview, setName, nameFromTelegram, removePlace, mergePlaces, setSettings, wipe, hintFor, autoName, keep, wifiOf, connOf, NAMES, forget, docOf, cfgOf };
