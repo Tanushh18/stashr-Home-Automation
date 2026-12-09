@@ -430,7 +430,7 @@ describe("the local model only suggests", () => {
         const calls = [];
         const local = async (sys, prompt, o) => { calls.push(o); return o.only === "local" ? { provider: "local", text: "{\"answer\":\"3\",\"sure\":true}" } : null; };
         const cloud = async () => ({ provider: "gemini", text: "{\"answer\":\"3\",\"sure\":true}" });
-        const field = { label: "How many years of experience do you have leading customer workshops?", kind: "number", required: true, value: "" };
+        const field = { label: "How many workshops have you led?", kind: "number", required: true, value: "" };
         const r = await brainM.answerField(field, { profile: seedM.DEFAULT_PROFILE, bank: [], complete: local });
         assert.equal(r.pending, true);
         assert.equal(calls[0].exclude, "local");                                                 // the page reply never waits for the local model
