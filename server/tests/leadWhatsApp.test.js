@@ -124,3 +124,12 @@ describe("Send lead WhatsApp", () => {
         assert.equal(list.status, 200);
     });
 });
+
+    
+    test("document recipients include the three configured numbers and retain other saved people", async () => {
+        const saved = await ShareContact.create({ name: "We Three", phone: "+919876543210" });
+        const contacts = await require("../utils/leadWhatsApp").contacts();
+        const phones = new Set(contacts.map((c) => c.phone));
+        for (const phone of ["+919811946056", "+919899334123", "+918130483894", "+919876543210"]) assert.ok(phones.has(phone), phone);
+        assert.ok(contacts.some((c) => c.id === String(saved._id) && c.name === "We Three"));
+    });
