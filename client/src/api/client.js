@@ -224,6 +224,7 @@ export const getServerManager = () => instance.get("/api/server-manager/overview
 export const getLeader = () => instance.get("/api/server-manager/leader", { timeout: 20000 }).then((r) => r.data);
 export const setLeader = (body) => instance.put("/api/server-manager/leader", body, { timeout: 30000 }).then((r) => r.data);
 export const getServerLive = () => instance.get("/api/server-manager/live", { timeout: 12000 }).then((r) => r.data);
+export const getModelTrainingStatus = () => instance.get("/api/server-manager/model-training", { timeout: 12000 }).then((r) => r.data);
 export const getAiManager = () => instance.get("/api/ai-manager/overview", { timeout: 12000 }).then((r) => r.data);
 export const pullAiModel = (model) => instance.post("/api/ai-manager/pull", { model }, { timeout: 12000 }).then((r) => r.data);
 export const unloadAiModel = (model) => instance.post("/api/ai-manager/unload", { model }, { timeout: 12000 }).then((r) => r.data);
