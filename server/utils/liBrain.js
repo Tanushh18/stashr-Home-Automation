@@ -170,29 +170,55 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
         return answer === null ? null : { answer, provider: r.provider || "unknown" };
     };
 
-    // Try configured providers individually: complete() rotates every key for the selected provider. An UNKNOWN or
-    // malformed response from one provider must not prevent the next configured model from trying.
-    let providerIds = Array.isArray(providers) ? providers.slice() : [];
-    if (!providerIds.length) {
-        try { providerIds = (ai.available("linkedin") || []).map((p) => p.id); }
-        catch { providerIds = []; }
+    // Production cloud mode collects one response from every configured key/provider. The gateway continues after
+    // a non-empty UNKNOWN response, so every Groq key and other configured cloud provider gets a chance.
+    if (!local && complete === ai.complete) {
+        const responses = await complete(SYSTEM, prompt, {
+            maxTokens: 220, prefer: "groq", exclude: "local", consumer: "linkedin", collectAll: true
+        }).catch(() => null);
+        for (const response of (Array.isArray(responses) ? responses : responses ? [responses] : [])) {
+            const answer = parse(response);
+            if (answer) return answer;
+        }
+        return null;
     }
-    if (local) providerIds = ["local"];
-    else providerIds = [...new Set(["groq", ...providerIds.filter((id) => id !== "groq" && id !== "local")])];
 
-    // Injectable completions in tests/custom setups may have no provider environment variables.
-    if (!providerIds.length || (!local && providerIds.length === 1 && providerIds[0] === "groq" && !((ai.available("linkedin") || []).some((p) => p.id === "groq")))) {
-        const r = await complete(SYSTEM, prompt, local
-            ? { maxTokens: 220, only: "local", consumer: "linkedin" }
-            : { maxTokens: 220, prefer: "groq", exclude: "local", consumer: "linkedin" }).catch(() => null);
-        return parse(r);
+    // Production local mode discovers installed Ollama models and tries each until a resume-evidenced answer fits.
+    if (local && complete === ai.complete) {
+        const models = await ai.localModels().catch(() => []);
+        for (const model of models) {
+            const response = await complete(SYSTEM, prompt, {
+                maxTokens: 180, only: "local", model, consumer: "linkedin"
+            }).catch(() => null);
+            const answer = parse(response);
+            if (answer) return answer;
+        }
+        return null;
     }
-    for (const provider of providerIds) {
-        const r = await complete(SYSTEM, prompt, { maxTokens: 220, only: provider, consumer: "linkedin" }).catch(() => null);
-        const answer = parse(r);
-        if (answer) return answer;
+
+    // Injected test/custom completions can specify a provider list, or use the same Groq-first fallback contract.
+    let providerIds = Array.isArray(providers) ? providers.slice() : [];
+    if (!local && providerIds.length) {
+        providerIds = [...new Set(["groq", ...providerIds.filter((id) => id !== "groq" && id !== "local")])];
+        for (const provider of providerIds) {
+            const response = await complete(SYSTEM, prompt, { maxTokens: 220, only: provider, consumer: "linkedin" }).catch(() => null);
+            const answer = parse(response);
+            if (answer) return answer;
+        }
+        return null;
     }
-    return null;
+
+    const response = await complete(SYSTEM, prompt, local
+        ? { maxTokens: 180, only: "local", model: process.env.OLLAMA_MODEL || "stashr-qwen", consumer: "linkedin" }
+        : { maxTokens: 220, prefer: "groq", exclude: "local", consumer: "linkedin" }).catch(() => null);
+    if (Array.isArray(response)) {
+        for (const candidate of response) {
+            const answer = parse(candidate);
+            if (answer) return answer;
+        }
+        return null;
+    }
+    return parse(response);
 }
 
 /**
