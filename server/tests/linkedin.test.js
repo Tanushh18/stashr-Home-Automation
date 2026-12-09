@@ -476,7 +476,7 @@ describe("AI providers auto-answer supported questions", () => {
         const j2 = await LiJob.create({ owner, key: "p|two", title: "ML Engineer", company: "Two", status: "needs_answer", waitingFor: [gender._id] });
         const result = await li.autoResolvePendingQuestions(owner, { limit: 10, complete: async (_system, _prompt, options) => options.only === "local" ? null : ({
             provider: "groq",
-            text: JSON.stringify({ answer: "I built a network intrusion detector using scikit-learn and Flask.", sure: true, evidence: "network intrusion detector" })
+            text: JSON.stringify({ answer: "I built a network intrusion detector using scikit-learn and Flask.", sure: true, evidence: "network intrusion detection" })
         }) });
         assert.equal(result.answered, 1);
         assert.equal(result.ignored, 1);
