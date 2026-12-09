@@ -9,10 +9,9 @@ import { Section, Skeleton, Empty, useConfirm } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
 import { stateOf, STATE_LABEL, fmtBytes, ago, nowPlaying, signalWord, groupByRoom, lanName, splitStale, TAG_LABEL } from "../../lib/smartHome";
-import { LiveMapCard } from "./HomeMap";
 import { RoomLabCard } from "./RoomLab";
 import LearnedPlacesCard from "./LearnedPlacesCard";
-import { InsightsCard, LocationsCard, HomeScreenCard, FeaturesCard, PairCard, PeopleCard, PhonesCard, useHomeSettings, useHomePagination, HomePagination } from "./HomeExtras";
+import { InsightsCard, AppCostCard, HomeScreenCard, FeaturesCard, PairCard, useHomeSettings, useHomePagination, HomePagination } from "./HomeExtras";
 import "../Render/RenderDashboard.css";
 import "./SmartHome.css";
 
@@ -295,14 +294,13 @@ class CardBoundary extends React.Component {
 
 export default function SmartHome() {
   const [devices, setDevices] = useState(null);
-  const [people, setPeople] = useState([]);
   const [events, setEvents] = useState([]);
   const [error, setError] = useState("");
   const home = useHomeSettings();
   const load = useCallback(async () => {
     try {
       const [d, e] = await Promise.all([getHomeDevices(), getHomeEvents(30)]);
-      setDevices(d.devices); setPeople(d.people || []); setEvents(e.events); setError("");
+      setDevices(d.devices); setEvents(e.events); setError("");
     } catch (e) { setError(errorMessage(e, "Could not load your devices.")); }
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -310,6 +308,7 @@ export default function SmartHome() {
   const send = useSend(load);
   const list = devices || [];
   const phones = list.filter((d) => d.kind === "phone");
+  const tvDevices = list.filter((d) => d.kind === "tv").sort((a, b) => String(a.room || a.name || "").localeCompare(String(b.room || b.name || ""), undefined, { numeric: true, sensitivity: "base" }) || String(a.name || "").localeCompare(String(b.name || ""), undefined, { numeric: true, sensitivity: "base" }));
   const eventsPage = useHomePagination(events, 12);
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -353,16 +352,11 @@ export default function SmartHome() {
         </Section>
       </></CardBoundary>) : null}
       {tab === "devices" ? (<CardBoundary key="devices"><>
-        <PeopleCard people={people} />
-        {devices === null ? <Skeleton lines={5} /> : list.length === 0 ? (
-          <Empty icon="📺" title="Nothing connected yet">Install Stashr Hub from /apps on the always-on tablet and type a code from “Link the home tablet or TV” below. Your TV joins by itself once its Stashr app is open.</Empty>
-        ) : list.filter((d) => d.kind !== "phone").map((d) => d.kind === "tv"
-          ? <TvCard key={d.id} device={d} send={send} onChanged={load} />
-          : <HubCard key={d.id} device={d} send={send} onChanged={load} />)}
-        <LocationsCard />
-        <LiveMapCard />
-        <PhonesCard phones={phones} onChanged={load} />
-        <PairCard devices={list} onChanged={load} />
+        {devices === null ? <Skeleton lines={5} /> : tvDevices.length === 0 ? (
+          <Empty icon="📺" title="No TVs connected yet">Open Stashr TV on your television and link it with the home-device code below.</Empty>
+        ) : tvDevices.map((d) => <TvCard key={d.id} device={d} send={send} onChanged={load} />)}
+        <PairCard />
+        <AppCostCard />
       </></CardBoundary>) : null}
       {tab === "insights" ? (<CardBoundary key="insights"><>
         <RoomLabCard />
