@@ -43,18 +43,6 @@ object LinkedInRunner {
     }
     private const val RUN_MS = 8 * 60_000L
 
-    /* The accessibility probe: what a job card and a job sheet expose (a job link or id?). Written to the run log for the first few
-       runs after the app starts, reads only. */
-    @Volatile private var probeSearchLeft = 2
-    @Volatile private var probeApplyLeft = 3
-    private fun probeLog(tag: String, lines: List<String>) {
-        val before = runStep
-        runStep = "probe"
-        lines.forEachIndexed { i, l -> line("info", "$tag ${i + 1}/${lines.size}: $l") }
-        if (lines.isEmpty()) line("info", "$tag: nothing exposed")
-        runStep = before
-    }
-
     /** Where the runner reports. The app's own server normally; the adb test receiver can point it at a test server. */
     interface Backend { fun post(path: String, body: JSONObject): JSONObject }
 
@@ -81,11 +69,10 @@ object LinkedInRunner {
         }
         val found = LinkedHashMap<String, LiScreen.Card>()
         var still = 0
-        var probing = false
         for (round in 0 until 16) {
             checkYield()
             val before = found.size
-            LiScreen.cards().also { cs -> if (round == 0 && probeSearchLeft > 0 && cs.isNotEmpty()) { runLines.clear(); probeLog("search card", cs.take(2).flatMap { LiScreen.cardProbe(it) }); probing = true } }.forEach { found.putIfAbsent(it.title + "|" + it.company, it) }
+            LiScreen.cards().forEach { found.putIfAbsent(it.title + "|" + it.company, it) }
             if (found.size >= 50) break
             // The end of the list: two scrolls in a row that show no new card.
             still = if (found.size == before && round > 0) still + 1 else 0
@@ -93,10 +80,16 @@ object LinkedInRunner {
             if (!LiScreen.scrollDown()) { delay(800); if (!LiScreen.scrollDown()) still++ }
             delay(1_600)
         }
+        if (found.isEmpty()) {
+            // Nothing read: LinkedIn's "no results" page, its error page, or a list that had not drawn yet. Looked at once more, and the
+            // screen is reported, so a run of empty searches can be told apart (one hour on 10 Dec read nothing for any role).
+            delay(3_000)
+            LiScreen.cards().forEach { found.putIfAbsent(it.title + "|" + it.company, it) }
+            if (found.isEmpty()) { runLines.clear(); lw("search “$keywords” read no cards; screen: ${LiScreen.summary(14)}"); sendLog(backend, "", "search read no cards") }
+        }
         val list = JSONArray()
         for (c in found.values) list.put(JSONObject().put("title", c.title).put("company", c.company).put("location", c.location).put("posted", c.posted).put("experience", c.experience).put("easyApply", c.easyApply))
         val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/jobs", JSONObject().put("keywords", keywords).put("location", location).put("window", window).put("jobs", list)) }
-        if (probing) { probeSearchLeft--; sendLog(backend, "", "probe: search results") }
         "Found ${found.size} jobs for “$keywords”${if (window == "week") " (past week)" else if (window == "day") " (last 24 h)" else ""}, ${r.optInt("added")} new"
     }
 
@@ -136,8 +129,6 @@ object LinkedInRunner {
                 }
             }
             if (card == null) throw Stop("not_found: The job was not in LinkedIn's search any more")
-            val probing = probeApplyLeft > 0
-            if (probing) probeLog("card", LiScreen.cardProbe(card))
             LiScreen.press(card.titleNode); delay(3_000)
             ev("opened", "Opened “$title” at $company")
 
@@ -155,7 +146,6 @@ object LinkedInRunner {
                 delay(700)
             }
             if (easy == null) throw Stop("failed: No Easy Apply button (screen: ${LiScreen.summary()})")
-            if (probing) { probeApplyLeft--; probeLog("sheet", LiScreen.probeLines(LiScreen.roots(), 120)) }
             LiScreen.press(easy); delay(3_000)
             // Some jobs first show a "Job search safety reminder" sheet: "Continue applying" opens the form.
             if (LiScreen.anyText(Regex("Job search safety reminder", RegexOption.IGNORE_CASE))) {
@@ -199,13 +189,17 @@ object LinkedInRunner {
                 if (err.isNotEmpty() && LiScreen.formPage() == page) {
                     // "This field is required" on a box LinkedIn did not star: once per page, the empty boxes are sent again as
                     // required, so Stashr answers them or asks you (the job waits) instead of failing.
-                    if (Regex("required", RegexOption.IGNORE_CASE).containsMatchIn(err) && retriedOn != page) {
-                        retriedOn = page
-                        val empty = readPage().filter { it.value.isEmpty() }
-                        forceRequired.addAll(empty.map { it.label })
-                        lw("required on $page: asking again for ${empty.joinToString { it.label.take(40) }}")
-                        samePage = 0; lastPage = ""
-                        continue
+                    // "Invalid input" / "Enter a valid ..." on a page with an empty box is the same thing: a number box LinkedIn did not
+                    // star but will not accept empty (31 of the failed jobs ended this way).
+                    if (Regex("required|invalid input|enter a (valid|whole|decimal)|please enter", RegexOption.IGNORE_CASE).containsMatchIn(err) && retriedOn != page) {
+                        val empty = readPage().filter { it.value.isEmpty() && it.kind != "check" }
+                        if (empty.isNotEmpty()) {
+                            retriedOn = page
+                            forceRequired.addAll(empty.map { it.label })
+                            lw("“$err” on $page: asking again for ${empty.joinToString { it.label.take(40) }}")
+                            samePage = 0; lastPage = ""
+                            continue
+                        }
                     }
                     val state = LiScreen.fields().joinToString("; ") { "${it.label.take(40)}=${it.value.ifEmpty { "∅" }}" }
                     lw("form error on $page: $err | $state")
@@ -245,7 +239,7 @@ object LinkedInRunner {
                 }
             }
             if (!grew && pass > 0) break
-            if (!LiScreen.scrollDown()) break
+            if (!LiScreen.scrollDownChecked()) break
             delay(900)
         }
         li("page read: " + map.values.joinToString(" | ") { "${it.kind}:${it.label.take(40)}=${it.value}${if (it.options.isNotEmpty()) it.options.toString() else ""}" })
@@ -259,7 +253,7 @@ object LinkedInRunner {
             val now = LiScreen.fields()
             val f = now.firstOrNull { it.label == label } ?: now.firstOrNull { LiScreen.sameLabel(it.label, label) }
             if (f != null && (option == null || f.optionNodes.keys.any { it.equals(option, true) })) return f
-            if (!LiScreen.scrollDown()) break
+            if (!LiScreen.scrollDownChecked()) break
             delay(800)
         }
         return null
@@ -307,7 +301,7 @@ object LinkedInRunner {
                     if (now == null || done(f, answer, now.value)) todo.remove(Pair(f, answer))
                     else lw("did not stick: ${f.label.take(40)}→$answer (now “${now.value}”)")
                 }
-                if (todo.isEmpty() || !LiScreen.scrollDown()) break
+                if (todo.isEmpty() || !LiScreen.scrollDownChecked()) break
                 delay(humanPause())
             }
         }
@@ -438,7 +432,14 @@ object LinkedInRunner {
         val posted = when (window) { "day" -> "&f_TPR=r86400"; "week" -> "&f_TPR=r604800"; else -> "" }
         val url = "https://www.linkedin.com/jobs/search/?keywords=" + Uri.encode(keywords) + (if (location.isNotEmpty()) "&location=" + Uri.encode(location) else "") + "&f_AL=true&sortBy=DD" + posted
         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(LiScreen.PKG).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
-        if (!waitFor(20_000) { LiScreen.byDesc(Regex("Filter by Easy Apply")) != null || LiScreen.cards().isNotEmpty() }) {
+        // LinkedIn's own error page ("Something went wrong on our end. Try refreshing the page.") is refreshed once.
+        var refreshed = false
+        if (!waitFor(20_000) {
+            if (!refreshed && LiScreen.anyText(Regex("Something went wrong", RegexOption.IGNORE_CASE))) {
+                (LiScreen.byText(Regex("Refresh", RegexOption.IGNORE_CASE)) ?: LiScreen.byDesc(Regex("Refresh", RegexOption.IGNORE_CASE)))?.let { refreshed = true; li("LinkedIn showed its error page: refreshing"); LiScreen.press(it) }
+            }
+            LiScreen.byDesc(Regex("Filter by Easy Apply")) != null || LiScreen.cards().isNotEmpty()
+        }) {
             throw Stop("failed: LinkedIn's job search did not open (screen: ${LiScreen.summary()}). Is LinkedIn signed in?")
         }
         waitFor(10_000) { LiScreen.cards().isNotEmpty() }

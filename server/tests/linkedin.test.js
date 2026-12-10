@@ -18,6 +18,7 @@ const li = require("../utils/linkedin");
 const P = seed.DEFAULT_PROFILE;
 const NOW = Date.parse("2026-11-28T06:00:00Z");   // 11:30 in India
 const noModel = async () => null;
+const weakRead = [{ title: "Truck Driver", company: "Weak Co" }];   // one card read, none of it in line
 
 describe("prebuilt answers (liSeed)", () => {
     test("years with a skill: your stated years (Python 2), a skill it lacks is 0, an unknown skill is left to the model", () => {
@@ -251,7 +252,7 @@ describe("the dispatcher shares the tablet", () => {
     test("an account saved with combined queries moves to one role per search, once; later combined saves are split too", async () => {
         await LiSettings.create({ owner, searchesVersion: 3, searchIndex: 5, searches: [{ keywords: '"Data Analyst" OR "BI Analyst"', location: "" }, { keywords: "Custom Role", location: "Delhi" }] });
         const s = await li.settingsOf(owner);
-        assert.equal(s.searchesVersion, 4);
+        assert.equal(s.searchesVersion, 5);
         assert.equal(s.searchIndex, 0);
         const words = s.searches.map((x) => x.keywords);
         assert.deepEqual(words.slice(0, 3), ["Data Analyst", "BI Analyst", "Custom Role"]);
@@ -275,17 +276,17 @@ describe("the dispatcher shares the tablet", () => {
     });
 
     test("a role that gives too little is followed by its week fallback and then the next role on the very next ticks", async () => {
-        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 4, searches: [{ keywords: "AI Engineer" }, { keywords: "Data Analyst" }] });
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 5, searches: [{ keywords: "AI Engineer" }, { keywords: "Data Analyst" }] });
         await tablet();
         const done = () => HomeDevice.updateOne({ owner }, { $set: { "commands.$[].status": "done" } });
         const first = await li.tickOwner(owner, NOW);
         assert.deepEqual([first.searching, first.window], ["AI Engineer", "day"]);
-        await li.saveFound(owner, { keywords: "AI Engineer", location: "", window: "day", jobs: [] });      // LinkedIn showed nothing
+        await li.saveFound(owner, { keywords: "AI Engineer", location: "", window: "day", jobs: weakRead });      // nothing fits
         assert.equal((await LiSettings.findOne({ owner }).lean()).lastSearchAt, null);
         await done();
         const second = await li.tickOwner(owner, NOW + 60000);                     // next minute, not 3 to 15 minutes later
         assert.deepEqual([second.searching, second.window], ["AI Engineer", "week"]);
-        await li.saveFound(owner, { keywords: "AI Engineer", location: "", window: "week", jobs: [] });
+        await li.saveFound(owner, { keywords: "AI Engineer", location: "", window: "week", jobs: weakRead });
         await done();
         const third = await li.tickOwner(owner, NOW + 120000);
         assert.equal(third.searching, "Data Analyst");
@@ -294,8 +295,8 @@ describe("the dispatcher shares the tablet", () => {
     test("quick move-on has a budget: after QUICK_BUDGET searches in half an hour the usual 3 to 15 minute pace is kept", async () => {
         const LiLog = require("../models/liLog");
         await LiLog.deleteMany({});
-        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 4, lastSearchAt: new Date(NOW), searches: [{ keywords: "AI Engineer" }, { keywords: "Data Analyst" }] });
-        const weak = (kw) => li.saveFound(owner, { keywords: kw, location: "", window: "day", jobs: [] });
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 5, lastSearchAt: new Date(NOW), searches: [{ keywords: "AI Engineer" }, { keywords: "Data Analyst" }] });
+        const weak = (kw) => li.saveFound(owner, { keywords: kw, location: "", window: "day", jobs: weakRead });
         for (let i = 0; i < li.QUICK_BUDGET; i++) await weak("AI Engineer");                     // each one writes its own log line
         assert.equal((await LiSettings.findOne({ owner }).lean()).lastSearchAt, null, "still within the budget: the next role goes at once");
         await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW) } });
@@ -334,20 +335,67 @@ describe("the dispatcher shares the tablet", () => {
         assert.equal(cmd.args.url, "https://www.linkedin.com/jobs/view/4123456789/");
     });
 
+    test("a search that read no card at all does not rest its role or move on at once; the one-time reset wakes roles rested by it", async () => {
+        const LiLog = require("../models/liLog");
+        await LiLog.deleteMany({});
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 5, lastSearchAt: new Date(NOW), searches: [{ keywords: "Software Engineer" }, { keywords: "Data Analyst" }] });
+        for (let i = 0; i < 3; i++) await li.saveFound(owner, { keywords: "Software Engineer", location: "", window: i % 2 ? "week" : "day", jobs: [] });
+        const s = await LiSettings.findOne({ owner }).lean();
+        assert.equal(((s.searchStats || {})[li.searchKey({ keywords: "Software Engineer", location: "" })] || {}).zero || 0, 0, "reading nothing is not a run with nothing new");
+        assert.equal(new Date(s.lastSearchAt).getTime(), NOW, "and the next role does not go at once");
+        assert.equal(li.pickSearch({ ...s, searchIndex: 0 }, s.searches, NOW + 3600e3).keywords, "Software Engineer", "so the role is not resting");
+        await LiLog.deleteMany({}); await LiSettings.deleteMany({});
+        // Version 4 settings with roles rested by earlier empty reads: reset once.
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 4, lastSearchAt: new Date(NOW), searchStats: { "software engineer|": { zero: 2, at: new Date(NOW), last: 0, window: "week" } }, searches: [{ keywords: "Software Engineer" }] });
+        const woke = await li.settingsOf(owner);
+        assert.equal(woke.searchesVersion, 5);
+        assert.deepEqual(woke.searchStats, {});
+        assert.equal((await LiSettings.findOne({ owner }).lean()).lastSearchAt, null);
+        assert.equal((await li.settingsOf(owner)).searchesVersion, 5, "only once");
+    });
+
+    test("the tablet's own trouble (LinkedIn would not open, nothing on screen) puts the job back in line instead of failing it", async () => {
+        assert.ok(li.tabletTrouble("failed: LinkedIn's job search did not open (screen: ). Is LinkedIn signed in?"));
+        assert.ok(li.tabletTrouble("failed: The form closed by itself (screen: )"));
+        assert.ok(li.tabletTrouble("failed: Took too long (screen: Jobs | Home)"));
+        assert.ok(!li.tabletTrouble("failed: Could not fill “Phone” on 2/3 pages"));
+        assert.ok(!li.tabletTrouble("not_found: The job was not in LinkedIn's search any more"));
+        await setup(); await tablet();
+        await LiJob.create({ owner, key: "trouble|co", title: "Python Developer", company: "Trouble Co", status: "found", score: 1 });
+        const r = await li.tickOwner(owner, NOW);
+        assert.ok(r.applying, JSON.stringify(r));
+        const device = await HomeDevice.findOne({ owner }).lean();
+        const cmd = device.commands.find((c) => c.type === "li_apply");
+        const ack = (id, msg) => li.onAck(device, { id, ok: false, message: msg }, NOW + 90e3);
+        const out = await ack(cmd.id, "failed: LinkedIn's job search did not open (screen: ). Is LinkedIn signed in?");
+        assert.equal(out.kind, "retry");
+        const job = await LiJob.findOne({ owner, key: "trouble|co" }).lean();
+        assert.equal(job.status, "found", "back in line");
+        assert.equal(new Date((await LiSettings.findOne({ owner }).lean()).nextAt).getTime(), NOW + 90e3 + 5 * 60e3, "applying waits 5 minutes");
+        // The third try that still finds the tablet in trouble fails it for good.
+        await LiJob.updateOne({ _id: job._id }, { $set: { status: "applying", commandId: cmd.id, attempts: 3 } });
+        const last = await ack(cmd.id, "failed: LinkedIn's job search did not open (screen: ). Is LinkedIn signed in?");
+        assert.equal(last.kind, "failed");
+        assert.equal((await LiJob.findOne({ _id: job._id }).lean()).status, "failed");
+    });
+
     test("a role that gives enough keeps the usual pace", async () => {
-        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 4, lastSearchAt: new Date(NOW), searches: [{ keywords: "ML Engineer" }, { keywords: "Data Analyst" }] });
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 5, lastSearchAt: new Date(NOW), searches: [{ keywords: "ML Engineer" }, { keywords: "Data Analyst" }] });
         const jobs = [1, 2, 3, 4, 5].map((i) => ({ title: "Machine Learning Engineer", company: `Good Co ${i}` }));
         await li.saveFound(owner, { keywords: "ML Engineer", location: "", window: "day", jobs });
         assert.equal(new Date((await LiSettings.findOne({ owner }).lean()).lastSearchAt).getTime(), NOW);
     });
 
-    test("nothing LinkedIn starts while a WhatsApp or reminder message is waiting on the tablet", async () => {
+    test("nothing LinkedIn starts while a WhatsApp command runs on the tablet or a reminder is queued; a routine sender message (P3) does not hold it", async () => {
         await setup();
         await tablet([{ id: "x1", type: "send_wa", args: {}, status: "sent", createdAt: new Date(NOW - 60000) }]);
         assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "tablet busy" });
         await HomeDevice.deleteMany({}); await tablet();
-        await WaSend.create({ owner, status: "queued", queuedAt: new Date(NOW - 60000) });
-        assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "a WhatsApp message is being sent" });
+        await WaSend.create({ owner, status: "queued", kind: "reminder", queuedAt: new Date(NOW - 60000) });
+        assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "a reminder is being sent" });
+        await WaSend.deleteMany({});
+        await WaSend.create({ owner, status: "queued", queuedAt: new Date(NOW - 60000) });          // the routine sender: P3, LinkedIn goes on
+        assert.equal((await li.tickOwner(owner, NOW)).idle, undefined);
     });
 
     test("a WhatsApp message stuck in line (sending switched off with it queued) does not hold LinkedIn for ever", async () => {
@@ -522,14 +570,14 @@ describe("sharing the tablet with WhatsApp", () => {
         await HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW), commands: [] });
         await LiJob.create({ owner, key: "a|b", title: "AI Engineer", company: "B", status: "queued" });
     });
-    test("no form starts right before a WhatsApp message or a reminder; it does once they are further away or past", async () => {
+    test("no form starts right before a due reminder; a routine WhatsApp message (P3) due soon does not stop it, and it goes once the reminder is past", async () => {
         await WaSettingsM.create({ owner, enabled: true, nextDueAt: new Date(NOW + 3 * 60000) });
-        assert.equal((await li.tickOwner(owner, NOW)).idle, "a WhatsApp message is due soon");
-        await WaSettingsM.updateOne({ owner }, { $set: { nextDueAt: new Date(NOW - 30 * 60000) } });     // past: the sender has nothing to send
+        assert.ok((await li.tickOwner(owner, NOW)).applying, "the routine sender's next message does not hold LinkedIn");
+        await LiJob.updateOne({ owner, key: "a|b" }, { $set: { status: "queued" } });
+        await HomeDevice.updateOne({ owner }, { $set: { commands: [] } }); await LiSettings.updateOne({ owner }, { $set: { nextAt: null } });
         await ReminderM.create({ owner, status: "scheduled", contact: "mom", dueAt: new Date(NOW + 2 * 60000), text: "x" });
         assert.equal((await li.tickOwner(owner, NOW)).idle, "a reminder is due soon");
         await ReminderM.deleteMany({});
-        await WaSettingsM.updateOne({ owner }, { $set: { nextDueAt: new Date(NOW + 9 * 60000) } });
         assert.ok((await li.tickOwner(owner, NOW)).applying);
     });
 });
@@ -684,7 +732,7 @@ describe("Naukri", () => {
         await NkSettings.deleteMany({});
         await NkSettings.create({ owner, searchesVersion: 3, searchIndex: 4, searches: [{ keywords: '"Data Analyst" OR "BI Analyst"', location: "" }, { keywords: "Custom Role", location: "Delhi" }] });
         const s = await nk.settingsOf(owner);
-        assert.equal(s.searchesVersion, 4);
+        assert.equal(s.searchesVersion, 5);
         assert.deepEqual(s.searches.map((x) => x.keywords).slice(0, 3), ["Data Analyst", "BI Analyst", "Custom Role"]);
         assert.ok(s.searches.every((x) => !/\sOR\s/.test(x.keywords)));
         assert.equal(new Set(s.searches.map(li.searchKey)).size, s.searches.length);
@@ -693,12 +741,12 @@ describe("Naukri", () => {
 
     test("a Naukri role that gives too little is followed by the next role on the next tick, one role at a time", async () => {
         await NkSettings.deleteMany({}); await HomeDevice.deleteMany({}); await LiSettings.deleteMany({}); await LiJob.deleteMany({});
-        await NkSettings.create({ owner, enabled: true, searchesVersion: 4, from: "11:30", to: "12:30", searches: [{ keywords: "Data Analyst" }, { keywords: "AI Engineer" }] });
+        await NkSettings.create({ owner, enabled: true, searchesVersion: 5, from: "11:30", to: "12:30", searches: [{ keywords: "Data Analyst" }, { keywords: "AI Engineer" }] });
         await HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW), commands: [] });
         const done = () => HomeDevice.updateOne({ owner }, { $set: { "commands.$[].status": "done" } });
         const first = await nk.tickOwner(owner, NOW);
         assert.equal(first.searching, "Data Analyst");
-        await li.saveFound(owner, { platform: "naukri", keywords: "Data Analyst", location: "", jobs: [] });      // nothing found
+        await li.saveFound(owner, { platform: "naukri", keywords: "Data Analyst", location: "", jobs: weakRead });      // nothing in line
         assert.equal((await NkSettings.findOne({ owner }).lean()).lastSearchAt, null);
         await done();
         const second = await nk.tickOwner(owner, NOW + 60000);                    // the next minute, not 3 to 15 minutes later
@@ -709,8 +757,8 @@ describe("Naukri", () => {
     });
 
     test("its jobs are kept apart from LinkedIn's, experience above yours is skipped, and it shares the tablet", async () => {
-        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", lastSearchAt: new Date(NOW) });
-        await NkSettings.create({ owner, enabled: true, lastSearchAt: new Date(NOW), from: "11:30", to: "12:00", dailyLimit: 15, gapMin: 5, gapMax: 10 });
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 5, lastSearchAt: new Date(NOW) });
+        await NkSettings.create({ owner, enabled: true, searchesVersion: 5, lastSearchAt: new Date(NOW), from: "11:30", to: "12:00", dailyLimit: 15, gapMin: 5, gapMax: 10 });
         await HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW), commands: [] });
         await li.saveFound(owner, { platform: "naukri", keywords: "python developer", location: "Gurugram", jobs: [{ title: "Python Developer", company: "Legistify", experience: "0-2 Yrs" }, { title: "Python Developer", company: "Bigco", experience: "4-8 Yrs" }] });
         const jobs = await LiJob.find({ owner, platform: "naukri" }).lean();

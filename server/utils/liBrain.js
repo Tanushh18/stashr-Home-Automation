@@ -19,6 +19,10 @@ const PERSONAL = /salary|ctc|compensation|stipend|notice|relocat|sponsor|visa|ge
 function norm(text) {
     return String(text || "").toLowerCase().replace(/\*/g, " ").replace(/[^a-z0-9+#. ]/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
 }
+/** norm() without the 300-character cut: for checking a quoted phrase against a whole prompt. */
+function normFull(text) {
+    return String(text || "").toLowerCase().replace(/\*/g, " ").replace(/[^a-z0-9+#. ]/g, " ").replace(/\s+/g, " ").trim();
+}
 function tokens(n) { return n.split(" ").filter((t) => t && !STOP.has(t)); }
 
 /** Similarity of two normalised questions: word overlap (Jaccard) with a bonus for the same numbers/skills order. 0..1. */
@@ -170,8 +174,9 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
         try { j = json ? JSON.parse(json[0]) : null; } catch { return null; }
         if (!j || j.sure !== true || !j.answer || /^unknown$/i.test(String(j.answer).trim())) return null;
         // A model must cite a verbatim phrase from the supplied resume facts/known answer bank; this rejects confident guesses.
-        const evidence = norm(j.evidence || "");
-        const evidenceSource = norm(String(prompt).split("\n\nQuestion:")[0]);
+        // (whole text: norm() keeps only the first 300 characters, so evidence from anywhere past them was always rejected)
+        const evidence = normFull(j.evidence || "");
+        const evidenceSource = normFull(String(prompt).split("\n\nQuestion:")[0]);
         if (evidence.length < 6 || !evidenceSource.includes(evidence)) return null;
         const answer = fit(j.answer, field);
         return answer === null ? null : { answer, provider: r.provider || "unknown" };

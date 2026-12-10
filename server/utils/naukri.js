@@ -37,6 +37,11 @@ async function settingsOf(owner) {
         s.searches = list;
         s.searchesVersion = 4;
     }
+    // Version 5: same one-time reset as LinkedIn's (a search that read no card no longer rests its role).
+    if (s && Number(s.searchesVersion || 0) === 4) {
+        await NkSettings.updateOne({ owner }, { $set: { searchesVersion: 5, searchStats: {}, lastSearchAt: null } });
+        s.searchesVersion = 5; s.searchStats = {}; s.lastSearchAt = null;
+    }
     return s;
 }
 

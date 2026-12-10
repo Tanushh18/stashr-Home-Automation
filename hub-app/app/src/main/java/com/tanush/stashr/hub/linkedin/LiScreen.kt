@@ -36,32 +36,6 @@ object LiScreen {
 
     fun press(n: AccessibilityNodeInfo?): Boolean = n != null && (svc()?.press(n) ?: false)
 
-    /**
-     * What a screen really exposes, one line per node (class | id | text | description | flags | custom actions | extras | links), for the
-     * run log: used to find out whether LinkedIn's job cards / job sheet carry a job link or id. Reads only, never what is typed in a
-     * field, and only for a few runs after the app starts (see LinkedInRunner.probeLeft).
-     */
-    fun probeLines(roots: List<AccessibilityNodeInfo>, max: Int = 110): List<String> {
-        val out = ArrayList<String>()
-        for (root in roots) for (n in all(root)) {
-            if (out.size >= max) return out
-            if (!n.isVisibleToUser) continue
-            val text = if (n.isEditable || n.isPassword) "" else txt(n).take(70)
-            val d = desc(n).take(90)
-            val id = n.viewIdResourceName?.substringAfter(":id/") ?: ""
-            val acts = n.actionList.mapNotNull { a -> a.label?.toString()?.takeIf { it.isNotBlank() } }.take(4)
-            val ex = try { n.extras?.keySet()?.take(4).orEmpty() } catch (e: Exception) { emptyList() }
-            val links = (n.text as? android.text.Spanned)?.let { sp -> sp.getSpans(0, sp.length, android.text.style.URLSpan::class.java).map { it.url } }.orEmpty().take(3)
-            val extra = ArrayList<String>()
-            if (android.os.Build.VERSION.SDK_INT >= 28) { n.paneTitle?.let { if (it.isNotBlank()) extra.add("pane=$it") }; n.tooltipText?.let { if (it.isNotBlank()) extra.add("tip=$it") } }
-            if (android.os.Build.VERSION.SDK_INT >= 30) n.stateDescription?.let { if (it.isNotBlank()) extra.add("state=$it") }
-            if (text.isEmpty() && d.isEmpty() && id.isEmpty() && acts.isEmpty() && ex.isEmpty() && links.isEmpty() && extra.isEmpty()) continue
-            val flags = (if (n.isClickable) "c" else "") + (if (n.isLongClickable) "l" else "") + (if (n.isCheckable) "k" else "") + (if (n.isScrollable) "s" else "") + (if (n.isEditable) "e" else "")
-            out.add("${n.className?.toString()?.substringAfterLast('.')}|$id|$text|$d|$flags|${acts.joinToString(",")}|${ex.joinToString(",")}|${links.joinToString(",")}|${extra.joinToString(",")}")
-        }
-        return out
-    }
-
     /** Short description of the screen (texts only, never what is typed in a field) for a failure report. */
     fun summary(max: Int = 12): String = everything().filter { !it.isEditable }.map { txt(it).ifEmpty { desc(it) } }.filter { it.length in 2..60 }.distinct().take(max).joinToString(" | ")
 
@@ -97,27 +71,58 @@ object LiScreen {
         return out.distinctBy { it.title + "|" + it.company }
     }
 
-    /** The whole card around a result's title (a few levels up), for the accessibility probe. */
-    fun cardProbe(c: Card): List<String> {
-        var p: AccessibilityNodeInfo = c.titleNode
-        for (i in 0 until 4) p = p.parent ?: break
-        return probeLines(listOf(p), 70)
+    /**
+     * The list that scrolls: with a form open, the form's own. The Easy Apply form can be a window of its own over the results (a tablet
+     * shows both), and the tallest scrollable view of the whole screen is then the results behind it: the form never moved, so the
+     * questions below the first screen were never read or answered ("Invalid input", "Could not fill ..."). Without a form: the tallest list
+     * (the results; the filter chips above them scroll sideways and are short).
+     */
+    fun scrollList(nodes: List<AccessibilityNodeInfo> = everything()): AccessibilityNodeInfo? {
+        val lists = nodes.filter { it.isScrollable && it.isVisibleToUser }
+        if (lists.isEmpty()) return null
+        val marker = nodes.firstOrNull { txt(it).startsWith("Apply to ") || PAGES.matches(txt(it)) || REVIEW.containsMatchIn(txt(it)) }
+        if (marker != null) {
+            val win = marker.windowId
+            // The scrollable parent of one of the form's boxes ...
+            for (box in nodes.filter { it.windowId == win && (it.isEditable || it.isCheckable || it.className?.toString() == "android.widget.Spinner") }) {
+                var p = box.parent; var hops = 0
+                while (p != null && hops < 30) { if (p.isScrollable) return p; p = p.parent; hops++ }
+            }
+            // ... else the tallest list of the form's window.
+            lists.filter { it.windowId == win }.maxByOrNull { bounds(it).height() }?.let { return it }
+        }
+        return lists.maxByOrNull { bounds(it).height() }
     }
 
     /** Scrolls the results (or a form) one screen down. */
     fun scrollDown(): Boolean {
-        // The tallest scrollable view: the results or the form (the filter chips above the results scroll sideways and are short).
-        val list = everything().filter { it.isScrollable && it.isVisibleToUser }.maxByOrNull { bounds(it).height() }
+        val list = scrollList()
         if (list != null && list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return true
         val r = (list ?: root())?.let { bounds(it) } ?: return false
         return svc()?.swipe(r.exactCenterX(), r.top + r.height() * 0.8f, r.exactCenterX(), r.top + r.height() * 0.25f) ?: false
+    }
+
+    /** Scrolls one screen down and says whether anything moved (false at the end of the list). A list that ignores the scroll action is
+     *  dragged with a finger instead. */
+    suspend fun scrollDownChecked(): Boolean {
+        val before = screenSignature()
+        val list = scrollList()
+        if (list != null && list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+            kotlinx.coroutines.delay(450)
+            if (screenSignature() != before) return true
+        }
+        val r = (list ?: root())?.let { bounds(it) } ?: return false
+        if (r.height() < 100) return false
+        svc()?.swipe(r.exactCenterX(), r.top + r.height() * 0.8f, r.exactCenterX(), r.top + r.height() * 0.25f, 350) ?: return false
+        kotlinx.coroutines.delay(700)
+        return screenSignature() != before
     }
 
     /** Scrolls the tallest list back to its top. Some Easy Apply pages ignore the scroll action (it fails or does nothing):
      *  then the list is dragged down with a finger until nothing on screen moves any more. Only used inside a form. */
     suspend fun scrollToTop() {
         for (i in 0 until 15) {
-            val list = everything().filter { it.isScrollable && it.isVisibleToUser }.maxByOrNull { bounds(it).height() } ?: return
+            val list = scrollList() ?: return
             val before = screenSignature()
             val acted = list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
             if (acted) {

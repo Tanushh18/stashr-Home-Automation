@@ -90,6 +90,12 @@ async function settingsOf(owner) {
         s.searchesMerged = true;
         s.searchesVersion = 4;
     }
+    // Version 5: a search that read no card at all (LinkedIn answered nothing, or the tablet could not read the page) used to count as
+    // "nothing new" and rested its role for a day; on 10 Dec most roles were resting. One time, every search gets its turn again.
+    if (s && Number(s.searchesVersion || 0) === 4) {
+        await LiSettings.updateOne({ owner }, { $set: { searchesVersion: 5, searchStats: {}, lastSearchAt: null } });
+        s.searchesVersion = 5; s.searchStats = {}; s.lastSearchAt = null;
+    }
     return s;
 }
 
@@ -210,7 +216,7 @@ function scoreJob(job, s) {
     if (bad) return { score: 0, why: "title says " + bad };
     if (job.easyApply === false) return { score: 0, why: "not Easy Apply" };
     const level = String(job.experience || "").toLowerCase();
-    if (/\\b(mid[ -]?senior|mid[ -]?level|senior|director|executive)\\b/i.test(level)) return { score: 0, why: "posting level is not fresher/associate" };
+    if (/\b(mid[ -]?senior|mid[ -]?level|senior|director|executive)\b/i.test(level)) return { score: 0, why: "posting level is not fresher/associate" };
     const words = title.split(/[^a-z0-9.+#-]+/).filter(Boolean);
     if (!words.length) return { score: 0, why: "no title" };
     const roleHits = words.filter((word) => TARGET.includes(word));
@@ -563,11 +569,14 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         // Runs in a row with nothing new in line. A 24-hour run that finds nothing only moves the search to a week (windowFor);
         // the search rests only when its week runs keep finding nothing too.
         const win = window === "week" || window === "day" ? window : "";
-        const zero = fresh < MIN_FRUITFUL_RESULTS ? prior + 1 : 0;
+        // A search that read no card at all says nothing about the role (the page did not load, LinkedIn answered nothing): it is neither
+        // a run with nothing new nor a good one, so the role keeps its count and is not rested for it.
+        const read = Array.isArray(jobs) ? jobs.length : 0;
+        const zero = read === 0 ? prior : fresh < MIN_FRUITFUL_RESULTS ? prior + 1 : 0;
         // A role that gave too little: the next search (LinkedIn: its week fallback, then the next role; Naukri: the next role)
         // starts on the next minute's tick instead of waiting out the usual 3 to 15 minutes. A good result keeps the usual pace.
         let moveOn = false;
-        if (fresh < MIN_FRUITFUL_RESULTS) {
+        if (fresh < MIN_FRUITFUL_RESULTS && read > 0) {
             // The log line of this very search is already written, so it counts: at most QUICK_BUDGET searches per half hour.
             const recent = await LiLog.countDocuments({ owner, step: "search", "data.platform": platform, at: { $gte: new Date(Date.now() - QUICK_WINDOW_MS) } });
             moveOn = recent <= QUICK_BUDGET;
@@ -575,6 +584,16 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         await Model.updateOne({ owner }, { $set: { [`searchStats.${key}`]: { zero, at: new Date(), last: fresh, window: win }, ...(moveOn ? { lastSearchAt: null } : {}) } });
     }
     return { added, seen: jobs.length };
+}
+
+/** Runs fn over the items, `limit` at a time; the results keep the items' order. */
+async function mapLimit(items, limit, fn) {
+    const out = new Array(items.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (next < items.length) { const k = next++; out[k] = await fn(items[k], k); }
+    }));
+    return out;
 }
 
 /** The answers for one page of a form. -> { answers: [{ i, answer }], missing: [label] } and, when something is missing, the job waits. */
@@ -586,10 +605,13 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = 
     const profile = profileOf(s);
     const bank = await LiQuestion.find({ owner }).lean();
     const answers = [], missing = [], waiting = [];
-    for (let i = 0; i < Math.min(fields.length, 40); i++) {
-        const f = fields[i] || {};
-        const field = { label: String(f.label || "").slice(0, 400), kind: ["text", "number", "choice", "select", "check", "multi"].includes(f.kind) ? f.kind : "text", options: Array.isArray(f.options) ? f.options.slice(0, 30).map(String) : [], required: f.required !== false, value: String(f.value || "").slice(0, 300) };
-        const r = await brain.answerField(field, { profile, bank, complete });
+    // The questions of the page are answered together (4 at a time): a page of boxes the model must answer used to wait for each
+    // call in turn (average 4.7 s, up to 28 s a page; the tablet gives up at 60 s). answerField only reads, so the order does not matter.
+    const prepared = fields.slice(0, 40).map((raw) => { const f = raw || {}; return { label: String(f.label || "").slice(0, 400), kind: ["text", "number", "choice", "select", "check", "multi"].includes(f.kind) ? f.kind : "text", options: Array.isArray(f.options) ? f.options.slice(0, 30).map(String) : [], required: f.required !== false, value: String(f.value || "").slice(0, 300) }; });
+    const results = await mapLimit(prepared, 4, (field) => brain.answerField(field, { profile, bank, complete }));
+    for (let i = 0; i < prepared.length; i++) {
+        const field = prepared[i];
+        const r = results[i];
         if (r.skip && r.discard) {
             const q = await brain.remember(owner, field, {
                 status: "ignored", answer: "", source: "profile", confidence: 0,
@@ -666,6 +688,9 @@ async function tabletEvent(owner, jobId, { step, note } = {}) {
  *   "applied: ..."  "ready: ..." (dry run, stopped before Submit)  "needs_answer: ..."  "yield: ..." (WhatsApp needed the tablet)
  *   "external: ..." (no Easy Apply)  "not_found: ..."  anything else is a failure.
  */
+/** A failure that is the tablet's, not the job's: LinkedIn's search did not open, nothing was on screen, the run timed out. Pure. */
+const tabletTrouble = (msg) => /did not open|\(screen:\s*\)|^failed: Took too long/i.test(String(msg || ""));
+
 async function onAck(device, ack, now = now0()) {
     const cmd = (device.commands || []).find((c) => c.id === ack.id && ["li_apply", "li_search", "nk_apply", "nk_search"].includes(c.type));
     if (!cmd) return null;
@@ -717,6 +742,13 @@ async function onAck(device, ack, now = now0()) {
         // LinkedIn failures are terminal for this automatic run. The website's Try again action
         // can still requeue one manually. Naukri keeps its existing three-attempt retry policy.
         const linkedInFailure = job.platform !== "naukri";
+        // The tablet could not even open LinkedIn (screen off or locked, LinkedIn's error page, nothing on screen): not this job's
+        // fault. It goes back in line (twice at most) and applying waits 5 minutes for the tablet to recover.
+        if (linkedInFailure && tabletTrouble(msg) && job.attempts < 3) {
+            await addEvent(job._id, "paused", `The tablet could not open LinkedIn (${note.slice(0, 100)}); it will be tried again in a few minutes`, { status: "found" });
+            await LiSettings.updateOne({ owner: device.owner }, { $set: { nextAt: new Date(now + 5 * 60 * 1000) } });
+            return { job: String(job._id), kind: "retry" };
+        }
         await addEvent(job._id, "failed", note || "The tablet could not finish", {
             status: linkedInFailure || job.attempts >= MAX_ATTEMPTS ? "failed" : "queued",
             result: note
@@ -932,4 +964,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { splitSearches, isCombined, searchToFind, cleanJobUrl, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
