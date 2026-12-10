@@ -17,18 +17,25 @@ const NK = { platform: "naukri" };
 async function settingsOf(owner) {
     let s = await NkSettings.findOne({ owner }).lean();
     if (!s) s = await NkSettings.findOneAndUpdate({ owner }, { $setOnInsert: { owner } }, { upsert: true, returnDocument: "after" }).lean();
-    if (s && Number(s.searchesVersion || 0) < 3) {
-        s.searches = [...new Map((s.searches || []).map((x) => { const global = { ...x, location: "" }; return [li.searchKey(global), global]; })).values()];
-        const have = new Set(s.searches.map(li.searchKey));
-        const configuredDefaults = NkSettings.schema.path("searches").defaultValue;
-        const defaults = (typeof configuredDefaults === "function" ? configuredDefaults() : configuredDefaults) || [];
-        const merged = [...(s.searches || []), ...defaults.filter((x) => !have.has(li.searchKey(x))).map((x) => ({ ...x, on: true }))];
+    // Version 4 (and any later save of a combined query): every saved search is one job role, searched one at a time.
+    if (s && (Number(s.searchesVersion || 0) < 4 || (s.searches || []).some((x) => li.isCombined(x.keywords)))) {
+        const was = Number(s.searchesVersion || 0);
+        let list = s.searches || [];
+        if (was < 3) list = list.map((x) => ({ ...x, location: "" }));          // version 3: searched everywhere
+        list = li.splitSearches(list);
+        if (was < 4) {
+            // One time: the saved searches gain the default roles they lack.
+            const have = new Set(list.map(li.searchKey));
+            const configuredDefaults = NkSettings.schema.path("searches").defaultValue;
+            const defaults = (typeof configuredDefaults === "function" ? configuredDefaults() : configuredDefaults) || [];
+            list = [...list, ...defaults.filter((x) => !have.has(li.searchKey(x))).map((x) => ({ ...x, on: true }))];
+        }
         const upgradedMinScore = Math.max(0.35, Number(s.minScore) || 0.35);
-        await NkSettings.updateOne({ owner }, { $set: { searches: merged, searchesVersion: 3, searchIndex: 0, minScore: upgradedMinScore } });
+        await NkSettings.updateOne({ owner }, { $set: { searches: list, searchesVersion: 4, searchIndex: 0, minScore: upgradedMinScore } });
         s.minScore = upgradedMinScore;
         s.searchIndex = 0;
-        s.searches = merged;
-        s.searchesVersion = 3;
+        s.searches = list;
+        s.searchesVersion = 4;
     }
     return s;
 }
@@ -80,7 +87,10 @@ async function searchStep(owner, s, tablet, now, every) {
     if (!searches.length) return { idle: "no searches set" };
     if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < every) return { idle: "searched recently" };
     const pick = li.pickSearch(s, searches, now);
-    if (!await automation.claim(`nk-search:${owner}:${Math.floor(now / every)}`)) return { idle: "another server searches" };
+    // The key carries the last search's time: a weak search followed at once by the next role (lastSearchAt cleared by saveFound)
+    // is not blocked by the time bucket the previous one fell in.
+    const lastMs = s.lastSearchAt ? new Date(s.lastSearchAt).getTime() : 0;
+    if (!await automation.claim(`nk-search:${owner}:${lastMs}:${Math.floor(now / 60000)}`)) return { idle: "another server searches" };
     const entry = await automation.queue(tablet, "nk_search", { keywords: pick.keywords, location: pick.location || "" });
     if (!entry) return { idle: "the tablet's queue is full" };
     await NkSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, lastSearchAt: new Date(now) } });

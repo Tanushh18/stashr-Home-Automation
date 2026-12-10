@@ -220,7 +220,7 @@ function NaukriCard({ n, counts, onSaved }) {
           <label className="wa-label">to <input className="wa-input is-short" type="time" value={f.to} onChange={(e) => set("to", e.target.value)} /></label>
           <label className="wa-label">Minimum match <input className="wa-input is-short" type="number" step="0.05" min="0" max="1" value={f.minScore} onChange={(e) => set("minScore", e.target.value)} /></label>
         </div>
-        <label className="wa-label">Naukri searches (one per line: keywords | location)
+        <label className="wa-label">Naukri searches (one job role per line: role | location; searched one by one)
           <textarea className="wa-input" rows={5} value={f.searchesText} onChange={(e) => set("searchesText", e.target.value)} />
         </label>
         <div className="wa-row"><button className="rd-btn is-primary" disabled={busy} onClick={save}>Save Naukri settings</button></div>

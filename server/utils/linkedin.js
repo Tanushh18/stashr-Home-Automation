@@ -546,9 +546,9 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         // the search rests only when its week runs keep finding nothing too.
         const win = window === "week" || window === "day" ? window : "";
         const zero = fresh < MIN_FRUITFUL_RESULTS ? prior + 1 : 0;
-        // A LinkedIn role that gave too little: the next search (its week fallback, then the next role) starts on the next
-        // minute's tick instead of waiting out the usual 3 to 15 minutes. A good result keeps the usual pace.
-        const moveOn = !naukri && fresh < MIN_FRUITFUL_RESULTS;
+        // A role that gave too little: the next search (LinkedIn: its week fallback, then the next role; Naukri: the next role)
+        // starts on the next minute's tick instead of waiting out the usual 3 to 15 minutes. A good result keeps the usual pace.
+        const moveOn = fresh < MIN_FRUITFUL_RESULTS;
         await Model.updateOne({ owner }, { $set: { [`searchStats.${key}`]: { zero, at: new Date(), last: fresh, window: win }, ...(moveOn ? { lastSearchAt: null } : {}) } });
     }
     return { added, seen: jobs.length };
@@ -909,4 +909,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { splitSearches, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { splitSearches, isCombined, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

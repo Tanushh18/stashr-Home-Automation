@@ -635,6 +635,36 @@ describe("Naukri", () => {
     const nk = require("../utils/naukri"), NkSettings = require("../models/nkSettings");
     beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
     afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
+    test("its default searches are the same single job roles as LinkedIn's, and a combined query saved earlier is split once", async () => {
+        const fresh = await nk.settingsOf(owner);
+        assert.deepEqual(fresh.searches.map((x) => x.keywords), LiSettings.DEFAULT_SEARCHES.map((x) => x.keywords));
+        await NkSettings.deleteMany({});
+        await NkSettings.create({ owner, searchesVersion: 3, searchIndex: 4, searches: [{ keywords: '"Data Analyst" OR "BI Analyst"', location: "" }, { keywords: "Custom Role", location: "Delhi" }] });
+        const s = await nk.settingsOf(owner);
+        assert.equal(s.searchesVersion, 4);
+        assert.deepEqual(s.searches.map((x) => x.keywords).slice(0, 3), ["Data Analyst", "BI Analyst", "Custom Role"]);
+        assert.ok(s.searches.every((x) => !/\sOR\s/.test(x.keywords)));
+        assert.equal(new Set(s.searches.map(li.searchKey)).size, s.searches.length);
+        await NkSettings.deleteMany({});
+    });
+
+    test("a Naukri role that gives too little is followed by the next role on the next tick, one role at a time", async () => {
+        await NkSettings.deleteMany({}); await HomeDevice.deleteMany({}); await LiSettings.deleteMany({}); await LiJob.deleteMany({});
+        await NkSettings.create({ owner, enabled: true, searchesVersion: 4, from: "11:30", to: "12:30", searches: [{ keywords: "Data Analyst" }, { keywords: "AI Engineer" }] });
+        await HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW), commands: [] });
+        const done = () => HomeDevice.updateOne({ owner }, { $set: { "commands.$[].status": "done" } });
+        const first = await nk.tickOwner(owner, NOW);
+        assert.equal(first.searching, "Data Analyst");
+        await li.saveFound(owner, { platform: "naukri", keywords: "Data Analyst", location: "", jobs: [] });      // nothing found
+        assert.equal((await NkSettings.findOne({ owner }).lean()).lastSearchAt, null);
+        await done();
+        const second = await nk.tickOwner(owner, NOW + 60000);                    // the next minute, not 3 to 15 minutes later
+        assert.equal(second.searching, "AI Engineer");
+        const cmd = (await HomeDevice.findOne({ owner }).lean()).commands.filter((c) => c.type === "nk_search").map((c) => c.args.keywords);
+        assert.deepEqual(cmd, ["Data Analyst", "AI Engineer"]);
+        for (const m of [NkSettings, LiSettings, LiJob, HomeDevice]) await m.deleteMany({});
+    });
+
     test("its jobs are kept apart from LinkedIn's, experience above yours is skipped, and it shares the tablet", async () => {
         await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", lastSearchAt: new Date(NOW) });
         await NkSettings.create({ owner, enabled: true, lastSearchAt: new Date(NOW), from: "11:30", to: "12:00", dailyLimit: 15, gapMin: 5, gapMax: 10 });

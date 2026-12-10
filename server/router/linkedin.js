@@ -103,7 +103,8 @@ router.put("/naukri/settings", authenticate, async (req, res) => {
         for (const k of ["enabled", "submit"]) if (typeof b[k] === "boolean") set[k] = b[k];
         for (const [k, lo, hi] of [["dailyLimit", 0, 40], ["gapMin", 0, 120], ["gapMax", 0, 240], ["minScore", 0, 1]]) if (b[k] !== undefined && Number.isFinite(Number(b[k]))) set[k] = Math.min(hi, Math.max(lo, Number(b[k])));
         for (const k of ["from", "to"]) if (typeof b[k] === "string" && /^\d{1,2}:\d{2}$/.test(b[k])) set[k] = b[k];
-        if (Array.isArray(b.searches)) set.searches = b.searches.slice(0, 20).filter((x) => x && typeof x.keywords === "string" && x.keywords.trim()).map((x) => ({ keywords: x.keywords.trim().slice(0, 120), location: String(x.location || "").trim().slice(0, 80), on: x.on !== false }));
+        // One job role per search, as for LinkedIn: a combined "A" OR "B" query is split here.
+        if (Array.isArray(b.searches)) set.searches = li.splitSearches(b.searches.slice(0, 60).filter((x) => x && typeof x.keywords === "string" && x.keywords.trim()).map((x) => ({ keywords: x.keywords.trim().slice(0, 600), location: String(x.location || "").trim().slice(0, 80), on: x.on !== false }))).slice(0, 60);
         const NkSettings = require("../models/nkSettings");
         const before = await require("../utils/naukri").settingsOf(req.rootUser._id);
         await NkSettings.updateOne({ owner: req.rootUser._id }, { $set: set });

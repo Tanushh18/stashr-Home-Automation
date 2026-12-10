@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const LiSettings = require("./liSettings");
 
 // Naukri auto-apply settings (one per account). The answers, the profile, the learning and the tablet rules are LinkedIn's
 // (LiSettings / LiQuestion / utils/linkedin.js): only what is Naukri's own lives here.
@@ -19,26 +20,8 @@ const nkSettingsSchema = new mongoose.Schema({
     to: { type: String, default: "21:30" },
     timezone: { type: String, default: "Asia/Kolkata" },
     minScore: { type: Number, default: 0.35 },
-    searches: { type: [searchSchema], default: () => ([
-        { keywords: '"AI Engineer" OR "Associate AI Engineer" OR "Junior AI Engineer" OR "AI/ML Engineer"', location: "" },
-        { keywords: '"Machine Learning Engineer" OR "ML Engineer" OR "Associate ML Engineer" OR "Junior ML Engineer"', location: "" },
-        { keywords: '"Generative AI Engineer" OR "GenAI Engineer" OR "LLM Engineer" OR "NLP Engineer"', location: "" },
-        { keywords: '"Python Developer" OR "Associate Python Developer" OR "Junior Python Developer"', location: "" },
-        { keywords: '"Backend Developer" OR "Node.js Developer" OR "Associate Software Engineer" OR "Junior Backend Developer"', location: "" },
-        { keywords: '"Software Engineer" OR "Graduate Engineer Trainee" OR "Software Engineer Trainee" OR "Technology Analyst"', location: "" },
-        { keywords: '"Data Analyst" OR "Associate Data Analyst" OR "Junior Data Analyst" OR "BI Analyst"', location: "" },
-        { keywords: '"Data Scientist" OR "Associate Data Scientist" OR "Junior Data Scientist"', location: "" },
-        { keywords: '"MLOps Engineer" OR "Cloud Support Associate" OR "Junior Cloud Engineer" OR "Azure Administrator"', location: "" },
-        { keywords: '"AI Engineer" OR "Associate AI Engineer" OR "Junior AI Engineer" OR "AI/ML Engineer"', location: "" },
-        { keywords: '"Python Developer" OR "Associate Python Developer" OR "Junior Python Developer"', location: "" },
-        { keywords: '"Backend Developer" OR "Node.js Developer" OR "Associate Software Engineer" OR "Junior Backend Developer"', location: "" },
-        { keywords: '"Data Analyst" OR "Associate Data Analyst" OR "Junior Data Analyst" OR "BI Analyst"', location: "" },
-        { keywords: '"AI Engineer" OR "Associate AI Engineer" OR "Junior AI Engineer" OR "AI/ML Engineer"', location: "" },
-        { keywords: '"Machine Learning Engineer" OR "ML Engineer" OR "Associate ML Engineer" OR "Junior ML Engineer"', location: "" },
-        { keywords: '"Python Developer" OR "Associate Python Developer" OR "Junior Python Developer"', location: "" },
-        { keywords: '"Backend Developer" OR "Node.js Developer" OR "Associate Software Engineer" OR "Junior Backend Developer"', location: "" },
-        { keywords: '"Data Analyst" OR "Associate Data Analyst" OR "Junior Data Analyst" OR "BI Analyst"', location: "" }
-    ]) },
+    // ONE job role per search (the same roles as LinkedIn's), searched one at a time: see models/liSettings.js.
+    searches: { type: [searchSchema], default: () => LiSettings.DEFAULT_SEARCHES.map((x) => ({ ...x })) },
     searchesVersion: { type: Number, default: 0 },
     nextAt: { type: Date, default: null },
     lastSearchAt: { type: Date, default: null },
