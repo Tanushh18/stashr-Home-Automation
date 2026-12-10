@@ -316,6 +316,24 @@ describe("the dispatcher shares the tablet", () => {
         assert.equal(cmd.args.search, "Python Developer");
     });
 
+    test("a job link the tablet read is kept (clean, LinkedIn only, never wiped) and sent back so the job is opened directly", async () => {
+        assert.equal(li.cleanJobUrl("https://linkedin.com/jobs/view/data-analyst-at-acme-4123456789?trk=x"), "https://www.linkedin.com/jobs/view/4123456789/");
+        assert.equal(li.cleanJobUrl("https://www.linkedin.com/jobs/search/?keywords=a&currentJobId=4123456789&f_AL=true"), "https://www.linkedin.com/jobs/view/4123456789/");
+        for (const bad of ["http://www.linkedin.com/jobs/view/4123456789", "https://evil.com/jobs/view/4123456789", "https://www.linkedin.com.evil.com/jobs/view/4123456789", "https://www.linkedin.com/jobs/view/12/", "", null]) assert.equal(li.cleanJobUrl(bad), "", String(bad));
+        await setup(); await tablet();
+        await li.saveFound(owner, { keywords: "Python Developer", location: "", window: "day", jobs: [{ title: "Python Developer", company: "Link Co", easyApply: true, url: "https://www.linkedin.com/jobs/view/4123456789/?refId=x" }, { title: "Python Developer", company: "NoLink Co", easyApply: true, url: "https://evil.com/jobs/view/4123456789" }] });
+        assert.equal((await LiJob.findOne({ owner, title: "Python Developer", company: "Link Co" }).lean()).jobUrl, "https://www.linkedin.com/jobs/view/4123456789/");
+        assert.equal((await LiJob.findOne({ owner, company: "NoLink Co" }).lean()).jobUrl, "", "a link to another site is not kept");
+        // The same job read again without a link keeps the one it has.
+        await li.saveFound(owner, { keywords: "Python Developer", location: "", window: "day", jobs: [{ title: "Python Developer", company: "Link Co", easyApply: true }] });
+        assert.equal((await LiJob.findOne({ owner, company: "Link Co" }).lean()).jobUrl, "https://www.linkedin.com/jobs/view/4123456789/");
+        await LiJob.updateOne({ owner, company: "NoLink Co" }, { $set: { status: "skipped" } });
+        const r = await li.tickOwner(owner, NOW);
+        assert.ok(r.applying, JSON.stringify(r));
+        const cmd = (await HomeDevice.findOne({ owner }).lean()).commands.find((c) => c.type === "li_apply");
+        assert.equal(cmd.args.url, "https://www.linkedin.com/jobs/view/4123456789/");
+    });
+
     test("a role that gives enough keeps the usual pace", async () => {
         await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 4, lastSearchAt: new Date(NOW), searches: [{ keywords: "ML Engineer" }, { keywords: "Data Analyst" }] });
         const jobs = [1, 2, 3, 4, 5].map((i) => ({ title: "Machine Learning Engineer", company: `Good Co ${i}` }));

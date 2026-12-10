@@ -13,7 +13,7 @@ const mongoose = require("mongoose");
  *   POST   /linkedin/search-now         send the next saved search to the tablet at once
  *
  * The tablet (device token), while it works:
- *   POST   /home/agent/linkedin/jobs    { keywords, location, jobs: [{ title, company, location, posted, easyApply }] }
+ *   POST   /home/agent/linkedin/jobs    { keywords, location, jobs: [{ title, company, location, posted, easyApply, url? }] }
  *   POST   /home/agent/linkedin/answers { jobId, page, fields: [{ label, kind, options, required, value }] }  -> { answers, missing }
  *   POST   /home/agent/linkedin/event   { jobId, step, note }
  */
@@ -38,7 +38,7 @@ const fail = (res, e, fallback) => { if (!Number.isInteger(e.status)) console.lo
 const clampNum = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 const okTime = (t) => automation.okTime(t);
 
-const jobOut = (j) => ({ id: String(j._id), platform: j.platform || "linkedin", expMin: j.expMin ?? null, title: j.title, company: j.company, location: j.location, posted: j.posted, search: j.search, score: j.score, scoreWhy: j.scoreWhy, status: j.status, result: j.result, attempts: j.attempts, answers: j.answers || [], events: j.events || [], day: j.day, appliedAt: j.appliedAt || null, createdAt: j.createdAt, updatedAt: j.updatedAt });
+const jobOut = (j) => ({ id: String(j._id), platform: j.platform || "linkedin", expMin: j.expMin ?? null, title: j.title, company: j.company, location: j.location, posted: j.posted, search: j.search, url: j.jobUrl || "", score: j.score, scoreWhy: j.scoreWhy, status: j.status, result: j.result, attempts: j.attempts, answers: j.answers || [], events: j.events || [], day: j.day, appliedAt: j.appliedAt || null, createdAt: j.createdAt, updatedAt: j.updatedAt });
 const qOut = (q) => ({ id: String(q._id), text: q.text, kind: q.kind, options: q.options || [], answer: q.answer, source: q.source, aiProvider: q.aiProvider || "", ignoredReason: q.ignoredReason || "", confidence: q.confidence, status: q.status, fact: q.fact, uses: q.uses || 0, sentUses: q.sentUses || 0, askedAt: q.askedAt || null, answeredAt: q.answeredAt || null, jobs: (q.jobs || []).length });
 
 router.get("/linkedin", authenticate, async (req, res) => {
@@ -235,6 +235,7 @@ for (const [path, status, step, note] of [["retry", "queued", "retry", "Put back
 const careerLink = (j) => {
     if (j.applyUrl) return j.applyUrl;
     if (String(j.key || "").startsWith("career:")) return String(j.key).slice(7);
+    if (j.jobUrl) return j.jobUrl;
     const q = encodeURIComponent(`${j.title || ""} ${j.company || ""}`.trim());
     return j.platform === "naukri" ? `https://www.naukri.com/${q.replace(/%20/g, "-")}-jobs` : `https://www.linkedin.com/jobs/search/?keywords=${q}`;
 };
@@ -244,7 +245,7 @@ router.get("/linkedin/external", authenticate, async (req, res) => {
         const companySite = { $or: [{ status: "external" }, { key: /^career:/ }] };
         const open = req.query.show === "all" ? {} : { status: { $nin: ["applied", "skipped"] } };
         const jobs = await LiJob.find({ owner: req.rootUser._id, ...companySite, ...open })
-            .sort({ updatedAt: -1 }).limit(300).select("title company location platform posted status result key applyUrl updatedAt createdAt").lean();
+            .sort({ updatedAt: -1 }).limit(300).select("title company location platform posted status result key applyUrl jobUrl updatedAt createdAt").lean();
         res.json({ jobs: jobs.map((j) => ({ id: String(j._id), title: j.title, company: j.company, location: j.location, platform: String(j.key || "").startsWith("career:") ? "company site" : j.platform, posted: j.posted, status: j.status, link: careerLink(j), direct: Boolean(j.applyUrl || String(j.key || "").startsWith("career:")), updatedAt: j.updatedAt })) });
     } catch (e) { fail(res, e, "Could not load the company-site jobs."); }
 });

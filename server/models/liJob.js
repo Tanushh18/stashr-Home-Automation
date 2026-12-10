@@ -15,6 +15,7 @@ const liJobSchema = new mongoose.Schema({
     searchLocation: { type: String, default: "" },
     easyApply: { type: Boolean, default: true },
     applyUrl: { type: String, default: "" },              // the company's own apply page, for jobs that leave LinkedIn / Naukri
+    jobUrl: { type: String, default: "" },                // the job's own page on LinkedIn (linkedin.com/jobs/view/<id>), when the tablet read it: opens it directly
     score: { type: Number, default: 0 },
     scoreWhy: { type: String, default: "" },
     status: { type: String, enum: ["found", "skipped", "queued", "applying", "acked", "needs_answer", "applied", "ready", "external", "failed"], default: "found", index: true },

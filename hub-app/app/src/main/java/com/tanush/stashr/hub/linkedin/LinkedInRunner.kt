@@ -43,6 +43,18 @@ object LinkedInRunner {
     }
     private const val RUN_MS = 8 * 60_000L
 
+    /* The accessibility probe: what a job card and a job sheet expose (a job link or id?). Written to the run log for the first few
+       runs after the app starts, reads only. */
+    @Volatile private var probeSearchLeft = 2
+    @Volatile private var probeApplyLeft = 3
+    private fun probeLog(tag: String, lines: List<String>) {
+        val before = runStep
+        runStep = "probe"
+        lines.forEachIndexed { i, l -> line("info", "$tag ${i + 1}/${lines.size}: $l") }
+        if (lines.isEmpty()) line("info", "$tag: nothing exposed")
+        runStep = before
+    }
+
     /** Where the runner reports. The app's own server normally; the adb test receiver can point it at a test server. */
     interface Backend { fun post(path: String, body: JSONObject): JSONObject }
 
@@ -69,10 +81,11 @@ object LinkedInRunner {
         }
         val found = LinkedHashMap<String, LiScreen.Card>()
         var still = 0
+        var probing = false
         for (round in 0 until 16) {
             checkYield()
             val before = found.size
-            LiScreen.cards().forEach { found.putIfAbsent(it.title + "|" + it.company, it) }
+            LiScreen.cards().also { cs -> if (round == 0 && probeSearchLeft > 0 && cs.isNotEmpty()) { runLines.clear(); probeLog("search card", cs.take(2).flatMap { LiScreen.cardProbe(it) }); probing = true } }.forEach { found.putIfAbsent(it.title + "|" + it.company, it) }
             if (found.size >= 50) break
             // The end of the list: two scrolls in a row that show no new card.
             still = if (found.size == before && round > 0) still + 1 else 0
@@ -83,6 +96,7 @@ object LinkedInRunner {
         val list = JSONArray()
         for (c in found.values) list.put(JSONObject().put("title", c.title).put("company", c.company).put("location", c.location).put("posted", c.posted).put("experience", c.experience).put("easyApply", c.easyApply))
         val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/jobs", JSONObject().put("keywords", keywords).put("location", location).put("window", window).put("jobs", list)) }
+        if (probing) { probeSearchLeft--; sendLog(backend, "", "probe: search results") }
         "Found ${found.size} jobs for “$keywords”${if (window == "week") " (past week)" else if (window == "day") " (last 24 h)" else ""}, ${r.optInt("added")} new"
     }
 
@@ -122,6 +136,8 @@ object LinkedInRunner {
                 }
             }
             if (card == null) throw Stop("not_found: The job was not in LinkedIn's search any more")
+            val probing = probeApplyLeft > 0
+            if (probing) probeLog("card", LiScreen.cardProbe(card))
             LiScreen.press(card.titleNode); delay(3_000)
             ev("opened", "Opened “$title” at $company")
 
@@ -139,6 +155,7 @@ object LinkedInRunner {
                 delay(700)
             }
             if (easy == null) throw Stop("failed: No Easy Apply button (screen: ${LiScreen.summary()})")
+            if (probing) { probeApplyLeft--; probeLog("sheet", LiScreen.probeLines(LiScreen.roots(), 120)) }
             LiScreen.press(easy); delay(3_000)
             // Some jobs first show a "Job search safety reminder" sheet: "Continue applying" opens the form.
             if (LiScreen.anyText(Regex("Job search safety reminder", RegexOption.IGNORE_CASE))) {
@@ -271,14 +288,19 @@ object LinkedInRunner {
             (f.kind == "multi" && answer.split(";").map { it.trim() }.filter { it.isNotEmpty() }.all { a -> v.split(",").any { it.trim().equals(a, true) } }) ||
             (f.kind == "check" && v.isNotEmpty() && Regex("^(yes|true|agree)$", RegexOption.IGNORE_CASE).matches(answer))
         var todo: MutableList<Pair<LiScreen.Field, String>> = want.toMutableList()
+        // Which questions were ever found on screen again, and what the screen showed instead (a box whose label is read differently
+        // the second time, e.g. off the screenshot, is silently skipped otherwise).
+        val matched = HashSet<String>(); var lastShown = emptyList<String>()
         for (pass in 0 until 2) {
             if (todo.isEmpty()) break
             LiScreen.scrollToTop()
             for (screen in 0 until 14) {
                 checkYield()
                 val visible = LiScreen.fields()
+                lastShown = visible.map { "${it.kind}:${it.label.take(40)}" }
                 for ((f, answer) in todo.toList()) {
                     val here = visible.firstOrNull { it.label == f.label } ?: visible.firstOrNull { LiScreen.sameLabel(it.label, f.label) } ?: continue
+                    matched.add(f.label)
                     setField(f, answer, page, here)
                     delay(humanPause())
                     val now = LiScreen.fields().let { v -> v.firstOrNull { it.label == f.label } ?: v.firstOrNull { LiScreen.sameLabel(it.label, f.label) } }
@@ -289,7 +311,10 @@ object LinkedInRunner {
                 delay(humanPause())
             }
         }
-        if (todo.isNotEmpty()) throw Stop("failed: Could not fill ${todo.joinToString("; ") { "“${it.first.label.take(50)}”" }} on $page".take(190))
+        if (todo.isNotEmpty()) {
+            for ((f, _) in todo) lw(if (f.label in matched) "could not fill “${f.label.take(60)}” (${f.kind}): found on screen but the answer did not stick" else "could not fill “${f.label.take(60)}” (${f.kind}): never found on screen again; the last screen showed: ${lastShown.joinToString(" | ")}")
+            throw Stop("failed: Could not fill ${todo.joinToString("; ") { "“${it.first.label.take(50)}”" }} on $page".take(190))
+        }
     }
 
     /** A short, uneven pause between steps, the way a person moves through a form. */

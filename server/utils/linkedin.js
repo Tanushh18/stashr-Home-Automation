@@ -341,6 +341,15 @@ function schedulePendingQuestionSweep(owner, now = now0()) {
  */
 const searchToFind = (job) => (job.search && !isCombined(job.search) ? job.search : job.title);
 
+/** A job's own page as the tablet read it, reduced to the one form it is opened with: https://www.linkedin.com/jobs/view/<id>/ (a
+ *  LinkedIn link, a "comm" link or a ?currentJobId=<id> link all give the same id). Anything else (another host, no id) is "". Pure. */
+function cleanJobUrl(url) {
+    const u = String(url || "").trim().slice(0, 500);
+    let m = u.match(/^https:\/\/(?:www\.)?linkedin\.com\/(?:comm\/)?jobs\/view\/(?:[^/?#]*-)?(\d{6,15})(?:[/?#]|$)/i);
+    if (!m) m = u.match(/^https:\/\/(?:www\.)?linkedin\.com\/jobs\/(?:search|collections)[^#]*[?&]currentJobId=(\d{6,15})(?:&|#|$)/i);
+    return m ? `https://www.linkedin.com/jobs/view/${m[1]}/` : "";
+}
+
 /** One minute of LinkedIn for one account. Returns what it did (for tests and logs). */
 async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const s = await settingsOf(owner);
@@ -409,7 +418,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
 
     // One server per minute takes it ("Try again" sets attempts back to 0, so attempts alone would match an old claim for ever).
     if (!await automation.claim(`li-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
-    const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: searchToFind(next), location: next.searchLocation || "", submit: s.submit === true });
+    const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: searchToFind(next), location: next.searchLocation || "", url: next.jobUrl || "", submit: s.submit === true });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", s.submit ? "Opening it on the tablet" : "Opening it on the tablet (dry run: it stops before Submit)")], $slice: -MAX_EVENTS } } });
     await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + nextApplicationGapMs(s, random, minutesLeft, applicationsLeft)) } });
@@ -535,9 +544,10 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         const key = (naukri ? "nk|" : "") + keyOf(title, company);
         const posted = String(raw.posted || "").slice(0, 60);
         const postedAt = postedAtOf(posted);
+        const jobUrl = naukri ? "" : cleanJobUrl(raw.url);
         const r = await LiJob.updateOne({ owner, key }, {
             $setOnInsert: { owner, key, platform, title, company, location: placeOf(raw.location), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), status: sc.score >= minScore ? "found" : "skipped", events: [event("found", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] },
-            $set: { score: sc.score, scoreWhy: sc.why, easyApply: raw.easyApply !== false, expMin, posted, ...(postedAt ? { postedAt: new Date(postedAt) } : {}) }
+            $set: { score: sc.score, scoreWhy: sc.why, easyApply: raw.easyApply !== false, expMin, posted, ...(postedAt ? { postedAt: new Date(postedAt) } : {}), ...(jobUrl ? { jobUrl } : {}) }
         }, { upsert: true });
         if (r.upsertedCount) { added++; if (sc.score >= minScore) fresh++; }
         if (raw.easyApply !== false) easy++;
@@ -922,4 +932,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { splitSearches, isCombined, searchToFind, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { splitSearches, isCombined, searchToFind, cleanJobUrl, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

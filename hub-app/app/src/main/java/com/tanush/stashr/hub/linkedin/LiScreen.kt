@@ -36,6 +36,32 @@ object LiScreen {
 
     fun press(n: AccessibilityNodeInfo?): Boolean = n != null && (svc()?.press(n) ?: false)
 
+    /**
+     * What a screen really exposes, one line per node (class | id | text | description | flags | custom actions | extras | links), for the
+     * run log: used to find out whether LinkedIn's job cards / job sheet carry a job link or id. Reads only, never what is typed in a
+     * field, and only for a few runs after the app starts (see LinkedInRunner.probeLeft).
+     */
+    fun probeLines(roots: List<AccessibilityNodeInfo>, max: Int = 110): List<String> {
+        val out = ArrayList<String>()
+        for (root in roots) for (n in all(root)) {
+            if (out.size >= max) return out
+            if (!n.isVisibleToUser) continue
+            val text = if (n.isEditable || n.isPassword) "" else txt(n).take(70)
+            val d = desc(n).take(90)
+            val id = n.viewIdResourceName?.substringAfter(":id/") ?: ""
+            val acts = n.actionList.mapNotNull { a -> a.label?.toString()?.takeIf { it.isNotBlank() } }.take(4)
+            val ex = try { n.extras?.keySet()?.take(4).orEmpty() } catch (e: Exception) { emptyList() }
+            val links = (n.text as? android.text.Spanned)?.let { sp -> sp.getSpans(0, sp.length, android.text.style.URLSpan::class.java).map { it.url } }.orEmpty().take(3)
+            val extra = ArrayList<String>()
+            if (android.os.Build.VERSION.SDK_INT >= 28) { n.paneTitle?.let { if (it.isNotBlank()) extra.add("pane=$it") }; n.tooltipText?.let { if (it.isNotBlank()) extra.add("tip=$it") } }
+            if (android.os.Build.VERSION.SDK_INT >= 30) n.stateDescription?.let { if (it.isNotBlank()) extra.add("state=$it") }
+            if (text.isEmpty() && d.isEmpty() && id.isEmpty() && acts.isEmpty() && ex.isEmpty() && links.isEmpty() && extra.isEmpty()) continue
+            val flags = (if (n.isClickable) "c" else "") + (if (n.isLongClickable) "l" else "") + (if (n.isCheckable) "k" else "") + (if (n.isScrollable) "s" else "") + (if (n.isEditable) "e" else "")
+            out.add("${n.className?.toString()?.substringAfterLast('.')}|$id|$text|$d|$flags|${acts.joinToString(",")}|${ex.joinToString(",")}|${links.joinToString(",")}|${extra.joinToString(",")}")
+        }
+        return out
+    }
+
     /** Short description of the screen (texts only, never what is typed in a field) for a failure report. */
     fun summary(max: Int = 12): String = everything().filter { !it.isEditable }.map { txt(it).ifEmpty { desc(it) } }.filter { it.length in 2..60 }.distinct().take(max).joinToString(" | ")
 
@@ -69,6 +95,13 @@ object LiScreen {
             out.add(Card(title, company, location, posted, experience, texts.any { it == "Easy Apply" }, titleNode))
         }
         return out.distinctBy { it.title + "|" + it.company }
+    }
+
+    /** The whole card around a result's title (a few levels up), for the accessibility probe. */
+    fun cardProbe(c: Card): List<String> {
+        var p: AccessibilityNodeInfo = c.titleNode
+        for (i in 0 until 4) p = p.parent ?: break
+        return probeLines(listOf(p), 70)
     }
 
     /** Scrolls the results (or a form) one screen down. */
