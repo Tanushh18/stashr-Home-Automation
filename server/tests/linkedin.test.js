@@ -227,6 +227,77 @@ describe("the dispatcher shares the tablet", () => {
         assert.equal(li.pickSearch({ searchIndex: 1, searchStats: fallbackStats }, [A, B], NOW).keywords, "data analyst"); // finish its week fallback first
     });
 
+    test("every default search is one job role: no OR query, no repeats", () => {
+        const keys = LiSettings.DEFAULT_SEARCHES.map(li.searchKey);
+        assert.equal(new Set(keys).size, keys.length);
+        assert.ok(LiSettings.DEFAULT_SEARCHES.length >= 20);
+        for (const x of LiSettings.DEFAULT_SEARCHES) assert.ok(x.keywords && !/\sOR\s/.test(x.keywords), x.keywords);
+    });
+
+    test("a combined query is split into its roles (location and on/off kept, repeats collapse, a plain query is untouched)", () => {
+        assert.deepEqual(li.splitSearches([
+            { keywords: '"AI Engineer" OR "Junior AI Engineer" OR ("ML Engineer")', location: "Pune", on: false },
+            { keywords: "AI Engineer", location: "Pune" },
+            { keywords: '"Exact Phrase"', location: "" },
+            { keywords: "  " }
+        ]), [
+            { keywords: "AI Engineer", location: "Pune", on: false },
+            { keywords: "Junior AI Engineer", location: "Pune", on: false },
+            { keywords: "ML Engineer", location: "Pune", on: false },
+            { keywords: '"Exact Phrase"', location: "", on: true }
+        ]);
+    });
+
+    test("an account saved with combined queries moves to one role per search, once; later combined saves are split too", async () => {
+        await LiSettings.create({ owner, searchesVersion: 3, searchIndex: 5, searches: [{ keywords: '"Data Analyst" OR "BI Analyst"', location: "" }, { keywords: "Custom Role", location: "Delhi" }] });
+        const s = await li.settingsOf(owner);
+        assert.equal(s.searchesVersion, 4);
+        assert.equal(s.searchIndex, 0);
+        const words = s.searches.map((x) => x.keywords);
+        assert.deepEqual(words.slice(0, 3), ["Data Analyst", "BI Analyst", "Custom Role"]);
+        assert.equal(s.searches[2].location, "Delhi");
+        assert.ok(words.includes("AI Engineer"));                                   // the default roles it lacked came in once
+        assert.equal(new Set(s.searches.map(li.searchKey)).size, s.searches.length);
+        assert.ok(s.searches.every((x) => !/\sOR\s/.test(x.keywords)));
+        assert.deepEqual((await LiSettings.findOne({ owner }).lean()).searches.map((x) => x.keywords), words);   // saved, not only returned
+        await LiSettings.updateOne({ owner }, { $push: { searches: { keywords: "Python Developer OR Backend Developer", location: "", on: true } } });
+        const again = await li.settingsOf(owner);
+        assert.ok(again.searches.every((x) => !/\sOR\s/.test(x.keywords)));
+        assert.equal(again.searches.filter((x) => x.keywords === "Python Developer").length, 1);
+    });
+
+    test("the tablet is sent one job role at a time, never an OR query", async () => {
+        await setup(); await tablet();
+        const r = await li.tickOwner(owner, NOW);
+        assert.equal(r.searching, "AI Engineer");
+        const cmd = (await HomeDevice.findOne({ owner }).lean()).commands.find((c) => c.type === "li_search");
+        assert.equal(cmd.args.keywords, "AI Engineer");
+    });
+
+    test("a role that gives too little is followed by its week fallback and then the next role on the very next ticks", async () => {
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 4, searches: [{ keywords: "AI Engineer" }, { keywords: "Data Analyst" }] });
+        await tablet();
+        const done = () => HomeDevice.updateOne({ owner }, { $set: { "commands.$[].status": "done" } });
+        const first = await li.tickOwner(owner, NOW);
+        assert.deepEqual([first.searching, first.window], ["AI Engineer", "day"]);
+        await li.saveFound(owner, { keywords: "AI Engineer", location: "", window: "day", jobs: [] });      // LinkedIn showed nothing
+        assert.equal((await LiSettings.findOne({ owner }).lean()).lastSearchAt, null);
+        await done();
+        const second = await li.tickOwner(owner, NOW + 60000);                     // next minute, not 3 to 15 minutes later
+        assert.deepEqual([second.searching, second.window], ["AI Engineer", "week"]);
+        await li.saveFound(owner, { keywords: "AI Engineer", location: "", window: "week", jobs: [] });
+        await done();
+        const third = await li.tickOwner(owner, NOW + 120000);
+        assert.equal(third.searching, "Data Analyst");
+    });
+
+    test("a role that gives enough keeps the usual pace", async () => {
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 4, lastSearchAt: new Date(NOW), searches: [{ keywords: "ML Engineer" }, { keywords: "Data Analyst" }] });
+        const jobs = [1, 2, 3, 4, 5].map((i) => ({ title: "Machine Learning Engineer", company: `Good Co ${i}` }));
+        await li.saveFound(owner, { keywords: "ML Engineer", location: "", window: "day", jobs });
+        assert.equal(new Date((await LiSettings.findOne({ owner }).lean()).lastSearchAt).getTime(), NOW);
+    });
+
     test("nothing LinkedIn starts while a WhatsApp or reminder message is waiting on the tablet", async () => {
         await setup();
         await tablet([{ id: "x1", type: "send_wa", args: {}, status: "sent", createdAt: new Date(NOW - 60000) }]);

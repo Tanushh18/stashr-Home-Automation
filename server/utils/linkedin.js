@@ -45,20 +45,48 @@ const keyOf = (title, company) => `${String(title).toLowerCase().replace(/\s+/g,
 /** A stable key for one saved search (safe as a Mongo field name). */
 const searchKey = (x) => Buffer.from(`${String(x.keywords || "").toLowerCase()}|${String(x.location || "").toLowerCase()}`).toString("base64url");
 
+/**
+ * LinkedIn's app returns nothing for `"A" OR "B" OR "C" OR "D"`, so a saved search is ONE job role. A combined query is split into
+ * its roles (each keeps the location and the on/off of the query it came from); the same role twice is kept once. Pure.
+ */
+const OR_JOIN = /\s+OR\s+/;
+const isCombined = (keywords) => OR_JOIN.test(String(keywords || ""));
+function splitSearches(list) {
+    const out = new Map();
+    for (const x of Array.isArray(list) ? list : []) {
+        const text = String((x && x.keywords) || "").trim();
+        const roles = isCombined(text) ? text.split(OR_JOIN).map((t) => t.replace(/[“”"()]/g, " ").replace(/\s+/g, " ").trim()) : [text];
+        for (const role of roles) {
+            if (!role) continue;
+            const one = { keywords: role.slice(0, 120), location: String(x.location || "").trim(), on: x.on !== false };
+            const k = searchKey(one);
+            if (!out.has(k)) out.set(k, one);
+        }
+    }
+    return [...out.values()];
+}
+
 async function settingsOf(owner) {
     let s = await LiSettings.findOne({ owner }).lean();
     if (!s) { try { s = (await LiSettings.create({ owner })).toObject(); } catch { s = await LiSettings.findOne({ owner }).lean(); } }
-    if (s && Number(s.searchesVersion || 0) < 3) {
-        // One time: the saved searches gain the default fields they lack (accounts saved before the defaults grew keep theirs too).
-        s.searches = [...new Map((s.searches || []).map((x) => { const global = { ...x, location: "" }; return [searchKey(global), global]; })).values()];
-        const have = new Set(s.searches.map(searchKey));
-        s.searches = [...(s.searches || []), ...LiSettings.DEFAULT_SEARCHES.filter((x) => !have.has(searchKey(x))).map((x) => ({ ...x, on: true }))];
+    // Version 4 (and any later save of a combined query): every saved search is one job role, searched one at a time.
+    if (s && (Number(s.searchesVersion || 0) < 4 || (s.searches || []).some((x) => isCombined(x.keywords)))) {
+        const was = Number(s.searchesVersion || 0);
+        let list = s.searches || [];
+        if (was < 3) list = list.map((x) => ({ ...x, location: "" }));          // version 3: searched worldwide
+        list = splitSearches(list);
+        if (was < 4) {
+            // One time: the saved searches gain the default roles they lack (accounts saved before the defaults grew keep theirs too).
+            const have = new Set(list.map(searchKey));
+            list = [...list, ...LiSettings.DEFAULT_SEARCHES.filter((x) => !have.has(searchKey(x))).map((x) => ({ ...x, on: true }))];
+        }
         const upgradedMinScore = Math.max(0.35, Number(s.minScore) || 0.35);
-        await LiSettings.updateOne({ owner }, { $set: { searches: s.searches, searchesMerged: true, searchesVersion: 3, searchIndex: 0, minScore: upgradedMinScore } });
+        await LiSettings.updateOne({ owner }, { $set: { searches: list, searchesMerged: true, searchesVersion: 4, searchIndex: 0, minScore: upgradedMinScore } });
+        s.searches = list;
         s.minScore = upgradedMinScore;
         s.searchIndex = 0;
         s.searchesMerged = true;
-        s.searchesVersion = 3;
+        s.searchesVersion = 4;
     }
     return s;
 }
@@ -386,7 +414,10 @@ async function searchStep(owner, s, tablet, now, every) {
     if (!searches.length) return { idle: "no searches set" };
     if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < every) return { idle: "searched recently" };
     const pick = pickSearch(s, searches, now);
-    if (!await automation.claim(`li-search:${owner}:${Math.floor(now / every)}`)) return { idle: "another server searches" };
+    // One server per minute sends it. The key carries the last search's time, so a weak search followed at once by the next
+    // role (lastSearchAt cleared by saveFound) is not blocked by the 3- or 15-minute window the previous one fell in.
+    const lastMs = s.lastSearchAt ? new Date(s.lastSearchAt).getTime() : 0;
+    if (!await automation.claim(`li-search:${owner}:${lastMs}:${Math.floor(now / 60000)}`)) return { idle: "another server searches" };
     const window = windowFor(s, pick);
     const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "", window });
     if (!entry) return { idle: "the tablet's queue is full" };
@@ -515,7 +546,10 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         // the search rests only when its week runs keep finding nothing too.
         const win = window === "week" || window === "day" ? window : "";
         const zero = fresh < MIN_FRUITFUL_RESULTS ? prior + 1 : 0;
-        await Model.updateOne({ owner }, { $set: { [`searchStats.${key}`]: { zero, at: new Date(), last: fresh, window: win } } });
+        // A LinkedIn role that gave too little: the next search (its week fallback, then the next role) starts on the next
+        // minute's tick instead of waiting out the usual 3 to 15 minutes. A good result keeps the usual pace.
+        const moveOn = !naukri && fresh < MIN_FRUITFUL_RESULTS;
+        await Model.updateOne({ owner }, { $set: { [`searchStats.${key}`]: { zero, at: new Date(), last: fresh, window: win }, ...(moveOn ? { lastSearchAt: null } : {}) } });
     }
     return { added, seen: jobs.length };
 }
@@ -875,4 +909,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { splitSearches, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
