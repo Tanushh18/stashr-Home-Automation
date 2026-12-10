@@ -291,6 +291,31 @@ describe("the dispatcher shares the tablet", () => {
         assert.equal(third.searching, "Data Analyst");
     });
 
+    test("quick move-on has a budget: after QUICK_BUDGET searches in half an hour the usual 3 to 15 minute pace is kept", async () => {
+        const LiLog = require("../models/liLog");
+        await LiLog.deleteMany({});
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 4, lastSearchAt: new Date(NOW), searches: [{ keywords: "AI Engineer" }, { keywords: "Data Analyst" }] });
+        const weak = (kw) => li.saveFound(owner, { keywords: kw, location: "", window: "day", jobs: [] });
+        for (let i = 0; i < li.QUICK_BUDGET; i++) await weak("AI Engineer");                     // each one writes its own log line
+        assert.equal((await LiSettings.findOne({ owner }).lean()).lastSearchAt, null, "still within the budget: the next role goes at once");
+        await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW) } });
+        await weak("Data Analyst");                                                              // one more than the budget in 30 minutes
+        assert.equal(new Date((await LiSettings.findOne({ owner }).lean()).lastSearchAt).getTime(), NOW, "over the budget: the usual pace");
+        await LiLog.deleteMany({});
+    });
+
+    test("a job found by an old combined query is found again by its title, one found by a single role by that role", async () => {
+        assert.equal(li.searchToFind({ title: "Data Analyst", search: '"Data Analyst" OR "BI Analyst"' }), "Data Analyst");
+        assert.equal(li.searchToFind({ title: "Associate Data Analyst", search: "Data Analyst" }), "Data Analyst");
+        assert.equal(li.searchToFind({ title: "ML Engineer", search: "" }), "ML Engineer");
+        await setup(); await tablet();
+        await LiJob.create({ owner, key: "legacy|co", title: "Python Developer", company: "Legacy Co", search: '"Python Developer" OR "Backend Developer"', status: "found", score: 1 });
+        const r = await li.tickOwner(owner, NOW);
+        assert.ok(r.applying, JSON.stringify(r));
+        const cmd = (await HomeDevice.findOne({ owner }).lean()).commands.find((c) => c.type === "li_apply");
+        assert.equal(cmd.args.search, "Python Developer");
+    });
+
     test("a role that gives enough keeps the usual pace", async () => {
         await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 4, lastSearchAt: new Date(NOW), searches: [{ keywords: "ML Engineer" }, { keywords: "Data Analyst" }] });
         const jobs = [1, 2, 3, 4, 5].map((i) => ({ title: "Machine Learning Engineer", company: `Good Co ${i}` }));

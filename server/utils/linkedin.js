@@ -37,6 +37,8 @@ const LOW_LINE_SEARCH_MS = 3 * 60 * 1000;
 const MIN_FRUITFUL_RESULTS = 4;
 const MIN_GOOD_QUEUE = 4;
 const GOOD_MATCH_SCORE = 0.55;
+const QUICK_WINDOW_MS = 30 * 60 * 1000;      // a weak search is followed at once only while fewer than QUICK_BUDGET searches ...
+const QUICK_BUDGET = 6;                      // ... ran in this window: LinkedIn must not see a search every minute for hours
 const COOL_ZERO_RUNS = 2;                    // a search that found nothing new this many times in a row ...
 const COOL_MS = 24 * 3600 * 1000;            // ... rests for a day, so another field is searched instead
 
@@ -333,6 +335,12 @@ function schedulePendingQuestionSweep(owner, now = now0()) {
     }).catch((e) => console.log("[linkedin] pending-question AI claim failed:", e.message));
 }
 
+/**
+ * The search the tablet runs to find a job again. Jobs found by an old combined `"A" OR "B"` query kept that text, and LinkedIn
+ * answers such a query with next to nothing: 149 jobs failed with "not in LinkedIn's search any more". Those are found by title. Pure.
+ */
+const searchToFind = (job) => (job.search && !isCombined(job.search) ? job.search : job.title);
+
 /** One minute of LinkedIn for one account. Returns what it did (for tests and logs). */
 async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const s = await settingsOf(owner);
@@ -401,7 +409,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
 
     // One server per minute takes it ("Try again" sets attempts back to 0, so attempts alone would match an old claim for ever).
     if (!await automation.claim(`li-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
-    const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: next.search || next.title, location: next.searchLocation || "", submit: s.submit === true });
+    const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: searchToFind(next), location: next.searchLocation || "", submit: s.submit === true });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", s.submit ? "Opening it on the tablet" : "Opening it on the tablet (dry run: it stops before Submit)")], $slice: -MAX_EVENTS } } });
     await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + nextApplicationGapMs(s, random, minutesLeft, applicationsLeft)) } });
@@ -548,7 +556,12 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         const zero = fresh < MIN_FRUITFUL_RESULTS ? prior + 1 : 0;
         // A role that gave too little: the next search (LinkedIn: its week fallback, then the next role; Naukri: the next role)
         // starts on the next minute's tick instead of waiting out the usual 3 to 15 minutes. A good result keeps the usual pace.
-        const moveOn = fresh < MIN_FRUITFUL_RESULTS;
+        let moveOn = false;
+        if (fresh < MIN_FRUITFUL_RESULTS) {
+            // The log line of this very search is already written, so it counts: at most QUICK_BUDGET searches per half hour.
+            const recent = await LiLog.countDocuments({ owner, step: "search", "data.platform": platform, at: { $gte: new Date(Date.now() - QUICK_WINDOW_MS) } });
+            moveOn = recent <= QUICK_BUDGET;
+        }
         await Model.updateOne({ owner }, { $set: { [`searchStats.${key}`]: { zero, at: new Date(), last: fresh, window: win }, ...(moveOn ? { lastSearchAt: null } : {}) } });
     }
     return { added, seen: jobs.length };
@@ -909,4 +922,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { splitSearches, isCombined, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { splitSearches, isCombined, searchToFind, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

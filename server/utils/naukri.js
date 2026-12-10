@@ -101,7 +101,7 @@ async function searchStep(owner, s, tablet, now, every) {
 async function applyNext(owner, s, tablet, next, now, random, minutesLeft, applicationsLeft) {
     if (!await automation.claim(`nk-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
     const myYears = Number(li.profileOf(await li.settingsOf(owner)).totalExperienceYears) || 0;
-    const entry = await automation.queue(tablet, "nk_apply", { jobId: String(next._id), title: next.title, company: next.company, search: next.search || next.title, location: next.searchLocation || "", submit: s.submit === true, myYears });
+    const entry = await automation.queue(tablet, "nk_apply", { jobId: String(next._id), title: next.title, company: next.company, search: li.searchToFind(next), location: next.searchLocation || "", submit: s.submit === true, myYears });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { at: new Date(now), step: "sent_to_tablet", note: s.submit ? "Opening it in Naukri" : "Opening it in Naukri (dry run: Apply is not pressed)" } } });
     await NkSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + li.nextApplicationGapMs(s, random, minutesLeft, applicationsLeft)) } });
