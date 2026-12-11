@@ -10,6 +10,7 @@ const liGmailLinkSchema = new mongoose.Schema({
     scanLockUntil: { type: Date, default: null },
     seenMessageIds: { type: [String], default: [] },
     historyPageToken: { type: String, default: "" },
+    historyBackfillVersion: { type: Number, default: 0 },
     rejectedCount: { type: Number, default: 0 },
     rejectedJobIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     lastScanAt: { type: Date, default: null },
