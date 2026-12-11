@@ -107,13 +107,26 @@ function matchJob(jobs, receivedAt, from, searchText) {
 async function runScan(owner, options = {}) {
     const fetchFn = options.fetchFn || fetch;
     const now = options.now || Date.now;
-    const link = await LiGmailLink.findOne({ owner });
-    if (!link || !link.enc) {
+    const existingLink = await LiGmailLink.findOne({ owner });
+    if (!existingLink || !existingLink.enc) {
+
         const error = new Error("Connect Gmail in Job Apply first.");
         error.status = 400;
         throw error;
     }
-    if (!link.enabled) return { scanned: 0, importantAdded: 0, rejectedAdded: 0, message: "Gmail monitoring is paused." };
+    if (!existingLink.enabled) return { scanned: 0, importantAdded: 0, rejectedAdded: 0, message: "Gmail monitoring is paused." };
+    const scanStartedAt = now();
+    const link = await LiGmailLink.findOneAndUpdate(
+        { owner, enabled: true, $or: [{ scanLockUntil: null }, { scanLockUntil: { $lt: new Date(scanStartedAt) } }] },
+        { $set: { scanLockUntil: new Date(scanStartedAt + 5 * 60 * 1000) } },
+        { new: true }
+    );
+    if (!link) {
+        const error = new Error("A Gmail scan is already running for this account. Try again shortly.");
+        error.status = 409;
+        throw error;
+    }
+    try {
     if (!gmail.configured()) {
         const error = new Error("Google sign-in is not configured on this server.");
         error.status = 503;
@@ -213,6 +226,9 @@ async function runScan(owner, options = {}) {
         ...(rejectedAdded ? { $inc: { rejectedCount: rejectedAdded } } : {})
     });
     return { scanned, importantAdded, rejectedAdded, message: scanned ? "Gmail checked." : "No new matching messages." };
+    } finally {
+        await LiGmailLink.updateOne({ _id: link._id }, { $set: { scanLockUntil: null } });
+    }
 }
 
 module.exports = { SCAN_EVERY_MS, runScan, classify, matchJob, headersOf, bodyOf, gmailQuery };
