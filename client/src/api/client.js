@@ -169,7 +169,7 @@ instance.interceptors.response.use(
 
         // Render's free plan sleeps; waking takes up to a minute. Give the same server one long retry first.
         const timedOut = error.code === "ECONNABORTED" || /timeout/i.test(String(error.message || ""));
-        if (timedOut && !config._woke)
+        if (timedOut && !config._woke && !config._fastFailover)
         {
             config._woke = true;
             config.timeout = Math.max(config.timeout || 0, 25000);
@@ -759,7 +759,7 @@ export const getWaSends = (params) => instance.get("/wa/sends", { params }).then
 export const saveWaSettings = (body) => instance.put("/wa/settings", body).then((r) => r.data);
 /* SMS sender: Shine One's SMS to the We Three sheets, sent by the SMS Service phones and managed here. */
 // The overview carries no jobs (jobs: 0): the jobs table is paged, getLinkedInJobs.
-export const getLinkedIn = () => instance.get("/linkedin", { params: { jobs: 0, questions: 0 }, timeout: 30000 }).then((r) => r.data);
+export const getLinkedIn = () => instance.get("/linkedin", { params: { jobs: 0, questions: 0 }, timeout: 9000, _fastFailover: true }).then((r) => r.data);
 export const getCompanySiteJobs = (show = "") => instance.get("/linkedin/external", { params: show ? { show } : {}, timeout: 30000 }).then((r) => r.data);
 export const companySiteJobAction = (id, action) => instance.post(`/linkedin/external/${encodeURIComponent(id)}`, { action }).then((r) => r.data);
 export const getLinkedInJobs = (params) => instance.get("/linkedin/jobs", { params, timeout: 30000 }).then((r) => r.data);
@@ -773,7 +773,7 @@ export const runLinkedInLearning = () => instance.post("/linkedin/learn").then((
 export const runLinkedInSearchNow = () => instance.post("/linkedin/search-now").then((r) => r.data);
 export const getLinkedInLogs = (params = { page: 1, pageSize: 100 }) => instance.get("/linkedin/logs", { params, timeout: 30000 }).then((r) => r.data);
 /* Job Apply: a separate Gmail connection for assessment, interview, action-needed and offer emails. */
-export const getLinkedInGmail = () => instance.get("/linkedin/gmail", { timeout: 30000 }).then((r) => r.data);
+export const getLinkedInGmail = () => instance.get("/linkedin/gmail", { timeout: 8000, _fastFailover: true }).then((r) => r.data);
 export const startLinkedInGmail = () => instance.post("/linkedin/gmail/start").then((r) => r.data);
 export const scanLinkedInGmail = () => instance.post("/linkedin/gmail/scan", undefined, { timeout: 60000 }).then((r) => r.data);
 export const setLinkedInGmailMonitor = (enabled) => instance.put("/linkedin/gmail/monitor", { enabled }).then((r) => r.data);
