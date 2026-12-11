@@ -16,6 +16,7 @@ process.env.GOOGLE_CLIENT_SECRET = "test-client-secret";
 const app = require("../app");
 const User = require("../models/schema");
 const LiJob = require("../models/liJob");
+const LiQuestion = require("../models/liQuestion");
 const LiGmailLink = require("../models/liGmailLink");
 const LiEmailEvent = require("../models/liEmailEvent");
 const router = require("../router/linkedinGmail");
@@ -95,7 +96,7 @@ afterAll(async () => {
     await mongo.stop();
 });
 beforeEach(async () => {
-    for (const Model of [User, LiJob, LiGmailLink, LiEmailEvent]) await Model.deleteMany({});
+    for (const Model of [User, LiJob, LiQuestion, LiGmailLink, LiEmailEvent]) await Model.deleteMany({});
     router._deps.now = () => NOW;
 });
 
@@ -128,6 +129,27 @@ async function appliedJob() {
 }
 
 describe("Job Apply Gmail monitor", () => {
+    test("overview returns counts without loading job or question rows", async () => {
+        const auth = await signUp();
+        const user = await User.findOne({ email: "tanush@example.com" });
+        await LiQuestion.create([
+            { owner: user._id, text: "Pending question", norm: "pending question", status: "pending", source: "telegram" },
+            { owner: user._id, text: "AI answer", norm: "ai answer", status: "answered", source: "llm" },
+            { owner: user._id, text: "Human answer", norm: "human answer", status: "answered", source: "telegram" },
+            { owner: user._id, text: "Ignored question", norm: "ignored question", status: "ignored", source: "profile" }
+        ]);
+        const response = await request(app).get("/linkedin?jobs=0&questions=0").set(auth);
+        expect(response.status).toBe(200);
+        expect(response.body.jobs).toHaveLength(0);
+        expect(response.body.questions).toHaveLength(0);
+        expect(response.body.questionStats).toMatchObject({
+            pending: 1,
+            totalAnswered: 2,
+            aiAnswered: 1,
+            ignored: 1
+        });
+    });
+
     test("requires sign-in and asks Google for Gmail read-only access only", async () => {
         expect((await request(app).get("/linkedin/gmail")).status).toBe(401);
         const auth = await signUp();
