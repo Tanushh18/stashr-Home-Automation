@@ -7,7 +7,7 @@ const gmail = require("./gmailStatements");
 const API = "https://gmail.googleapis.com/gmail/v1/users/me";
 const SCAN_EVERY_MS = 10 * 60 * 1000;
 const MESSAGE_LIMIT = 100;
-const MAX_PAGES = 3;
+const MAX_PAGES = 3; // 300 messages per scan; the saved Gmail page cursor continues the historical backfill.
 const SEEN_LIMIT = 1000;
 const MAX_BODY_CHARS = 18000;
 
@@ -83,23 +83,21 @@ async function googleGet(fetchFn, token, path) {
     return response.json();
 }
 
-function gmailQuery(after) {
-    const day = new Date(after).toISOString().slice(0, 10).replace(/-/g, "/");
-    return "after:" + day + ' {assessment interview "coding test" "online test" "technical round" "next steps" "action required" offer "take-home assignment" hackerrank codility rejected rejection regret "not selected" "not moving forward" "will not be proceeding" unsuccessful "other candidates" decline shortlisted}';
+function gmailQuery() {
+    // No after: filter: this is a historical backfill, not only a search from the
+    // oldest automated application date. Gmail pages are consumed over successive scans.
+    return '{assessment interview "coding test" "online test" "technical round" "next steps" "action required" offer "take-home assignment" hackerrank codility rejected rejection regret "not selected" "not moving forward" "will not be proceeding" unsuccessful "other candidates" decline shortlisted "application received" "thank you for applying" "thanks for applying" "job application" "application update" recruiter hiring candidate}';
 }
 
 function matchJob(jobs, receivedAt, from, searchText) {
-    const eligible = jobs.filter((job) => {
-        const appliedAt = new Date(job.appliedAt || 0).getTime();
-        return appliedAt > 0 && receivedAt >= appliedAt && companyMatch(job, from, searchText);
-    });
-    if (!eligible.length) return null;
     const text = String(searchText || "").toLowerCase();
+    const eligible = jobs.filter((job) => companyMatch(job, from, text));
+    if (!eligible.length) return null;
     eligible.sort((a, b) => {
-        const aTitle = tokens(a.title).filter((t) => text.includes(t)).length;
-        const bTitle = tokens(b.title).filter((t) => text.includes(t)).length;
-        if (aTitle !== bTitle) return bTitle - aTitle;
-        return new Date(b.appliedAt) - new Date(a.appliedAt);
+        const score = (job) => tokens(job.title).filter((t) => text.includes(t)).length;
+        const titleDelta = score(b) - score(a);
+        if (titleDelta) return titleDelta;
+        return new Date(b.appliedAt || b.createdAt || 0) - new Date(a.appliedAt || a.createdAt || 0);
     });
     return eligible[0];
 }
@@ -133,17 +131,15 @@ async function runScan(owner, options = {}) {
         throw error;
     }
 
-    const jobs = await LiJob.find({ owner, status: "applied", appliedAt: { $ne: null } })
-        .select("_id title company platform appliedAt")
-        .sort({ appliedAt: 1 })
-        .limit(500)
+    const jobs = await LiJob.find({ owner, company: { $nin: ["", null] } })
+        .select("_id title company platform appliedAt createdAt status")
+        .sort({ updatedAt: -1 })
         .lean();
     if (!jobs.length) {
         await LiGmailLink.updateOne({ _id: link._id }, { $set: { lastScanAt: new Date(now()), lastSuccessAt: new Date(now()), lastError: "" } });
-        return { scanned: 0, importantAdded: 0, rejectedAdded: 0, message: "No submitted applications to monitor yet." };
+        return { scanned: 0, importantAdded: 0, rejectedAdded: 0, message: "No jobs with a company name are available to match yet." };
     }
 
-    const oldest = Math.min(...jobs.map((job) => new Date(job.appliedAt).getTime()));
     const user = await User.findById(owner);
     if (!user) {
         const error = new Error("Stashr account was not found.");
@@ -158,9 +154,9 @@ async function runScan(owner, options = {}) {
         throw error;
     }
     const token = await gmail.accessToken(secrets.refreshToken, fetchFn);
-    const query = gmailQuery(oldest);
+    const query = gmailQuery();
     const ids = [];
-    let pageToken = "";
+    let pageToken = String(link.historyPageToken || "");
     for (let page = 0; page < MAX_PAGES; page++) {
         const path = "/messages?maxResults=" + MESSAGE_LIMIT + "&q=" + encodeURIComponent(query) +
             (pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : "");
@@ -169,6 +165,7 @@ async function runScan(owner, options = {}) {
         pageToken = String(listed.nextPageToken || "");
         if (!pageToken) break;
     }
+    const nextHistoryPageToken = pageToken;
     const uniqueIds = [...new Set(ids)];
     const seen = new Set(link.seenMessageIds || []);
     let scanned = 0, importantAdded = 0, rejectedAdded = 0;
@@ -186,8 +183,8 @@ async function runScan(owner, options = {}) {
         const searchText = headers.subject + " " + snippet + " " + body;
         const job = matchJob(jobs, receivedAt, headers.from, searchText);
         scanned++;
-        handled.push(messageId);
         if (!job) continue;
+        handled.push(messageId);
 
         const eventType = classify(headers.subject, snippet, body);
         if (!eventType) continue;
@@ -228,6 +225,7 @@ async function runScan(owner, options = {}) {
             lastScanAt: new Date(now()),
             lastSuccessAt: new Date(now()),
             lastError: "",
+            historyPageToken: nextHistoryPageToken || "",
             seenMessageIds: [...new Set([...(link.seenMessageIds || []), ...handled])].slice(-SEEN_LIMIT)
         },
         ...(rejectedAdded ? { $inc: { rejectedCount: rejectedAdded }, $addToSet: { rejectedJobIds: { $each: rejectedJobIds } } } : {})

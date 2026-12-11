@@ -60,21 +60,25 @@ function fakeGoogle() {
             return json({ access_token: "access-token" });
         }
         if (u.includes("openidconnect.googleapis.com/v1/userinfo")) return json({ email: "tanush@example.com" });
-        if (u.includes("/messages?")) return json({ messages: Object.keys(messages).map((id) => ({ id })) });
+        if (u.includes("/messages?")) {
+            const page = new URL(u).searchParams.get("pageToken") || "";
+            const nextPageToken = page === "page-2" ? "page-3" : page === "page-3" ? "page-4" : page === "page-4" ? "" : "page-2";
+            return json({ messages: Object.keys(messages).map((id) => ({ id })), ...(nextPageToken ? { nextPageToken } : {}) });
+        }
         const match = u.match(/\/messages\/([^/?]+)\?format=full/);
         if (match) {
             const item = messages[decodeURIComponent(match[1])];
             if (!item) return json({}, false, 404);
             return json({
                 id: decodeURIComponent(match[1]),
-                internalDate: String(NOW + 60 * 1000),
+                internalDate: String(match[1] === "assessment-1" ? NOW - 365 * 24 * 60 * 60 * 1000 : NOW + 60 * 1000),
                 snippet: item.body,
                 payload: {
                     mimeType: "multipart/alternative",
                     headers: [
                         { name: "Subject", value: item.subject },
                         { name: "From", value: item.from },
-                        { name: "Date", value: new Date(NOW + 60 * 1000).toUTCString() }
+                        { name: "Date", value: new Date(match[1] === "assessment-1" ? NOW - 365 * 24 * 60 * 60 * 1000 : NOW + 60 * 1000).toUTCString() }
                     ],
                     parts: [{ mimeType: "text/plain", body: { data: b64url(item.body) } }]
                 }
@@ -215,6 +219,31 @@ describe("Job Apply Gmail monitor", () => {
         expect(second.status).toBe(200);
         expect(second.body.gmail.counts.important).toBe(1);
         expect(second.body.gmail.rejectedCount).toBe(1);
+    });
+
+    test("historical backfill finds old emails for manually tracked jobs and carries Gmail pagination forward", async () => {
+        const auth = await signUp();
+        const { fetchFn } = await connect(auth);
+        const user = await User.findOne({ email: "tanush@example.com" });
+        await LiJob.create({
+            owner: user._id,
+            platform: "linkedin",
+            key: "software engineer acme labs historical",
+            title: "Software Engineer",
+            company: "Acme Labs",
+            status: "found",
+            appliedAt: null
+        });
+
+        const scan = await request(app).post("/linkedin/gmail/scan").set(auth);
+        expect(scan.status).toBe(200);
+        expect(scan.body.result.importantAdded).toBe(1);
+        expect(scan.body.gmail.events[0]).toMatchObject({ eventType: "assessment", company: "Acme Labs" });
+        const link = await LiGmailLink.findOne({}).lean();
+        expect(link.historyPageToken).toBe("page-4");
+        const listCalls = fetchFn.calls.filter((call) => call.url.includes("/messages?"));
+        expect(listCalls[0].url).not.toContain("after:");
+        expect(listCalls).toHaveLength(3);
     });
 
     test("pause stops manual scans; resolving an alert clears it without deleting history", async () => {
