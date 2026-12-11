@@ -11,7 +11,7 @@ const PATH = "/google/callback";
 function ownHost(req) {
     if (!req || typeof req.get !== "function") return "";
     const h = String(req.get("x-forwarded-host") || req.get("host") || "").split(",")[0].trim().toLowerCase();
-    return /^[a-z0-9.-]+(:\\d+)?$/.test(h) ? h : "";
+    return /^[a-z0-9.-]+(:\d+)?$/.test(h) ? h : "";
 }
 
 function googleRedirectUri(env = process.env, req = null) {
@@ -22,14 +22,14 @@ function googleRedirectUri(env = process.env, req = null) {
 
     // Backward-compatible behavior for older deployments without GOOGLE_REDIRECT_URI.
     const host = ownHost(req);
-    if (host && !/\\.onrender\\.com(:\\d+)?$/.test(host) && !/^(localhost|127\\.|0\\.0\\.0\\.0)/.test(host)) {
-        return `https://${host}${PATH}`;
+    if (host && !/\.onrender\.com(:\d+)?$/.test(host) && !/^(localhost|127\.|0\.0\.0\.0)/.test(host)) {
+        return "https://" + host + PATH;
     }
 
-    const self = String(env.SELF_URL || "").trim().replace(/\\/+$/, "");
+    const self = String(env.SELF_URL || "").trim().replace(/\/+$/, "");
     const legacy = String(env.GOOGLE_PHOTO_REDIRECT_URI || "").trim();
-    if (!env.RENDER && /^https?:\\/\\/[^\\s/]+$/i.test(self)) return self + PATH;
-    return legacy || `${self || "http://localhost:8000"}${PATH}`;
+    if (!env.RENDER && /^https?:\/\/[^\s/]+$/i.test(self)) return self + PATH;
+    return legacy || (self || "http://localhost:8000") + PATH;
 }
 
 module.exports = { googleRedirectUri, ownHost, PATH };
