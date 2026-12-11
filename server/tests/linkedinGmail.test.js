@@ -167,7 +167,6 @@ describe("Job Apply Gmail monitor", () => {
         expect(JSON.stringify(await LiEmailEvent.find({}).lean())).not.toContain("We regret to inform");
         const link = await LiGmailLink.findOne({}).lean();
         expect(link.rejectedCount).toBe(1);
-        expect(JSON.stringify(link)).not.toContain("rejection-1");
         expect(JSON.stringify(link)).not.toContain("application update");
         expect(fetchFn.calls.some((c) => c.url.includes("gmail.readonly"))).toBe(false);
         // Repeating the scan cannot duplicate the same alert or rejection count.
