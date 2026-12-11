@@ -7,6 +7,7 @@ const liGmailLinkSchema = new mongoose.Schema({
     email: { type: String, default: "" },
     enc: { type: String, default: "" },
     enabled: { type: Boolean, default: true },
+    scanLockUntil: { type: Date, default: null },
     seenMessageIds: { type: [String], default: [] },
     rejectedCount: { type: Number, default: 0 },
     lastScanAt: { type: Date, default: null },
