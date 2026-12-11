@@ -1,395 +1,358 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { getLinkedIn, saveLinkedInSettings, saveNaukriSettings, answerLinkedInQuestion, suggestLinkedInQuestion, deleteLinkedInQuestion, linkedInJobAction, runLinkedInLearning, runLinkedInSearchNow, getLinkedInLogs, getLinkedInJobs } from "../../api/client";
+import {
+  getLinkedIn, saveLinkedInSettings, saveNaukriSettings, runLinkedInSearchNow,
+  getLinkedInGmail, startLinkedInGmail, scanLinkedInGmail, setLinkedInGmailMonitor,
+  resolveLinkedInEmailEvent, disconnectLinkedInGmail
+} from "../../api/client";
 import { Section, Skeleton } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
-import Pager from "../../Components/UI/Pager";
 import { errorMessage } from "../Render/renderUtils";
-import { ago } from "../../lib/smartHome";
 import "../Render/RenderDashboard.css";
 import "../WhatsApp/WhatsAppSender.css";
+import "./JobApply.css";
 
-/*
- * LinkedIn auto-apply: the tablet (Stashr Hub, through Accessibility) searches LinkedIn and fills Easy Apply forms; Stashr picks the
- * jobs and answers each question from the answer bank, the resume rules and the AI model. A question nobody knows goes to Telegram,
- * and the job waits (not sent) until it is answered here or there. Every step of every job is shown below.
- */
+const number = (value) => Math.max(0, Number(value) || 0);
+const fmt = (value) => value ? new Date(value).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
+const EMAIL_LABEL = { assessment: "Assessment", interview: "Interview", action: "Action needed", offer: "Offer" };
+const EMAIL_ICON = { assessment: "🧪", interview: "🗓️", action: "⚡", offer: "🎉" };
 
-const STATUS = {
-  found: "In line", queued: "In line (again)", applying: "Applying now", needs_answer: "Waiting for your answer", applied: "Applied",
-  ready: "Filled (dry run)", skipped: "Skipped", external: "Company website", failed: "Failed"
-};
-/** The dispatcher's state in plain words (the server's codes are short). */
-const STATUS_TEXT = {
-    "off": "off",
-    "outside the time window": "waiting for the time window",
-    "daily limit reached": "today's limit is reached",
-    "waiting for the gap": "waiting for the gap between applications",
-    "tablet offline": "waiting: the tablet is offline",
-    "tablet busy": "waiting: the tablet is busy (WhatsApp, a reminder or the last job)",
-    "a WhatsApp message is being sent": "waiting: a WhatsApp message goes first",
-    "a WhatsApp message is due soon": "waiting: a WhatsApp message goes out in a few minutes",
-    "a reminder is due soon": "waiting: a reminder goes out in a few minutes",
-    "the tablet's queue is full": "waiting: the tablet has other work queued",
-    "applying": "applying",
-    "no searches set": "no searches are set",
-    "searched recently": "nothing in line; it searches again soon",
-};
-const SOURCE = { telegram: "you (Telegram)", web: "you (website)", seed: "resume rules", profile: "profile", llm: "AI answered", learned: "AI answered (learned)" };
-const FILTERS = [["all", "All"], ["needs_answer", "Waiting for you"], ["applied", "Applied"], ["ready", "Dry run"], ["found", "In line"], ["failed", "Failed"], ["skipped", "Skipped"]];
-const when = (v) => (v ? new Date(v).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "");
-
-/* One page of an in-memory list; the page number is clamped when the list shrinks. */
-function pageOf(list, page, size) {
-  const pages = Math.max(1, Math.ceil(list.length / size));
-  const p = Math.min(Math.max(1, page), pages);
-  return { rows: list.slice((p - 1) * size, p * size), page: p, pages };
-}
-
-function QuestionRow({ q, onSaved }) {
-  const [v, setV] = useState(q.answer || "");
-  const [busy, setBusy] = useState(false);
-  const [suggesting, setSuggesting] = useState(false);
-  const [suggestionSource, setSuggestionSource] = useState("");
-  const suggest = async () => {
-    setSuggesting(true);
-    try {
-      const r = await suggestLinkedInQuestion(q.id);
-      if (!r.suggestion) { toast.info(r.reason || "No confident AI suggestion available."); return; }
-      setV(r.suggestion);
-      setSuggestionSource(r.provider ? `AI suggestion · ${r.provider} · review/edit before saving` : "AI suggestion · review/edit before saving");
-    } catch (e) { toast.error(errorMessage(e, "Could not suggest an answer.")); }
-    finally { setSuggesting(false); }
-  };
-  useEffect(() => {
-    setV(q.answer || "");
-    setSuggestionSource("");
-  }, [q.answer]);
-  // Automatically prepare a model suggestion for each unanswered question; the user reviews/edits it before saving.
-  useEffect(() => {
-    if (q.status !== "pending" || q.answer) return undefined;
-    let live = true;
-    setSuggesting(true);
-    suggestLinkedInQuestion(q.id).then((r) => {
-      if (!live) return;
-      if (r.suggestion) {
-        setV(r.suggestion);
-        setSuggestionSource(r.provider ? `AI suggestion · ${r.provider} · review/edit before saving` : "AI suggestion · review/edit before saving");
-      } else {
-        setSuggestionSource(r.reason || "No confident AI suggestion yet · retry when ready");
-      }
-    }).catch((e) => {
-      if (live) setSuggestionSource(errorMessage(e, "AI suggestion unavailable · you can retry"));
-    }).finally(() => { if (live) setSuggesting(false); });
-    return () => { live = false; };
-  }, [q.id, q.status, q.answer]);
-  const save = async (value) => {
-    setBusy(true);
-    try { const r = await answerLinkedInQuestion(q.id, value); toast.success(r.released ? `Saved. ${r.released} job(s) go back in line.` : "Saved."); await onSaved(); }
-    catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); }
-  };
-  const forget = async () => {
-    if (!window.confirm(`Forget “${q.text}”? It is asked again the next time a form has it.`)) return;
-    try { await deleteLinkedInQuestion(q.id); await onSaved(); } catch (e) { toast.error(errorMessage(e)); }
-  };
+function CountTile({ label, value, note, tone = "" }) {
   return (
-    <tr>
-      <td>{q.text}{q.status === "pending" ? <div className="wa-muted">{q.jobs} job(s) waiting{q.askedAt ? ` · asked in Telegram ${ago(q.askedAt)}` : ""}</div> : null}</td>
-      <td>
-        <span className="wa-row" style={{ margin: 0 }}>
-          {q.options.length ? (
-            <select className="wa-input is-short" value={v} disabled={busy} onChange={(e) => setV(e.target.value)}>
-              <option value="">—</option>
-              {q.options.map((o) => <option key={o} value={o}>{o}</option>)}
-            </select>
-          ) : (
-            <input className="wa-input is-short" value={v} disabled={busy} inputMode={q.kind === "number" ? "decimal" : "text"} placeholder={q.kind === "number" ? "a number" : "answer"} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && v.trim()) save(v.trim()); }} />
-          )}
-          <button className="rd-btn" disabled={busy || !v.trim() || v === q.answer} onClick={() => save(v.trim())}>{busy ? "Saving…" : "Save"}</button>
-        </span>
-      </td>
-      <td>
-        {q.status === "pending" ? <span className="wa-pill is-warn">waiting</span> : q.status === "ignored" ? <span className="wa-pill">ignored · not in resume</span> : (q.source === "llm" || q.source === "learned") ? <span className="wa-pill">AI answered{q.aiProvider ? ` · ${q.aiProvider}` : ""}</span> : SOURCE[q.source] || q.source}
-        {q.status === "ignored" && q.ignoredReason ? <div className="wa-muted">{q.ignoredReason}</div> : null}
-        {q.status === "pending" ? <div><button className="rd-btn" disabled={suggesting || busy} onClick={suggest}>{suggesting ? "Preparing suggestion…" : suggestionSource && v ? "Regenerate suggestion" : "Try AI suggestion"}</button><div className="wa-muted">AI drafts from your resume and saved answers. Review or edit the answer before saving.</div></div> : null}
-        {suggestionSource ? <div className="wa-muted">{suggestionSource}</div> : null}
-        {q.sentUses ? <div className="wa-muted">in {q.sentUses} sent</div> : null}
-      </td>
-      <td><button className="rd-btn" onClick={forget}>Forget</button></td>
-    </tr>
-  );
-}
-
-function JobRow({ j, onChanged }) {
-  const [open, setOpen] = useState(false);
-  const act = async (a) => { try { await linkedInJobAction(j.id, a); toast.success(a === "retry" ? "Back in line." : "Skipped."); await onChanged(); } catch (e) { toast.error(errorMessage(e)); } };
-  return (
-    <>
-      <tr onClick={() => setOpen(!open)} style={{ cursor: "pointer" }}>
-        <td><span className={`wa-pill${j.platform === "naukri" ? " is-naukri" : ""}`} style={{ marginRight: 6 }}>{j.platform === "naukri" ? "Naukri" : "LinkedIn"}</span><b>{j.title}</b><div className="wa-muted">{j.company}{j.location ? ` · ${j.location}` : ""}</div></td>
-        <td><span className={`wa-pill${["needs_answer", "failed"].includes(j.status) ? " is-warn" : ""}`}>{STATUS[j.status] || j.status}</span>{j.result ? <div className="wa-muted">{j.result.slice(0, 120)}</div> : null}</td>
-        <td>{Math.round((j.score || 0) * 100)}%<div className="wa-muted">{j.scoreWhy}</div></td>
-        <td>{ago(j.updatedAt)}</td>
-      </tr>
-      {open ? (
-        <tr><td colSpan={4}>
-          <ol className="wa-muted" style={{ margin: "4px 0 8px 18px" }}>
-            {(j.events || []).map((e, i) => <li key={i}>{when(e.at)} — <b>{e.step}</b>{e.note ? `: ${e.note}` : ""}</li>)}
-          </ol>
-          {j.answers && j.answers.length ? <details><summary>Answers it gave ({j.answers.length})</summary><ul>{j.answers.map((a, i) => <li key={i}>{a.q} → <b>{a.a}</b> <span className="wa-muted">({SOURCE[a.source] || a.source})</span></li>)}</ul></details> : null}
-          <div className="wa-row">
-            {j.status !== "applying" && j.status !== "applied" ? <button className="rd-btn" onClick={() => act("retry")}>Try again</button> : null}
-            {!["applying", "applied", "skipped"].includes(j.status) ? <button className="rd-btn" onClick={() => act("skip")}>Never apply</button> : null}
-          </div>
-        </td></tr>
-      ) : null}
-    </>
+    <div className={"job-count-tile" + (tone ? " " + tone : "")}>
+      <b>{value}</b>
+      <span>{label}</span>
+      {note ? <small>{note}</small> : null}
+    </div>
   );
 }
 
 function SettingsCard({ s, onSaved }) {
-  const [f, setF] = useState(() => ({ ...s, searchesText: (s.searches || []).map((x) => `${x.keywords} | ${x.location}`).join("\n"), avoidText: (s.avoid || []).join(", ") }));
+  const [f, setF] = useState(() => ({
+    ...s,
+    searchesText: (s.searches || []).map((x) => x.keywords + " | " + x.location).join("\n"),
+    avoidText: (s.avoid || []).join(", ")
+  }));
   const [busy, setBusy] = useState(false);
-  const set = (k, v) => setF((c) => ({ ...c, [k]: v }));
+  const set = (key, value) => setF((current) => ({ ...current, [key]: value }));
   const save = async () => {
     setBusy(true);
     try {
       await saveLinkedInSettings({
-        dailyLimit: Number(f.dailyLimit), gapMin: Number(f.gapMin), gapMax: Number(f.gapMax), from: f.from, to: f.to, learnAt: f.learnAt, minScore: Number(f.minScore),
-        searches: f.searchesText.split("\n").map((l) => l.split("|")).filter((p) => p[0] && p[0].trim()).map((p) => ({ keywords: p[0].trim(), location: (p[1] || "").trim() })),
-        avoid: f.avoidText.split(",").map((w) => w.trim()).filter(Boolean)
+        dailyLimit: Number(f.dailyLimit),
+        gapMin: Number(f.gapMin),
+        gapMax: Number(f.gapMax),
+        from: f.from,
+        to: f.to,
+        learnAt: f.learnAt,
+        minScore: Number(f.minScore),
+        searches: f.searchesText.split("\n").map((line) => line.split("|"))
+          .filter((parts) => parts[0] && parts[0].trim())
+          .map((parts) => ({ keywords: parts[0].trim(), location: (parts[1] || "").trim() })),
+        avoid: f.avoidText.split(",").map((word) => word.trim()).filter(Boolean)
       });
-      toast.success("Settings saved."); await onSaved();
-    } catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); }
+      toast.success("LinkedIn settings saved.");
+      await onSaved();
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   };
   return (
-    <Section id="linkedin-settings" title="Settings" subtitle="India time. One application at a time, never while the tablet sends a WhatsApp message or a reminder.">
+    <Section id="linkedin-settings" title="LinkedIn automation settings" subtitle="India time. The tablet processes one application at a time and respects reminders and WhatsApp work.">
       <div className="wa-row">
         <label className="wa-label">Applications a day <input className="wa-input is-short" type="number" min="1" max="50" value={f.dailyLimit} onChange={(e) => set("dailyLimit", e.target.value)} /></label>
         <label className="wa-label">Gap from (minutes) <input className="wa-input is-short" type="number" min="1" value={f.gapMin} onChange={(e) => set("gapMin", e.target.value)} /></label>
         <label className="wa-label">to <input className="wa-input is-short" type="number" min="1" value={f.gapMax} onChange={(e) => set("gapMax", e.target.value)} /></label>
         <label className="wa-label">Apply from <input className="wa-input is-short" type="time" value={f.from} onChange={(e) => set("from", e.target.value)} /></label>
         <label className="wa-label">to <input className="wa-input is-short" type="time" value={f.to} onChange={(e) => set("to", e.target.value)} /></label>
-        <label className="wa-label">Nightly learning at <input className="wa-input is-short" type="time" value={f.learnAt} onChange={(e) => set("learnAt", e.target.value)} /></label>
+        <label className="wa-label">Learning at <input className="wa-input is-short" type="time" value={f.learnAt} onChange={(e) => set("learnAt", e.target.value)} /></label>
         <label className="wa-label">Minimum match <input className="wa-input is-short" type="number" step="0.05" min="0" max="1" value={f.minScore} onChange={(e) => set("minScore", e.target.value)} /></label>
       </div>
-      <label className="wa-label">LinkedIn searches (one job role per line: role | location; searched one by one)
-        <textarea className="wa-input" rows={6} value={f.searchesText} onChange={(e) => set("searchesText", e.target.value)} />
+      <label className="wa-label">Searches (one role per line: role | location)
+        <textarea className="wa-input" rows={5} value={f.searchesText} onChange={(e) => set("searchesText", e.target.value)} />
       </label>
-      <label className="wa-label">Never apply when the title has (comma separated)
+      <label className="wa-label">Never apply when the title contains (comma separated)
         <input className="wa-input" value={f.avoidText} onChange={(e) => set("avoidText", e.target.value)} />
       </label>
-      <div className="wa-row"><button className="rd-btn is-primary" disabled={busy} onClick={save}>Save settings</button></div>
+      <div className="wa-row"><button className="rd-btn is-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save settings"}</button></div>
     </Section>
   );
 }
 
-/** Naukri: its own on/off, real applying, limit, gaps and searches. The answers and the learning are LinkedIn's. */
 function NaukriCard({ n, counts, onSaved }) {
-  const [f, setF] = useState(() => ({ ...n, searchesText: (n.searches || []).map((x) => `${x.keywords} | ${x.location}`).join("\n") }));
   const [busy, setBusy] = useState(false);
-  const set = (k, v) => setF((c) => ({ ...c, [k]: v }));
-  const put = async (body, ok) => { setBusy(true); try { await saveNaukriSettings(body); if (ok) toast.success(ok); await onSaved(); } catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); } };
-  const toggle = (k) => {
-    if (k === "submit" && !n.submit && !window.confirm("Really apply on Naukri? Naukri has no review page: pressing Apply sends the application. Until now each job was only opened and read (dry run).")) return;
-    put({ [k]: !n[k] });
+  const put = async (body) => {
+    setBusy(true);
+    try {
+      await saveNaukriSettings(body);
+      await onSaved();
+      toast.success("Naukri settings updated.");
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   };
-  const save = () => put({
-    dailyLimit: Number(f.dailyLimit), gapMin: Number(f.gapMin), gapMax: Number(f.gapMax), from: f.from, to: f.to, minScore: Number(f.minScore),
-    searches: f.searchesText.split("\n").map((l) => l.split("|")).filter((p) => p[0] && p[0].trim()).map((p) => ({ keywords: p[0].trim(), location: (p[1] || "").trim() }))
-  }, "Naukri settings saved.");
+  const toggle = (key) => {
+    if (key === "submit" && !n.submit && !window.confirm("Really apply on Naukri? This sends the application. Continue?")) return;
+    put({ [key]: !n[key] });
+  };
   return (
-    <Section id="naukri-settings" title={`Naukri: ${!n.enabled ? "off" : n.submit ? "on, applying" : "on, dry run (reads jobs, never presses Apply)"}`}
-      subtitle={`${n.from}–${n.to} · at most ${n.dailyLimit} a day · ${n.gapMin}–${n.gapMax} minutes apart${n.enabled && n.lastStatus ? ` · now: ${STATUS_TEXT[n.lastStatus] || n.lastStatus}` : ""}. Same answers, Telegram questions and tablet rules as LinkedIn; one of them runs at a time.`}
+    <Section id="naukri-settings" title="Naukri" subtitle={!n.enabled ? "Automation is off." : n.submit ? "Automation is on and applications may be submitted." : "Dry run: jobs are checked but applications are not submitted."}
       actions={<span className="wa-row" style={{ margin: 0 }}>
         <label className="wa-check"><input type="checkbox" checked={!!n.enabled} disabled={busy} onChange={() => toggle("enabled")} /> On</label>
         <label className="wa-check"><input type="checkbox" checked={!!n.submit} disabled={busy} onChange={() => toggle("submit")} /> Really apply</label>
       </span>}>
       <div className="wa-stats">
-        <span><b>{n.today}</b> today of {n.dailyLimit}</span>
+        <span><b>{number(n.today)}</b> today / {number(n.dailyLimit)}</span>
         <span><b>{counts.applied}</b> applied</span>
-        <span><b>{counts.inLine}</b> in line</span>
-        <span><b>{counts.ready}</b> read (dry run)</span>
+        <span><b>{counts.inLine}</b> in queue</span>
+        <span><b>{counts.ready}</b> dry run</span>
+        <span><b>{counts.failed}</b> failed</span>
       </div>
-      <details><summary>Naukri settings</summary>
-        <div className="wa-row">
-          <label className="wa-label">Applications a day <input className="wa-input is-short" type="number" min="0" max="40" value={f.dailyLimit} onChange={(e) => set("dailyLimit", e.target.value)} /></label>
-          <label className="wa-label">Gap from (minutes) <input className="wa-input is-short" type="number" min="0" value={f.gapMin} onChange={(e) => set("gapMin", e.target.value)} /></label>
-          <label className="wa-label">to <input className="wa-input is-short" type="number" min="0" value={f.gapMax} onChange={(e) => set("gapMax", e.target.value)} /></label>
-          <label className="wa-label">Apply from <input className="wa-input is-short" type="time" value={f.from} onChange={(e) => set("from", e.target.value)} /></label>
-          <label className="wa-label">to <input className="wa-input is-short" type="time" value={f.to} onChange={(e) => set("to", e.target.value)} /></label>
-          <label className="wa-label">Minimum match <input className="wa-input is-short" type="number" step="0.05" min="0" max="1" value={f.minScore} onChange={(e) => set("minScore", e.target.value)} /></label>
-        </div>
-        <label className="wa-label">Naukri searches (one job role per line: role | location; searched one by one)
-          <textarea className="wa-input" rows={5} value={f.searchesText} onChange={(e) => set("searchesText", e.target.value)} />
-        </label>
-        <div className="wa-row"><button className="rd-btn is-primary" disabled={busy} onClick={save}>Save Naukri settings</button></div>
-      </details>
+      {n.lastStatus ? <p className="wa-muted">Current Naukri status: {n.lastStatus}</p> : null}
     </Section>
   );
 }
 
-const stamp = (v) => (v ? new Date(v).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "");
-
-/** Every line of the run log, newest first: what the server decided each minute, each search's result, and the tablet's own steps. */
-function RunLog() {
-  const [res, setRes] = useState(null);                 // { lines, total, page, pages, pageSize }
-  const [err, setErr] = useState("");
-  const [src, setSrc] = useState("all");
-  const [problems, setProblems] = useState(false);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
-  const load = useCallback(async () => {
+function GmailMonitor({ state, loading, onRefresh }) {
+  const [busy, setBusy] = useState("");
+  const act = async (key, fn, success) => {
+    setBusy(key);
     try {
-      const r = await getLinkedInLogs({ page, pageSize, src: src === "all" ? undefined : src, problems: problems ? 1 : undefined });
-      setRes(r); setErr("");
-      if (r.page !== page) setPage(r.page);               // the log shrank under the page (it keeps 60 days): go to the last page
-    } catch (e) { setErr(errorMessage(e, "Could not load the log.")); }
-  }, [page, pageSize, src, problems]);
-  useEffect(() => { load(); }, [load]);
-  usePolling(load, 15000);
-  const lines = (res && res.lines) || [];
+      await fn();
+      if (success) toast.success(success);
+      await onRefresh();
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not update Gmail monitoring."));
+    } finally {
+      setBusy("");
+    }
+  };
+  const connect = async () => {
+    setBusy("connect");
+    try {
+      const result = await startLinkedInGmail();
+      if (!result.url) throw new Error("Google sign-in link was not returned.");
+      window.location.assign(result.url);
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not start Google sign-in."));
+      setBusy("");
+    }
+  };
+  const disconnect = () => {
+    if (!window.confirm("Disconnect the Gmail account from Job Apply? Existing important alerts and rejection count will remain in Stashr.")) return;
+    act("disconnect", disconnectLinkedInGmail, "Gmail disconnected. Existing alerts were kept.");
+  };
+  const counts = state?.counts || {};
   return (
-    <Section id="linkedin-run-log" title="Run log" subtitle="Every step, newest first: what the server decided each minute (dispatch), what each search found (search), and what the tablet did. Refreshes by itself."
-      actions={<span className="wa-row" style={{ margin: 0 }}>
-        <select className="wa-input is-short" value={src} onChange={(e) => { setSrc(e.target.value); setPage(1); }}><option value="all">All</option><option value="server">Server</option><option value="tablet">Tablet</option></select>
-        <label className="wa-check"><input type="checkbox" checked={problems} onChange={() => { setProblems((v) => !v); setPage(1); }} /> Problems only</label>
-        <button className="rd-btn" onClick={load}>Refresh</button>
-      </span>}>
-      {err ? <p className="wa-error">{err}</p> : null}
-      {res === null ? <p className="wa-muted">Loading…</p> : lines.length === 0 ? <p className="wa-muted">No lines yet.</p> : (
-        <div className="wa-table-wrap" style={{ maxHeight: 480, overflow: "auto" }}><table className="wa-table">
-          <thead><tr><th>Time</th><th>From</th><th>Step</th><th>What happened</th></tr></thead>
-          <tbody>{lines.map((l, i) => (
-            <tr key={`${l.at}-${i}`}>
-              <td style={{ whiteSpace: "nowrap" }}>{stamp(l.at)}</td>
-              <td>{l.src}{l.level !== "info" ? <> <span className="wa-pill is-warn">{l.level}</span></> : null}</td>
-              <td>{l.step}</td>
-              <td style={{ wordBreak: "break-word" }}>{l.msg}</td>
-            </tr>))}</tbody>
-        </table></div>
-      )}
-      {res ? <Pager page={res.page} pages={res.pages} total={res.total} pageSize={res.pageSize} shown={lines.length} sizes={[25, 50, 100, 200]} onPage={setPage} onSize={(n) => { setPageSize(n); setPage(1); }} /> : null}
+    <Section id="job-gmail-monitor" title="Gmail application monitor"
+      subtitle="Read-only Gmail access. Stashr checks emails related to applications it has actually submitted; scans run about every 10 minutes.">
+      <span id="linkedin-run-log" />
+      {!state ? <p className="wa-muted">Loading Gmail connection…</p> : null}
+      {state && !state.configured ? (
+        <p className="wa-error">Google sign-in is not configured on the Stashr server yet. The server needs its Google OAuth client ID and secret.</p>
+      ) : null}
+      {state && !state.connected ? (
+        <div className="wa-row">
+          <p className="wa-muted">Connect the Gmail inbox where companies send your application updates. Google will ask you to allow Stashr read-only Gmail access.</p>
+          <button className="rd-btn is-primary" disabled={loading || busy !== "" || !state.configured} onClick={connect}>{busy === "connect" ? "Opening Google…" : "Connect Gmail"}</button>
+        </div>
+      ) : null}
+      {state?.connected ? (
+        <>
+          <div className="wa-row" style={{ justifyContent: "space-between" }}>
+            <div>
+              <b>{state.email}</b>
+              <div className="wa-muted">{state.enabled ? "Monitoring on · checks about every 10 minutes" : "Monitoring paused"}</div>
+              <div className="wa-muted">Last scan: {fmt(state.lastScanAt)} · Last successful scan: {fmt(state.lastSuccessAt)}</div>
+            </div>
+            <div className="wa-row" style={{ margin: 0 }}>
+              <button className="rd-btn" disabled={busy !== "" || loading} onClick={() => act("scan", scanLinkedInGmail, "Gmail scan completed.")}>{busy === "scan" ? "Checking…" : "Check now"}</button>
+              <button className="rd-btn" disabled={busy !== "" || loading} onClick={() => act("toggle", () => setLinkedInGmailMonitor(!state.enabled))}>{state.enabled ? "Pause" : "Resume"}</button>
+              <button className="rd-btn" disabled={busy !== "" || loading} onClick={disconnect}>Disconnect</button>
+            </div>
+          </div>
+          {state.lastError ? <p className="wa-error">{state.lastError}</p> : null}
+          <div className="wa-stats">
+            <span><b>{number(counts.assessment)}</b> assessments</span>
+            <span><b>{number(counts.interview)}</b> interviews</span>
+            <span><b>{number(counts.action)}</b> actions needed</span>
+            <span><b>{number(counts.offer)}</b> offers</span>
+            <span><b>{number(state.rejectedCount)}</b> rejected (count only)</span>
+          </div>
+          <div className="job-email-alerts">
+            <h3>Important email alerts</h3>
+            {!state.events?.length ? <p className="wa-muted">No assessment, interview, action-needed or offer emails yet.</p> : state.events.map((event) => (
+              <article className="job-email-alert" key={event.id}>
+                <div className="job-email-alert__icon">{EMAIL_ICON[event.eventType] || "✉️"}</div>
+                <div className="job-email-alert__body">
+                  <div className="job-email-alert__top">
+                    <b>{EMAIL_LABEL[event.eventType] || "Important update"}</b>
+                    <small>{fmt(event.receivedAt)}</small>
+                  </div>
+                  <strong>{event.company}{event.jobTitle ? " · " + event.jobTitle : ""}</strong>
+                  <div>{event.subject}</div>
+                  {event.snippet ? <p className="wa-muted">{event.snippet}</p> : null}
+                  <div className="wa-row">
+                    <a className="rd-btn" href={event.gmailUrl} target="_blank" rel="noopener noreferrer">Open email ↗</a>
+                    <button className="rd-btn" disabled={busy !== ""} onClick={() => act("resolve", () => resolveLinkedInEmailEvent(event.id), "Alert cleared.")}>Mark handled</button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+          <p className="wa-muted">Stashr stores only important alert summaries. Rejections are not listed or saved; only their total is counted. Gmail message bodies are processed for matching and then discarded.</p>
+        </>
+      ) : null}
     </Section>
   );
 }
 
 export default function LinkedInApply() {
   const [data, setData] = useState(null);
+  const [gmail, setGmail] = useState(null);
   const [error, setError] = useState("");
-  const [filter, setFilter] = useState("all");
-  const [pendPage, setPendPage] = useState(1);
-  const [pendSize, setPendSize] = useState(10);
-  const [knownPage, setKnownPage] = useState(1);
-  const [knownSize, setKnownSize] = useState(25);
-  const [jobsPage, setJobsPage] = useState(1);
-  const [jobsSize, setJobsSize] = useState(25);
-  const [jobsData, setJobsData] = useState(null);           // { jobs, total, page, pages, pageSize }: one page of the jobs table, paged by the server
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
-    try { setData(await getLinkedIn()); setError(""); } catch (e) { setError(errorMessage(e, "Could not load LinkedIn.")); }
+    const [jobsResult, gmailResult] = await Promise.allSettled([getLinkedIn(), getLinkedInGmail()]);
+    if (jobsResult.status === "fulfilled") {
+      setData(jobsResult.value);
+      setError("");
+    } else {
+      setError(errorMessage(jobsResult.reason, "Could not load Job Apply."));
+    }
+    if (gmailResult.status === "fulfilled") setGmail(gmailResult.value);
   }, []);
-  const loadJobs = useCallback(async () => {
-    try {
-      const r = await getLinkedInJobs({ page: jobsPage, pageSize: jobsSize, status: filter });
-      setJobsData(r);
-      if (r.page !== jobsPage) setJobsPage(r.page);        // the list shrank under the page: the server gave the last one
-    } catch (e) { setError(errorMessage(e, "Could not load the jobs.")); }
-  }, [jobsPage, jobsSize, filter]);
-  const reload = useCallback(() => Promise.all([load(), loadJobs()]), [load, loadJobs]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { loadJobs(); }, [loadJobs]);
-  usePolling(load, 20000);
-  usePolling(loadJobs, 20000);
+  usePolling(load, 30000);
 
-  if (error && !data) return <div className="rd-page"><Section title="LinkedIn auto-apply"><p className="wa-error">{error}</p></Section></div>;
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get("google");
+    if (result === "gmail_connected") toast.success("Gmail connected to Job Apply.");
+    else if (result === "missing_scope") toast.error("Google did not grant read-only Gmail access. Connect again and approve the requested permission.");
+    else if (result === "error") toast.error("Google could not complete the Gmail connection.");
+    else if (result === "cancelled") toast.info("Gmail connection was cancelled.");
+  }, []);
+
+  if (error && !data) return <div className="rd-page"><Section title="Job Apply"><p className="wa-error">{error}</p></Section></div>;
   if (!data) return <div className="rd-page"><Skeleton /></div>;
+
   const s = data.settings || {};
+  const n = data.naukri || {};
   const c = data.counts || {};
-  const pending = data.questions.filter((q) => q.status === "pending");
-  const known = data.questions.filter((q) => q.status === "answered");
-  const pendingPg = pageOf(pending, pendPage, pendSize);
-  const knownPg = pageOf(known, knownPage, knownSize);
-  const jobRows = (jobsData && jobsData.jobs) || [];
   const nk = data.naukriCounts || {};
-  const toggle = async (k) => {
-    if (k === "submit" && !s.submit && !window.confirm("Really submit applications? Until now every form was filled and then closed without sending (dry run).")) return;
+  const keys = new Set([...Object.keys(c), ...Object.keys(nk)]);
+  const all = {};
+  for (const key of keys) all[key] = number(c[key]) + number(nk[key]);
+  const total = Object.values(all).reduce((sum, value) => sum + value, 0);
+  const inLine = number(all.found) + number(all.queued);
+  const applying = number(all.applying) + number(all.acked);
+  const waiting = number(all.needs_answer);
+  const applied = number(all.applied);
+  const ready = number(all.ready);
+  const failed = number(all.failed);
+  const activeAutomation = Boolean(s.enabled || n.enabled);
+  let overall = "Not started";
+  let overallNote = "Turn on job search when your profile and searches are ready.";
+  if (applying > 0) {
+    overall = "Applying now";
+    overallNote = applying + " application(s) are being processed.";
+  } else if (waiting > 0) {
+    overall = "Waiting for your answer";
+    overallNote = waiting + " application(s) need an answer before continuing.";
+  } else if (inLine > 0) {
+    overall = "In queue";
+    overallNote = inLine + " job(s) are waiting for the tablet to process.";
+  } else if (total > 0 && !activeAutomation) {
+    overall = "Paused";
+    overallNote = "Automation is off. Your counts and history remain saved.";
+  } else if (total > 0 && (applied + ready + failed) > 0) {
+    overall = "Current batch completed";
+    overallNote = "No applications are currently in progress or queued.";
+  } else if (activeAutomation) {
+    overall = "Searching for jobs";
+    overallNote = "Automation is enabled and waiting for matching jobs.";
+  }
+
+  const toggle = async (key) => {
+    if (key === "submit" && !s.submit && !window.confirm("Really submit applications? Until now forms may have been filled in dry-run mode. Continue?")) return;
     setBusy(true);
-    try { await saveLinkedInSettings({ [k]: !s[k] }); await reload(); } catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); }
+    try {
+      await saveLinkedInSettings({ [key]: !s[key] });
+      await load();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
   };
   const searchNow = async () => {
     setBusy(true);
-    try { const r = await runLinkedInSearchNow(); toast.success(`Search sent to the tablet: “${r.searching}”${r.location ? ` in ${r.location}` : ""}. The result appears in the Run log in a minute or two.`); await reload(); }
-    catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); }
-  };
-  const learn = async () => {
-    setBusy(true);
-    try { const r = await runLinkedInLearning(); toast.success(`Learned: ${r.learned.answered} answers known, ${r.learned.merged} merged, ${r.learned.promoted} trusted.`); await reload(); }
-    catch (e) { toast.error(errorMessage(e)); } finally { setBusy(false); }
+    try {
+      const result = await runLinkedInSearchNow();
+      toast.success("Search sent to the tablet: " + (result.searching || "next saved role") + ".");
+      await load();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <div className="rd-page wa-page">
-      <header className="rd-pagehead"><h1>Job auto-apply: LinkedIn and Naukri</h1><p>The tablet searches LinkedIn (and Naukri) for jobs that fit your resume and fills their Easy Apply forms. Every configured AI provider plus the local model is tried for resume-backed answers. Unsupported or personal fields are left blank and removed from the question queue rather than guessed; required fields may still prevent a form from submitting. It learns every night.</p></header>
+    <div className="rd-page wa-page job-apply-page">
+      <header className="rd-pagehead">
+        <h1>Job Apply</h1>
+        <p>One clean view of LinkedIn and Naukri automation, submitted applications and important recruiter emails. Individual job rows are hidden; this page focuses on totals and actions you need to take.</p>
+      </header>
       {error ? <p className="wa-error">{error}</p> : null}
 
-      <Section id="linkedin-send-control" title={!s.enabled ? "Off" : s.submit ? "On: applying" : "On: dry run (fills forms, never submits)"}
-        subtitle={`${s.from}–${s.to} · at most ${s.dailyLimit} a day · ${s.gapMin}–${s.gapMax} minutes apart${s.nextAt && new Date(s.nextAt) > new Date() ? ` · next not before ${when(s.nextAt)}` : ""}${s.enabled && s.lastStatus ? ` · now: ${STATUS_TEXT[s.lastStatus] || s.lastStatus}` : ""}`}
+      <Section id="linkedin-send-control" title="Current application status"
+        subtitle={overallNote}
         actions={<span className="wa-row" style={{ margin: 0 }}>
-          <label className="wa-check"><input type="checkbox" checked={!!s.enabled} disabled={busy} onChange={() => toggle("enabled")} /> On</label>
+          <label className="wa-check"><input type="checkbox" checked={!!s.enabled} disabled={busy} onChange={() => toggle("enabled")} /> LinkedIn on</label>
           <label className="wa-check"><input type="checkbox" checked={!!s.submit} disabled={busy} onChange={() => toggle("submit")} /> Really submit</label>
           <button className="rd-btn" disabled={busy} onClick={searchNow}>Search now</button>
         </span>}>
-        <div className="wa-stats">
-          <span><b>{data.today}</b> today of {s.dailyLimit}</span>
-          <span><b>{c.applied || 0}</b> applied</span>
-          <span><b>{(c.found || 0) + (c.queued || 0)}</b> in line</span>
-          <span><b>{c.needs_answer || 0}</b> waiting for you</span>
-          <span><b>{pending.length}</b> questions to answer</span>
-          <span><b>{data.questionStats?.aiAnswered || 0}</b> AI answered</span>
-          <span><b>{data.questionStats?.ignored || 0}</b> unsupported skipped</span>
+        <div className="job-apply-overall">
+          <span className="job-apply-overall__label">Overall status</span>
+          <strong>{overall}</strong>
+          <small>{s.from || "09:30"}–{s.to || "21:30"} · daily limit {number(s.dailyLimit)} · minimum match {Math.round(number(s.minScore) * 100)}%</small>
+        </div>
+        <div id="linkedin-jobs" className="job-count-grid">
+          <CountTile label="Total tracked" value={total} />
+          <CountTile label="In queue" value={inLine} />
+          <CountTile label="Applying" value={applying} tone={applying ? "is-active" : ""} />
+          <CountTile label="Applied" value={applied} tone="is-success" />
+          <CountTile label="Waiting for answers" value={waiting} />
+          <CountTile label="Dry run only" value={ready} />
+          <CountTile label="Failed" value={failed} />
+          <CountTile label="Rejected" value={number(gmail?.rejectedCount)} note="Count only" />
+        </div>
+        <div className="wa-muted job-apply-subcounts">
+          Today: LinkedIn {number(data.today)} / {number(s.dailyLimit)} · Naukri {number(n.today)} / {number(n.dailyLimit)}
+          {" · "}<span id="linkedin-questions">Questions awaiting you: {number(data.questionStats?.pending)}</span>
+          {" · "}<span id="linkedin-answer-bank">AI answered: {number(data.questionStats?.aiAnswered)}</span>
         </div>
       </Section>
 
-      {data.naukri ? <NaukriCard n={data.naukri} onSaved={reload} counts={{
-        applied: nk.applied || 0,
-        inLine: (nk.found || 0) + (nk.queued || 0),
-        ready: nk.ready || 0 }} /> : null}
+      <GmailMonitor state={gmail} loading={false} onRefresh={load} />
 
-      {pending.length ? (
-        <Section id="linkedin-questions" title="Questions waiting for you" subtitle="Stashr now tries every configured AI provider and the local model against your resume. Supported answers are filled automatically; personal, irrelevant and unsupported facts are dismissed instead of guessed or sent to Telegram.">
-          <div className="wa-table-wrap"><table className="wa-table"><tbody>{pendingPg.rows.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} />)}</tbody></table></div>
-          <Pager page={pendingPg.page} pages={pendingPg.pages} total={pending.length} pageSize={pendSize} shown={pendingPg.rows.length} onPage={setPendPage} onSize={(n) => { setPendSize(n); setPendPage(1); }} />
-        </Section>
-      ) : null}
+      <NaukriCard n={n} onSaved={load} counts={{
+        applied: number(nk.applied),
+        inLine: number(nk.found) + number(nk.queued),
+        ready: number(nk.ready),
+        failed: number(nk.failed)
+      }} />
 
-      <Section id="linkedin-jobs" title="Jobs" subtitle="Tap a job to see every step the tablet took." actions={
-        <select className="wa-input is-short" value={filter} onChange={(e) => { setFilter(e.target.value); setJobsPage(1); }}>{FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}>
-        {jobsData === null ? <p className="wa-muted">Loading…</p> : jobsData.total === 0 ? <p className="wa-muted">Nothing here yet. When it is on, the tablet searches within a few minutes.</p> : (
-          <div className="wa-table-wrap"><table className="wa-table">
-            <thead><tr><th>Job</th><th>Status</th><th>Match</th><th>Updated</th></tr></thead>
-            <tbody>{jobRows.map((j) => <JobRow key={j.id} j={j} onChanged={reload} />)}</tbody>
-          </table></div>
-        )}
-        {jobsData && jobsData.total > 0 ? <Pager page={jobsData.page} pages={jobsData.pages} total={jobsData.total} pageSize={jobsData.pageSize} shown={jobRows.length} onPage={setJobsPage} onSize={(n) => { setJobsSize(n); setJobsPage(1); }} /> : null}
-      </Section>
-
-      <Section id="linkedin-answer-bank" title="What the model knows" subtitle={`${known.length} answered questions. ${s.lastLearn ? `Last learning ${when(s.lastLearn.at)}: merged ${s.lastLearn.merged}, trusted ${s.lastLearn.promoted}, ${s.lastLearn.titleWords || 0} title words weighted, ${s.lastLearn.rescored || 0} jobs re-scored${(s.lastLearn.learnedAvoid || []).length ? `, avoiding ${s.lastLearn.learnedAvoid.join(", ")}` : ""}.` : "It has not learned yet."}`}
-        actions={<button className="rd-btn" disabled={busy} onClick={learn}>Learn now</button>}>
-        {known.length === 0 ? <p className="wa-muted">Empty. It fills as forms are seen.</p> : (
-          <div className="wa-table-wrap"><table className="wa-table">
-            <thead><tr><th>Question</th><th>Answer</th><th>From</th><th /></tr></thead>
-            <tbody>{knownPg.rows.map((q) => <QuestionRow key={q.id} q={q} onSaved={reload} />)}</tbody>
-          </table></div>
-        )}
-        {known.length > 0 ? (
-          <Pager page={knownPg.page} pages={knownPg.pages} total={known.length} pageSize={knownSize} shown={knownPg.rows.length} onPage={setKnownPage} onSize={(n) => { setKnownSize(n); setKnownPage(1); }} />
-        ) : null}
-      </Section>
-
-      <RunLog />
-
-      <SettingsCard s={s} onSaved={reload} />
+      <details className="job-apply-settings">
+        <summary>LinkedIn automation settings</summary>
+        <SettingsCard s={s} onSaved={load} />
+      </details>
     </div>
   );
 }

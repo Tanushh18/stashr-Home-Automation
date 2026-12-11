@@ -36,6 +36,7 @@ router.get("/photo-cloud/google/callback", async (req, res) => {
         const claims = jwt.verify(String(req.query.state || ""), process.env.SECRET_KEY);
         errorReturn = claims.returnTo || errorReturn;
         if (claims.kind === "gmail") return await require("./expensesGmail").callback(req, claims, back);
+        if (claims.kind === "linkedin_gmail") return await require("./linkedinGmail").callback(req, claims, back);
         if (claims.kind !== "movies") return back("error", errorReturn);
         if (!req.query.code) return back("cancelled", claims.returnTo);
         const redirectUri = require("../utils/googleRedirect").googleRedirectUri(process.env, req);

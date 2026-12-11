@@ -380,6 +380,7 @@ router.use(require("./macLink"));
 router.use(require("./homeRoom"));
 router.use(require("./wa"));
 router.use(require("./linkedin"));
+router.use(require("./linkedinGmail"));
 router.use(require("./dealMl"));
 router.use(require("./groqPool"));
 router.use(require("./sms"));
