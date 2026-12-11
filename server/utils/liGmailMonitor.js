@@ -134,7 +134,6 @@ async function runScan(owner, options = {}) {
     const jobs = await LiJob.find({ owner, company: { $nin: ["", null] } })
         .select("_id title company platform appliedAt createdAt status")
         .sort({ updatedAt: -1 })
-        .limit(500)
         .lean();
     if (!jobs.length) {
         await LiGmailLink.updateOne({ _id: link._id }, { $set: { lastScanAt: new Date(now()), lastSuccessAt: new Date(now()), lastError: "" } });
