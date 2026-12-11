@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
   getLinkedIn, saveLinkedInSettings, saveNaukriSettings, runLinkedInSearchNow,
@@ -117,7 +117,7 @@ function NaukriCard({ n, counts, onSaved }) {
   );
 }
 
-function GmailMonitor({ state, loading, onRefresh }) {
+function GmailMonitor({ state, error, loading, onRefresh }) {
   const [busy, setBusy] = useState("");
   const act = async (key, fn, success) => {
     setBusy(key);
@@ -151,7 +151,12 @@ function GmailMonitor({ state, loading, onRefresh }) {
     <Section id="job-gmail-monitor" title="Gmail application monitor"
       subtitle="Read-only Gmail access. Stashr checks emails related to applications it has actually submitted; scans run about every 10 minutes.">
       <span id="linkedin-run-log" />
-      {!state ? <p className="wa-muted">Loading Gmail connection…</p> : null}
+      {!state ? (
+        <div className="wa-row">
+          <p className={error ? "wa-error" : "wa-muted"}>{error || "Loading Gmail connection…"}</p>
+          {error ? <button className="rd-btn" disabled={loading} onClick={onRefresh}>Retry</button> : null}
+        </div>
+      ) : null}
       {state && !state.configured ? (
         <p className="wa-error">Google sign-in is not configured on the Stashr server yet. The server needs its Google OAuth client ID and secret.</p>
       ) : null}
@@ -215,19 +220,49 @@ export default function LinkedInApply() {
   const [data, setData] = useState(null);
   const [gmail, setGmail] = useState(null);
   const [error, setError] = useState("");
+  const [gmailError, setGmailError] = useState("");
   const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => {
-    const [jobsResult, gmailResult] = await Promise.allSettled([getLinkedIn(), getLinkedInGmail()]);
-    if (jobsResult.status === "fulfilled") {
-      setData(jobsResult.value);
-      setError("");
-    } else {
-      setError(errorMessage(jobsResult.reason, "Could not load Job Apply."));
-    }
-    if (gmailResult.status === "fulfilled") setGmail(gmailResult.value);
+  const jobsRequest = useRef(null);
+  const gmailRequest = useRef(null);
+
+  // The application overview is the page's critical request. Never make it wait for Gmail,
+  // whose token check and event counts can be slower or unavailable independently.
+  const load = useCallback(() => {
+    if (jobsRequest.current) return jobsRequest.current;
+    const request = getLinkedIn()
+      .then((result) => {
+        setData(result);
+        setError("");
+      })
+      .catch((reason) => {
+        setError(errorMessage(reason, "Could not load Job Apply."));
+      })
+      .finally(() => { jobsRequest.current = null; });
+    jobsRequest.current = request;
+    return request;
   }, []);
-  useEffect(() => { load(); }, [load]);
+
+  const loadGmail = useCallback(() => {
+    if (gmailRequest.current) return gmailRequest.current;
+    const request = getLinkedInGmail()
+      .then((result) => {
+        setGmail(result);
+        setGmailError("");
+      })
+      .catch((reason) => {
+        setGmailError(errorMessage(reason, "Could not load Gmail monitor status."));
+      })
+      .finally(() => { gmailRequest.current = null; });
+    gmailRequest.current = request;
+    return request;
+  }, []);
+
+  useEffect(() => {
+    void load();
+    void loadGmail();
+  }, [load, loadGmail]);
   usePolling(load, 30000);
+  usePolling(loadGmail, 60000);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -340,7 +375,7 @@ export default function LinkedInApply() {
         </div>
       </Section>
 
-      <GmailMonitor state={gmail} loading={false} onRefresh={load} />
+      <GmailMonitor state={gmail} error={gmailError} loading={false} onRefresh={loadGmail} />
 
       <NaukriCard n={n} onSaved={load} counts={{
         applied: number(nk.applied),
