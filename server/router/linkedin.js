@@ -51,7 +51,7 @@ router.get("/linkedin", authenticate, async (req, res) => {
         // The jobs table is paged: GET /linkedin/jobs. The overview sends only a first page, and none with ?jobs=0 (the website asks that way).
         const [jobs, questions, countRows, today, nkToday, aiAnswered, totalAnswered, ignored, pendingCount] = await Promise.all([
             req.query.jobs === "0" ? Promise.resolve([]) : LiJob.find({ owner }).sort({ updatedAt: -1 }).limit(25).lean(),
-            LiQuestion.find({ owner }).sort({ status: -1, updatedAt: -1 }).limit(500).lean(),
+            req.query.questions === "0" ? Promise.resolve([]) : LiQuestion.find({ owner }).sort({ status: -1, updatedAt: -1 }).limit(500).lean(),
             LiJob.aggregate([{ $match: { owner } }, { $group: { _id: { p: { $cond: [{ $eq: ["$platform", "naukri"] }, "naukri", "linkedin"] }, s: "$status" }, n: { $sum: 1 } } }]),
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } }),
             LiJob.countDocuments({ owner, platform: "naukri", day: local.date, status: { $in: nk.submit ? ["applied"] : ["applied", "ready"] } }),
