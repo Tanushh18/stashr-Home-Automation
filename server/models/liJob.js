@@ -29,5 +29,7 @@ const liJobSchema = new mongoose.Schema({
     appliedAt: Date
 }, { timestamps: true });
 liJobSchema.index({ owner: 1, key: 1 }, { unique: true });
+liJobSchema.index({ owner: 1, platform: 1, status: 1 });
+liJobSchema.index({ owner: 1, day: 1, platform: 1, status: 1 });
 
 module.exports = mongoose.models.LiJob || mongoose.model("LiJob", liJobSchema);
