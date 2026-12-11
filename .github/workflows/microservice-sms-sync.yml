@@ -90,7 +90,8 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs stashr-sms-sync.apk | tee apksigner-verification.txt
           SHA256=$(sha256sum stashr-sms-sync.apk | cut -d ' ' -f 1)
           SIZE=$(stat -c '%s' stashr-sms-sync.apk)
-          CERT=$(sed -n 's/Signer #1 certificate SHA-256 digest: //p' apksigner-verification.txt | head -n 1)
+          CERT=$(sed -n 's/.*certificate SHA-256 digest: //p' apksigner-verification.txt | head -n 1)
+          test -n "$CERT" || { echo "::error::Could not extract the APK signing certificate SHA-256 fingerprint"; exit 1; }
           export SHA256 SIZE CERT
           {
             echo "sha256=$SHA256"
