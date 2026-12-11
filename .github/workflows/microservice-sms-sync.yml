@@ -1,0 +1,114 @@
+name: Stashr Incoming SMS Microservice
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'microservice/**'
+      - '.github/workflows/microservice-sms-sync.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stashr-incoming-sms-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-build:
+    name: Test and build Android microservice
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SMS_SYNC_BUILD_NUMBER: ${{ github.run_number }}
+    defaults:
+      run:
+        working-directory: microservice
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Restore stable CI debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: stashr-sms-sync-debug-keystore-v1
+
+      - name: Run unit tests and build release APK
+        run: gradle testDebugUnitTest assembleRelease --no-daemon
+
+      - name: Verify and prepare APK
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK='app/build/outputs/apk/release/app-release.apk'
+          test -s "$APK"
+          cp "$APK" stashr-sms-sync.apk
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose stashr-sms-sync.apk
+          SHA256=$(sha256sum stashr-sms-sync.apk | cut -d ' ' -f 1)
+          SIZE=$(stat -c '%s' stashr-sms-sync.apk)
+          export SHA256 SIZE
+          {
+            echo "sha256=$SHA256"
+            echo "size=$SIZE"
+          } >> "$GITHUB_OUTPUT"
+          node - <<'NODE'
+          const fs = require('fs');
+          const meta = {
+            app: 'Stashr SMS Sync',
+            packageName: 'com.tanush.stashr.smssync',
+            version: '1.0.0',
+            versionCode: Number(process.env.GITHUB_RUN_NUMBER),
+            platform: 'android',
+            capability: 'incoming-bank-sms-sync-only',
+            sha256: process.env.SHA256,
+            sizeBytes: Number(process.env.SIZE),
+            commit: process.env.GITHUB_SHA,
+            builtAt: new Date().toISOString()
+          };
+          fs.writeFileSync('stashr-sms-sync-update.json', JSON.stringify(meta, null, 2) + '\n');
+          NODE
+          printf 'SHA-256: %s\nSize: %s bytes\nPackage: com.tanush.stashr.smssync\n' "$SHA256" "$SIZE" > stashr-sms-sync-build-info.txt
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stashr-sms-sync-${{ github.run_number }}
+          path: |
+            microservice/stashr-sms-sync.apk
+            microservice/stashr-sms-sync-update.json
+            microservice/stashr-sms-sync-build-info.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release from main only
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: stashr-sms-sync-v1.0.0-build-${{ github.run_number }}
+          name: Stashr SMS Sync 1.0.0 (build ${{ github.run_number }})
+          body: |
+            Standalone Stashr incoming bank-SMS sync companion.
+
+            - Package: `com.tanush.stashr.smssync`
+            - Capability: incoming bank SMS sync only; no SMS sending permission or feature.
+            - SHA-256: `${{ steps.apk.outputs.sha256 }}`
+            - Built from: `${{ github.sha }}`
+          files: |
+            microservice/stashr-sms-sync.apk
+            microservice/stashr-sms-sync-update.json
+            microservice/stashr-sms-sync-build-info.txt
+          make_latest: true
+          fail_on_unmatched_files: true
