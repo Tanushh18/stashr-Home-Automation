@@ -150,7 +150,8 @@ function GmailMonitor({ state, loading, onRefresh }) {
   return (
     <Section id="job-gmail-monitor" title="Gmail application monitor"
       subtitle="Read-only Gmail access. Stashr checks emails related to applications it has actually submitted; scans run about every 10 minutes.">
-      {!state ? <p className="wa-muted">Loading Gmail connection…</p> : null}
+      <span id="linkedin-run-log" />
+      {!state ? <p className="wa-muted">Loading Gmail connection…</p> : null>
       {state && !state.configured ? (
         <p className="wa-error">Google sign-in is not configured on the Stashr server yet. The server needs its Google OAuth client ID and secret.</p>
       ) : null}
@@ -322,7 +323,7 @@ export default function LinkedInApply() {
           <strong>{overall}</strong>
           <small>{s.from || "09:30"}–{s.to || "21:30"} · daily limit {number(s.dailyLimit)} · minimum match {Math.round(number(s.minScore) * 100)}%</small>
         </div>
-        <div className="job-count-grid">
+        <div id="linkedin-jobs" className="job-count-grid">
           <CountTile label="Total tracked" value={total} />
           <CountTile label="In queue" value={inLine} />
           <CountTile label="Applying" value={applying} tone={applying ? "is-active" : ""} />
@@ -334,8 +335,8 @@ export default function LinkedInApply() {
         </div>
         <div className="wa-muted job-apply-subcounts">
           Today: LinkedIn {number(data.today)} / {number(s.dailyLimit)} · Naukri {number(n.today)} / {number(n.dailyLimit)}
-          {" · "}Questions awaiting you: {number(data.questionStats?.pending)}
-          {" · "}AI answered: {number(data.questionStats?.aiAnswered)}
+          {" · "}<span id="linkedin-questions">Questions awaiting you: {number(data.questionStats?.pending)}</span>
+          {" · "}<span id="linkedin-answer-bank">AI answered: {number(data.questionStats?.aiAnswered)}</span>
         </div>
       </Section>
 
