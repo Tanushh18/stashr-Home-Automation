@@ -44,31 +44,45 @@ const qOut = (q) => ({ id: String(q._id), text: q.text, kind: q.kind, options: q
 router.get("/linkedin", authenticate, async (req, res) => {
     try {
         const owner = req.rootUser._id;
-        li.schedulePendingQuestionSweep(owner);
-        const s = await li.settingsOf(owner);
+        // Question cleanup already runs from the scheduled LinkedIn worker. A page read must stay read-only.
+        const [s, nk] = await Promise.all([
+            li.settingsOf(owner),
+            require("../utils/naukri").settingsOf(owner)
+        ]);
         const local = automation.localParts(Date.now(), s.timezone);
-        const nk = await require("../utils/naukri").settingsOf(owner);
         // The jobs table is paged: GET /linkedin/jobs. The overview sends only a first page, and none with ?jobs=0 (the website asks that way).
-        const [jobs, questions, countRows, today, nkToday, aiAnswered, totalAnswered, ignored, pendingCount] = await Promise.all([
+        const [jobs, questions, countRows, today, nkToday, questionRows] = await Promise.all([
             req.query.jobs === "0" ? Promise.resolve([]) : LiJob.find({ owner }).sort({ updatedAt: -1 }).limit(25).lean(),
             req.query.questions === "0" ? Promise.resolve([]) : LiQuestion.find({ owner }).sort({ status: -1, updatedAt: -1 }).limit(500).lean(),
             LiJob.aggregate([{ $match: { owner } }, { $group: { _id: { p: { $cond: [{ $eq: ["$platform", "naukri"] }, "naukri", "linkedin"] }, s: "$status" }, n: { $sum: 1 } } }]),
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } }),
             LiJob.countDocuments({ owner, platform: "naukri", day: local.date, status: { $in: nk.submit ? ["applied"] : ["applied", "ready"] } }),
-            LiQuestion.countDocuments({ owner, status: "answered", source: { $in: ["llm", "learned"] } }),
-            LiQuestion.countDocuments({ owner, status: "answered" }),
-            LiQuestion.countDocuments({ owner, status: "ignored" }),
-            LiQuestion.countDocuments({ owner, status: "pending" })
+            LiQuestion.aggregate([
+                { $match: { owner } },
+                { $group: { _id: { status: "$status", source: "$source" }, n: { $sum: 1 } } }
+            ])
         ]);
         const byPlatform = { linkedin: {}, naukri: {} };
         for (const c of countRows) if (c._id && byPlatform[c._id.p]) byPlatform[c._id.p][c._id.s] = c.n;
+        const questionStats = { aiAnswered: 0, totalAnswered: 0, ignored: 0, pending: 0 };
+        for (const row of questionRows) {
+            const status = row._id && row._id.status;
+            const source = row._id && row._id.source;
+            const n = Number(row.n) || 0;
+            if (status === "pending") questionStats.pending += n;
+            else if (status === "ignored") questionStats.ignored += n;
+            else if (status === "answered") {
+                questionStats.totalAnswered += n;
+                if (source === "llm" || source === "learned") questionStats.aiAnswered += n;
+            }
+        }
         res.json({
             settings: { enabled: s.enabled, submit: s.submit, dailyLimit: s.dailyLimit, gapMin: s.gapMin, gapMax: s.gapMax, from: s.from, to: s.to, learnAt: s.learnAt, minScore: s.minScore, searches: s.searches, avoid: s.avoid, nextAt: s.nextAt, lastLearn: s.lastLearn, lastSearchAt: s.lastSearchAt || null, lastStatus: s.lastStatus || "", lastStatusAt: s.lastStatusAt || null },
             naukri: { enabled: nk.enabled, submit: nk.submit, dailyLimit: nk.dailyLimit, gapMin: nk.gapMin, gapMax: nk.gapMax, from: nk.from, to: nk.to, minScore: nk.minScore, searches: nk.searches, nextAt: nk.nextAt, lastSearchAt: nk.lastSearchAt || null, lastStatus: nk.lastStatus || "", lastStatusAt: nk.lastStatusAt || null, today: nkToday },
             profile: li.profileOf(s),
             // LinkedIn's own numbers (they used to include the Naukri jobs); Naukri's are separate.
             today, counts: byPlatform.linkedin, naukriCounts: byPlatform.naukri,
-            questionStats: { aiAnswered, totalAnswered, ignored, pending: pendingCount },
+            questionStats,
             jobs: jobs.map(jobOut), questions: questions.map(qOut)
         });
     } catch (e) { fail(res, e, "Could not load LinkedIn."); }
