@@ -7,7 +7,7 @@
  *   PUT    /expenses/gmail           { password?, sender?, auto? }  the PDF password is sealed with the account key and never sent back
  *   POST   /expenses/gmail/import    look for new statement mails now
  *   DELETE /expenses/gmail           disconnect and forget the token and the password
- * The Google redirect comes back through /photo-cloud/google/callback (state kind "gmail"), the address already registered with Google.
+ * The Google redirect returns through the shared /google/callback endpoint (state kind "gmail").
  */
 const express = require("express");
 const jwt = require("jsonwebtoken");
