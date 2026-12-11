@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import {
   getLinkedIn, saveLinkedInSettings, saveNaukriSettings, runLinkedInSearchNow,
@@ -243,12 +243,9 @@ export default function LinkedInApply() {
   const n = data.naukri || {};
   const c = data.counts || {};
   const nk = data.naukriCounts || {};
-  const all = useMemo(() => {
-    const keys = new Set([...Object.keys(c), ...Object.keys(nk)]);
-    const out = {};
-    for (const key of keys) out[key] = number(c[key]) + number(nk[key]);
-    return out;
-  }, [c, nk]);
+  const keys = new Set([...Object.keys(c), ...Object.keys(nk)]);
+  const all = {};
+  for (const key of keys) all[key] = number(c[key]) + number(nk[key]);
   const total = Object.values(all).reduce((sum, value) => sum + value, 0);
   const inLine = number(all.found) + number(all.queued);
   const applying = number(all.applying) + number(all.acked);
