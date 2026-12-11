@@ -246,7 +246,7 @@ class MainActivity : Activity() {
 
     private fun editText(hintText: String, password: Boolean): EditText = EditText(this).apply {
         hint = hintText
-        singleLine = true
+        setSingleLine(true)
         textSize = 15f
         setTextColor(ink)
         inputType = if (password) {
