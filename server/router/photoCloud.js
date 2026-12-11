@@ -12,7 +12,7 @@ const authenticate = require("../middlewares/authenticate");
 
 const { clean, decode, updateEntry, pushEntry } = require("../utils/photoStore");
 const { normEmail, pickPrimary } = require("../utils/photoAccounts");
-const clientUrl = () => (process.env.PHOTO_CLOUD_CLIENT_URL || process.env.CLIENT_ORIGINS || "http://localhost:3000").split(",")[0].replace(/\\/$/, "");
+const clientUrl = () => (process.env.PHOTO_CLOUD_CLIENT_URL || process.env.CLIENT_ORIGINS || "http://localhost:3000").split(",")[0].replace(/\/$/, "");
 const MOVIE_READ_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 const MOVIE_FULL_SCOPE = "https://www.googleapis.com/auth/drive";
 
@@ -30,7 +30,7 @@ router.get("/home/movies/google/start", authenticate, async (req, res) => {
 
 const googleCallback = async (req, res) => {
     let errorReturn = "/smart-home";
-    const back = (result, returnTo = "/smart-home") => { const safePath = typeof returnTo === "string" && returnTo.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\\\") ? returnTo.slice(0, 200) : "/smart-home"; return res.redirect(`${clientUrl()}${safePath}${safePath.includes("?") ? "&" : "?"}google=${result}`); };
+    const back = (result, returnTo = "/smart-home") => { const safePath = typeof returnTo === "string" && returnTo.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\") ? returnTo.slice(0, 200) : "/smart-home"; return res.redirect(`${clientUrl()}${safePath}${safePath.includes("?") ? "&" : "?"}google=${result}`); };
     try {
         const claims = jwt.verify(String(req.query.state || ""), process.env.SECRET_KEY);
         errorReturn = claims.returnTo || errorReturn;
@@ -45,7 +45,7 @@ const googleCallback = async (req, res) => {
         const profileResponse = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: `Bearer ${tokens.access_token}` } });
         const profile = await profileResponse.json();
         if (!profileResponse.ok || !profile.email) throw new Error("Google account details could not be verified");
-        const grantedScopes = String(tokens.scope || "").split(/\\s+/).filter(Boolean);
+        const grantedScopes = String(tokens.scope || "").split(/\s+/).filter(Boolean);
         const ok = claims.full ? grantedScopes.includes(MOVIE_FULL_SCOPE) : grantedScopes.some((x) => x === MOVIE_FULL_SCOPE || x === MOVIE_READ_SCOPE);
         if (!ok) return back("missing_scope", claims.returnTo);
         const user = await User.findById(claims.uid);
