@@ -125,6 +125,16 @@ async function runScan(owner, options = {}) {
         throw error;
     }
     try {
+    // Existing versions marked older messages as seen even when they were excluded by
+    // the appliedAt filter. Clear that one-time scan cache so the historical backfill
+    // can replay them; event IDs and rejectedJobIds still prevent duplicate outcomes.
+    if (Number(link.historyBackfillVersion || 0) < 1) {
+        link.seenMessageIds = [];
+        link.historyPageToken = "";
+        await LiGmailLink.updateOne({ _id: link._id }, {
+            $set: { seenMessageIds: [], historyPageToken: "", historyBackfillVersion: 1 }
+        });
+    }
     if (!gmail.configured()) {
         const error = new Error("Google sign-in is not configured on this server.");
         error.status = 503;
