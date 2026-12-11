@@ -1,0 +1,187 @@
+const express = require("express");
+const jwt = require("jsonwebtoken");
+const router = express.Router();
+const authenticate = require("../middlewares/authenticate");
+const rateLimit = require("../middlewares/rateLimit");
+const LiGmailLink = require("../models/liGmailLink");
+const LiEmailEvent = require("../models/liEmailEvent");
+const User = require("../models/schema");
+const gmail = require("../utils/gmailStatements");
+const monitor = require("../utils/liGmailMonitor");
+
+const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, message: "Too many changes. Slow down." });
+const scanLimiter = rateLimit({ windowMs: 60 * 1000, max: 4, message: "Wait a minute before scanning again." });
+const deps = { fetch: (...args) => fetch(...args), now: () => Date.now() };
+const fail = (res, error, fallback) => {
+    if (!Number.isInteger(error.status)) console.log("[job-gmail] request failed:", error && error.message);
+    return res.status(Number.isInteger(error.status) ? error.status : 500).json({
+        error: Number.isInteger(error.status) ? error.message : fallback,
+        ...(error.code ? { code: error.code } : {})
+    });
+};
+const clientUrl = () => (process.env.PHOTO_CLOUD_CLIENT_URL || process.env.CLIENT_ORIGINS || "http://localhost:3000").split(",")[0].replace(/\/$/, "");
+const validId = (id) => /^[a-f0-9]{24}$/i.test(String(id || ""));
+
+async function viewFor(owner) {
+    const link = await LiGmailLink.findOne({ owner }).lean();
+    const user = await User.findById(owner);
+    let connected = false;
+    if (link && link.enc && user) {
+        const secret = gmail.open(await user.getDataKey(), link.enc);
+        connected = Boolean(secret.refreshToken) && !secret.broken;
+    }
+    const [assessment, interview, action, offer, events] = await Promise.all([
+        LiEmailEvent.countDocuments({ owner, eventType: "assessment", resolvedAt: null }),
+        LiEmailEvent.countDocuments({ owner, eventType: "interview", resolvedAt: null }),
+        LiEmailEvent.countDocuments({ owner, eventType: "action", resolvedAt: null }),
+        LiEmailEvent.countDocuments({ owner, eventType: "offer", resolvedAt: null }),
+        LiEmailEvent.find({ owner, resolvedAt: null }).sort({ receivedAt: -1 }).limit(20)
+            .select("jobId messageId eventType company jobTitle subject snippet from receivedAt resolvedAt").lean()
+    ]);
+    return {
+        configured: gmail.configured(),
+        connected,
+        email: connected ? link.email : "",
+        enabled: Boolean(link && link.enabled && connected),
+        lastScanAt: link?.lastScanAt || null,
+        lastSuccessAt: link?.lastSuccessAt || null,
+        lastError: link?.lastError || "",
+        rejectedCount: link?.rejectedCount || 0,
+        counts: { assessment, interview, action, offer, important: assessment + interview + action + offer },
+        events: events.map((event) => ({
+            id: String(event._id),
+            jobId: String(event.jobId),
+            messageId: event.messageId,
+            eventType: event.eventType,
+            company: event.company,
+            jobTitle: event.jobTitle,
+            subject: event.subject,
+            snippet: event.snippet,
+            from: event.from,
+            receivedAt: event.receivedAt,
+            gmailUrl: "https://mail.google.com/mail/u/0/#all/" + encodeURIComponent(event.messageId)
+        }))
+    };
+}
+
+router.get("/linkedin/gmail", authenticate, async (req, res) => {
+    try {
+        res.set("Cache-Control", "no-store");
+        res.json(await viewFor(req.rootUser._id));
+    } catch (error) { fail(res, error, "Could not load job Gmail status."); }
+});
+
+router.post("/linkedin/gmail/start", authenticate, writeLimiter, async (req, res) => {
+    try {
+        if (!gmail.configured()) return res.status(503).json({ error: "Google sign-in is not configured on this server (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)." });
+        const state = jwt.sign({
+            uid: String(req.rootUser._id),
+            kind: "linkedin_gmail",
+            returnTo: "/linkedin"
+        }, process.env.SECRET_KEY, { expiresIn: "10m" });
+        const redirect = require("../utils/googleRedirect").googleRedirectUri(process.env, req);
+        res.json({ url: gmail.authUrl(state, redirect) });
+    } catch (error) { fail(res, error, "Could not start the Gmail connection."); }
+});
+
+router.callback = async (req, claims, back) => {
+    try {
+        if (!req.query.code) return back("cancelled", claims.returnTo || "/linkedin");
+        const redirect = require("../utils/googleRedirect").googleRedirectUri(process.env, req);
+        const got = await gmail.exchange(String(req.query.code), deps.fetch, redirect);
+        const user = await User.findById(claims.uid);
+        if (!user) return back("error", claims.returnTo || "/linkedin");
+        const key = await user.getDataKey();
+        const current = await LiGmailLink.findOne({ owner: user._id });
+        const previous = current && current.enc ? gmail.open(key, current.enc) : {};
+        const refreshToken = got.refreshToken || previous.refreshToken || "";
+        await LiGmailLink.updateOne(
+            { owner: user._id },
+            { $set: {
+                email: got.email,
+                enc: gmail.seal(key, { refreshToken }),
+                enabled: true,
+                lastError: ""
+            } },
+            { upsert: true }
+        );
+        return back("gmail_connected", claims.returnTo || "/linkedin");
+    } catch (error) {
+        console.log("[job-gmail] connect failed:", error && error.code ? error.code : "error");
+        return back(error && error.code === "missing_scope" ? "missing_scope" : "error", claims.returnTo || "/linkedin");
+    }
+};
+
+router.post("/linkedin/gmail/scan", authenticate, scanLimiter, async (req, res) => {
+    try {
+        const result = await monitor.runScan(req.rootUser._id, { fetchFn: deps.fetch, now: deps.now });
+        res.json({ result, gmail: await viewFor(req.rootUser._id) });
+    } catch (error) { fail(res, error, "Could not scan job emails."); }
+});
+
+router.put("/linkedin/gmail/monitor", authenticate, writeLimiter, async (req, res) => {
+    try {
+        if (typeof (req.body || {}).enabled !== "boolean") return res.status(400).json({ error: "enabled must be true or false." });
+        const link = await LiGmailLink.findOne({ owner: req.rootUser._id });
+        if (!link || !link.enc) return res.status(400).json({ error: "Connect Gmail first." });
+        await LiGmailLink.updateOne({ _id: link._id }, { $set: { enabled: req.body.enabled, lastError: "" } });
+        res.json(await viewFor(req.rootUser._id));
+    } catch (error) { fail(res, error, "Could not update Gmail monitoring."); }
+});
+
+router.post("/linkedin/gmail/events/:id/resolve", authenticate, writeLimiter, async (req, res) => {
+    try {
+        if (!validId(req.params.id)) return res.status(400).json({ error: "Invalid email event." });
+        const result = await LiEmailEvent.updateOne(
+            { _id: req.params.id, owner: req.rootUser._id, resolvedAt: null },
+            { $set: { resolvedAt: new Date() } }
+        );
+        if (!result.matchedCount) return res.status(404).json({ error: "That email alert was already cleared or no longer exists." });
+        res.json(await viewFor(req.rootUser._id));
+    } catch (error) { fail(res, error, "Could not clear the email alert."); }
+});
+
+router.delete("/linkedin/gmail", authenticate, writeLimiter, async (req, res) => {
+    try {
+        await LiGmailLink.updateOne(
+            { owner: req.rootUser._id },
+            { $set: { email: "", enc: "", enabled: false, lastError: "" } },
+            { upsert: true }
+        );
+        // Important event history and the rejection counter remain visible after disconnecting.
+        res.json(await viewFor(req.rootUser._id));
+    } catch (error) { fail(res, error, "Could not disconnect Gmail."); }
+});
+
+let running = false;
+async function autoTick() {
+    if (running || !gmail.configured()) return 0;
+    running = true;
+    try {
+        const cutoff = new Date(deps.now() - monitor.SCAN_EVERY_MS);
+        const candidates = await LiGmailLink.find({
+            enabled: true,
+            enc: { $ne: "" },
+            $or: [{ lastScanAt: null }, { lastScanAt: { $lt: cutoff } }]
+        }).select("_id lastScanAt").limit(5).lean();
+        let scanned = 0;
+        for (const candidate of candidates) {
+            const match = { _id: candidate._id, enabled: true, $or: [{ lastScanAt: null }, { lastScanAt: { $lt: cutoff } }] };
+            const claimed = await LiGmailLink.findOneAndUpdate(match, { $set: { lastScanAt: new Date(deps.now()) } }, { new: false });
+            if (!claimed) continue;
+            try {
+                await monitor.runScan(claimed.owner, { fetchFn: deps.fetch, now: deps.now });
+                scanned++;
+            } catch (error) {
+                await LiGmailLink.updateOne({ _id: claimed._id }, { $set: { lastError: Number.isInteger(error.status) ? safeError(error.message) : "Gmail scan failed. Reconnect or try again." } });
+            }
+        }
+        return scanned;
+    } finally { running = false; }
+}
+function safeError(value) { return String(value || "").slice(0, 180); }
+
+router.autoTick = autoTick;
+router._deps = deps;
+router.viewFor = viewFor;
+module.exports = router;
