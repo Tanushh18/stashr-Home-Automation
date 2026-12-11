@@ -1,0 +1,76 @@
+name: Job Apply Gmail Monitor
+
+on:
+  pull_request:
+    paths:
+      - 'server/router/linkedinGmail.js'
+      - 'server/utils/liGmailMonitor.js'
+      - 'server/models/liGmailLink.js'
+      - 'server/models/liEmailEvent.js'
+      - 'server/tests/linkedinGmail.test.js'
+      - 'server/utils/gmailStatements.js'
+      - 'server/router/photoCloud.js'
+      - 'server/router/routing.js'
+      - 'server/utils/homeSweep.js'
+      - 'client/src/Pages/LinkedIn/**'
+      - 'client/src/lib/routeCatalog.js'
+      - 'client/src/api/client.js'
+      - '.github/workflows/job-apply-gmail-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'server/router/linkedinGmail.js'
+      - 'server/utils/liGmailMonitor.js'
+      - 'server/models/liGmailLink.js'
+      - 'server/models/liEmailEvent.js'
+      - 'server/tests/linkedinGmail.test.js'
+      - 'server/utils/gmailStatements.js'
+      - 'server/router/photoCloud.js'
+      - 'server/router/routing.js'
+      - 'server/utils/homeSweep.js'
+      - 'client/src/Pages/LinkedIn/**'
+      - 'client/src/lib/routeCatalog.js'
+      - 'client/src/api/client.js'
+      - '.github/workflows/job-apply-gmail-check.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: job-apply-gmail-\${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gmail-monitor-tests:
+    name: Job Apply Gmail backend tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - name: Run Gmail monitor integration tests
+        run: node --test --test-concurrency=1 tests/linkedinGmail.test.js
+
+  job-apply-web:
+    name: Job Apply web lint and production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
