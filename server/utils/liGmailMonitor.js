@@ -59,7 +59,7 @@ function companyMatch(job, from, text) {
 function classify(subject, snippet, body) {
     const text = subject + " " + snippet + " " + body;
     // A rejection is deliberately a count-only outcome: never persist its content or details.
-    if (/\b(we regret to inform|regret to inform|not moving forward|not been selected|not selected for|decided to move forward with other|pursue other candidates|application (?:was|has been) unsuccessful|will not be moving forward|unable to move forward|position has been filled|thank you for your interest.{0,100}(?:however|unfortunately|not selected))\b/i.test(text)) return "rejected";
+    if (/\b(we regret to inform|regret to inform|not moving forward|decided not to move forward|will not be proceeding|not proceeding|not been selected|not selected for|decided to move forward with other|pursue other candidates|application (?:was|has been) unsuccessful|will not be moving forward|unable to move forward|position has been filled|thank you for your interest.{0,100}(?:however|unfortunately|not selected))\b/i.test(text)) return "rejected";
     if (/\b(offer letter|offer of employment|employment offer|congratulations.{0,80}(?:offer|joining)|pleased to offer|compensation package)\b/i.test(text)) return "offer";
     if (/\b(interview|schedule (?:a|your) (?:call|interview)|book (?:a|your) slot|technical round|screening call|meet the hiring team|interview availability)\b/i.test(text)) return "interview";
     if (/\b(assessment|coding test|coding challenge|online test|technical test|hackerrank|codility|take[- ]home assignment|complete the challenge|skills test)\b/i.test(text)) return "assessment";
@@ -173,6 +173,8 @@ async function runScan(owner, options = {}) {
     const seen = new Set(link.seenMessageIds || []);
     let scanned = 0, importantAdded = 0, rejectedAdded = 0;
     const handled = [];
+    const rejectedJobIds = [];
+    const knownRejectedJobs = new Set((link.rejectedJobIds || []).map((id) => String(id)));
 
     for (const messageId of uniqueIds) {
         if (seen.has(messageId)) continue;
@@ -190,7 +192,12 @@ async function runScan(owner, options = {}) {
         const eventType = classify(headers.subject, snippet, body);
         if (!eventType) continue;
         if (eventType === "rejected") {
-            rejectedAdded++;
+            const rejectedJobId = String(job._id);
+            if (!knownRejectedJobs.has(rejectedJobId)) {
+                knownRejectedJobs.add(rejectedJobId);
+                rejectedJobIds.push(job._id);
+                rejectedAdded++;
+            }
             continue;
         }
 
@@ -223,7 +230,7 @@ async function runScan(owner, options = {}) {
             lastError: "",
             seenMessageIds: [...new Set([...(link.seenMessageIds || []), ...handled])].slice(-SEEN_LIMIT)
         },
-        ...(rejectedAdded ? { $inc: { rejectedCount: rejectedAdded } } : {})
+        ...(rejectedAdded ? { $inc: { rejectedCount: rejectedAdded }, $addToSet: { rejectedJobIds: { $each: rejectedJobIds } } } : {})
     });
     return { scanned, importantAdded, rejectedAdded, message: scanned ? "Gmail checked." : "No new matching messages." };
     } finally {
