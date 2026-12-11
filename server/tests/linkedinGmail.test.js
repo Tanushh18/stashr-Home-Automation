@@ -189,7 +189,7 @@ describe("Job Apply Gmail monitor", () => {
         const event = await LiEmailEvent.findOne({});
         const resolved = await request(app).post("/linkedin/gmail/events/" + event._id + "/resolve").set(auth);
         expect(resolved.status).toBe(200);
-        expect(resolved.body.gmail.events).toHaveLength(0);
+        expect(resolved.body.events).toHaveLength(0);
         expect(await LiEmailEvent.countDocuments({})).toBe(1);
 
         const paused = await request(app).put("/linkedin/gmail/monitor").set(auth).send({ enabled: false });
@@ -207,8 +207,8 @@ describe("Job Apply Gmail monitor", () => {
         await request(app).post("/linkedin/gmail/scan").set(auth);
         const disconnected = await request(app).delete("/linkedin/gmail").set(auth);
         expect(disconnected.status).toBe(200);
-        expect(disconnected.body.gmail).toMatchObject({ connected: false, enabled: false, rejectedCount: 1 });
-        expect(disconnected.body.gmail.events).toHaveLength(1);
+        expect(disconnected.body).toMatchObject({ connected: false, enabled: false, rejectedCount: 1 });
+        expect(disconnected.body.events).toHaveLength(1);
         expect((await LiGmailLink.findOne({}).lean()).enc).toBe("");
     });
 });
