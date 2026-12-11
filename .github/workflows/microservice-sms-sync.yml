@@ -22,6 +22,10 @@ jobs:
     timeout-minutes: 40
     env:
       SMS_SYNC_BUILD_NUMBER: ${{ github.run_number }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     defaults:
       run:
         working-directory: microservice
@@ -37,11 +41,38 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Restore stable CI debug signing key
+      - name: Restore persistent fallback signing key
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 == '' }}
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
-          key: stashr-sms-sync-debug-keystore-v1
+          key: stashr-incoming-sms-debug-keystore-v1
+
+      - name: Prepare persistent signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            if [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+              echo "::error::Provide all four ANDROID_KEYSTORE_* secrets, or remove ANDROID_KEYSTORE_BASE64 to use the cached development key."
+              exit 1
+            fi
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/stashr-incoming-sms.jks"
+            keytool -list -keystore "$RUNNER_TEMP/stashr-incoming-sms.jks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+            {
+              echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/stashr-incoming-sms.jks"
+              echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+              echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+              echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Using the configured Stashr release signing key."
+          else
+            mkdir -p "$HOME/.android"
+            if [ ! -f "$HOME/.android/debug.keystore" ]; then
+              keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Stashr SMS Sync, OU=Android, O=Stashr, L=Gurugram, ST=Haryana, C=IN"
+            fi
+            echo "::warning::No managed Android signing secrets configured. Using the persistent cached Stashr SMS Sync key."
+          fi
 
       - name: Run unit tests and build release APK
         run: gradle testDebugUnitTest assembleRelease --no-daemon
@@ -56,13 +87,15 @@ jobs:
           cp "$APK" stashr-sms-sync.apk
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           test -n "$APKSIGNER"
-          "$APKSIGNER" verify --verbose stashr-sms-sync.apk
+          "$APKSIGNER" verify --verbose --print-certs stashr-sms-sync.apk | tee apksigner-verification.txt
           SHA256=$(sha256sum stashr-sms-sync.apk | cut -d ' ' -f 1)
           SIZE=$(stat -c '%s' stashr-sms-sync.apk)
-          export SHA256 SIZE
+          CERT=$(sed -n 's/Signer #1 certificate SHA-256 digest: //p' apksigner-verification.txt | head -n 1)
+          export SHA256 SIZE CERT
           {
             echo "sha256=$SHA256"
             echo "size=$SIZE"
+            echo "certificate_sha256=$CERT"
           } >> "$GITHUB_OUTPUT"
           node - <<'NODE'
           const fs = require('fs');
@@ -74,13 +107,14 @@ jobs:
             platform: 'android',
             capability: 'incoming-bank-sms-sync-only',
             sha256: process.env.SHA256,
+            certificateSha256: process.env.CERT,
             sizeBytes: Number(process.env.SIZE),
             commit: process.env.GITHUB_SHA,
             builtAt: new Date().toISOString()
           };
           fs.writeFileSync('stashr-sms-sync-update.json', JSON.stringify(meta, null, 2) + '\n');
           NODE
-          printf 'SHA-256: %s\nSize: %s bytes\nPackage: com.tanush.stashr.smssync\n' "$SHA256" "$SIZE" > stashr-sms-sync-build-info.txt
+          printf 'SHA-256: %s\nCertificate SHA-256: %s\nSize: %s bytes\nPackage: com.tanush.stashr.smssync\n' "$SHA256" "$CERT" "$SIZE" > stashr-sms-sync-build-info.txt
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -105,6 +139,7 @@ jobs:
             - Package: `com.tanush.stashr.smssync`
             - Capability: incoming bank SMS sync only; no SMS sending permission or feature.
             - SHA-256: `${{ steps.apk.outputs.sha256 }}`
+            - Signing certificate SHA-256: `${{ steps.apk.outputs.certificate_sha256 }}`
             - Built from: `${{ github.sha }}`
           files: |
             microservice/stashr-sms-sync.apk

@@ -15,6 +15,20 @@ android {
         versionName '1.0.0'
     }
 
+    // Use the repository's managed release key when configured. Otherwise CI supplies a cached
+    // persistent keystore at ANDROID_KEYSTORE_FILE so later APKs can update the installed app.
+    signingConfigs {
+        stashr {
+            def keystorePath = System.getenv("ANDROID_KEYSTORE_FILE")
+            if (keystorePath) {
+                storeFile file(keystorePath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildFeatures {
         buildConfig true
     }
@@ -30,9 +44,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            // Gradle's debug key is used by CI for sideloadable test builds. The workflow caches it
-            // between runs so updates retain the same signer. Production signing can be added later.
-            signingConfig signingConfigs.debug
+            signingConfig System.getenv("ANDROID_KEYSTORE_FILE") ? signingConfigs.stashr : signingConfigs.debug
         }
     }
 }
