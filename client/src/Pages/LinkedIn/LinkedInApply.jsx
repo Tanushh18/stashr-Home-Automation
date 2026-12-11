@@ -151,7 +151,7 @@ function GmailMonitor({ state, loading, onRefresh }) {
     <Section id="job-gmail-monitor" title="Gmail application monitor"
       subtitle="Read-only Gmail access. Stashr checks emails related to applications it has actually submitted; scans run about every 10 minutes.">
       <span id="linkedin-run-log" />
-      {!state ? <p className="wa-muted">Loading Gmail connection…</p> : null>
+      {!state ? <p className="wa-muted">Loading Gmail connection…</p> : null}
       {state && !state.configured ? (
         <p className="wa-error">Google sign-in is not configured on the Stashr server yet. The server needs its Google OAuth client ID and secret.</p>
       ) : null}
