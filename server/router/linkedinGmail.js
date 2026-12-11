@@ -30,14 +30,19 @@ async function viewFor(owner) {
         const secret = gmail.open(await user.getDataKey(), link.enc);
         connected = Boolean(secret.refreshToken) && !secret.broken;
     }
-    const [assessment, interview, action, offer, events] = await Promise.all([
-        LiEmailEvent.countDocuments({ owner, eventType: "assessment", resolvedAt: null }),
-        LiEmailEvent.countDocuments({ owner, eventType: "interview", resolvedAt: null }),
-        LiEmailEvent.countDocuments({ owner, eventType: "action", resolvedAt: null }),
-        LiEmailEvent.countDocuments({ owner, eventType: "offer", resolvedAt: null }),
-        LiEmailEvent.find({ owner, resolvedAt: null }).sort({ receivedAt: -1 }).limit(20)
-            .select("jobId messageId eventType company jobTitle subject snippet from receivedAt resolvedAt").lean()
+    const [summary] = await LiEmailEvent.aggregate([
+        { $match: { owner, resolvedAt: null } },
+        { $sort: { receivedAt: -1 } },
+        { $facet: {
+            counts: [{ $group: { _id: "$eventType", count: { $sum: 1 } } }],
+            events: [
+                { $limit: 20 },
+                { $project: { jobId: 1, messageId: 1, eventType: 1, company: 1, jobTitle: 1, subject: 1, snippet: 1, from: 1, receivedAt: 1, resolvedAt: 1 } }
+            ]
+        } }
     ]);
+    const counts = { assessment: 0, interview: 0, action: 0, offer: 0 };
+    for (const row of summary?.counts || []) if (Object.hasOwn(counts, row._id)) counts[row._id] = row.count;
     return {
         configured: gmail.configured(),
         connected,
@@ -47,8 +52,8 @@ async function viewFor(owner) {
         lastSuccessAt: link?.lastSuccessAt || null,
         lastError: link?.lastError || "",
         rejectedCount: link?.rejectedCount || 0,
-        counts: { assessment, interview, action, offer, important: assessment + interview + action + offer },
-        events: events.map((event) => ({
+        counts: { ...counts, important: counts.assessment + counts.interview + counts.action + counts.offer },
+        events: (summary?.events || []).map((event) => ({
             id: String(event._id),
             jobId: String(event.jobId),
             messageId: event.messageId,
