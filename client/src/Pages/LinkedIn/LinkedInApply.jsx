@@ -310,7 +310,7 @@ export default function LinkedInApply() {
       </header>
       {error ? <p className="wa-error">{error}</p> : null}
 
-      <Section id="job-apply-status" title="Current application status"
+      <Section id="linkedin-send-control" title="Current application status"
         subtitle={overallNote}
         actions={<span className="wa-row" style={{ margin: 0 }}>
           <label className="wa-check"><input type="checkbox" checked={!!s.enabled} disabled={busy} onChange={() => toggle("enabled")} /> LinkedIn on</label>
