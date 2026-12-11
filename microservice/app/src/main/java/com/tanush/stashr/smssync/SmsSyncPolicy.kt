@@ -11,11 +11,23 @@ object SmsSyncPolicy {
     const val SERVER_BATCH_SIZE = 200
 
     fun startOfDayIst(yyyyMmDd: String): Long {
-        val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-            isLenient = false
-            timeZone = TimeZone.getTimeZone("Asia/Kolkata")
+        try {
+            val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                isLenient = false
+                timeZone = TimeZone.getTimeZone("Asia/Kolkata")
+            }
+            val parsed = parser.parse(yyyyMmDd)
+                ?: throw IllegalArgumentException("Invalid Stashr Money start date.")
+            // Reject trailing characters too; SimpleDateFormat.parse(String) otherwise accepts valid prefixes.
+            if (parser.format(parsed) != yyyyMmDd) {
+                throw IllegalArgumentException("Invalid Stashr Money start date.")
+            }
+            return parsed.time
+        } catch (e: IllegalArgumentException) {
+            throw e
+        } catch (e: Exception) {
+            throw IllegalArgumentException("Invalid Stashr Money start date.", e)
         }
-        return parser.parse(yyyyMmDd)?.time ?: throw IllegalArgumentException("Invalid Stashr Money start date.")
     }
 
     fun sinceMillis(startDate: String, localCursor: Long): Long {
