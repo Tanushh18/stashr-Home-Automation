@@ -1,0 +1,207 @@
+const LiJob = require("../models/liJob");
+const LiGmailLink = require("../models/liGmailLink");
+const LiEmailEvent = require("../models/liEmailEvent");
+const User = require("../models/schema");
+const gmail = require("./gmailStatements");
+
+const API = "https://gmail.googleapis.com/gmail/v1/users/me";
+const SCAN_EVERY_MS = 10 * 60 * 1000;
+const MESSAGE_LIMIT = 60;
+const SEEN_LIMIT = 1000;
+const MAX_BODY_CHARS = 18000;
+
+const safeText = (value, max = 400) => String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
+
+function headersOf(payload) {
+    const out = {};
+    for (const h of payload && payload.headers || []) {
+        const name = String(h.name || "").toLowerCase();
+        if (["subject", "from", "date"].includes(name)) out[name] = safeText(h.value, 400);
+    }
+    return out;
+}
+
+function bodyOf(payload) {
+    let out = "";
+    const walk = (part) => {
+        if (!part || out.length >= MAX_BODY_CHARS) return;
+        const mime = String(part.mimeType || "").toLowerCase();
+        if (mime === "text/plain" && part.body && part.body.data) {
+            out += " " + Buffer.from(String(part.body.data).replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+        } else if (mime === "text/html" && part.body && part.body.data && !out) {
+            const html = Buffer.from(String(part.body.data).replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+            out += " " + html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ");
+        }
+        for (const child of part.parts || []) walk(child);
+    };
+    walk(payload);
+    return safeText(out, MAX_BODY_CHARS);
+}
+
+function tokens(value) {
+    const stop = new Set(["private", "limited", "ltd", "inc", "incorporated", "corp", "corporation", "company", "technologies", "technology", "solutions", "services", "systems", "india", "the", "and", "for", "jobs", "careers"]);
+    return [...new Set(String(value || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").split(/\s+/).filter((x) => x.length >= 3 && !stop.has(x)))];
+}
+
+function companyMatch(job, from, text) {
+    const companyTokens = tokens(job.company);
+    if (!companyTokens.length) return false;
+    const sender = String(from || "").toLowerCase();
+    const haystack = String(text || "").toLowerCase();
+    const hits = companyTokens.filter((word) => sender.includes(word) || haystack.includes(word));
+    const phrase = String(job.company || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (phrase.length >= 5 && haystack.includes(phrase)) return true;
+    if (companyTokens.length === 1) return hits.length === 1;
+    return hits.length >= Math.min(2, companyTokens.length);
+}
+
+function classify(subject, snippet, body) {
+    const text = subject + " " + snippet + " " + body;
+    // A rejection is deliberately a count-only outcome: never persist its content or details.
+    if (/\b(we regret to inform|regret to inform|not moving forward|not been selected|not selected for|decided to move forward with other|pursue other candidates|application (?:was|has been) unsuccessful|will not be moving forward|unable to move forward|position has been filled|thank you for your interest.{0,100}(?:however|unfortunately|not selected))\b/i.test(text)) return "rejected";
+    if (/\b(offer letter|offer of employment|employment offer|congratulations.{0,80}(?:offer|joining)|pleased to offer|compensation package)\b/i.test(text)) return "offer";
+    if (/\b(interview|schedule (?:a|your) (?:call|interview)|book (?:a|your) slot|technical round|screening call|meet the hiring team|interview availability)\b/i.test(text)) return "interview";
+    if (/\b(assessment|coding test|coding challenge|online test|technical test|hackerrank|codility|take[- ]home assignment|complete the challenge|skills test)\b/i.test(text)) return "assessment";
+    if (/\b(action required|complete your application|next steps|please complete|submit (?:the|your) (?:form|details|documents)|verify your details|upload (?:your )?(?:documents|resume|id proof))\b/i.test(text)) return "action";
+    return "";
+}
+
+async function googleGet(fetchFn, token, path) {
+    const response = await fetchFn(API + path, { headers: { Authorization: "Bearer " + token } });
+    if (response.status === 401 || response.status === 403) {
+        const error = new Error("Gmail access expired. Reconnect Gmail.");
+        error.status = 401;
+        error.code = "reauth";
+        throw error;
+    }
+    if (!response.ok) {
+        const error = new Error("Gmail did not respond. Try again.");
+        error.status = 502;
+        throw error;
+    }
+    return response.json();
+}
+
+function gmailQuery(after) {
+    const day = new Date(after).toISOString().slice(0, 10).replace(/-/g, "/");
+    return "after:" + day + ' {assessment interview "coding test" "online test" "technical round" "next steps" "action required" offer "take-home assignment" hackerrank codility}';
+}
+
+function matchJob(jobs, receivedAt, from, searchText) {
+    const eligible = jobs.filter((job) => {
+        const appliedAt = new Date(job.appliedAt || 0).getTime();
+        return appliedAt > 0 && receivedAt >= appliedAt && companyMatch(job, from, searchText);
+    });
+    if (!eligible.length) return null;
+    const text = String(searchText || "").toLowerCase();
+    eligible.sort((a, b) => {
+        const aTitle = tokens(a.title).filter((t) => text.includes(t)).length;
+        const bTitle = tokens(b.title).filter((t) => text.includes(t)).length;
+        if (aTitle !== bTitle) return bTitle - aTitle;
+        return new Date(b.appliedAt) - new Date(a.appliedAt);
+    });
+    return eligible[0];
+}
+
+async function runScan(owner, options = {}) {
+    const fetchFn = options.fetchFn || fetch;
+    const now = options.now || Date.now;
+    const link = await LiGmailLink.findOne({ owner });
+    if (!link || !link.enc) {
+        const error = new Error("Connect Gmail in Job Apply first.");
+        error.status = 400;
+        throw error;
+    }
+    if (!link.enabled) return { scanned: 0, importantAdded: 0, rejectedAdded: 0, message: "Gmail monitoring is paused." };
+    if (!gmail.configured()) {
+        const error = new Error("Google sign-in is not configured on this server.");
+        error.status = 503;
+        throw error;
+    }
+
+    const jobs = await LiJob.find({ owner, status: "applied", appliedAt: { $ne: null } })
+        .select("_id title company platform appliedAt")
+        .sort({ appliedAt: 1 })
+        .limit(500)
+        .lean();
+    if (!jobs.length) {
+        await LiGmailLink.updateOne({ _id: link._id }, { $set: { lastScanAt: new Date(now()), lastSuccessAt: new Date(now()), lastError: "" } });
+        return { scanned: 0, importantAdded: 0, rejectedAdded: 0, message: "No submitted applications to monitor yet." };
+    }
+
+    const oldest = Math.min(...jobs.map((job) => new Date(job.appliedAt).getTime()));
+    const user = await User.findById(owner);
+    if (!user) {
+        const error = new Error("Stashr account was not found.");
+        error.status = 404;
+        throw error;
+    }
+    const secrets = gmail.open(await user.getDataKey(), link.enc);
+    if (!secrets.refreshToken || secrets.broken) {
+        const error = new Error("Gmail access is missing. Reconnect Gmail.");
+        error.status = 401;
+        error.code = "reauth";
+        throw error;
+    }
+    const token = await gmail.accessToken(secrets.refreshToken, fetchFn);
+    const listed = await googleGet(fetchFn, token, "/messages?maxResults=" + MESSAGE_LIMIT + "&q=" + encodeURIComponent(gmailQuery(oldest)));
+    const ids = [...new Set((listed.messages || []).map((m) => String(m.id || "")).filter(Boolean))];
+    const seen = new Set(link.seenMessageIds || []);
+    let scanned = 0, importantAdded = 0, rejectedAdded = 0;
+    const handled = [];
+
+    for (const messageId of ids) {
+        if (seen.has(messageId)) continue;
+        const message = await googleGet(fetchFn, token, "/messages/" + encodeURIComponent(messageId) + "?format=full");
+        const headers = headersOf(message.payload);
+        const receivedAt = Number(message.internalDate) || Date.parse(headers.date) || now();
+        const body = bodyOf(message.payload);
+        const snippet = safeText(message.snippet, 700);
+        const searchText = headers.subject + " " + snippet + " " + body;
+        const job = matchJob(jobs, receivedAt, headers.from, searchText);
+        scanned++;
+        handled.push(messageId);
+        if (!job) continue;
+
+        const eventType = classify(headers.subject, snippet, body);
+        if (!eventType) continue;
+        if (eventType === "rejected") {
+            rejectedAdded++;
+            continue;
+        }
+
+        const existing = await LiEmailEvent.exists({ owner, messageId });
+        if (!existing) {
+            try {
+                await LiEmailEvent.create({
+                    owner,
+                    jobId: job._id,
+                    messageId,
+                    eventType,
+                    company: safeText(job.company, 100),
+                    jobTitle: safeText(job.title, 140),
+                    subject: safeText(headers.subject, 180),
+                    snippet: safeText(snippet || body, 260),
+                    from: safeText(headers.from, 160),
+                    receivedAt: new Date(receivedAt)
+                });
+                importantAdded++;
+            } catch (error) {
+                if (error.code !== 11000) throw error;
+            }
+        }
+    }
+
+    await LiGmailLink.updateOne({ _id: link._id }, {
+        $set: {
+            lastScanAt: new Date(now()),
+            lastSuccessAt: new Date(now()),
+            lastError: "",
+            seenMessageIds: [...new Set([...(link.seenMessageIds || []), ...handled])].slice(-SEEN_LIMIT)
+        },
+        ...(rejectedAdded ? { $inc: { rejectedCount: rejectedAdded } } : {})
+    });
+    return { scanned, importantAdded, rejectedAdded, message: scanned ? "Gmail checked." : "No new matching messages." };
+}
+
+module.exports = { SCAN_EVERY_MS, runScan, classify, matchJob, headersOf, bodyOf, gmailQuery };
