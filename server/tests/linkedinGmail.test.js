@@ -173,6 +173,20 @@ describe("Job Apply Gmail monitor", () => {
         expect(stored).not.toContain("application update");
     });
 
+    test("Gmail status remains available when token decryption is unavailable", async () => {
+        const auth = await signUp();
+        await connect(auth);
+        const originalOpen = gmail.open;
+        gmail.open = () => { throw new Error("token decryption should not run for status"); };
+        try {
+            const response = await request(app).get("/linkedin/gmail").set(auth);
+            expect(response.status).toBe(200);
+            expect(response.body).toMatchObject({ configured: true, connected: true, email: "tanush@example.com" });
+        } finally {
+            gmail.open = originalOpen;
+        }
+    });
+
     test("shows assessment as an important alert and counts rejection without saving its content", async () => {
         const auth = await signUp();
         const { fetchFn } = await connect(auth);

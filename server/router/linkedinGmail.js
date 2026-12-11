@@ -23,13 +23,11 @@ const clientUrl = () => (process.env.PHOTO_CLOUD_CLIENT_URL || process.env.CLIEN
 const validId = (id) => /^[a-f0-9]{24}$/i.test(String(id || ""));
 
 async function viewFor(owner) {
-    const link = await LiGmailLink.findOne({ owner }).lean();
-    const user = await User.findById(owner);
-    let connected = false;
-    if (link && link.enc && user) {
-        const secret = gmail.open(await user.getDataKey(), link.enc);
-        connected = Boolean(secret.refreshToken) && !secret.broken;
-    }
+    // Status reads must stay lightweight and must not decrypt the OAuth token.
+    // Token validity is checked only when a scan actually needs Gmail access.
+    const link = await LiGmailLink.findOne({ owner }).select("email enc enabled lastScanAt lastSuccessAt lastError rejectedCount").lean();
+    const connected = Boolean(link && link.enc);
+
     const [summary] = await LiEmailEvent.aggregate([
         { $match: { owner, resolvedAt: null } },
         { $sort: { receivedAt: -1 } },
