@@ -70,6 +70,7 @@ function startHomeSweep() {
         require("./bills").dailyNote({ send: automation.sendTelegram }).catch((e) => console.log("[bills] note failed:", e.message));
         require("./vehicles").dailyNote({ send: automation.sendTelegram }).catch((e) => console.log("[vehicles] note failed:", e.message));
         require("../router/expensesGmail").autoTick().catch((e) => console.log("[gmail] auto check failed:", e.message));
+        require("../router/linkedinGmail").autoTick().catch((e) => console.log("[job-gmail] auto check failed:", e.message));
         phonePush.nudgeStale().catch((e) => console.log("[home] phone push failed:", e.message));
         require("./placeLearn").tickAll().catch((e) => console.log("[places] tick failed:", e.message));
         require("./homeFeed").tickAll().catch((e) => console.log("[home] quiet note failed:", e.message));
