@@ -59,9 +59,9 @@ function companyMatch(job, from, text) {
 function classify(subject, snippet, body) {
     const text = subject + " " + snippet + " " + body;
     // A rejection is deliberately a count-only outcome: never persist its content or details.
-    if (/\b(we regret to inform|regret to inform|not moving forward|decided not to move forward|will not be proceeding|not proceeding|not been selected|not selected for|decided to move forward with other|pursue other candidates|application (?:was|has been) unsuccessful|will not be moving forward|unable to move forward|position has been filled|thank you for your interest.{0,100}(?:however|unfortunately|not selected))\b/i.test(text)) return "rejected";
+    if (/\b(we regret to inform|regret to inform|not moving forward|decided not to (?:move forward|proceed)|will not be proceeding|not proceeding|not been selected|not selected for|decided to move forward with other|pursue other candidates|application (?:was|has been) unsuccessful|not successful|will not be moving forward|unable to move forward|position has been filled|we must decline|application rejected|rejection notice|unfortunately.{0,100}(?:not proceed|not selected|moving forward)|thank you for your interest.{0,100}(?:however|unfortunately|not selected))\b/i.test(text)) return "rejected";
     if (/\b(offer letter|offer of employment|employment offer|congratulations.{0,80}(?:offer|joining)|pleased to offer|compensation package)\b/i.test(text)) return "offer";
-    if (/\b(interview|schedule (?:a|your) (?:call|interview)|book (?:a|your) slot|technical round|screening call|meet the hiring team|interview availability)\b/i.test(text)) return "interview";
+    if (/\b(interview|shortlisted|short-listed|selected for (?:the )?next round|moving to the next round|schedule (?:a|your) (?:call|interview)|book (?:a|your) slot|technical round|screening call|phone screen|meet the hiring team|interview availability)\b/i.test(text)) return "interview";
     if (/\b(assessment|coding test|coding challenge|online test|technical test|hackerrank|codility|take[- ]home assignment|complete the challenge|skills test)\b/i.test(text)) return "assessment";
     if (/\b(action required|complete your application|next steps|please complete|submit (?:the|your) (?:form|details|documents)|verify your details|upload (?:your )?(?:documents|resume|id proof))\b/i.test(text)) return "action";
     return "";
@@ -85,7 +85,7 @@ async function googleGet(fetchFn, token, path) {
 
 function gmailQuery(after) {
     const day = new Date(after).toISOString().slice(0, 10).replace(/-/g, "/");
-    return "after:" + day + ' {assessment interview "coding test" "online test" "technical round" "next steps" "action required" offer "take-home assignment" hackerrank codility}';
+    return "after:" + day + ' {assessment interview "coding test" "online test" "technical round" "next steps" "action required" offer "take-home assignment" hackerrank codility rejected rejection regret "not selected" "not moving forward" "will not be proceeding" unsuccessful "other candidates" decline shortlisted}';
 }
 
 function matchJob(jobs, receivedAt, from, searchText) {
