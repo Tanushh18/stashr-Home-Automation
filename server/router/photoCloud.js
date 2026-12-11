@@ -12,12 +12,11 @@ const authenticate = require("../middlewares/authenticate");
 
 const { clean, decode, updateEntry, pushEntry } = require("../utils/photoStore");
 const { normEmail, pickPrimary } = require("../utils/photoAccounts");
-const clientUrl = () => (process.env.PHOTO_CLOUD_CLIENT_URL || process.env.CLIENT_ORIGINS || "http://localhost:3000").split(",")[0].replace(/\/$/, "");
+const clientUrl = () => (process.env.PHOTO_CLOUD_CLIENT_URL || process.env.CLIENT_ORIGINS || "http://localhost:3000").split(",")[0].replace(/\\/$/, "");
 const MOVIE_READ_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 const MOVIE_FULL_SCOPE = "https://www.googleapis.com/auth/drive";
 
-/* Movies only: connect a Google account straight from Smart home, with no Photo Cloud feature needed. It reuses the
-   redirect address already registered with Google (the callback below), and asks for Drive access only. */
+/* Movies only: connect a Google account straight from Smart home, with no Photo Cloud feature needed. */
 router.get("/home/movies/google/start", authenticate, async (req, res) => {
     const clientId = process.env.GOOGLE_CLIENT_ID;
     const redirectUri = require("../utils/googleRedirect").googleRedirectUri(process.env, req);
@@ -29,9 +28,9 @@ router.get("/home/movies/google/start", authenticate, async (req, res) => {
     return res.json({ url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}` });
 });
 
-router.get("/photo-cloud/google/callback", async (req, res) => {
+const googleCallback = async (req, res) => {
     let errorReturn = "/smart-home";
-    const back = (result, returnTo = "/smart-home") => { const safePath = typeof returnTo === "string" && returnTo.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\") ? returnTo.slice(0, 200) : "/smart-home"; return res.redirect(`${clientUrl()}${safePath}${safePath.includes("?") ? "&" : "?"}google=${result}`); };
+    const back = (result, returnTo = "/smart-home") => { const safePath = typeof returnTo === "string" && returnTo.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\\\") ? returnTo.slice(0, 200) : "/smart-home"; return res.redirect(`${clientUrl()}${safePath}${safePath.includes("?") ? "&" : "?"}google=${result}`); };
     try {
         const claims = jwt.verify(String(req.query.state || ""), process.env.SECRET_KEY);
         errorReturn = claims.returnTo || errorReturn;
@@ -46,7 +45,7 @@ router.get("/photo-cloud/google/callback", async (req, res) => {
         const profileResponse = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: `Bearer ${tokens.access_token}` } });
         const profile = await profileResponse.json();
         if (!profileResponse.ok || !profile.email) throw new Error("Google account details could not be verified");
-        const grantedScopes = String(tokens.scope || "").split(/\s+/).filter(Boolean);
+        const grantedScopes = String(tokens.scope || "").split(/\\s+/).filter(Boolean);
         const ok = claims.full ? grantedScopes.includes(MOVIE_FULL_SCOPE) : grantedScopes.some((x) => x === MOVIE_FULL_SCOPE || x === MOVIE_READ_SCOPE);
         if (!ok) return back("missing_scope", claims.returnTo);
         const user = await User.findById(claims.uid);
@@ -59,6 +58,11 @@ router.get("/photo-cloud/google/callback", async (req, res) => {
         else await pushEntry(user, "photoConnections", connection, key);
         return back("connected", claims.returnTo);
     } catch (error) { return back("error", errorReturn); }
-});
+};
+
+// Canonical callback and temporary legacy alias. Both share identical state validation
+// and token-exchange behavior; the redirect URI used for exchange comes from GOOGLE_REDIRECT_URI.
+router.get("/google/callback", googleCallback);
+router.get("/photo-cloud/google/callback", googleCallback);
 
 module.exports = router;
