@@ -17,7 +17,7 @@ object SmsInboxReader {
             context.checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
 
     /** Reads only inbox entries after the chosen date and matching the Federal Bank sender filter. */
-    fun readSince(context: Context, sinceMs: Long): List<BankSms> {
+    internal fun readSince(context: Context, sinceMs: Long): List<BankSms> {
         if (context.checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("Allow Stashr SMS Sync to read SMS before syncing.")
         }
