@@ -179,13 +179,13 @@ export const ROUTE_CATALOG = [
   entry("/reminders?tab=all#reminders-place-automations", "Reminders · Place automations", "In-page destinations", "Review arrival and departure messages sent by place automations.", "Sign in", "section", "/reminders?tab=all#reminders-place-automations", "geofence arrival departure"),
   entry("/reminders?tab=all#reminders-leads-shared", "Reminders · Leads shared on WhatsApp", "In-page destinations", "Review reminders and follow-ups for leads shared from Shine CRM.", "Sign in", "dynamic", "/reminders?tab=all", "lead followup whatsapp share"),
 
-  // Job automation: live controls, questions, jobs, answer bank, log and settings.
+  // Job automation: compact application counts, Gmail alerts and automation settings.
   entry("/linkedin#linkedin-send-control", "Job automation · Apply controls", "In-page destinations", "Switch the LinkedIn/Naukri automation on, choose dry-run or submit mode and trigger a search.", "Sign in", "section", "/linkedin#linkedin-send-control", "job apply automation dry run"),
   entry("/linkedin#naukri-settings", "Job automation · Naukri settings", "In-page destinations", "Configure Naukri separately, including dry-run and real-apply controls.", "Sign in", "dynamic", "/linkedin", "naukri search settings apply"),
-  entry("/linkedin#linkedin-questions", "Job automation · Questions waiting", "In-page destinations", "Review AI-drafted answers to application questions before saving them.", "Sign in", "dynamic", "/linkedin", "job application questions review answers"),
-  entry("/linkedin#linkedin-jobs", "Job automation · Jobs", "In-page destinations", "Filter found jobs and inspect every step taken by the tablet.", "Sign in", "section", "/linkedin#linkedin-jobs", "jobs applications scoring status"),
-  entry("/linkedin#linkedin-answer-bank", "Job automation · Answer bank", "In-page destinations", "Review facts the model has learned from approved application answers.", "Sign in", "section", "/linkedin#linkedin-answer-bank", "ai answer bank learned questions"),
-  entry("/linkedin#linkedin-run-log", "Job automation · Run log", "In-page destinations", "Filter server and tablet execution logs, including problem-only entries.", "Sign in", "section", "/linkedin#linkedin-run-log", "job automation logs server tablet"),
+  entry("/linkedin#linkedin-questions", "Job automation · Questions waiting", "In-page destinations", "See the number of application questions waiting for your answer.", "Sign in", "dynamic", "/linkedin", "job application questions waiting count"),
+  entry("/linkedin#linkedin-jobs", "Job automation · Application counts", "In-page destinations", "See total applications and counts for queued, applying, applied, failed and rejected.", "Sign in", "section", "/linkedin#linkedin-jobs", "jobs applications counts status"),
+  entry("/linkedin#linkedin-answer-bank", "Job automation · AI answer count", "In-page destinations", "See how many application questions have already been answered by AI.", "Sign in", "section", "/linkedin#linkedin-answer-bank", "ai answer count learned questions"),
+  entry("/linkedin#linkedin-run-log", "Job automation · Gmail monitor", "In-page destinations", "Connect read-only Gmail and review important assessment, interview, action-needed and offer alerts. Rejections are count-only.", "Sign in", "section", "/linkedin#linkedin-run-log", "job gmail assessment interview offer alerts"),
   entry("/linkedin#linkedin-settings", "Job automation · Settings", "In-page destinations", "Set job searches, locations, minimum match score, schedule, limits and exclusions.", "Sign in", "section", "/linkedin#linkedin-settings", "job search schedule filters"),
 
   // Photo Cloud: search/filter tools and storage / sharing controls.
