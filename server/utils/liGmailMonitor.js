@@ -6,7 +6,8 @@ const gmail = require("./gmailStatements");
 
 const API = "https://gmail.googleapis.com/gmail/v1/users/me";
 const SCAN_EVERY_MS = 10 * 60 * 1000;
-const MESSAGE_LIMIT = 60;
+const MESSAGE_LIMIT = 100;
+const MAX_PAGES = 3;
 const SEEN_LIMIT = 1000;
 const MAX_BODY_CHARS = 18000;
 
@@ -144,13 +145,23 @@ async function runScan(owner, options = {}) {
         throw error;
     }
     const token = await gmail.accessToken(secrets.refreshToken, fetchFn);
-    const listed = await googleGet(fetchFn, token, "/messages?maxResults=" + MESSAGE_LIMIT + "&q=" + encodeURIComponent(gmailQuery(oldest)));
-    const ids = [...new Set((listed.messages || []).map((m) => String(m.id || "")).filter(Boolean))];
+    const query = gmailQuery(oldest);
+    const ids = [];
+    let pageToken = "";
+    for (let page = 0; page < MAX_PAGES; page++) {
+        const path = "/messages?maxResults=" + MESSAGE_LIMIT + "&q=" + encodeURIComponent(query) +
+            (pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : "");
+        const listed = await googleGet(fetchFn, token, path);
+        ids.push(...(listed.messages || []).map((message) => String(message.id || "")).filter(Boolean));
+        pageToken = String(listed.nextPageToken || "");
+        if (!pageToken) break;
+    }
+    const uniqueIds = [...new Set(ids)];
     const seen = new Set(link.seenMessageIds || []);
     let scanned = 0, importantAdded = 0, rejectedAdded = 0;
     const handled = [];
 
-    for (const messageId of ids) {
+    for (const messageId of uniqueIds) {
         if (seen.has(messageId)) continue;
         const message = await googleGet(fetchFn, token, "/messages/" + encodeURIComponent(messageId) + "?format=full");
         const headers = headersOf(message.payload);
