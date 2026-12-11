@@ -10,6 +10,7 @@ import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
 import "../Render/RenderDashboard.css";
 import "../WhatsApp/WhatsAppSender.css";
+import "./JobApply.css";
 
 const number = (value) => Math.max(0, Number(value) || 0);
 const fmt = (value) => value ? new Date(value).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
