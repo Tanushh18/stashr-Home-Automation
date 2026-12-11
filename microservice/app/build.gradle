@@ -1,0 +1,44 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'com.tanush.stashr.smssync'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.tanush.stashr.smssync'
+        minSdk 24
+        targetSdk 35
+        versionCode = (System.getenv('SMS_SYNC_BUILD_NUMBER') ?: '1').toInteger()
+        versionName '1.0.0'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Gradle's debug key is used by CI for sideloadable test builds. The workflow caches it
+            // between runs so updates retain the same signer. Production signing can be added later.
+            signingConfig signingConfigs.debug
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.15.0'
+    implementation 'androidx.work:work-runtime-ktx:2.10.1'
+    testImplementation 'junit:junit:4.13.2'
+}
