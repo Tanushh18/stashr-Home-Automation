@@ -100,7 +100,7 @@ function NaukriCard({ n, counts, onSaved }) {
     put({ [key]: !n[key] });
   };
   return (
-    <Section title="Naukri" subtitle={!n.enabled ? "Automation is off." : n.submit ? "Automation is on and applications may be submitted." : "Dry run: jobs are checked but applications are not submitted."}
+    <Section id="naukri-settings" title="Naukri" subtitle={!n.enabled ? "Automation is off." : n.submit ? "Automation is on and applications may be submitted." : "Dry run: jobs are checked but applications are not submitted."}
       actions={<span className="wa-row" style={{ margin: 0 }}>
         <label className="wa-check"><input type="checkbox" checked={!!n.enabled} disabled={busy} onChange={() => toggle("enabled")} /> On</label>
         <label className="wa-check"><input type="checkbox" checked={!!n.submit} disabled={busy} onChange={() => toggle("submit")} /> Really apply</label>
