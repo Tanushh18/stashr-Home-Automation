@@ -60,7 +60,7 @@ function SettingsCard({ s, onSaved }) {
     }
   };
   return (
-    <Section title="LinkedIn automation settings" subtitle="India time. The tablet processes one application at a time and respects reminders and WhatsApp work.">
+    <Section id="linkedin-settings" title="LinkedIn automation settings" subtitle="India time. The tablet processes one application at a time and respects reminders and WhatsApp work.">
       <div className="wa-row">
         <label className="wa-label">Applications a day <input className="wa-input is-short" type="number" min="1" max="50" value={f.dailyLimit} onChange={(e) => set("dailyLimit", e.target.value)} /></label>
         <label className="wa-label">Gap from (minutes) <input className="wa-input is-short" type="number" min="1" value={f.gapMin} onChange={(e) => set("gapMin", e.target.value)} /></label>
