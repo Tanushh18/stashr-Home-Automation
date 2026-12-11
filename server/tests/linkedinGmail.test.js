@@ -234,6 +234,8 @@ describe("Job Apply Gmail monitor", () => {
             status: "found",
             appliedAt: null
         });
+        // Simulate old code having already marked this older assessment as seen.
+        await LiGmailLink.updateOne({}, { $set: { seenMessageIds: ["assessment-1", "rejection-1"], historyPageToken: "stale-cursor" } });
 
         const scan = await request(app).post("/linkedin/gmail/scan").set(auth);
         expect(scan.status).toBe(200);
@@ -241,6 +243,7 @@ describe("Job Apply Gmail monitor", () => {
         expect(scan.body.gmail.events[0]).toMatchObject({ eventType: "assessment", company: "Acme Labs" });
         const link = await LiGmailLink.findOne({}).lean();
         expect(link.historyPageToken).toBe("page-4");
+        expect(link.historyBackfillVersion).toBe(1);
         const listCalls = fetchFn.calls.filter((call) => call.url.includes("/messages?"));
         expect(listCalls[0].url).not.toContain("after:");
         expect(listCalls).toHaveLength(3);
