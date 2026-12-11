@@ -38,6 +38,11 @@ function fakeGoogle() {
             from: "Acme Labs Recruiting <jobs@acmelabs.example>",
             body: "We regret to inform you that we will not be moving forward with your application."
         },
+        "rejection-2": {
+            subject: "Acme Labs follow-up",
+            from: "Acme Labs Recruiting <jobs@acmelabs.example>",
+            body: "After careful review, we have decided not to move forward with your application."
+        },
         "confirmation-1": {
             subject: "Application received - Acme Labs",
             from: "Acme Labs Recruiting <jobs@acmelabs.example>",
@@ -153,7 +158,7 @@ describe("Job Apply Gmail monitor", () => {
 
         const scan = await request(app).post("/linkedin/gmail/scan").set(auth);
         expect(scan.status).toBe(200);
-        expect(scan.body.result).toMatchObject({ scanned: 3, importantAdded: 1, rejectedAdded: 1 });
+        expect(scan.body.result).toMatchObject({ scanned: 4, importantAdded: 1, rejectedAdded: 1 });
         expect(scan.body.gmail.counts).toMatchObject({ assessment: 1, interview: 0, action: 0, offer: 0, important: 1 });
         expect(scan.body.gmail.rejectedCount).toBe(1);
         expect(scan.body.gmail.events).toHaveLength(1);
