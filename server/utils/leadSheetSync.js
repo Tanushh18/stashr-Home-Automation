@@ -7,6 +7,7 @@
 const Lead = require("../models/Lead");
 const LeadSource = require("../models/LeadSource");
 const LeadTombstone = require("../models/LeadTombstone");
+const LeadBanner = require("../models/LeadBanner");
 
 const SYNC_MS = 5 * 60 * 1000;
 
@@ -40,7 +41,16 @@ function parseCsv(text) {
 /** The first column matching the most specific pattern (patterns in order: "full_name" before any "…name" like "ad_name"). */
 const col = (header, ...res) => { for (const re of res) { const i = header.findIndex((h) => re.test(h)); if (i >= 0) return i; } return -1; };
 
-/** One tab's rows -> leads: { phone, name, plot, category, sheetDate } (rows without a valid phone are skipped). */
+const tidy = (v) => String(v || "").replace(/\s+/g, " ").replace(/[\s\-–—_]+$/, "").trim();
+/** The ad banner a row came from: "Banner-01" under Sale is not "Banner-01" under Construction. null without an ad name. */
+function bannerOf(adName, adset, form, adId) {
+    const name = tidy(adName).slice(0, 80);
+    if (!name) return null;
+    const segment = tidy(tidy(adset || form).replace(/[\s\-–—_]*\d+$/, "")).slice(0, 60);
+    return { key: `${segment}|${name}`.toLowerCase(), segment, adName: name, adId: String(adId || "").trim().slice(0, 60) };
+}
+
+/** One tab's rows -> leads: { phone, name, plot, category, sheetDate, banner } (rows without a valid phone are skipped). */
 function leadsFromCsv(csv) {
     const rows = parseCsv(csv);
     if (rows.length < 2) return [];
@@ -50,6 +60,7 @@ function leadsFromCsv(csv) {
     const name = col(header, /^full_?name$/, /^name$/, /^(first|customer|lead|your)_?name$/, /(?<!ad|adset|campaign|form)_?name$/);
     const plot = col(header, /plot/);
     const form = col(header, /^form_name$/, /^adset_name$/, /^category$/);
+    const ad = col(header, /^ad_name$/, /^banner(_name)?$/), adset = col(header, /^adset_name$/), formName = col(header, /^form_name$/), adId = col(header, /^ad_id$/);
     const created = col(header, /^created_time$/, /created|date|timestamp/);
     const out = [];
     for (const r of rows.slice(1)) {
@@ -61,7 +72,8 @@ function leadsFromCsv(csv) {
             name: name >= 0 ? String(r[name] || "").normalize("NFKC").trim().slice(0, 120) : "",
             plot: plot >= 0 ? String(r[plot] || "").trim().slice(0, 120) : "",
             category: form >= 0 ? String(r[form] || "").replace(/[-_ ]*\d+$/, "").trim().slice(0, 60) : "",
-            sheetDate: when && !isNaN(when) ? when : new Date()
+            sheetDate: when && !isNaN(when) ? when : new Date(),
+            banner: ad >= 0 ? bannerOf(r[ad], adset >= 0 ? r[adset] : "", formName >= 0 ? r[formName] : "", adId >= 0 ? r[adId] : "") : null
         });
     }
     return out;
@@ -102,12 +114,30 @@ async function syncSource(source) {
         seen.add(r.phone);
         const res = await Lead.updateOne({ ownerId: source.ownerId, phone: r.phone }, {
             $setOnInsert: { ownerId: source.ownerId, phone: r.phone, name: r.name, plotInFarukhNagar: r.plot, category: r.category, status: "",
-                sourceIds: [source._id], origin, originId: source._id, sheetDate: r.sheetDate, archived: false }
+                sourceIds: [source._id], origin, originId: source._id, sheetDate: r.sheetDate, archived: false, banner: r.banner ? r.banner.key : "" }
         }, { upsert: true });
         added += res.upsertedCount || 0;
     }
+    await noteBanners(rows);
     await LeadSource.updateOne({ _id: source._id }, { $set: { lastCheckedAt: new Date(), lastError: "", ...(added ? { lastSyncedAt: new Date() } : {}) } });
     return { added, seen: rows.length };
+}
+
+/** Every banner seen is listed (a new one by itself), and leads that have none yet get the one they first came from. */
+async function noteBanners(rows) {
+    const banners = new Map(), first = new Map();
+    for (const r of rows) {
+        if (!r.banner) continue;
+        const b = banners.get(r.banner.key) || { ...r.banner, ids: new Set() };
+        if (r.banner.adId) b.ids.add(r.banner.adId);
+        banners.set(r.banner.key, b);
+        const had = first.get(r.phone);
+        if (!had || r.sheetDate < had.at) first.set(r.phone, { key: r.banner.key, at: r.sheetDate });
+    }
+    for (const b of banners.values()) {
+        await LeadBanner.updateOne({ key: b.key }, { $setOnInsert: { key: b.key, segment: b.segment, adName: b.adName }, $set: { lastSeenAt: new Date() }, $addToSet: { adIds: { $each: [...b.ids] } } }, { upsert: true });
+    }
+    if (first.size) await Lead.bulkWrite([...first].map(([phone, v]) => ({ updateMany: { filter: { phone, banner: { $in: [null, ""] } }, update: { $set: { banner: v.key } }, timestamps: false } })), { ordered: false });
 }
 
 async function syncAll() {
@@ -139,4 +169,4 @@ function start() {
     setTimeout(tick, 20000);
 }
 
-module.exports = { start, syncAll, syncSource, leadsFromCsv, parseCsv, normalizePhone };
+module.exports = { bannerOf, start, syncAll, syncSource, leadsFromCsv, parseCsv, normalizePhone };

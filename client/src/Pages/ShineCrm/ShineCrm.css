@@ -198,3 +198,14 @@
   .shine-id-send__footer { align-items:stretch; flex-direction:column; }
   .shine-id-send__footer > div { justify-content:flex-end; }
 }
+
+.lead-banners h2 { margin: 18px 0 8px; font-size: 1.05rem; }
+.lead-banners ul { list-style: none; margin: 0; padding: 0; }
+.lead-banners > div > ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: start; }
+.lead-banner { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
+.lead-banner__head { display: flex; justify-content: space-between; gap: 10px; }
+.lead-banner__head b { font-size: 1.4rem; }
+.lead-banner__name { display: flex; gap: 8px; }
+.lead-banner__name .input { flex: 1; min-width: 0; }
+.lead-banner__leads li { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.2); }
+.lead-banner__pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

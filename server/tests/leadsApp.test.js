@@ -17,6 +17,7 @@ describe("Leads app", () => {
 
     before(async () => {
         process.env.SECRET_KEY = process.env.SECRET_KEY || "test-secret";
+        process.env.ALLOW_SIGNUP = "true"; process.env.REGISTRY_ADMINS = ADMIN; process.env.CRYPTO_SECRET_KEY = process.env.CRYPTO_SECRET_KEY || "test-crypto-secret";
         mongo = await MongoMemoryServer.create();
         await mongoose.connect(mongo.getUri());
         app = require("../app");
@@ -50,6 +51,32 @@ describe("Leads app", () => {
         const p = await request(app).patch(`/leads-app/leads/${mine._id}`).set(auth).send({ status: "Follow-up", notes: "call Monday" });
         assert.equal(p.body.lead.status, "Follow-up");
         assert.equal((await Lead.findById(mine._id)).updatedByName, "Mukta");
+    });
+
+    test("leads are split by ad banner, a new banner adds itself, and your name for it shows in the app", async () => {
+        const sync = require("../utils/leadSheetSync");
+        const LeadBanner = require("../models/LeadBanner");
+        await LeadBanner.deleteMany({});
+        const csv = "created_time,ad_id,ad_name,adset_name,form_name,full_name,phone_number\n"
+            + "2026-12-01,ag:1,Banner-01,Sale,Sale_Leads,Ravi,p:+919811111121\n"
+            + "2026-12-01,ag:2,Banner-01,Construction-02,Construction-02,Sita,p:+919811111122\n"
+            + "2026-12-01,ag:3,Banner-03 –,Sale,Sale_Leads,A,p:+919811111111";
+        const rows = sync.leadsFromCsv(csv);
+        assert.deepEqual(rows.map((r) => r.banner.key), ["sale|banner-01", "construction|banner-01", "sale|banner-03"]);
+        const realFetch = global.fetch;
+        global.fetch = async () => ({ ok: true, text: async () => csv });
+        try { await sync.syncSource({ _id: new mongoose.Types.ObjectId(), ownerId: owner, gid: "0", sheetId: "s", label: "Calling data" }); } finally { global.fetch = realFetch; }
+        assert.equal((await Lead.findOne({ phone: "+919811111111" })).banner, "sale|banner-03");       // an earlier lead gets its banner too
+        const auth = { Authorization: "Bearer " + await adminToken() };
+        const list = (await request(app).get("/api/leads-app/banners").set(auth)).body.banners;
+        assert.deepEqual(list.map((b) => [b.label, b.count]), [["Construction · Banner-01", 1], ["Sale · Banner-01", 1], ["Sale · Banner-03", 1]]);
+        const sale = list.find((b) => b.label === "Sale · Banner-01");
+        assert.equal((await request(app).patch(`/api/leads-app/banners/${sale.id}`).set(auth).send({ name: "Sector 37D" })).body.label, "Sector 37D");
+        assert.equal((await request(app).get(`/api/leads-app/banners/${sale.id}/leads`).set(auth)).body.leads[0].name, "Ravi");
+        const app1 = { Authorization: "Bearer " + (await login("9811000000", "1234")).body.accessToken };
+        const seen = (await request(app).get("/leads-app/leads").set(app1)).body.leads;
+        assert.equal(seen.find((l) => l.name === "Ravi").banner, "Sector 37D");
+        assert.equal((await request(app).get("/api/leads-app/banners").set(app1)).status, 401);
     });
 
     test("the session stays signed in through a refresh token, which rotates", async () => {

@@ -550,7 +550,7 @@ async function repairEmailStatus(owner, now = Date.now()) {
     let n = 0;
     for (const a of await JobApplication.find({ owner, status: { $in: ["interview", "rejected"] }, "emails.0": { $exists: true } }).select("status emails submission").lean()) {
         const sent = a.submission && a.submission.intentAt ? +new Date(a.submission.intentAt) : 0;
-        if (!sent || !a.emails.every((e) => ACK.test(e.subject) && !NEWS.test(e.subject) && Math.abs(+new Date(e.receivedAt) - sent) < 30 * 60000)) continue;
+        if (!sent || !a.emails.every((e) => ACK.test(e.subject) && !NEWS.test(e.subject) && Math.abs(+new Date(e.receivedAt) - sent) < 2 * 3600000)) continue;
         await JobApplication.updateOne({ _id: a._id }, { $set: { status: "submitted", statusAt: new Date(now), nextAction: "", "emails.$[].eventType": "confirmation" }, $push: { logs: { $each: [logLine("info", "email", `was "${a.status}" from an acknowledgement email: back to submitted`)], $slice: -MAX_LOGS } } });
         await require("../../models/reminder").updateMany({ jobApplicationId: a._id, status: { $in: ["draft", "scheduled"] } }, { $set: { status: "cancelled" } });
         n++;

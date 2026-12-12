@@ -93,3 +93,5 @@
 .la-fu small { font-weight:400; opacity:.65; margin-left:4px; }
 .la-fu-chip { font-size:13px; margin:6px 0 2px; padding:5px 9px; border-radius:8px; display:inline-block; background:rgba(var(--accent-rgb, 43,179,177), .12); color:var(--accent, #2bb3b1); }
 .la-fu-chip.due { background:rgba(230,120,40,.14); color:#e0782a; }
+
+.la-tag-banner { background: rgba(217, 164, 65, 0.18); border: 1px solid rgba(217, 164, 65, 0.5); }

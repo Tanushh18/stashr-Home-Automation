@@ -38,7 +38,11 @@ const phoneDigits = (t) => {
 const fail = (res, e, fallback) => res.status(Number.isInteger(e.status) ? e.status : 500).json({ error: Number.isInteger(e.status) ? e.message : fallback });
 
 const publicUser = (u) => ({ id: String(u._id), name: u.name, mobileNumber: u.mobileNumber, isAdmin: !!u.isAdmin, origins: u.isAdmin ? ["*"] : u.origins || [] });
-const leadOut = (l) => ({
+const LeadBanner = require("../models/LeadBanner");
+const bannerLabel = (b) => b.name || [b.segment, b.adName].filter(Boolean).join(" · ");
+const bannerNames = async () => new Map((await LeadBanner.find({}).select("key name segment adName").lean()).map((b) => [b.key, bannerLabel(b)]));
+const leadOut = (l, banners) => ({
+    banner: (l.banner && banners && banners.get(l.banner)) || "",
     id: String(l._id), name: l.name || "", phone: l.phone || "", alternatePhones: l.alternatePhones || [], category: l.category || "",
     status: l.status || "", requirement: l.requirement || "", address: l.address || "", budget: l.budget || "", notes: l.notes || "",
     origin: l.origin || "", plot: l.plotInFarukhNagar || "", email: l.email || "", info: l.info || "",
@@ -153,7 +157,8 @@ router.get("/leads-app/leads", appLimiter, appAuth, async (req, res) => {
         const page = Math.max(1, Math.floor(Number(q.page) || 1)), size = Math.min(100, Math.max(10, Math.floor(Number(q.size) || 30)));
         const filter = { $and: and };
         const [total, rows] = await Promise.all([Lead.countDocuments(filter), Lead.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * size).limit(size).lean()]);
-        res.json({ total, page, size, leads: rows.map(leadOut) });
+        const banners = await bannerNames();
+        res.json({ total, page, size, leads: rows.map((l) => leadOut(l, banners)) });
     } catch (e) { fail(res, e, "Could not load the leads."); }
 });
 
@@ -181,7 +186,7 @@ router.patch("/leads-app/leads/:id", appLimiter, appAuth, async (req, res) => {
         lead.updatedByName = req.appUser.name || req.appUser.mobileNumber;
         lead.editedAt = new Date();
         await lead.save();
-        res.json({ lead: leadOut(lead) });
+        res.json({ lead: leadOut(lead, await bannerNames()) });
     } catch (e) { fail(res, e, "Could not save the lead."); }
 });
 
@@ -366,6 +371,36 @@ router.patch("/api/leads-app/sheets/:id", adminLimiter, ...admin, async (req, re
         if (!x) return res.status(404).json({ error: "Sheet not found." });
         res.json({ sheet: sheetOut(x) });
     } catch (e) { fail(res, e, "Could not update the sheet."); }
+});
+
+/* Ad banners: how many leads each brought, what you call it, and the leads themselves. */
+router.get("/api/leads-app/banners", ...admin, async (_req, res) => {
+    try {
+        const [banners, counts] = await Promise.all([
+            LeadBanner.find({}).lean(),
+            Lead.aggregate([{ $match: { banner: { $nin: ["", null] }, archived: { $ne: true } } }, { $group: { _id: "$banner", n: { $sum: 1 }, last: { $max: "$sheetDate" } } }])
+        ]);
+        const by = new Map(counts.map((c) => [c._id, c]));
+        res.json({ banners: banners.map((b) => ({ id: String(b._id), segment: b.segment || "Other", adName: b.adName, name: b.name || "", label: bannerLabel(b), count: by.get(b.key)?.n || 0, lastLeadAt: by.get(b.key)?.last || null }))
+            .sort((a, b) => a.segment.localeCompare(b.segment) || b.count - a.count) });
+    } catch (e) { fail(res, e, "Could not load the banners."); }
+});
+router.patch("/api/leads-app/banners/:id", adminLimiter, ...admin, async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id) || typeof (req.body || {}).name !== "string") return res.status(400).json({ error: "Give the banner a name." });
+        const b = await LeadBanner.findByIdAndUpdate(req.params.id, { $set: { name: clean(req.body.name, 80) } }, { returnDocument: "after" }).lean();
+        if (!b) return res.status(404).json({ error: "Banner not found." });
+        res.json({ id: String(b._id), name: b.name, label: bannerLabel(b) });
+    } catch (e) { fail(res, e, "Could not rename the banner."); }
+});
+router.get("/api/leads-app/banners/:id/leads", ...admin, async (req, res) => {
+    try {
+        const b = mongoose.isValidObjectId(req.params.id) && await LeadBanner.findById(req.params.id).lean();
+        if (!b) return res.status(404).json({ error: "Banner not found." });
+        const page = Math.max(1, Math.floor(Number(req.query.page) || 1)), size = 20, filter = { banner: b.key, archived: { $ne: true } };
+        const [total, rows] = await Promise.all([Lead.countDocuments(filter), Lead.find(filter).sort({ sheetDate: -1, _id: -1 }).skip((page - 1) * size).limit(size).select("name phone status origin sheetDate createdAt").lean()]);
+        res.json({ total, page, size, leads: rows.map((l) => ({ id: String(l._id), name: l.name || "", phone: l.phone, status: l.status || "New", origin: l.origin || "", at: l.sheetDate || l.createdAt })) });
+    } catch (e) { fail(res, e, "Could not load the leads."); }
 });
 
 router.get("/api/leads-app/users", ...admin, async (_req, res) => {

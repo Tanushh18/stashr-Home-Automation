@@ -1,4 +1,5 @@
 import SendLeadWhatsApp from "../../Components/LeadWhatsApp/SendLeadWhatsApp";
+import LeadBanners from "./LeadBanners";
 import SendLeadsBatch from "../../Components/LeadWhatsApp/SendLeadsBatch";
 import SendIdsDocuments from "../../Components/LeadWhatsApp/SendIdsDocuments";
 import LeadFollowUp from "../../Components/LeadWhatsApp/LeadFollowUp";
@@ -83,7 +84,7 @@ const isFreshNew = (lead) => !lead.archived && /^\s*(new)?\s*$/i.test(lead.statu
 export default function ShineCrm() {
   const location = useLocation();
   const idsOnly = location.pathname === "/shine/ids";
-  const [tab, setTab] = useState(() => location.pathname === "/shine/ids" || new URLSearchParams(location.search).get("tab") === "ids" ? "ids" : "leads");
+  const [tab, setTab] = useState(() => location.pathname === "/shine/ids" || new URLSearchParams(location.search).get("tab") === "ids" ? "ids" : new URLSearchParams(location.search).get("tab") === "banners" ? "banners" : "leads");
   const [shareLead, setShareLead] = useState(null);
   const [meta, setMeta] = useState({ statusSuggestions: ["New", "Called — no answer", "Interested", "Site visit planned", "Follow-up", "Quotation sent", "Not interested", "Converted"] });
   const [summary, setSummary] = useState(null);
@@ -201,7 +202,7 @@ export default function ShineCrm() {
 
   useEffect(() => {
     if (location.pathname === "/shine/ids") setTab("ids");
-    else setTab("leads");
+    else setTab((t) => (t === "banners" ? t : "leads"));
   }, [location.pathname]);
 
   const statusCounts = useMemo(() => new Map((leadPage.stageCounts || []).map((x) => [x.stage, x.count])), [leadPage.stageCounts]);
@@ -365,7 +366,11 @@ export default function ShineCrm() {
         </section>
         )}
 
-        {!idsOnly && <nav id="shine-crm-navigation" className="shine-crm__tabs" aria-label="ShineOne Estate sections"><button type="button" className="is-active">Leads</button></nav>}
+        {!idsOnly && <nav id="shine-crm-navigation" className="shine-crm__tabs" aria-label="ShineOne Estate sections">
+          <button type="button" className={tab === "leads" ? "is-active" : ""} onClick={() => setTab("leads")}>Leads</button>
+          <button type="button" className={tab === "banners" ? "is-active" : ""} onClick={() => setTab("banners")}>By ad banner</button>
+        </nav>}
+        {!idsOnly && tab === "banners" && <LeadBanners />}
 
         {!idsOnly && tab === "leads" && (
           <>

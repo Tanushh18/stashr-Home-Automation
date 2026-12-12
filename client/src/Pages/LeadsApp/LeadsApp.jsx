@@ -102,6 +102,7 @@ function LeadCard({ lead, onOpen, onWhatsApp }) {
             <div className="la-meta">
                 {lead.category && <span className="la-tag">{lead.category}</span>}
                 {lead.origin && <span className="la-tag la-tag-soft">{lead.origin}</span>}
+                {lead.banner && <span className="la-tag la-tag-banner">{lead.banner}</span>}
                 <span className="la-time">{relTime(lead.updatedAt)}</span>
             </div>
             {snippet && <div className="la-snippet">{snippet}</div>}
@@ -179,7 +180,7 @@ function Sheet({ lead, me, onClose, onSaved }) {
         } catch (e) { setErr(e.message); } finally { setBusy(false); }
     };
     const ro = [["Phone", lead.phone], ["Other numbers", (lead.alternatePhones || []).join(", ")], ["Email", lead.email], ["Requirement", lead.requirement],
-        ["Budget", lead.budget], ["Address", lead.address], ["Plot", lead.plot], ["List", lead.origin], ["Info", lead.info],
+        ["Budget", lead.budget], ["Address", lead.address], ["Plot", lead.plot], ["List", lead.origin], ["Banner", lead.banner], ["Info", lead.info],
         ["Created", lead.createdAt && new Date(lead.createdAt).toLocaleString()]].filter(([, v]) => v);
     return (
         <div className="la-overlay" onClick={onClose}>
