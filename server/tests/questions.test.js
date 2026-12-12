@@ -96,3 +96,18 @@ test("a request for a description is not answered Yes by a rule", async () => {
         { bank: [], profile: require("../utils/liSeed").DEFAULT_PROFILE, complete: async () => { asked++; throw new Error("no model here"); } });
     assert.ok(asked > 0, "the models are asked");
 });
+
+test("a question about a programming language is not treated as personal", async () => {
+    let asked = 0;
+    await require("../utils/liBrain").answerField({ label: "Is your primary programming language Go?", kind: "select", required: true, value: "" },
+        { bank: [], profile: require("../utils/liSeed").DEFAULT_PROFILE, complete: async () => { asked++; throw new Error("no model here"); } });
+    assert.ok(asked > 0);
+});
+
+test("a description that names tools the resume does not is refused", async () => {
+    const brain = require("../utils/liBrain"), profile = require("../utils/liSeed").DEFAULT_PROFILE;
+    const field = { label: "Tell us about your experience working in a remote environment.", kind: "textarea", required: true, value: "" };
+    const made = async () => ({ text: JSON.stringify({ answer: "I rely on Jira, Slack and daily stand-ups across time zones to keep everyone aligned.", sure: true, evidence: "Total experience" }), provider: "fake" });
+    const r = await brain.answerField(field, { bank: [], profile, complete: made });
+    assert.equal(r.answer, undefined);
+});

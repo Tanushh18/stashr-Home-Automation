@@ -81,6 +81,12 @@ async function postJson(fetchImpl, url, headers, body) {
     return j;
 }
 
+// Reasoning models spend the token allowance on thinking first: with a small one the reply comes back empty. Think briefly and
+// leave room on top of what the answer itself needs.
+const groqBody = (model, maxTokens, messages) => /gpt-oss|qwen3|deepseek-r1/i.test(model)
+    ? { model, max_tokens: maxTokens + 1000, reasoning_effort: "low", messages }
+    : { model, max_tokens: maxTokens, messages };
+
 const CALLS = {
     local: async (f, key, model, q) => ollamaChat(f, SYSTEM, q, { model, maxTokens: 400 }),
     claude: async (f, key, model, q) => {
@@ -91,7 +97,7 @@ const CALLS = {
     groq: async (f, key, model, q, consumer = "assistant") => {
         const pool = require("./groqPool");
         pool.record(consumer, { requests: 1 });
-        const j = await postJson(f, "https://api.groq.com/openai/v1/chat/completions", { Authorization: `Bearer ${key}` }, { model, max_tokens: 400, messages: [{ role: "system", content: SYSTEM }, { role: "user", content: q }] });
+        const j = await postJson(f, "https://api.groq.com/openai/v1/chat/completions", { Authorization: `Bearer ${key}` }, groqBody(model, 400, [{ role: "system", content: SYSTEM }, { role: "user", content: q }]));
         pool.record(consumer, { requests: 0, tokens: (j && j.usage && j.usage.total_tokens) || 0 });
         return j?.choices?.[0]?.message?.content;
     },
@@ -161,7 +167,8 @@ async function complete(system, prompt, {
                     } else {
                         const url = p.id === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
                         if (p.id === "groq") require("./groqPool").record(consumer, { requests: 1 });
-                        const j = await postJson(fetchImpl, url, { Authorization: "Bearer " + key }, { model: p.model, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] });
+                        const messages = [{ role: "system", content: system }, { role: "user", content: prompt }];
+                        const j = await postJson(fetchImpl, url, { Authorization: "Bearer " + key }, p.id === "groq" ? groqBody(p.model, maxTokens, messages) : { model: p.model, max_tokens: maxTokens, messages });
                         if (p.id === "groq") require("./groqPool").record(consumer, { requests: 0, tokens: (j && j.usage && j.usage.total_tokens) || 0 });
                         text = j?.choices?.[0]?.message?.content || "";
                     }

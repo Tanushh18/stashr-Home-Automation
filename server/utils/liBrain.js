@@ -16,7 +16,7 @@ const STOP = new Set("a an the of to in on for and or with your you do are is be
 const { topicOf } = require("./questionTopics");
 const { noticeOption, NOTICE_LABEL } = require("./jobs/options");
 const MATCH = 0.72;                        // how close two questions must be to share an answer
-const PERSONAL = /salary|ctc|compensation|stipend|notice|relocat|sponsor|visa|gender|disabilit|veteran|race|ethnic|religion|caste|date of birth|age\b|marital|address|aadhaar|pan\b|passport|reference|referr|nationality|citizenship|pronoun|sexual orientation|sexual identity|military service|criminal record/i;
+const PERSONAL = /salary|ctc|compensation|stipend|notice|relocat|sponsor|visa|gender|disabilit|veteran|\brace\b|ethnic|religion|caste|date of birth|\bage\b|marital|address|aadhaar|\bpan\b|passport|reference|referr|nationality|citizenship|pronoun|sexual orientation|sexual identity|military service|criminal record/i;
 
 function norm(text) {
     return String(text || "").toLowerCase().replace(/\*/g, " ").replace(/[^a-z0-9+#. ]/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
@@ -108,6 +108,8 @@ const SYSTEM = "You complete one candidate's job application. Use only facts exp
     "Never invent a skill, project, employer, qualification, duration, achievement, preference, salary, notice period, relocation choice, " +
     "visa/work-authorisation fact, identity or personal detail. Do not turn total experience into experience with a specific skill. " +
     "Return JSON only with answer, sure, and evidence fields. Evidence must be a short phrase copied exactly from Candidate facts or a prior saved answer. " +
+    "For a description, mention only tools, practices, work and results that appear in the Candidate facts: no invented stand-ups, time zones, " +
+    "challenges or anecdotes. If the facts do not describe what is asked, answer UNKNOWN. " +
     "When evidence is insufficient, use answer UNKNOWN, sure false, and an empty evidence string.";
 
 /** Asks the AI model. -> { answer, provider } or null (no key, not sure, or no fitting answer). */
@@ -181,6 +183,14 @@ function modelPrompt(field, profile, bank = [], { cloud = false } = {}) {
 }
 
 /** One model's reply -> { answer, provider }, or null. */
+// Tools and habits a model likes to add to a description; each must be in the facts it was given.
+const NAMED = ["jira", "confluence", "slack", "trello", "asana", "zoom", "stand up", "stand ups", "standup", "scrum", "agile", "kanban", "sprint", "time zone", "time zones", "timezone", "kubernetes", "docker", "terraform", "kafka", "spark", "airflow", "aws", "azure", "gcp", "tableau", "power bi", "langchain", "pytorch", "tensorflow", "jenkins", "redis", "elasticsearch", "snowflake", "databricks", "golang", "rust", "java", "kotlin", "swift", "ci cd"];
+function invents(answer, facts) {
+    const flat = (t) => " " + String(t || "").toLowerCase().replace(/[^a-z0-9+#]+/g, " ") + " ";
+    const a = flat(answer), f = flat(facts);
+    return NAMED.some((w) => a.includes(` ${w} `) && !f.includes(` ${w} `));
+}
+
 function parseModel(r, prompt, field) {
     if (!r || !r.text) return null;
     let j = null;
@@ -192,6 +202,7 @@ function parseModel(r, prompt, field) {
     const evidence = normFull(j.evidence || "");
     const evidenceSource = normFull(String(prompt).split("\n\nQuestion:")[0]);
     if (evidence.length < 6 || !evidenceSource.includes(evidence)) return null;
+    if (String(j.answer).length > 40 && invents(j.answer, String(prompt).split("\n\nQuestion:")[0])) return null;
     const answer = fit(j.answer, field);
     return answer === null ? null : { answer, provider: r.provider || "unknown" };
 }

@@ -836,7 +836,7 @@ async function askInTelegram(owner, q, job, heading = "LinkedIn needs your answe
     const asked = await LiQuestion.find({ owner, _id: { $ne: fresh._id }, askedAt: { $gte: new Date(Date.now() - 24 * 3600 * 1000) } }).select("status text norm askedAt").lean();
     const open = asked.filter((x) => x.status === "pending");
     // A question that holds back a filled company form is not held back by the day's limit (it still waits for room in the chat).
-    if (open.length >= (blocking ? MAX_OPEN * 2 : MAX_OPEN) || (!blocking && asked.filter((x) => new Date(x.askedAt) >= dayStart).length >= MAX_A_DAY)) return false;
+    if (open.length >= (blocking ? MAX_OPEN + 1 : MAX_OPEN) || (!blocking && asked.filter((x) => new Date(x.askedAt) >= dayStart).length >= MAX_A_DAY)) return false;
     // The same thing is already in the chat: one answer will settle both.
     const topic = topicOf(fresh.text);
     if (open.some((x) => (topic && topicOf(x.text) === topic) || brain.similarity(x.norm, fresh.norm) >= 0.72)) return false;
@@ -866,6 +866,8 @@ async function askNext(owner) {
     const formOf = (q) => forms.find((a) => (a.pendingQuestions || []).some((p) => String(p.questionId) === String(q._id)));
     waiting.sort((a, b) => Boolean(formOf(b)) - Boolean(formOf(a)) || (b.jobs || []).length - (a.jobs || []).length || new Date(a.createdAt) - new Date(b.createdAt));
     for (const q of waiting) {
+        // The models get their turn first: a new question goes to you only once they have tried it (or after ten minutes).
+        if (!q.autoResolvingAt && Date.now() - new Date(q.createdAt).getTime() < 10 * 60000 && !formOf(q)) continue;
         const form = formOf(q);
         if (form) { if (await askInTelegram(owner, q, form, "A company application needs your answer", { blocking: true })) return true; continue; }
         const job = await LiJob.findOne({ _id: { $in: q.jobs || [] } }).select("title company").lean()
