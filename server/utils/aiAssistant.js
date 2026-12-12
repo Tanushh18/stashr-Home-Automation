@@ -77,7 +77,10 @@ const clean = (q, n = 400) => String(q || "").replace(/[\u0000-\u001f]/g, " ").t
 async function postJson(fetchImpl, url, headers, body) {
     const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error("The AI provider rejected the request."), { status: 502 });
+    if (!r.ok) {
+        require("./eventLog").record("model", `${new URL(url).hostname} answered HTTP ${r.status}`, "error");
+        throw Object.assign(new Error("The AI provider rejected the request."), { status: 502 });
+    }
     return j;
 }
 

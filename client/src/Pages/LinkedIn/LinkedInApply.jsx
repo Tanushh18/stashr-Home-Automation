@@ -409,6 +409,24 @@ export default function LinkedInApply() {
         </div>
       </Section>
 
+      <Section id="apply-by-hand" title={`Apply yourself (${(data.manual || []).length})`} subtitle="Good openings the tablet could not send. Open the link and apply by hand.">
+        {(data.manual || []).map((j) => (
+          <div className="wa-row" key={j.id}>
+            <a className="rd-btn" href={j.link} target="_blank" rel="noopener noreferrer">Open</a>
+            <span><strong>{j.title}</strong> · {j.company}{j.location ? ` · ${j.location}` : ""} <small className="wa-muted">({j.why})</small></span>
+          </div>
+        ))}
+      </Section>
+
+      <Section id="apply-errors" title="Errors" subtitle="Saved in the database for a year.">
+        <div className="job-count-grid">
+          <CountTile label="Last 24 hours" value={number(data.errors?.day)} />
+          <CountTile label="Last 7 days" value={number(data.errors?.week)} />
+          <CountTile label="Last 30 days" value={number(data.errors?.month)} />
+          {(data.errors?.areas || []).map((a) => <CountTile key={a.area} label={`7 days: ${a.area}`} value={number(a.count)} />)}
+        </div>
+      </Section>
+
       <details className="job-apply-settings">
         <summary>Resumes, job titles and cities</summary>
         <JobResumes />

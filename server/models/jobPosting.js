@@ -27,6 +27,7 @@ const jobPostingSchema = new mongoose.Schema({
     postedAtKind: { type: String, default: "" },                               // what the feed's date means (published, created, updated, relative)
     url: { type: String, default: "" },                                        // the original job page, always kept
     applyUrl: { type: String, default: "" },
+    leftAlone: { type: Boolean, default: false },     // CAPTCHA / sign-in site: listed for you to apply by hand
     discoveredAt: { type: Date, default: Date.now, index: true },
     lastSeenAt: { type: Date, default: Date.now },
     closedAt: { type: Date, default: null },                                   // no longer in its feed

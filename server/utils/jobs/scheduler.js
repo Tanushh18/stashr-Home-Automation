@@ -70,7 +70,7 @@ async function autoQueue(owner, settings, now = Date.now()) {
         try { const r = await apps.create(owner, p._id, { mode: settings.mode === "auto" && settings.autoSubmitEnabled ? "auto" : "assisted", categories: settings.resumeCategories }); if (r.created) n++; }
         catch (e) {
             if (e.code === "duplicate") await JobPosting.updateOne({ _id: p._id }, { $set: { status: "applied" } });
-            else if (e.code === "site_left_alone") await JobPosting.updateOne({ _id: p._id }, { $set: { status: "dismissed" } });   // CAPTCHA / sign-in site: left for you
+            else if (e.code === "site_left_alone") await JobPosting.updateOne({ _id: p._id }, { $set: { status: "dismissed", leftAlone: true } });   // CAPTCHA / sign-in site: left for you
         }
     }
     return n;
@@ -119,4 +119,4 @@ async function tickAll(now = Date.now()) {
     return out;
 }
 
-module.exports = { tickAll, autoQueue, lease, LINKEDIN_MIN_SCORE };
+module.exports = { NO_TABLET_FORM, tickAll, autoQueue, lease, LINKEDIN_MIN_SCORE };

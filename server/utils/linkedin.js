@@ -538,6 +538,7 @@ function placeOf(v) {
 
 /** One server-side line of the run log (never throws). */
 async function runLog(owner, job, step, msg, data = null, level = "info") {
+    require("./eventLog").record("linkedin", `${step}: ${msg}`, level);
     try { await LiLog.create({ owner, job: job || undefined, src: "server", level, step, msg: String(msg).slice(0, 1000), data }); } catch (e) { /* the log never breaks a run */ }
 }
 
@@ -549,6 +550,7 @@ async function tabletLog(owner, jobId, lines = []) {
         step: String((l && l.step) || "").slice(0, 40), msg: String((l && l.msg) || "").slice(0, 1500),
         at: l && l.at && Number.isFinite(Number(l.at)) ? new Date(Number(l.at)) : new Date()
     }));
+    for (const d of docs) require("./eventLog").record("tablet", `${d.step}: ${d.msg}`, d.level);
     if (docs.length) await LiLog.insertMany(docs, { ordered: false }).catch(() => {});
     return docs.length;
 }

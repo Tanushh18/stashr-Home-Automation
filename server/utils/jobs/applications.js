@@ -49,7 +49,8 @@ const MOVES = {
 const canMove = (from, to, actor) => Boolean(((MOVES[from] || {})[actor] || []).includes(to));
 
 const err = (status, message, code = "") => Object.assign(new Error(message), { status, code });
-const logLine = (level, step, msg) => ({ at: new Date(), level, step: String(step).slice(0, 40), msg: String(msg).slice(0, 500) });
+const eventLog = require("../eventLog");
+const logLine = (level, step, msg) => { eventLog.record("company-apply", `${step}: ${msg}`, level); return { at: new Date(), level, step: String(step).slice(0, 40), msg: String(msg).slice(0, 500) }; };
 
 /** Masks values the tracker should not keep in plain text (contact details, money, eligibility). */
 function maskValue(field) {

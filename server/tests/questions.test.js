@@ -129,3 +129,8 @@ test("one cloud call per question; the local model checks a choice", async () =>
     assert.equal(await run(null, "No"), "No");
     assert.equal(await run("UNKNOWN", "Yes"), null);
 });
+
+test("saved log lines hold no contact details or keys", () => {
+    const { clean } = require("../utils/eventLog");
+    assert.equal(clean("mail a@b.co phone 919999999999 key gsk_abcdefghijklmnopqrstuvwxyz0123456789"), "mail (email) phone (number) key (id)");
+});

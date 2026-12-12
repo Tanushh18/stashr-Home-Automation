@@ -93,7 +93,10 @@ router.get("/linkedin", authenticate, async (req, res) => {
         questionStats.pendingCompany = waitingIds.filter((q) => forCompany.has(String(q._id))).length;
         questionStats.pendingEasyApply = waitingIds.length - questionStats.pendingCompany;
         questionStats.inTelegram = waitingIds.filter((q) => q.askedAt).length;
+        const eventLog = require("../utils/eventLog");
+        const [errors, manual] = await Promise.all([eventLog.summary(), require("../utils/jobs/manual").manualJobs(owner).catch(() => [])]);
         res.json({
+            errors, manual,
             companyCounts,
             settings: { enabled: s.enabled, submit: s.submit, dailyLimit: s.dailyLimit, gapMin: s.gapMin, gapMax: s.gapMax, from: s.from, to: s.to, learnAt: s.learnAt, minScore: s.minScore, searches: s.searches, avoid: s.avoid, nextAt: s.nextAt, lastLearn: s.lastLearn, lastSearchAt: s.lastSearchAt || null, lastStatus: s.lastStatus || "", lastStatusAt: s.lastStatusAt || null },
             naukri: { enabled: nk.enabled, submit: nk.submit, dailyLimit: nk.dailyLimit, gapMin: nk.gapMin, gapMax: nk.gapMax, from: nk.from, to: nk.to, minScore: nk.minScore, searches: nk.searches, nextAt: nk.nextAt, lastSearchAt: nk.lastSearchAt || null, lastStatus: nk.lastStatus || "", lastStatusAt: nk.lastStatusAt || null, today: nkToday },

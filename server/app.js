@@ -89,6 +89,7 @@ app.use((req, res, next) =>
   {
     finished = true;
     const ms = Date.now() - started;
+    if (res.statusCode >= 500) require("./utils/eventLog").record("server", `${req.method} ${req.path} -> ${res.statusCode}`, "error");
     if (res.statusCode >= 400 || ms > 3000) console.log(`[req] ${req.method} ${req.path} -> ${res.statusCode} in ${ms}ms`);
   });
   // The caller gave up before the answer was ready (e.g. the tablet's 45 s limit): its answer was lost.
