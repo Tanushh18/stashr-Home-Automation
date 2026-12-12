@@ -94,7 +94,7 @@ function factAnswer(f, p) {
     if ((m = l.match(/^have you (ever )?(been employed|worked|previously worked)( (by|at|for)) (.+?)( or (an? |any of its )?[a-z ]*affiliates?)?\?/)) && p.employers) return has(p.employers, m[5].trim()) ? "Yes" : "No";
     if (/opt[- ]?in.*(whatsapp|sms|text message|marketing)/.test(l)) return "No";
     if (/^(school|university|college)( name)?$/.test(l)) return p.university;
-    if (/primary programming language/.test(l)) return "Python";
+    if (/^(what(['’]s| is) )?your primary programming language\b/.test(l)) return "Python";
     return null;
 }
 

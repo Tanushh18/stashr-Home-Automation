@@ -235,6 +235,9 @@
     /** What the page says after a tap that brought no confirmation: its alerts and error boxes, for the record. */
     S.pageSays = function () {
         var seen = [];
+        // Some sites (Greenhouse) email a code to check a person is applying: that is for you, never for the tablet.
+        var code = /[^.\n]*(verification|security) code was (sent|emailed)[^.\n]*(\.[a-z]+)*[^.\n]*/i.exec(document.body ? document.body.innerText : "");
+        if (code) seen.push(clean(code[0]));
         all("[role=alert], [role=status], [aria-live=assertive], [class*=error], [class*=Error], [class*=failure], [class*=blocked]").filter(vis).forEach(function (el) {
             var t = clean(el.innerText || "");
             if (t.length > 3 && t.length < 400 && seen.indexOf(t) < 0) seen.push(t);

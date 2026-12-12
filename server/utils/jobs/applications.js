@@ -226,6 +226,7 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     // the form (missing or unverified answers, errors, resume, duplicates, excluded company, daily limit) still apply to them.
     const fromLinkedIn = Boolean(posting && posting.source === "linkedin");
     const test = !fromLinkedIn && await testRunActive(app.owner, app.company);
+    const coded = await JobApplication.exists({ owner: app.owner, company: app.company, "error.category": "email_code" });
     if (!fromLinkedIn && !test) {
         if (settings.mode !== "auto") b.push("Mode is assisted.");
         if (!settings.autoSubmitEnabled) b.push("Automatic submission is switched off.");
@@ -241,6 +242,7 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     if (!resumeUploaded) b.push("The resume upload was not verified on the page.");
     if (!test && fields.some((f) => (f.action === "fill") && !f.verified)) b.push("Some answers are not grounded in verified facts.");
     if (fields.some((f) => f.action === "manual")) b.push("Some fields need you.");
+    if (coded) b.push("This company emails a code to check a person is applying: submit this one yourself.");
     // In the test run the review-only notes (consent boxes, AI wording) are replaced by testBlockers; anything else still stops it.
     for (const x of answerBlockers) if (!test || !/needs your review\)?$/.test(x)) b.push(x);
     if (test) b.push(...testBlockers(fields));
@@ -352,7 +354,8 @@ async function submitted(owner, id, worker, { evidence = {}, confirmed = true } 
     if (app.status !== "submitting") throw err(409, `Not submitting (it is ${app.status}).`);
     const ev = { kind: String(evidence.kind || ""), url: String(evidence.url || "").slice(0, 500), text: String(evidence.text || "").slice(0, 400), applicationId: String(evidence.applicationId || "").slice(0, 80), screenshot: String(evidence.screenshot || "").slice(0, 300) };
     const to = confirmed && (ev.text || ev.applicationId || ev.kind === "url") ? "submitted" : "submission_unconfirmed";
-    const res = await move(owner, id, to, "worker", { from: "submitting", extra: { "submission.clickedAt": new Date(), "submission.confirmedAt": to === "submitted" ? new Date() : null, "submission.evidence": ev, "submission.outcome": to === "submitted" ? "confirmed" : "unconfirmed", appliedAt: new Date(), followUpAt: new Date(Date.now() + 7 * 86400000), nextAction: to === "submitted" ? "Wait for a reply (follow up in 7 days)" : "Check the company site or your email: confirmation was not seen", "lease.worker": "", "lease.until": null }, note: to === "submitted" ? `confirmed by ${ev.kind}` : "no confirmation evidence" });
+    const coded = to !== "submitted" && /(verification|security) code/i.test(ev.text);
+    const res = await move(owner, id, to, "worker", { from: "submitting", extra: { ...(coded ? { error: { category: "email_code", message: ev.text, at: new Date() } } : {}), "submission.clickedAt": new Date(), "submission.confirmedAt": to === "submitted" ? new Date() : null, "submission.evidence": ev, "submission.outcome": to === "submitted" ? "confirmed" : "unconfirmed", appliedAt: new Date(), followUpAt: new Date(Date.now() + 7 * 86400000), nextAction: to === "submitted" ? "Wait for a reply (follow up in 7 days)" : coded ? "Not submitted: the site emailed a code to check you are human. Apply from the link yourself." : "Check the company site or your email: confirmation was not seen", "lease.worker": "", "lease.until": null }, note: to === "submitted" ? `confirmed by ${ev.kind}` : "no confirmation evidence" });
     return res;
 }
 
