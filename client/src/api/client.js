@@ -954,4 +954,5 @@ export const getJobQueue = () => instance.get("/jobs/queue", { timeout: 30000 })
 export const getJobFacts = () => instance.get("/jobs/facts", { timeout: 30000 }).then((r) => r.data);
 export const getCompanyApplication = (id) => instance.get(`/jobs/applications/${jobPath(id)}`, { timeout: 30000 }).then((r) => r.data);
 export const editCompanyApplication = (id, body) => instance.post(`/jobs/applications/${jobPath(id)}/edit`, body).then((r) => r.data);
+export const skipCompanyApplication = (id) => instance.patch(`/jobs/applications/${jobPath(id)}`, { status: "withdrawn", note: "skipped on the website" }).then((r) => r.data);
 export const approveCompanyApplication = (id, hash) => instance.post(`/jobs/applications/${jobPath(id)}/approve`, { hash }).then((r) => r.data);

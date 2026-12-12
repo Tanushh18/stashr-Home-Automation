@@ -1,0 +1,82 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { toast } from "react-toastify";
+import { getCompanyApplication, approveCompanyApplication, skipCompanyApplication, answerLinkedInQuestion } from "../../api/client";
+import { Section } from "../Render/RenderUi";
+import { errorMessage } from "../Render/renderUtils";
+import CompanyApplicationDetail from "./CompanyApplicationDetail";
+
+/** One filled form asking to be sent: every answer on it, then Submit, Skip or Edit. */
+function ApprovalCard({ job, onChanged }) {
+  const [data, setData] = useState(null);
+  const [edit, setEdit] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => getCompanyApplication(job.id).then(setData).catch((e) => toast.error(errorMessage(e))), [job.id]);
+  useEffect(() => { load(); }, [load]);
+
+  const a = data?.application, progress = a?.progress || {};
+  const fields = (progress.fields || []).filter((f) => f.kind !== "file" && f.value);
+  const act = async (call, done) => {
+    setBusy(true);
+    try { await call(); toast.success(done); await onChanged(); }
+    catch (e) { toast.error(errorMessage(e)); await load(); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <article className="job-ask">
+      <header>
+        <strong>{job.title}</strong>
+        <span className="wa-muted">{job.company}{job.location ? ` · ${job.location}` : ""}{a?.resumeFileName ? ` · ${a.resumeFileName}` : ""}</span>
+      </header>
+      {!a ? <p className="wa-muted">Loading the answers…</p>
+        : edit ? <CompanyApplicationDetail id={job.id} onChanged={onChanged} />
+          : <dl className="job-ask__answers">{fields.map((f, i) => <div key={f.key || i}><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>}
+      <footer>
+        <button className="rd-btn rd-btn--primary" disabled={busy || !progress.reviewHash || edit}
+          onClick={() => act(() => approveCompanyApplication(job.id, progress.reviewHash), "Approved: the tablet will submit it.")}>✅ Submit</button>
+        <button className="rd-btn" disabled={busy} onClick={() => act(() => skipCompanyApplication(job.id), "Skipped. Nothing was sent.")}>⏭ Skip</button>
+        <button className="rd-btn" type="button" onClick={() => { setEdit(!edit); if (edit) load(); }}>{edit ? "Close edit" : "Edit answers"}</button>
+        {job.link ? <a href={job.link} target="_blank" rel="noopener noreferrer">Job page ↗</a> : null}
+      </footer>
+    </article>
+  );
+}
+
+/** One question a form asked that only you can answer. */
+function QuestionCard({ q, onChanged }) {
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async (answer) => {
+    if (!String(answer).trim()) return;
+    setBusy(true);
+    try { await answerLinkedInQuestion(q.id, String(answer).trim()); toast.success("Answer saved."); await onChanged(); }
+    catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <article className="job-ask">
+      <header><strong>{q.text}</strong></header>
+      {q.options.length ? (
+        <footer>{q.options.map((o) => <button key={o} className="rd-btn" disabled={busy} onClick={() => send(o)}>{o}</button>)}</footer>
+      ) : (
+        <form onSubmit={(e) => { e.preventDefault(); send(value); }}>
+          <input className="wa-input" value={value} onChange={(e) => setValue(e.target.value)} placeholder="Your answer" />
+          <button className="rd-btn rd-btn--primary" disabled={busy || !value.trim()}>Send</button>
+        </form>
+      )}
+    </article>
+  );
+}
+
+/** Everything Telegram is asking you, answerable here too. */
+export default function WaitingForYou({ queue = [], questions = [], onChanged }) {
+  const approvals = queue.filter((j) => j.status === "awaiting_approval" && !j.approved);
+  const pending = questions.filter((q) => q.status === "pending");
+  const count = approvals.length + pending.length;
+  return (
+    <Section id="waiting-for-you" title={`Waiting for you (${count})`} subtitle={count ? "The same requests Telegram sends. Check the answers before you press Submit." : "Nothing needs you right now."}>
+      {approvals.map((j) => <ApprovalCard key={j.id} job={j} onChanged={onChanged} />)}
+      {pending.map((q) => <QuestionCard key={q.id} q={q} onChanged={onChanged} />)}
+    </Section>
+  );
+}

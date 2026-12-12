@@ -140,3 +140,11 @@ test("company applications have a switch and a daily limit", () => {
     assert.equal(m.companyOn.defaultValue, true);
     assert.equal(m.companyDailyLimit.options.max, 100);
 });
+
+test("a why-us question is written by the model, not asked", async () => {
+    const brain = require("../utils/liBrain");
+    const text = "I enjoy building reliable Python APIs and want to bring that care to voice products where quick, clear answers matter to the people calling.";
+    const r = await brain.answerField({ label: "Why Bolna? What excites you about building voice AI with us? (Max 150 words)", kind: "textarea", options: [], required: true },
+        { profile: { resumeSummary: "Backend developer, Python APIs." }, bank: [], job: { company: "Bolna" }, complete: async () => ({ text, provider: "test" }) });
+    assert.equal(r.answer, text);
+});

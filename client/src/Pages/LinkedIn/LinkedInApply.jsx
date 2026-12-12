@@ -6,6 +6,7 @@ import {
   resolveLinkedInEmailEvent, disconnectLinkedInGmail
 } from "../../api/client";
 import { Section, Skeleton } from "../Render/RenderUi";
+import WaitingForYou from "./WaitingForYou";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
 import "../Render/RenderDashboard.css";
@@ -242,7 +243,11 @@ function GmailMonitor({ state, error, loading, onRefresh }) {
   );
 }
 
+const TABS = [["home", "Overview"], ["company", "Company jobs"], ["hand", "Apply yourself"], ["numbers", "Numbers"], ["settings", "Settings"]];
+
 export default function LinkedInApply() {
+  // A link from Telegram (?application=…) opens the company tab, where that application is.
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).has("application") ? "company" : "home");
   const [data, setData] = useState(null);
   const [gmail, setGmail] = useState(null);
   const [error, setError] = useState("");
@@ -368,10 +373,15 @@ export default function LinkedInApply() {
     <div className="rd-page wa-page job-apply-page">
       <header className="rd-pagehead">
         <h1>Job Apply</h1>
-        <p>One clean view of LinkedIn and Naukri automation, submitted applications and important recruiter emails. Individual job rows are hidden; this page focuses on totals and actions you need to take.</p>
+        <p>What needs you is on top. Everything else is in the tabs below it.</p>
       </header>
       {error ? <p className="wa-error">{error}</p> : null}
 
+      <WaitingForYou queue={data.companyQueue} questions={data.asking} onChanged={load} />
+
+      <nav className="job-tabs">{TABS.map(([k, label]) => <button key={k} type="button" className={tab === k ? "is-on" : ""} onClick={() => setTab(k)}>{label}</button>)}</nav>
+
+      {tab === "home" ? <>
       <Section id="linkedin-send-control" title="Current application status"
         subtitle={overallNote}
         actions={<span className="wa-row" style={{ margin: 0 }}>
@@ -408,15 +418,39 @@ export default function LinkedInApply() {
           onSave={async (b) => { await saveLinkedInSettings("on" in b ? { enabled: b.on } : b); await load(); }} />
       </Section>
 
+      </> : null}
+
+      {tab === "company" ? <>
       <Section id="apply-queue" title={`Company jobs in line (${(data.companyQueue || []).length})`} subtitle="In the order they go to the tablet.">
+        <div className="job-list">
         {(data.companyQueue || []).map((j) => (
           <div className="wa-row" key={j.id}>
             {j.link ? <a className="rd-btn" href={j.link} target="_blank" rel="noopener noreferrer">Open</a> : null}
             <span><strong>{j.title}</strong> · {j.company}{j.location ? ` · ${j.location}` : ""} <small className="wa-muted">({QUEUE_LABEL[j.status] || j.status})</small></span>
           </div>
         ))}
+        </div>
       </Section>
 
+      <CompanyApplications />
+
+      </> : null}
+
+      {tab === "hand" ? <>
+      <Section id="apply-by-hand" title={`Apply yourself (${(data.manual || []).length})`} subtitle="Good openings the tablet could not send. Open the link and apply by hand.">
+        <div className="job-list">
+        {(data.manual || []).map((j) => (
+          <div className="wa-row" key={j.id}>
+            <a className="rd-btn" href={j.link} target="_blank" rel="noopener noreferrer">Open</a>
+            <span><strong>{j.title}</strong> · {j.company}{j.location ? ` · ${j.location}` : ""} <small className="wa-muted">({j.why})</small></span>
+          </div>
+        ))}
+        </div>
+      </Section>
+
+      </> : null}
+
+      {tab === "numbers" ? <>
       <Section id="apply-numbers" title="All numbers" subtitle="Questions and applications, company career sites and Easy Apply side by side.">
         <h3 className="wa-muted">Questions</h3>
         <div className="job-count-grid">
@@ -447,15 +481,6 @@ export default function LinkedInApply() {
         </div>
       </Section>
 
-      <Section id="apply-by-hand" title={`Apply yourself (${(data.manual || []).length})`} subtitle="Good openings the tablet could not send. Open the link and apply by hand.">
-        {(data.manual || []).map((j) => (
-          <div className="wa-row" key={j.id}>
-            <a className="rd-btn" href={j.link} target="_blank" rel="noopener noreferrer">Open</a>
-            <span><strong>{j.title}</strong> · {j.company}{j.location ? ` · ${j.location}` : ""} <small className="wa-muted">({j.why})</small></span>
-          </div>
-        ))}
-      </Section>
-
       <Section id="apply-errors" title="Errors" subtitle="Saved in the database for a year.">
         <div className="job-count-grid">
           <CountTile label="Last 24 hours" value={number(data.errors?.day)} />
@@ -465,14 +490,15 @@ export default function LinkedInApply() {
         </div>
       </Section>
 
+      </> : null}
+
+      {tab === "settings" ? <>
       <details className="job-apply-settings">
         <summary>Resumes, job titles and cities</summary>
         <JobResumes />
       </details>
 
       <JobFacts />
-
-      <CompanyApplications />
 
       <GmailMonitor state={gmail} error={gmailError} loading={false} onRefresh={loadGmail} />
 
@@ -490,6 +516,8 @@ export default function LinkedInApply() {
         <summary>LinkedIn automation settings</summary>
         <SettingsCard s={s} onSaved={load} />
       </details>
+      </> : null}
+
     </div>
   );
 }

@@ -166,3 +166,18 @@ button.job-count-tile { font: inherit; color: inherit; cursor: pointer; text-ali
 .job-corrected li { margin-bottom: 8px; }
 .job-corrected span { display: block; }
 @media (max-width: 560px) { .job-facts dl > div { grid-template-columns: 1fr; gap: 2px; } }
+
+/* Requests that wait for you */
+.job-ask { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; overflow-wrap: anywhere; }
+.job-ask header { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.job-ask footer, .job-ask form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.job-ask form .wa-input { flex: 1; min-width: 200px; }
+.job-ask__answers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 8px 14px; max-height: 320px; overflow-y: auto; margin: 0 0 12px; }
+.job-ask__answers dt { font-size: .74rem; opacity: .65; }
+.job-ask__answers dd { margin: 0; font-weight: 600; }
+
+.job-tabs { display: flex; gap: 6px; overflow-x: auto; margin: 14px 0; }
+.job-tabs button { border: 1px solid var(--line); border-radius: 999px; padding: 8px 16px; background: transparent; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
+.job-tabs button.is-on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.job-list { max-height: 520px; overflow-y: auto; }
+.job-list .wa-row { flex-wrap: nowrap; align-items: center; padding: 8px 0; margin: 0; border-bottom: 1px solid var(--line); }
