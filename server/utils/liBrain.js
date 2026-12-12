@@ -367,7 +367,7 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false } =
     if (PERSONAL.test(field.label)) return { skip: true, discard: true, reason: "Personal or demographic information is not required to represent the resume and was not answered from saved facts." };
 
     // A specific skill-duration question must use that skill's own resume fact. The candidate's total experience is not substituted.
-    const experienceQuestion = /(?:years?|duration|how many).{0,55}(?:experience|proficien|hands.?on)|(?:experience|proficien).{0,55}(?:years?|with|in|using)/i.test(field.label);
+    const experienceQuestion = /(?:years?|duration|how many).{0,55}(?:experience|proficien|hands.?on)|(?:experience|proficien).{0,55}\b(?:years?|with|in|using)\b/i.test(field.label) && !/\b(summary|describe|elaborate|brief|tell us about)\b/i.test(field.label);
     const skillHits = seed.skillsIn(profile, field.label);
     if (experienceQuestion && !rule?.answer && !skillHits.length && !/total|overall|professional experience/i.test(field.label)) {
         return { skip: true, discard: true, reason: "The requested skill or duration is not evidenced by the resume; no experience was invented." };

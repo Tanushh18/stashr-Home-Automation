@@ -74,3 +74,11 @@ test("a notice of 15 days picks the option that is true for it", () => {
     assert.equal(truth.check("Notice period", "30 Days", p, "web").ok, true);
     assert.equal(truth.check("Notice period in days", "30", p, "web").ok, false);
 });
+
+test("a request to describe your experience is not answered with the number of years", () => {
+    const { RULES } = require("../utils/liSeed");
+    const re = RULES.find((r) => r.key === "years_total").re;
+    assert.equal(re.test("please share a brief summary for your work experience/profile other than what is stated in your resume."), false);
+    assert.equal(re.test("what is your total experience?"), true);
+    assert.equal(re.test("please share your total years of experience"), true);
+});
