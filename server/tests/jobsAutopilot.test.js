@@ -938,13 +938,23 @@ describe("routes", () => {
         assert.equal(none.body.application, null);
         assert.match(none.body.reason, /tablet/);
         assert.equal((await request(app).put("/jobs/settings").set(auth()).send({ applyOn: "laptop" })).body.settings.applyOn, "laptop");
+        // A resume saved before the fix carries a checksum of the file read as text: the claim repairs it from the bytes.
+        const CandidateResume = require("../models/candidateResume");
+        const bytesSha = (b) => require("crypto").createHash("sha256").update(b).digest("hex");
+        const stored = await CandidateResume.findOne({ owner, primary: true }).select("+data sha256").lean();
+        const realSha = bytesSha(Buffer.from(stored.data.buffer || stored.data));
+        assert.equal(stored.sha256, realSha, "a new upload stores the checksum of its bytes (the .docx is binary)");
+        await CandidateResume.updateOne({ _id: stored._id }, { $set: { sha256: text.sha(Buffer.from(stored.data.buffer || stored.data)) } });
         const claim = await request(app).post("/jobs/worker/claim").set(worker()).send({});
         assert.equal(claim.status, 200);
         assert.equal(claim.body.application.id, appId);
         assert.equal(claim.body.resume.fileName, "Asha.docx");
+        assert.equal(claim.body.resume.sha256, realSha, "the old wrong checksum is repaired before the worker sees it");
+        assert.equal((await CandidateResume.findById(stored._id).lean()).sha256, realSha);
         const file = await request(app).get(`/jobs/worker/applications/${appId}/resume`).set(worker()).buffer(true).parse((res, cb) => { const chunks = []; res.on("data", (d) => chunks.push(d)); res.on("end", () => cb(null, Buffer.concat(chunks))); });
         assert.equal(file.status, 200);
-        assert.equal(file.headers["x-resume-sha256"], text.sha(file.body));
+        assert.equal(bytesSha(file.body), realSha, "the bytes downloaded are the bytes uploaded");
+        assert.equal(file.headers["x-resume-sha256"], realSha);
     });
     test("worker: answers, review, approval on the website, fence, confirmation", async () => {
         const ans = await request(app).post(`/jobs/worker/applications/${appId}/answers`).set(worker()).send({ fields: [{ key: "fn", label: "First Name", kind: "text", required: true }, { key: "cv", label: "Resume", kind: "file", required: true }] });

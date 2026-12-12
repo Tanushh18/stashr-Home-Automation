@@ -127,7 +127,7 @@ async function create(owner, postingId, { mode = "assisted", status = "ready_to_
             url: target.url, applyUrl, ats: target.ats, source: target.source, status, mode, idempotencyKey,
             dedupeKey: fingerprint(target), matchScore: target.matchScore, matchWhy: target.match ? target.match.why : "",
             resume: resume ? resume._id : null, resumeFileName: resume ? resume.fileName : "",
-            nextAction: status === "ready_to_apply" ? "Waiting for the laptop worker" : "Review and queue",
+            nextAction: status === "ready_to_apply" ? "Waiting for its turn" : "Review and queue",
             logs: [logLine("info", "created", `Tracked from ${target.source} (${target.ats}); score ${target.matchScore ?? "n/a"}`)]
         });
         await JobPosting.updateOne({ _id: target._id }, { $set: { status: "applying" } });
@@ -339,14 +339,14 @@ async function recover(now = Date.now()) {
         const ids = (a.pendingQuestions || []).map((q) => q.questionId).filter(Boolean);
         if (!ids.length) continue;
         const open = await LiQuestion.countDocuments({ _id: { $in: ids }, status: "pending" });
-        if (!open) { await move(a.owner, a._id, "ready_to_apply", "system", { from: "needs_input", extra: { pendingQuestions: [], attempts: 0, nextAction: "Waiting for the laptop worker" }, note: "your answers arrived" }).catch(() => {}); released++; }
+        if (!open) { await move(a.owner, a._id, "ready_to_apply", "system", { from: "needs_input", extra: { pendingQuestions: [], attempts: 0, nextAction: "Waiting for its turn" }, note: "your answers arrived" }).catch(() => {}); released++; }
     }
     return { submitInterrupted: stuckSubmit.length, requeued: stuck.length, released };
 }
 
 async function setStatus(owner, id, to, { note = "" } = {}) {
     const extra = {};
-    if (to === "ready_to_apply") Object.assign(extra, { attempts: 0, error: null, "approval.approvedAt": null, "approval.approvedHash": "", nextAction: "Waiting for the laptop worker" });
+    if (to === "ready_to_apply") Object.assign(extra, { attempts: 0, error: null, "approval.approvedAt": null, "approval.approvedHash": "", nextAction: "Waiting for its turn" });
     if (to === "submitted") Object.assign(extra, { "submission.outcome": "confirmed_by_you", "submission.confirmedAt": new Date() });
     if (to === "withdrawn") Object.assign(extra, { "lease.worker": "", "lease.until": null });
     return move(owner, id, to, "user", { extra, note: note || "changed on the website" });

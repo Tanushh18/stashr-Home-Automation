@@ -46,7 +46,19 @@ const profile = require("../utils/jobs/profile");
 const resumeParse = require("../utils/jobs/resumeParse");
 const ai = require("../utils/jobs/aiOrchestrator");
 const emailLink = require("../utils/jobs/emailLink");
-const { sha, workplaceOf } = require("../utils/jobs/text");
+const crypto = require("crypto");
+const { workplaceOf } = require("../utils/jobs/text");
+/** SHA-256 of a file's bytes (what the tablet and the laptop check the download against). */
+const fileSha = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
+const bytesOf = (data) => Buffer.from(data && data.buffer ? data.buffer : data || []);
+/** The resume a worker is given, with its checksum taken from the bytes (resumes saved before 12 Dec 2026 stored a wrong one: repaired here). */
+async function workerResume(owner, id) {
+    const r = await CandidateResume.findOne({ _id: id, owner }).select("+data fileName mime sha256 size kind").lean();
+    if (!r) return null;
+    const data = bytesOf(r.data), real = fileSha(data);
+    if (r.sha256 !== real) await CandidateResume.updateOne({ _id: r._id }, { $set: { sha256: real } });
+    return { ...r, data, sha256: real };
+}
 const li = require("../utils/linkedin");
 const brain = require("../utils/liBrain");
 
@@ -205,7 +217,7 @@ async function saveResume(owner, b) {
     const buf = Buffer.from(String(b.dataBase64 || ""), "base64");
     let read;
     try { read = resumeParse.readResume(buf, fileName); } catch (e) { return no(400, e.message, e.code || "corrupt"); }
-    const hash = sha(buf);
+    const hash = fileSha(buf);
     if (await CandidateResume.exists({ owner, sha256: hash })) return no(409, "This exact file is already uploaded.", "duplicate");
     const parsed = resumeParse.parseResume(read.text);
     const primary = b.primary === true || (await CandidateResume.countDocuments({ owner })) === 0;
@@ -475,7 +487,7 @@ router.post("/jobs/worker/claim", workerLimiter, workerAuth, async (req, res) =>
         const a = await apps.claim(wOwner(req), req.worker.id, { ats: Array.isArray((req.body || {}).ats) ? req.body.ats : null, id });
         if (!a) return res.json({ application: null });
         const p = a.posting ? await JobPosting.findById(a.posting).select("title company location country description workplace").lean() : null;
-        const r = a.resume ? await CandidateResume.findById(a.resume).select("fileName sha256 size kind").lean() : null;
+        const r = a.resume ? await workerResume(wOwner(req), a.resume) : null;
         res.json({ application: { id: String(a._id), status: a.status, applyUrl: a.applyUrl, url: a.url, ats: a.ats, company: a.company, title: a.title, location: a.location, country: a.country || (p && p.country) || "", mode: a.mode, attempts: a.attempts, approval: a.approval || null, reviewHash: a.progress && a.progress.reviewHash },
             resume: r ? { id: String(r._id), fileName: r.fileName, sha256: r.sha256, size: r.size, kind: r.kind } : null });
     } catch (e) { fail(res, e, "Claim failed."); }
@@ -484,9 +496,9 @@ router.get("/jobs/worker/applications/:id/resume", workerLimiter, workerAuth, id
     try {
         const a = await apps.leased(wOwner(req), req.params.id, req.worker.id);
         if (!a.resume) return res.status(404).json({ error: "No resume uploaded on the website." });
-        const r = await CandidateResume.findOne({ _id: a.resume, owner: wOwner(req) }).select("+data fileName mime sha256").lean();
+        const r = await workerResume(wOwner(req), a.resume);
         if (!r) return res.status(404).json({ error: "The resume was deleted." });
-        res.set("Content-Type", r.mime).set("X-Resume-Sha256", r.sha256).set("X-Resume-Name", encodeURIComponent(r.fileName)).send(Buffer.from(r.data.buffer || r.data));
+        res.set("Content-Type", r.mime).set("X-Resume-Sha256", r.sha256).set("X-Resume-Name", encodeURIComponent(r.fileName)).send(r.data);
     } catch (e) { fail(res, e, "Could not send the resume."); }
 });
 const wroute = (path, fn) => router.post(`/jobs/worker/applications/:id/${path}`, workerLimiter, workerAuth, idCheck, async (req, res) => {
