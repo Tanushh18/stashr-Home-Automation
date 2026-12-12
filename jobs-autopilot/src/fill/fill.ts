@@ -120,7 +120,8 @@ async function fillTextDate(page: Page | Frame, box: Locator, f: DetectedField, 
     const chosen = page.locator(".react-datepicker__day--selected, .react-datepicker__day[aria-selected=true]").first();
     let calendar = "";
     if (await chosen.count()) calendar = (await chosen.getAttribute("aria-label").catch(() => "")) || "";
-    await box.press("Enter").catch(() => {});
+    // Only an open calendar takes Enter; on a bare text box it would send the whole form.
+    if (calendar) await box.press("Enter").catch(() => {});
     await box.press("Escape").catch(() => {});
     await box.press("Tab").catch(() => {});
     const shown = await box.inputValue().catch(() => "");

@@ -92,7 +92,8 @@ class TabletHost {
                 await this.keys(f, typed, false);
                 await sleep(300);
                 const cal = await this.call<string>("calendarChoice");
-                await this.key("Enter"); await this.key("Escape"); await this.key("Tab");
+                if (cal) await this.key("Enter");
+                await this.key("Escape"); await this.key("Tab");
                 const shown = await this.call<string>("value", f.key);
                 if (cal) {
                     const c = /(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/i.exec(cal);
@@ -205,8 +206,9 @@ class TabletHost {
         let evidence = null;
         if (submit && btn.submit) {
             const before = this.page.url();
+            const beforeSuccess = await this.call<number>("successCount");
             await this.tap(btn.submit.sel);
-            for (let t = 0; t < 20 && !evidence; t++) { await sleep(500); try { await this.install(); evidence = await this.call("confirmation", ats, before); } catch { /* navigating */ } }
+            for (let t = 0; t < 20 && !evidence; t++) { await sleep(500); try { await this.install(); evidence = await this.call("confirmation", ats, before, beforeSuccess); } catch { /* navigating */ } }
         }
         return { blocked: "", results, missing, submit: btn.submit, evidence, ats };
     }

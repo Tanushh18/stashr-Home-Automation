@@ -308,7 +308,8 @@ object JobFormRunner {
                     keysInto(f, typed, tab = false)
                     delay(300)
                     val cal = str("calendarChoice")
-                    key(KeyEvent.KEYCODE_ENTER); key(KeyEvent.KEYCODE_ESCAPE); key(KeyEvent.KEYCODE_TAB)
+                    if (cal.isNotEmpty()) key(KeyEvent.KEYCODE_ENTER)   // only a calendar takes Enter; on a bare box it would send the form
+                    key(KeyEvent.KEYCODE_ESCAPE); key(KeyEvent.KEYCODE_TAB)
                     val shown = str("value", f.key)
                     if (cal.isNotEmpty()) {
                         val c = Regex("(january|february|march|april|may|june|july|august|september|october|november|december)\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})", RegexOption.IGNORE_CASE).find(cal)
@@ -503,6 +504,7 @@ object JobFormRunner {
             val fence = post("submit-intent", JSONObject().put("hash", review.optString("hash")).put("auto", review.optBoolean("auto")))
             if (!fence.optBoolean("ok")) return "not submitted: the server refused (${fence.optString("reason")})"
             val beforeUrl = url()
+            val beforeSuccess = (call("successCount") as? Number)?.toInt() ?: 0
             prefs.edit().putStringSet("clicked", (prefs.getStringSet("clicked", emptySet())!! + id).toList().takeLast(200).toSet()).commit()   // BEFORE the tap
             tap(button.optString("sel"))
             log("tablet", "submit tapped once")
@@ -510,7 +512,7 @@ object JobFormRunner {
             var blockedAfter: JSONObject? = null
             for (t in 0 until 40) {
                 delay(750)
-                evidence = try { obj("confirmation", ats, beforeUrl) } catch (e: Stop) { throw e } catch (e: Exception) { null }
+                evidence = try { obj("confirmation", ats, beforeUrl, beforeSuccess) } catch (e: Stop) { throw e } catch (e: Exception) { null }
                 if (evidence != null) break
                 val bl = (try { call("blockers") } catch (e: Stop) { throw e } catch (e: Exception) { null } as? JSONArray)
                 val hit = bl?.let { b -> (0 until b.length()).map { b.getJSONObject(it) }.firstOrNull { it.optBoolean("fatal") && it.optString("kind") in setOf("captcha", "email_code", "mfa", "login_required", "already_applied", "application_cap") } }

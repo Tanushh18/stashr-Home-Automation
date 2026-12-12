@@ -428,7 +428,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
 
     // One server per minute takes it ("Try again" sets attempts back to 0, so attempts alone would match an old claim for ever).
     if (!await automation.claim(`li-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
-    const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: searchToFind(next), location: next.searchLocation || "", url: next.jobUrl || "", submit: s.submit === true });
+    const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: searchToFind(next), location: next.searchLocation || "", url: next.jobUrl || "", submit: s.submit === true, companySite: next.easyApply === false });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", s.submit ? "Opening it on the tablet" : "Opening it on the tablet (dry run: it stops before Submit)")], $slice: -MAX_EVENTS } } });
     await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + nextApplicationGapMs(s, random, minutesLeft, applicationsLeft)) } });
@@ -467,7 +467,9 @@ async function searchStep(owner, s, tablet, now, every) {
     const lastMs = s.lastSearchAt ? new Date(s.lastSearchAt).getTime() : 0;
     if (!await automation.claim(`li-search:${owner}:${lastMs}:${Math.floor(now / 60000)}`)) return { idle: "another server searches" };
     const window = windowFor(s, pick);
-    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "", window });
+    // Every other search is without the Easy Apply filter, so jobs that apply on the company's own site are found too.
+    const companySite = (Number(s.searchIndex) || 0) % 2 === 1;
+    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "", window, companySite });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, lastSearchAt: new Date(now) } });
     return { searching: pick.keywords, window };
@@ -553,7 +555,7 @@ async function logSummary(owner, days = 7, now = now0()) {
 /** "0-2 Yrs", "3-6 years" -> the lower bound, or null. Pure. */
 function expMinOf(v) { const m = /(\d+)\s*(?:-|to|–)\s*\d+\s*y|(\d+)\+?\s*y/i.exec(String(v || "")); return m ? Number(m[1] || m[2]) : null; }
 
-async function saveFound(owner, { keywords = "", location = "", jobs = [], platform = "linkedin", window = "" } = {}) {
+async function saveFound(owner, { keywords = "", location = "", jobs = [], platform = "linkedin", window = "", companySite = false } = {}) {
     const s = await settingsOf(owner);
     const naukri = platform === "naukri";
     const minScore = naukri ? Math.max(0.35, Number((await require("./naukri").settingsOf(owner)).minScore ?? 0.35)) : Math.max(0.35, Number(s.minScore) || 0.35);
@@ -563,7 +565,7 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         const title = String(raw.title || "").trim().slice(0, 200), company = String(raw.company || "").trim().slice(0, 200);
         if (!title || !company) continue;
         const expMin = expMinOf(raw.experience);
-        let sc = scoreJob({ title, description: raw.description, skills: raw.skills, experience: raw.experience, expMin, easyApply: raw.easyApply !== false }, s);
+        let sc = scoreJob({ title, description: raw.description, skills: raw.skills, experience: raw.experience, expMin, easyApply: companySite || raw.easyApply !== false }, s);
         // Naukri says the experience it wants ("3-6 Yrs"): more than a year above yours is skipped.
         if (naukri && expMin !== null && expMin > years + 1) sc = { score: 0, why: `asks for ${expMin}+ years (you have ${years})` };
         // Naukri: companies in Gurgaon first (your choice). Other cities are not refused, they just wait behind.
@@ -767,6 +769,10 @@ async function onAck(device, ack, now = now0()) {
     } else if (kind === "skipped") {
         await addEvent(job._id, "skipped", note || "Not a fit", { status: "skipped", result: note });
     } else if (kind === "external" || kind === "not_found" || kind === "applied_before") {
+        // The company's own link, as the tablet read it from the page LinkedIn opened: Jobs Autopilot picks it up (importLinkedIn).
+        const link = kind === "external" ? (/https:\/\/[^\s"<>]+/.exec(note) || [])[0] : "";
+        if (link) await LiJob.updateOne({ _id: job._id }, { $set: { applyUrl: link.slice(0, 1000) } });
+        if (kind === "external") await LiSettings.updateOne({ owner: device.owner }, { $set: { nextAt: null } });   // nothing was applied: no gap
         await addEvent(job._id, kind, note, { status: kind === "applied_before" ? "applied" : kind === "external" ? "external" : "failed", result: note });
         if (kind === "not_found" && job.platform !== "naukri") {
             await LiSettings.updateOne({ owner: device.owner }, { $set: { nextAt: null } });

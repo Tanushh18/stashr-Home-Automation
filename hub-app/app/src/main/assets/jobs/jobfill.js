@@ -197,7 +197,9 @@
     };
 
     /** After the one Submit tap: proof the site took it (the adapters' confirmation), or null. */
-    S.confirmation = function (ats, beforeUrl) {
+    /** How many "application received" phrases the page already shows. Taken before the tap: only a NEW one is proof. */
+    S.successCount = function () { return (bodyText(document).match(new RegExp(SUCCESS_TEXT.source, "gi")) || []).length; };
+    S.confirmation = function (ats, beforeUrl, beforeCount) {
         var url = location.href, text = bodyText(document);
         var formGone = !all("form input, form textarea").some(vis);
         if (ats === "greenhouse" && /\/confirmation\b/.test(url)) return { kind: "url", url: url, text: text.slice(0, 200), applicationId: "" };
@@ -207,7 +209,9 @@
             var wt = wd ? textOf(wd) : text;
             if (/application submitted|congratulations|successfully submitted/i.test(wt)) return { kind: "text", url: url, text: wt.slice(0, 200), applicationId: "" };
         }
-        var m = SUCCESS_TEXT.exec(text);
+        // A posting that already says "thank you for your interest" proves nothing while its form is still there unchanged.
+        var fresh = S.successCount() > (beforeCount || 0) || formGone || url !== beforeUrl;
+        var m = fresh ? SUCCESS_TEXT.exec(text) : null;
         var appId = /(application|reference|confirmation)\s*(id|number|no\.?|#)\s*[:#]?\s*([A-Z0-9-]{4,})/i.exec(text);
         if (ats === "ashby") {
             var ashbyGone = !all("[class*=ashby-application-form] input").some(vis);

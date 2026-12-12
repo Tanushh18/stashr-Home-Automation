@@ -61,11 +61,13 @@ object LinkedInRunner {
         val location = args.optString("location").trim()
         // "day": posted in the last 24 hours (newest first); "week": the last 7 days. The server picks it per search.
         val window = args.optString("window").let { if (it == "day" || it == "week") it else "" }
+        // A company-site search leaves the Easy Apply filter off, so jobs that apply on the company's own pages are listed too.
+        val companySite = args.optBoolean("companySite", false)
         // A search that does not open is tried once more from a fresh start (LinkedIn sometimes lands on its feed or a stale tab).
-        try { openSearch(ctx, keywords, location, window) } catch (e: Stop) {
+        try { openSearch(ctx, keywords, location, window, !companySite) } catch (e: Stop) {
             li("search did not open, trying again: ${e.result}")
             LiScreen.svc()?.back(); delay(1_500)
-            openSearch(ctx, keywords, location, window)
+            openSearch(ctx, keywords, location, window, !companySite)
         }
         val found = LinkedHashMap<String, LiScreen.Card>()
         var still = 0
@@ -89,7 +91,7 @@ object LinkedInRunner {
         }
         val list = JSONArray()
         for (c in found.values) list.put(JSONObject().put("title", c.title).put("company", c.company).put("location", c.location).put("posted", c.posted).put("experience", c.experience).put("easyApply", c.easyApply))
-        val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/jobs", JSONObject().put("keywords", keywords).put("location", location).put("window", window).put("jobs", list)) }
+        val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/jobs", JSONObject().put("keywords", keywords).put("location", location).put("window", window).put("companySite", companySite).put("jobs", list)) }
         "Found ${found.size} jobs for “$keywords”${if (window == "week") " (past week)" else if (window == "day") " (last 24 h)" else ""}, ${r.optInt("added")} new"
     }
 
@@ -104,13 +106,14 @@ object LinkedInRunner {
         val jobId = args.optString("jobId")
         val title = args.optString("title"); val company = args.optString("company")
         val submit = args.optBoolean("submit", false)
+        val easyOnly = !args.optBoolean("companySite", false)
         forceRequired.clear()
         suspend fun ev(step: String, note: String) { runStep = step; line("info", "$step: $note"); try { withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/event", JSONObject().put("jobId", jobId).put("step", step).put("note", note)) } } catch (e: Exception) { lw("event failed: ${e.message}") } }
         try {
             // 1. Find the job again: search its title (and then title + company), then the card with this company.
             var card: LiScreen.Card? = null
             for (q in listOf(args.optString("search").ifEmpty { title }, "$title $company")) {
-                openSearch(ctx, q, args.optString("location"))
+                openSearch(ctx, q, args.optString("location"), easyOnly = easyOnly)
                 for (round in 0 until 6) {
                     checkYield()
                     card = LiScreen.cards().firstOrNull { sameJob(it.title, title) && sameCompany(it.company, company) }
@@ -121,7 +124,7 @@ object LinkedInRunner {
             }
             if (card == null) {
                 // Last try: the company's own name with the title, without the Easy Apply filter's sort (older postings).
-                openSearch(ctx, "$company $title", "")
+                openSearch(ctx, "$company $title", "", easyOnly = easyOnly)
                 for (round in 0 until 6) {
                     card = LiScreen.cards().firstOrNull { sameJob(it.title, title) && sameCompany(it.company, company) }
                     if (card != null) break
@@ -140,7 +143,12 @@ object LinkedInRunner {
                 val nodes = LiScreen.everything()
                 easy = LiScreen.byDesc(Regex("Easy Apply to this job"), nodes)
                 if (easy != null) break
-                if (LiScreen.byDesc(Regex("Apply on company website"), nodes) != null) throw Stop("external: Applying is on the company's website (not Easy Apply)")
+                val site = LiScreen.byDesc(Regex("Apply on company website"), nodes)
+                if (site != null) {
+                    val link = companyLink(site)
+                    ev("company_site", if (link.isEmpty()) "The company's link could not be read" else "Read the company's apply link")
+                    throw Stop("external: " + link.ifEmpty { "Applying is on the company's website (not Easy Apply)" })
+                }
                 // No apply button at all: the sheet says "Applied 3 days ago" / "Application submitted" when you applied before.
                 if (System.currentTimeMillis() - start > 5_000 && nodes.any { APPLIED_BEFORE.matches(LiScreen.txt(it)) || APPLIED_BEFORE.matches(LiScreen.desc(it)) }) throw Stop("applied_before: LinkedIn says you already applied")
                 delay(700)
@@ -430,9 +438,33 @@ object LinkedInRunner {
     }
 
     /** Opens LinkedIn's job search, Easy Apply only, newest first; turns the Easy Apply filter on when the link did not. */
-    private suspend fun openSearch(ctx: Context, keywords: String, location: String, window: String = "") {
+    /**
+     * Presses the company-site Apply button and reads the address it opens: LinkedIn shows it in a Chrome tab, whose Share sheet
+     * prints the full link. Nothing is filled or sent there; the tab is closed again. -> the https link, or "".
+     */
+    private suspend fun companyLink(button: AccessibilityNodeInfo): String {
+        val svc = LiScreen.svc() ?: return ""
+        fun nodes() = svc.allRoots().filter { it.packageName?.toString() != LiScreen.PKG }.flatMap { LiScreen.all(it) }
+        fun chrome() = svc.allRoots().any { it.packageName?.toString() == "com.android.chrome" }
+        LiScreen.press(button)
+        if (!waitFor(20_000) { chrome() }) return ""
+        delay(5_000)                                   // the employer's redirects settle on the job's own page
+        var link = ""
+        val share = nodes().firstOrNull { it.isClickable && LiScreen.desc(it).startsWith("Share", true) }
+        if (share != null) {
+            LiScreen.press(share)
+            val url = Regex("https://[^\\s\"<>]+")
+            waitFor(6_000) { link = nodes().firstNotNullOfOrNull { url.matchEntire(LiScreen.txt(it))?.value }.orEmpty(); link.isNotEmpty() }
+            svc.back(); delay(1_000)
+        } else lw("no Share button on the company page")
+        svc.back(); delay(1_500)
+        if (chrome()) nodes().firstOrNull { LiScreen.desc(it).equals("Close tab", true) }?.let { LiScreen.press(it); delay(1_000) }
+        return link
+    }
+
+    private suspend fun openSearch(ctx: Context, keywords: String, location: String, window: String = "", easyOnly: Boolean = true) {
         val posted = when (window) { "day" -> "&f_TPR=r86400"; "week" -> "&f_TPR=r604800"; else -> "" }
-        val url = "https://www.linkedin.com/jobs/search/?keywords=" + Uri.encode(keywords) + (if (location.isNotEmpty()) "&location=" + Uri.encode(location) else "") + "&f_AL=true&sortBy=DD" + posted
+        val url = "https://www.linkedin.com/jobs/search/?keywords=" + Uri.encode(keywords) + (if (location.isNotEmpty()) "&location=" + Uri.encode(location) else "") + (if (easyOnly) "&f_AL=true" else "") + "&sortBy=DD" + posted
         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(LiScreen.PKG).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
         // LinkedIn's own error page ("Something went wrong on our end. Try refreshing the page.") is refreshed once.
         var refreshed = false
@@ -447,7 +479,7 @@ object LinkedInRunner {
         waitFor(10_000) { LiScreen.cards().isNotEmpty() }
         delay(1_000)
         // The app does not always honour the link's Easy Apply filter: the "Easy Apply" chip says whether it is on (its row is checked).
-        if (!easyApplyOn()) {
+        if (easyOnly && !easyApplyOn()) {
             LiScreen.byDesc(Regex("Filter by Easy Apply"))?.let { LiScreen.press(it); waitFor(12_000) { easyApplyOn() }; delay(2_000) }
         }
     }
