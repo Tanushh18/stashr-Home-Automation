@@ -63,7 +63,12 @@ async function settingsOf(owner) {
 }
 
 /** Is this a place outside your countries? "Remote - Colombia" is; plain "Remote", "Remote - APAC" and an Indian city are not. Pure. */
-function elsewhere(location, countries = ["india"]) {
+const FOREIGN_IN_TITLE = /\b(japan|singapore|australia|new zealand|korea|china|taiwan|philippines|indonesia|vietnam|united states|usa|us only|canada|latam|brazil|mexico|americas|united kingdom|uk|ireland|germany|france|europe|emea|israel)\b/i;
+function elsewhere(location, countries = ["india"], title = "") {
+    // "Engineer (Japan, Singapore)" posted as "Remote, APAC": the title says where you must live.
+    const named = (String(title).match(/\([^)]*\)|\[[^\]]*\]/g) || []).join(" ");
+    const here = /\b(india|bengaluru|bangalore|gurugram|gurgaon|delhi|ncr|noida|mumbai|pune|hyderabad|chennai)\b/i;
+    if (countries.map(lower).includes("india") && FOREIGN_IN_TITLE.test(named) && !here.test(`${location} ${title}`)) return true;
     const wanted = countries.map(lower), found = countryOf(location);
     if (found) return !wanted.includes(found);
     const rest = lower(location).replace(/\b(fully|remote|hybrid|on-?site|work from home|wfh|anywhere|global|worldwide|distributed|flexible|multiple locations?|in|or|and|the|office|apac|asia( pacific)?|emea)\b/g, " ").replace(/[^a-z]+/g, " ").trim();
@@ -90,7 +95,7 @@ function prefilter(p, prefs, maxAgeDays, now = Date.now()) {
     if (!title) return "no title";
     if ((prefs.excludedCompanies || []).some((c) => c && normCompany(c) === normCompany(p.company))) return "excluded company";
     if (p.postedAt && now - new Date(p.postedAt).getTime() > maxAgeDays * 86400000) return "too old";
-    if ((prefs.countries || []).length && elsewhere(p.location, prefs.countries)) return `outside your countries (${p.location})`;
+    if ((prefs.countries || []).length && elsewhere(p.location, prefs.countries, p.title)) return `outside your countries (${p.location})`;
     if (!roleFits(p.title, prefs.targetRoles)) return "title is not a target role";
     if ((prefs.workplaces || []).length && p.workplace !== "unknown" && !prefs.workplaces.includes(p.workplace)) return `${p.workplace} not wanted`;
     if ((prefs.employmentTypes || []).length && p.employmentType && !prefs.employmentTypes.some((t) => lower(p.employmentType).includes(lower(t)))) return "employment type";

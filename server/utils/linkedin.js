@@ -827,14 +827,15 @@ async function notify(owner, html) {
 const MAX_OPEN = 3, MAX_A_DAY = 10;
 
 /** Sends one question to Telegram with the answer box open under it (again only if it was asked more than a day ago). */
-async function askInTelegram(owner, q, job, heading = "LinkedIn needs your answer") {
+async function askInTelegram(owner, q, job, heading = "LinkedIn needs your answer", { blocking = false } = {}) {
     const fresh = await LiQuestion.findById(q._id).lean();
     if (!fresh || fresh.status !== "pending") return false;
     if (fresh.askedAt && Date.now() - new Date(fresh.askedAt).getTime() < 24 * 3600 * 1000) return false;
     const dayStart = new Date(`${new Date(Date.now() + 19800000).toISOString().slice(0, 10)}T00:00:00+05:30`);
     const asked = await LiQuestion.find({ owner, _id: { $ne: fresh._id }, askedAt: { $gte: new Date(Date.now() - 24 * 3600 * 1000) } }).select("status text norm askedAt").lean();
     const open = asked.filter((x) => x.status === "pending");
-    if (open.length >= MAX_OPEN || asked.filter((x) => new Date(x.askedAt) >= dayStart).length >= MAX_A_DAY) return false;
+    // A question that holds back a filled company form is not held back by the day's limit (it still waits for room in the chat).
+    if (open.length >= (blocking ? MAX_OPEN * 2 : MAX_OPEN) || (!blocking && asked.filter((x) => new Date(x.askedAt) >= dayStart).length >= MAX_A_DAY)) return false;
     // The same thing is already in the chat: one answer will settle both.
     const topic = topicOf(fresh.text);
     if (open.some((x) => (topic && topicOf(x.text) === topic) || brain.similarity(x.norm, fresh.norm) >= 0.72)) return false;
@@ -859,10 +860,15 @@ async function askInTelegram(owner, q, job, heading = "LinkedIn needs your answe
 /** The next waiting question (the one most jobs wait for first), when there is room in the chat. */
 async function askNext(owner) {
     const waiting = await LiQuestion.find({ owner, status: "pending" }).lean();
-    waiting.sort((a, b) => (b.jobs || []).length - (a.jobs || []).length || new Date(a.createdAt) - new Date(b.createdAt));
+    const JobApplication = require("../models/jobApplication");
+    const forms = await JobApplication.find({ owner, status: "needs_input" }).select("title company pendingQuestions").lean();
+    const formOf = (q) => forms.find((a) => (a.pendingQuestions || []).some((p) => String(p.questionId) === String(q._id)));
+    waiting.sort((a, b) => Boolean(formOf(b)) - Boolean(formOf(a)) || (b.jobs || []).length - (a.jobs || []).length || new Date(a.createdAt) - new Date(b.createdAt));
     for (const q of waiting) {
+        const form = formOf(q);
+        if (form) { if (await askInTelegram(owner, q, form, "A company application needs your answer", { blocking: true })) return true; continue; }
         const job = await LiJob.findOne({ _id: { $in: q.jobs || [] } }).select("title company").lean()
-            || await require("../models/jobApplication").findOne({ owner, "pendingQuestions.questionId": q._id }).select("title company").lean();
+            || await JobApplication.findOne({ owner, "pendingQuestions.questionId": q._id }).select("title company").lean();
         if (job && await askInTelegram(owner, q, job)) return true;
     }
     return false;

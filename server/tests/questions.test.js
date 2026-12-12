@@ -82,3 +82,10 @@ test("a request to describe your experience is not answered with the number of y
     assert.equal(re.test("what is your total experience?"), true);
     assert.equal(re.test("please share your total years of experience"), true);
 });
+
+test("a title that names other countries keeps a remote job out", () => {
+    const { elsewhere } = require("../utils/jobs/discovery");
+    assert.equal(elsewhere("Remote, APAC", ["india"], "Software Engineer - Logging (Japan, Singapore)"), true);
+    assert.equal(elsewhere("Remote, APAC", ["india"], "Software Engineer - Spark (APAC)"), false);
+    assert.equal(elsewhere("Bangalore", ["india"], "Support Engineer (US Shift)"), false);
+});
