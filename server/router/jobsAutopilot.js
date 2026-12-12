@@ -407,7 +407,8 @@ router.post("/jobs/applications/:id/edit", authenticate, idCheck, writeLimiter, 
 router.get("/jobs/queue", authenticate, async (req, res) => {
     try {
         const owner = req.rootUser._id, LiJob = require("../models/liJob");
-        const start = new Date(); start.setHours(0, 0, 0, 0);
+        // "Today" is the day in India, whatever the server's clock says; LinkedIn jobs carry the day they were applied.
+        const day = new Date(Date.now() + 19800000).toISOString().slice(0, 10), start = new Date(`${day}T00:00:00+05:30`);
         const li = { owner, platform: { $ne: "naukri" } };
         const [company, linkedin, linkedinCount, s, sources, sentToday, sent, applied, appliedToday] = await Promise.all([
             JobApplication.find({ owner, $or: [{ status: { $in: ["filling", "submitting", "ready_to_apply"] } }, { status: "awaiting_approval", "approval.approvedAt": { $ne: null }, "submission.intentAt": null }] }).sort({ status: 1, updatedAt: 1 }).limit(60).select("company title location status matchScore resumeFileName source nextAction").lean(),
@@ -418,7 +419,7 @@ router.get("/jobs/queue", authenticate, async (req, res) => {
             JobApplication.countDocuments({ owner, status: "submitted", "submission.intentAt": { $gte: start } }),
             JobApplication.countDocuments({ owner, status: "submitted" }),
             LiJob.countDocuments({ ...li, status: "applied" }),
-            LiJob.countDocuments({ ...li, status: "applied", updatedAt: { $gte: start } })
+            LiJob.countDocuments({ ...li, status: "applied", day })
         ]);
         const rank = (a) => (a.status === "submitting" ? 0 : a.status === "filling" ? 1 : 2);
         res.json({
