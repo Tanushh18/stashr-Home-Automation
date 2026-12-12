@@ -155,7 +155,14 @@ test("a story question is written on company forms from the resume, without empl
     const text = "I built REST APIs in Python and served a network intrusion detector with Flask and Docker, handling the data preparation, training and serving steps myself.";
     const field = { label: "Describe a feature you drove to resolution.", kind: "textarea", options: [], required: true };
     const profile = { resumeSummary: "Python, Flask, Docker APIs at Acme Corp.", currentCompany: "Acme Corp" };
-    const r = await brain.answerField(field, { profile, bank: [], stories: true, complete: async (sys, prompt) => { seen = prompt; return { text }; } });
+    const r = await brain.answerField(field, { profile, bank: [], stories: true, complete: async (sys, prompt) => { if (/^You check/.test(sys)) return { text: "YES" }; seen = prompt; return { text }; } });
     assert.equal(r.answer, text);
     assert.ok(!seen.includes("Acme"));
+});
+
+test("a story with made-up results is thrown away", async () => {
+    const brain = require("../utils/liBrain");
+    const text = "I added a recommendation engine after users reported irrelevant listings, and after the release engagement showed a noticeable increase in property clicks overall.";
+    const r = await brain.story("Describe an issue you resolved.", { resumeSummary: "Built a recommendation engine." }, async () => ({ text }));
+    assert.equal(r, null);
 });

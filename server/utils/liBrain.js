@@ -351,6 +351,20 @@ const STORY_SYSTEM = "Answer a job application question in the first person, pla
     "If the facts hold no such event, describe the closest real project without claiming the event happened. " +
     "Do not name employers or universities. Reply with the answer text only: no placeholders.";
 
+// Events and results a model adds to make a story sound real: allowed only when the resume itself says them.
+const CLAIMS = /users? (reported|complain|asked|noticed)|customers?|stakeholders?|\bsla\b|metrics?|engagement|feedback|increas|decreas|reduc|improv|faster|noticeabl|\d+\s?(%|percent|x\b)|latency|response time|after (the )?(release|launch|deploy)/gi;
+const CHECK_SYSTEM = "You check an answer against a candidate's facts. Reply YES only if every event, problem, result and tool in the answer is stated in the facts. " +
+    "Anything added, even if plausible, means NO. Reply with one word.";
+
+/** Is every claim in the written answer in the facts? (words first, then a second model reading). Unsure means no. */
+async function grounded(text, facts, complete) {
+    const have = facts.toLowerCase();
+    if ((text.match(CLAIMS) || []).some((w) => !have.includes(w.toLowerCase()))) return false;
+    const r = await complete(CHECK_SYSTEM, `Candidate facts:\n${facts}\n\nAnswer:\n${text}`, { consumer: "linkedin", maxTokens: 20, prefer: "groq" }).catch(() => null);
+    const x = Array.isArray(r) ? r[0] : r;
+    return /^\W*yes\b/i.test(String((x && x.text) || ""));
+}
+
 async function story(question, profile, complete) {
     const facts = factsOf(profile, { cloud: true }), label = String(question).slice(0, 600);
     const r = await (complete || ai.complete)(STORY_SYSTEM, `Candidate facts:\n${facts}\n\nQuestion: ${label}`, { consumer: "linkedin", maxTokens: 500, prefer: "groq" }).catch(() => null);
@@ -358,6 +372,7 @@ async function story(question, profile, complete) {
     const text = String((x && x.text) || "").trim();
     const words = text.split(/\s+/).length;
     if (words < 15 || words > 140 || /^[{[]|\[|https?:|\S@\S|\bunknown\b/i.test(text) || invents(text, `${facts}\n${label}`)) return null;
+    if (!(await grounded(text, facts, complete || ai.complete))) return null;
     return { answer: text, source: "llm", provider: x.provider };
 }
 
