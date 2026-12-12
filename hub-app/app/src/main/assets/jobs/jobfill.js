@@ -488,8 +488,11 @@
         var btn = all("button", box).find(function (b) { return norm(textOf(b)) === norm(value); });
         if (!btn) return { ok: false, shown: "", tap: null, note: 'no button "' + value + '"' };
         var pressed = function () { return btn.getAttribute("aria-pressed") === "true" || /selected|active|isSelected|_active/i.test(btn.className); };
-        if (!pressed()) btn.click();
-        return { ok: pressed(), shown: pressed() ? value : "", tap: pressed() ? null : mark(btn, "yesno") };
+        if (pressed()) return { ok: true, shown: value, tap: null };
+        // React redraws just after the click, not during it (seen on Ashby): the Hub's next look (buttonPressed) sees it.
+        // No tap here: a second press on top of the click is what undid the choice.
+        btn.click();
+        return { ok: pressed(), shown: pressed() ? value : "", tap: null };
     };
     S.buttonPressed = function (key, value) {
         var box = byKey(key)[0];
