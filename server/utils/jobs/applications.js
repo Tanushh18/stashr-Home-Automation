@@ -558,4 +558,12 @@ async function repairEmailStatus(owner, now = Date.now()) {
     return n;
 }
 
-module.exports = { wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+/** Questions a waiting application needs that were set aside without ever reaching you: open again, to be answered or asked. */
+async function reviveQuestions(owner) {
+    const LiQuestion = require("../../models/liQuestion");
+    const ids = (await JobApplication.find({ owner, status: "needs_input" }).select("pendingQuestions").lean()).flatMap((a) => (a.pendingQuestions || []).map((p) => p.questionId)).filter(Boolean);
+    if (!ids.length) return 0;
+    return (await LiQuestion.updateMany({ _id: { $in: ids }, owner, status: "ignored", askedAt: null }, { $set: { status: "pending", ignoredReason: "", source: "telegram", autoResolvingAt: null }, $unset: { answer: "" } })).modifiedCount;
+}
+
+module.exports = { reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

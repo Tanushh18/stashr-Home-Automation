@@ -51,4 +51,12 @@ describe("questions", () => {
         const fourth = await q("Something else entirely");
         assert.equal(await li.askInTelegram(owner, fourth, { title: "T", company: "C" }), false);
     });
+
+    test("a question a waiting application needs, set aside without reaching you, opens again", async () => {
+        const apps = require("../utils/jobs/applications"), JobApplication = require("../models/jobApplication");
+        const a = await q("Are you subject to any employment agreements?", { status: "ignored", ignoredReason: "No model answer" });
+        await JobApplication.collection.insertOne({ owner, status: "needs_input", pendingQuestions: [{ questionId: a._id }] });
+        assert.equal(await apps.reviveQuestions(owner), 1);
+        assert.equal((await LiQuestion.findById(a._id)).status, "pending");
+    });
 });
