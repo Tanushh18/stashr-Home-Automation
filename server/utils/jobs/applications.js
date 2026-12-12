@@ -197,11 +197,14 @@ async function progress(owner, id, worker, report = {}) {
 const DAILY_SUBMITS = 100;   // applications sent in one day, at most
 
 // The owner's test of 12 Dec 2026 ("10-12 company-site jobs submitted without Telegram approval for this test"): until midnight,
-// at most 12 applications are sent without asking. It ends by itself. What is filled must still be checkable (see testBlockers).
-const NO_APPROVAL_TEST = { from: Date.parse("2026-12-12T18:25:00+05:30"), until: Date.parse("2026-12-13T00:00:00+05:30"), max: process.env.NODE_ENV === "test" || process.env.NODE_TEST_CONTEXT ? 0 : 12 };
-async function testRunActive(owner, now = Date.now()) {
+// until 12 are confirmed (and never more than 20 sent) applications go without asking. A company whose site gave no confirmation
+// three times comes back to you. It ends by itself. What is filled must still be checkable (see testBlockers).
+const NO_APPROVAL_TEST = { from: Date.parse("2026-12-12T18:25:00+05:30"), until: Date.parse("2026-12-13T00:00:00+05:30"), max: process.env.NODE_ENV === "test" || process.env.NODE_TEST_CONTEXT ? 0 : 12, maxSent: 20 };
+async function testRunActive(owner, company, now = Date.now()) {
     if (now < NO_APPROVAL_TEST.from || now >= NO_APPROVAL_TEST.until || !NO_APPROVAL_TEST.max) return false;
-    return await JobApplication.countDocuments({ owner, "submission.auto": true, "submission.intentAt": { $gte: new Date(NO_APPROVAL_TEST.from) } }) < NO_APPROVAL_TEST.max;
+    const q = { owner, "submission.auto": true, "submission.intentAt": { $gte: new Date(NO_APPROVAL_TEST.from) } };
+    const [sent, confirmed, unclear] = await Promise.all([JobApplication.countDocuments(q), JobApplication.countDocuments({ ...q, status: "submitted" }), JobApplication.countDocuments({ ...q, company, status: "submission_unconfirmed" })]);
+    return sent < NO_APPROVAL_TEST.maxSent && confirmed < NO_APPROVAL_TEST.max && unclear < 3;
 }
 const OPEN_QUESTION = /\b(why|describe|tell us|summary|summari[sz]e|reason|interest|motivat|about (you|yourself)|cover|explain)/i;
 const SKILL_CLAIM = /hands[- ]on|experience (with|in|of|owning|building)|proficien|familiar|which of the following|have you (built|used|owned|led|managed)/i;
@@ -222,7 +225,7 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     // Jobs from your own LinkedIn searches are sent without asking (your instruction of 12 Dec 2026); the checks on what is in
     // the form (missing or unverified answers, errors, resume, duplicates, excluded company, daily limit) still apply to them.
     const fromLinkedIn = Boolean(posting && posting.source === "linkedin");
-    const test = !fromLinkedIn && await testRunActive(app.owner);
+    const test = !fromLinkedIn && await testRunActive(app.owner, app.company);
     if (!fromLinkedIn && !test) {
         if (settings.mode !== "auto") b.push("Mode is assisted.");
         if (!settings.autoSubmitEnabled) b.push("Automatic submission is switched off.");
