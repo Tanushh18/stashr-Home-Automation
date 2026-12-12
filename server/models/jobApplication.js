@@ -56,6 +56,8 @@ const jobApplicationSchema = new mongoose.Schema({
         blockers: { type: [{ kind: String, text: String, _id: false }], default: [] },
         reviewHash: { type: String, default: "" }, reviewParts: { type: [String], default: [] }, autoGrantedHash: { type: String, default: "" }, at: { type: Date, default: null }
     },
+    // The answers put in on the first fill (field label -> value), used again on every refill so an approved form stays the same.
+    answerCache: { type: [{ _id: false, label: String, value: String }], default: [] },
     pendingQuestions: { type: [{ questionId: mongoose.Schema.Types.ObjectId, text: String, kind: String, options: [String], reason: String, _id: false }], default: [] },
     approval: { requestedAt: Date, approvedAt: Date, approvedHash: String, approvedBy: String, rejectedAt: Date, note: String },
     submission: {

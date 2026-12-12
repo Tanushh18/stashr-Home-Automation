@@ -509,6 +509,7 @@ wroute("answers", async (req, owner, id, worker, b) => {
     const a = await apps.leased(owner, id, worker);
     const s = await discovery.settingsOf(owner);
     const r = await fieldAnswers.answerFields(owner, { fields: Array.isArray(b.fields) ? b.fields : [], job: { title: a.title, company: a.company, country: a.country, location: a.location }, settings: s });
+    await apps.keepAnswers(a, r.answers);
     // Questions only you can answer go to Telegram (the same flow as LinkedIn's), without holding the worker up.
     if (r.pending.length) (async () => { for (const q of r.pending) { try { await li.askInTelegram(owner, { _id: q.questionId }, { title: a.title, company: a.company }, "A job application needs your answer"); } catch { /* optional */ } } })();
     return r;

@@ -224,12 +224,17 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
 async function reachedReview(owner, id, worker, { fields = [], answerBlockers = [], missingRequired = [], validationErrors = [], resumeUploaded = false, resumeSha = "", pendingQuestions = [], settings }) {
     const app = await leased(owner, id, worker);
     const hash = reviewHash({ fields, resumeSha });
-    // What each reviewed answer was (hashed), so an approved form that differs on refill says which field changed.
-    const parts = fields.filter((f) => f.action === "fill").map((f) => `${sha(String(f.value ?? "")).slice(0, 10)}|${String(f.label || "").slice(0, 80)}`);
-    if (app.approval && app.approval.approvedAt && app.approval.approvedHash !== hash) {
-        const before = new Set((app.progress && app.progress.reviewParts) || []);
-        const changed = parts.filter((p) => !before.has(p)).map((p) => p.slice(11));
-        await log(id, "warn", "approval", `The form differs from the one you approved: ${changed.join("; ").slice(0, 300) || "fields added or removed"}`);
+    // What each reviewed answer was (label and hashed value): the same list is the same form, even when the page gave a field a new
+    // internal key on this load. Without this an approved application asked for approval again after every refill.
+    const parts = fields.filter((f) => f.action === "fill" || f.action === "upload_resume").map((f) => `${sha(String(f.value ?? "")).slice(0, 10)}|${String(f.label || "").slice(0, 80)}`).sort();
+    const before = (app.progress && app.progress.reviewParts) || [];
+    const approved = Boolean(app.approval && app.approval.approvedAt);
+    const same = approved && before.length > 0 && JSON.stringify([...before]) === JSON.stringify(parts);
+    if (same && app.approval.approvedHash !== hash) await JobApplication.updateOne({ _id: id }, { $set: { "approval.approvedHash": hash, "progress.reviewHash": hash } });
+    if (approved && !same && app.approval.approvedHash !== hash) {
+        const old = new Set(before);
+        const changed = parts.filter((p) => !old.has(p)).map((p) => p.slice(11));
+        await log(id, "warn", "approval", `The form differs from the one you approved: ${changed.join("; ").slice(0, 300) || "fields removed"}`);
     }
     await JobApplication.updateOne({ _id: id }, { $set: { "progress.reviewParts": parts } });
     if (pendingQuestions.length || missingRequired.length) {
@@ -237,7 +242,7 @@ async function reachedReview(owner, id, worker, { fields = [], answerBlockers = 
         return { action: "needs_input", hash, blockers: missingRequired.map((m) => `Missing: ${m}`) };
     }
     // Already approved for exactly this state: go.
-    if (app.approval && app.approval.approvedAt && app.approval.approvedHash === hash) return { action: "submit", hash, blockers: [] };
+    if (approved && (same || app.approval.approvedHash === hash)) return { action: "submit", hash, blockers: [] };
     const blockers = await autoSubmitBlockers(app.toObject(), settings, { fields, answerBlockers, missingRequired, validationErrors, resumeUploaded });
     if (!blockers.length) {
         // Auto-submit is granted for exactly this reviewed state; submitIntent(auto) checks the same hash.
@@ -249,8 +254,23 @@ async function reachedReview(owner, id, worker, { fields = [], answerBlockers = 
     if (app.status !== "awaiting_approval") {
         await move(owner, id, "awaiting_approval", "worker", { from: app.status, extra: { "progress.reviewHash": hash, "approval.requestedAt": new Date(), "approval.approvedAt": null, "approval.approvedHash": "", nextAction: "Approve it in Telegram (✅ Submit)" }, note: blockers.slice(0, 3).join(" ") });
     } else await JobApplication.updateOne({ _id: id }, { $set: { "progress.reviewHash": hash } });
-    if (askAgain) require("./telegramApproval").ask(owner, id).catch(() => {});
+    // At most two messages for one application: a form that keeps changing is not asked about again and again.
+    const asked = (app.logs || []).filter((l) => /^Approval asked/.test(l.msg || "")).length;
+    if (askAgain && asked < 2) require("./telegramApproval").ask(owner, id).catch(() => {});
     return { action: "wait_approval", hash, blockers };
+}
+
+/** Answers already used for this application win over newly generated ones (AI wording differs each time); new ones are kept. */
+async function keepAnswers(app, answers) {
+    const cache = new Map((app.answerCache || []).map((c) => [c.label, c.value]));
+    let added = false;
+    for (const x of answers) {
+        if (x.action !== "fill" || !x.label || x.value === null || x.value === undefined) continue;
+        const label = String(x.label).slice(0, 200);
+        if (cache.has(label)) x.value = cache.get(label);
+        else { cache.set(label, String(x.value)); added = true; }
+    }
+    if (added) await JobApplication.updateOne({ _id: app._id }, { $set: { answerCache: [...cache].slice(0, 120).map(([label, value]) => ({ label, value })) } });
 }
 
 async function approve(owner, id, hash, who = "web") {
@@ -361,4 +381,4 @@ async function setStatus(owner, id, to, { note = "" } = {}) {
     return move(owner, id, to, "user", { extra, note: note || "changed on the website" });
 }
 
-module.exports = { MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+module.exports = { MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

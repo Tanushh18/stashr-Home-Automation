@@ -21,6 +21,7 @@ const emailLink = require("./emailLink");
 
 const tablet = require("./tablet");
 
+const LINE_MAX = 10;
 const LINKEDIN_MIN_SCORE = 0.5;          // LinkedIn's own match (0-1) a company-site job from LinkedIn needs to be queued
 const LEASE_ID = "jobs-autopilot";
 // The tick runs every minute (utils/homeSweep.js) and renews the lease; a short lease means that after a deploy the new server
@@ -40,8 +41,14 @@ async function lease(now = Date.now()) {
 async function autoQueue(owner, settings, now = Date.now()) {
     if (!settings.autoQueue) return 0;
     const start = new Date(now); start.setHours(0, 0, 0, 0);
-    const queuedToday = await JobApplication.countDocuments({ owner, createdAt: { $gte: start } });
-    const room = Math.max(0, settings.dailyLimit - queuedToday);
+    // The daily limit is on applications sent. New jobs keep joining while fewer than 10 are waiting in line or for your approval;
+    // ones that failed or need your answer do not block them (at most 3 × the limit are queued in a day).
+    const [sent, inLine, queuedToday] = await Promise.all([
+        JobApplication.countDocuments({ owner, "submission.intentAt": { $gte: start } }),
+        JobApplication.countDocuments({ owner, status: { $in: ["ready_to_apply", "filling", "awaiting_approval"] } }),
+        JobApplication.countDocuments({ owner, createdAt: { $gte: start } })
+    ]);
+    const room = Math.max(0, Math.min(settings.dailyLimit - sent, LINE_MAX - inLine, settings.dailyLimit * 3 - queuedToday));
     if (!room) return 0;
     // LinkedIn jobs that apply on the company site first (they came from your own LinkedIn searches; LinkedIn's match is kept as
     // sourceScore because the tablet sees no description there), then the company boards' best matches.
@@ -69,7 +76,7 @@ async function tickAll(now = Date.now()) {
     for (const s of accounts) {
         try { out.followUps = (out.followUps || 0) + await emailLink.followUps(s.owner, now); } catch (e) { console.log("[jobs] follow-ups failed:", e.message); }
         // LinkedIn's company-site jobs join the line; then the next application goes to the tablet (utils/jobs/tablet.js).
-        try { if (await tablet.importLinkedIn(s.owner, s, now)) await autoQueue(s.owner, s, now); } catch (e) { console.log("[jobs] LinkedIn import failed:", e.message); }
+        try { await tablet.importLinkedIn(s.owner, s, now); await autoQueue(s.owner, s, now); } catch (e) { console.log("[jobs] LinkedIn import failed:", e.message); }
         try { const r = await tablet.dispatch(s.owner, s, now); if (r.sent) out.sentToTablet = (out.sentToTablet || 0) + 1; } catch (e) { console.log("[jobs] tablet dispatch failed:", e.message); }
     }
     if (!discovering) {

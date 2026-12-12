@@ -874,6 +874,16 @@ describe("the tablet fills company-site forms", () => {
         await HomeDevice.deleteMany({ owner }); await hub();
         const d = await tablet.dispatch(owner, { applyOn: "tablet" }, NOW);
         assert.equal(d.sent, String(a._id), `an approved application goes back to the tablet: ${JSON.stringify(d)}`);
+        // Refilled: the page gave the field a new key and the model worded nothing differently -> the same form, so it submits.
+        await JobApplication.updateOne({ _id: a._id }, { $set: { status: "filling", "lease.worker": "tablet", "lease.until": new Date(Date.now() + 60000) } });
+        const refill = await apps.reachedReview(owner, a._id, "tablet", { fields: [{ ...fields[0], key: "other-id" }], answerBlockers: ["Assisted mode"], resumeUploaded: true, resumeSha: "abc", settings: (await discovery.settingsOf(owner)).toObject() });
+        assert.equal(refill.action, "submit");
+        assert.equal((await JobApplication.findById(a._id).lean()).approval.approvedHash, refill.hash);
+        const first = [{ action: "fill", label: "Why us?", value: "Because A" }], second = [{ action: "fill", label: "Why us?", value: "Because B" }];
+        await apps.keepAnswers(await JobApplication.findById(a._id).lean(), first);
+        await apps.keepAnswers(await JobApplication.findById(a._id).lean(), second);
+        assert.equal(second[0].value, "Because A", "a refill uses the answer you saw");
+        await JobApplication.updateOne({ _id: a._id }, { $set: { status: "awaiting_approval" } });
         const b = await ready();
         assert.match(await tg.answer(owner, { id: String(b._id), hash: "abcdef", choice: "s" }), /nothing to approve/, "only a filled form waiting for approval can be approved");
         assert.match(await tg.answer(owner, { id: String(b._id), hash: "abcdef", choice: "x" }), /Skipped/);
