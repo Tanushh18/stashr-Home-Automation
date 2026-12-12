@@ -224,6 +224,19 @@ router.put("/linkedin/settings", authenticate, writeLimiter, async (req, res) =>
     } catch (e) { fail(res, e, "Could not save the settings."); }
 });
 
+// A suggested answer for a story question. It is shown in the box; nothing is saved until you send it.
+router.post("/linkedin/questions/:id/draft", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const owner = req.rootUser._id;
+        const q = await LiQuestion.findOne({ _id: req.params.id, owner }).lean();
+        if (!q) return res.status(404).json({ error: "Unknown question." });
+        const told = await require("../utils/liBrain").story(q.text, li.profileOf(await li.settingsOf(owner)));
+        const text = told && told.answer;
+        if (!text) return res.status(503).json({ error: "The model gave no draft. Try again." });
+        res.json({ draft: text });
+    } catch (e) { fail(res, e, "Could not write a draft."); }
+});
+
 router.post("/linkedin/questions/:id/suggest", authenticate, writeLimiter, async (req, res) => {
     try {
         if (!validId(req.params.id)) return res.status(400).json({ error: "Bad id." });

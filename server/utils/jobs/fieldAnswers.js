@@ -250,7 +250,7 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         // Everything else: the shared answer model (bank -> rules -> AI, never personal guesses).
         const bf = { label: f.label, kind: brainKind(f), options: f.options, required: f.required, value: f.value };
         let r;
-        try { r = await withinBudget(bf, { profile, bank, complete, consensus: true, job }, deadline); }
+        try { r = await withinBudget(bf, { profile, bank, complete, consensus: true, job, stories: true }, deadline); }
         catch (e) { r = { skip: true, discard: true, reason: `Answer model failed: ${e.message}` }; }
         if (category === "legal" && r && !r.skip && !BANK_SOURCES.has(r.source)) r = { skip: true, discard: true, reason: "Legal declarations are answered only from your own saved answers." };
         if (r && !r.skip && r.answer !== undefined && r.answer !== null) {

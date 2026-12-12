@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { getCompanyApplication, approveCompanyApplication, skipCompanyApplication, answerLinkedInQuestion } from "../../api/client";
+import { getCompanyApplication, approveCompanyApplication, skipCompanyApplication, answerLinkedInQuestion, draftLinkedInAnswer } from "../../api/client";
 import { Section } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
 import CompanyApplicationDetail from "./CompanyApplicationDetail";
@@ -53,6 +53,10 @@ function QuestionCard({ q, onChanged }) {
     catch (e) { toast.error(errorMessage(e)); }
     finally { setBusy(false); }
   };
+  // A written question gets its suggestion by itself; whatever you typed is left alone.
+  useEffect(() => {
+    if (!q.options.length && q.text.length > 60) draftLinkedInAnswer(q.id).then((r) => setValue((v) => v || r.draft)).catch(() => {});
+  }, [q.id, q.options.length, q.text]);
   return (
     <article className="job-ask">
       <header><strong>{q.text}</strong></header>
@@ -60,7 +64,7 @@ function QuestionCard({ q, onChanged }) {
         <footer>{q.options.map((o) => <button key={o} className="rd-btn" disabled={busy} onClick={() => send(o)}>{o}</button>)}</footer>
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); send(value); }}>
-          <input className="wa-input" value={value} onChange={(e) => setValue(e.target.value)} placeholder="Your answer" />
+          <textarea className="wa-input" rows={value.length > 90 ? 6 : 2} value={value} onChange={(e) => setValue(e.target.value)} placeholder="Your answer" />
           <button className="rd-btn rd-btn--primary" disabled={busy || !value.trim()}>Send</button>
         </form>
       )}

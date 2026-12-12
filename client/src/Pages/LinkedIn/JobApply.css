@@ -171,7 +171,7 @@ button.job-count-tile { font: inherit; color: inherit; cursor: pointer; text-ali
 .job-ask { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; overflow-wrap: anywhere; }
 .job-ask header { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
 .job-ask footer, .job-ask form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.job-ask form .wa-input { flex: 1; min-width: 200px; }
+.job-ask form .wa-input { flex: 1 0 100%; min-width: 0; resize: vertical; }
 .job-ask__answers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 8px 14px; max-height: 320px; overflow-y: auto; margin: 0 0 12px; }
 .job-ask__answers dt { font-size: .74rem; opacity: .65; }
 .job-ask__answers dd { margin: 0; font-weight: 600; }

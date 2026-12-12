@@ -343,7 +343,25 @@ async function essay(field, profile, job = {}, complete) {
     return { answer: text, source: "llm", provider: x.provider };
 }
 
-async function rawAnswer(field, { profile, bank, complete, consensus = false, job } = {}) {
+// A story question ("an issue you drove to resolution"): written from the real work in the resume, with no made-up event.
+// Filled by itself only on company forms, which wait for your Submit; elsewhere it is shown in the box for you to send.
+const STORY = /describe|tell (us|me) about|what (was|is) the (hardest|most)|walk (us|me) through|share an? (example|experience|time)|what challenges|how did you/i;
+const STORY_SYSTEM = "Answer a job application question in the first person, plain, at most 120 words. " +
+    "Describe only real work and projects from the Candidate facts: what was built and how. Invent no incident, bug, cause, outcome, number, team or tool. " +
+    "If the facts hold no such event, describe the closest real project without claiming the event happened. " +
+    "Do not name employers or universities. Reply with the answer text only: no placeholders.";
+
+async function story(question, profile, complete) {
+    const facts = factsOf(profile, { cloud: true }), label = String(question).slice(0, 600);
+    const r = await (complete || ai.complete)(STORY_SYSTEM, `Candidate facts:\n${facts}\n\nQuestion: ${label}`, { consumer: "linkedin", maxTokens: 500, prefer: "groq" }).catch(() => null);
+    const x = Array.isArray(r) ? r[0] : r;
+    const text = String((x && x.text) || "").trim();
+    const words = text.split(/\s+/).length;
+    if (words < 15 || words > 140 || /^[{[]|\[|https?:|\S@\S|\bunknown\b/i.test(text) || invents(text, `${facts}\n${label}`)) return null;
+    return { answer: text, source: "llm", provider: x.provider };
+}
+
+async function rawAnswer(field, { profile, bank, complete, consensus = false, job, stories = false } = {}) {
     const n = norm(field.label);
     if (!n) return { skip: true };
 
@@ -354,6 +372,10 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
     if (!bestMatch(bank, n, field.kind)) {
         const written = await essay(field, profile, job, complete);
         if (written) return written;
+        if (stories && field.kind === "textarea" && STORY.test(field.label) && !PERSONAL.test(field.label)) {
+            const told = await story(field.label, profile, complete);
+            if (told) return told;
+        }
     }
 
     // For a multi-select skills field, select only skills explicitly present in the resume/skill map.
@@ -535,4 +557,4 @@ function learnTitles(jobs, protect = []) {
     return { weights, avoid, liked: Object.values(good).length ? jobs.filter((j) => j.status === "applied" || j.status === "ready").length : 0 };
 }
 
-module.exports = { vote, askAll, learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };
+module.exports = { story, vote, askAll, learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };
