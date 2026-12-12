@@ -400,6 +400,9 @@ async function handleUpdate(hookId, secret, update) {
   if (!light) return;
   const state = await readState(light);
   if (!state || !state.hookSecret || typeof secret !== "string" || secret.length !== state.hookSecret.length || !crypto.timingSafeEqual(Buffer.from(secret), Buffer.from(state.hookSecret))) return;
+  // Pictures, audio, song links and "/video" from the linked chat make videos (utils/videoStudio).
+  const chat = (update?.callback_query?.message || update?.message)?.chat?.id;
+  if (state.chatId && String(chat) === String(state.chatId) && require("./videoStudio").take(light._id, state, update, { pinPending: pendingOf(state)?.kind === "pin" })) return;
   if (update?.callback_query) {
     const data = String(update.callback_query.data || "");
     // A LinkedIn question's answer button ("li:<question>:<option>"): saved in the answer bank, waiting jobs go back in line.

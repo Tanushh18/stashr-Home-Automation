@@ -151,6 +151,17 @@ describe("telegram: when the bot speaks on its own", () => {
     expect(asked.length).toBe(2);
   });
 
+  test("pictures from the linked chat go to the video maker; another chat's do not", async () => {
+    const studio = require("../utils/videoStudio"), real = studio.take, taken = [];
+    studio.take = (owner, state, update) => { taken.push(update); return true; };
+    try {
+      const photo = (chat) => ({ message: { message_id: 3, chat: { id: chat }, from: { first_name: "T" }, photo: [{ file_id: "p" }] } });
+      await bot.handleUpdate(HOOK, SECRET, photo(777));
+      await bot.handleUpdate(HOOK, SECRET, photo(1));
+      expect(taken.length).toBe(1);
+    } finally { studio.take = real; }
+  });
+
   test("/updates shows the choices, and the buttons change the mode", async () => {
     users = [makeUser({ chatId: 777 })];
     await bot.handleUpdate(HOOK, SECRET, msg("/updates"));

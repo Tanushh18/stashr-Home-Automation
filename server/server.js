@@ -33,6 +33,8 @@ const server = app.listen(PORT, () =>
     require("./utils/dealml/runner").start();
     // Connected Google Sheets (Meta lead forms) -> leads in this database, every tab, new numbers only.
     require("./utils/leadSheetSync").start();
+    // Videos asked for in Telegram that a restart interrupted are made again.
+    require("./utils/videoStudio").start();
     // The in-house Jarvis model reads its fixed prompt once now, so the first question is fast (utils/jarvisLLM.js warm).
     setTimeout(() => require("./utils/jarvisLLM").warm().catch(() => {}), 15 * 1000).unref();
     // Jarvis's voice helper (Microsoft voices) starts now too: otherwise the tablet's first answer after a restart waited for it.
