@@ -216,7 +216,7 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
     // a non-empty UNKNOWN response, so every Groq key and other configured cloud provider gets a chance.
     if (!local && complete === ai.complete) {
         const responses = await complete(SYSTEM, prompt, {
-            maxTokens: 220, prefer: "groq", exclude: "local", consumer: "linkedin", collectAll: true
+            maxTokens: 220, prefer: "groq", exclude: "local", consumer: "linkedin"
         }).catch(() => null);
         for (const response of (Array.isArray(responses) ? responses : responses ? [responses] : [])) {
             const answer = parse(response);
@@ -278,21 +278,32 @@ function vote(answers, kind) {
     return { answer: pick.answer, provider: `${answers.map((a) => a.provider).join("+")} (${CHOICE.has(kind) ? best.length : 1} of ${answers.length} agree)` };
 }
 
-/** Company forms: ask all of them, the cloud (Groq first) and each local model, and go by what they agree on. */
-async function askAll(field, profile, bank, { localMs = 30000, completeAll = ai.complete, localModels = ai.localModels } = {}) {
-    const answers = [];
-    const collect = async (prompt, opts) => {
+/**
+ * One cloud answer (one Groq key; the next only when it fails), with this server's model as the check. Choices and numbers: when
+ * the local model has its own grounded answer and it differs, the question is yours. No cloud reply at all: the local answer.
+ * A cloud model that answered "not sure" is not overruled by the small local one.
+ */
+async function askAll(field, profile, bank, { localMs = 20000, completeAll = ai.complete, localModels = ai.localModels } = {}) {
+    let replied = false;
+    const one = async (prompt, opts) => {
         const r = await completeAll(SYSTEM, prompt, { consumer: "linkedin", ...opts }).catch(() => null);
-        for (const x of Array.isArray(r) ? r : r ? [r] : []) { const a = parseModel(x, prompt, field); if (a) answers.push(a); }
+        const x = Array.isArray(r) ? r[0] : r;
+        if (x && x.text && opts.exclude === "local") replied = true;
+        return parseModel(x, prompt, field);
     };
-    await collect(modelPrompt(field, profile, bank, { cloud: true }), { maxTokens: 220, prefer: "groq", exclude: "local", collectAll: true });
+    const cloud = await one(modelPrompt(field, profile, bank, { cloud: true }), { maxTokens: 220, prefer: "groq", exclude: "local" });
+    const exactKind = CHOICE.has(field.kind) || field.kind === "number";
+    if (cloud && !exactKind) return cloud;      // two written answers cannot be compared; the grounding checks already passed
+    if (!cloud && replied) return null;
     let timer;
-    const locals = (async () => {
-        for (const model of await localModels().catch(() => [])) await collect(modelPrompt(field, profile, bank, { cloud: false }), { maxTokens: 180, only: "local", model });
-    })();
-    await Promise.race([locals, new Promise((resolve) => { timer = setTimeout(resolve, localMs); })]);
+    const local = await Promise.race([
+        (async () => { const [model] = await localModels().catch(() => []); return model ? one(modelPrompt(field, profile, bank, { cloud: false }), { maxTokens: 180, only: "local", model }) : null; })(),
+        new Promise((resolve) => { timer = setTimeout(resolve, localMs, null); })
+    ]);
     clearTimeout(timer);
-    return vote(answers, field.kind);
+    if (!cloud) return local;
+    if (local && norm(String(local.answer)) !== norm(String(cloud.answer))) return null;
+    return { answer: cloud.answer, provider: local ? `${cloud.provider}, checked by local` : cloud.provider };
 }
 
 /**
@@ -386,11 +397,12 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false } =
         return { skip: true, discard: true, reason: "The requested skill or duration is not evidenced by the resume; no experience was invented." };
     }
 
-    if (consensus && !complete) {
-        const all = await askAll(field, profile, bank || []);
-        if (all) return { answer: all.answer, source: "llm", provider: all.provider };
+    if (!complete) {
+        // LinkedIn's page waits less than a company form, so its local check is shorter.
+        const one = await askAll(field, profile, bank || [], { localMs: consensus ? 20000 : 8000 });
+        if (one) return { answer: one.answer, source: "llm", provider: one.provider };
         if (!field.required) return { skip: true };
-        return { skip: true, discard: true, reason: "The models gave no answer they agree on; the field was left for you." };
+        return { skip: true, discard: true, reason: "No model gave an answer the resume supports (or the two disagreed); the field was left for you." };
     }
 
     // Try every configured cloud provider (Groq first, then the others, rotating all configured keys), then local Ollama.

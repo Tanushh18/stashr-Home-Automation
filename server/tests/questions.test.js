@@ -111,3 +111,21 @@ test("a description that names tools the resume does not is refused", async () =
     const r = await brain.answerField(field, { bank: [], profile, complete: made });
     assert.equal(r.answer, undefined);
 });
+
+test("one cloud call per question; the local model checks a choice", async () => {
+    const brain = require("../utils/liBrain"), profile = require("../utils/liSeed").DEFAULT_PROFILE;
+    const field = { label: "Is this kind of work familiar to you?", kind: "choice", options: ["Yes", "No"], required: true };
+    const run = async (cloudText, localText) => {
+        const calls = [];
+        const completeAll = async (_s, prompt, o) => { calls.push(o); const t = o.only === "local" ? localText : cloudText; const evidence = "Total experience"; return t ? { provider: o.only || "groq", text: JSON.stringify({ answer: t, sure: t !== "UNKNOWN", evidence }) } : null; };
+        const r = await brain.askAll(field, profile, [], { completeAll, localModels: async () => ["m1", "m2"] });
+        assert.ok(calls.every((o) => !o.collectAll), "no fan-out over all keys");
+        assert.ok(calls.filter((o) => o.only === "local").length <= 1, "one local model");
+        return r && r.answer;
+    };
+    assert.equal(await run("Yes", "Yes"), "Yes");
+    assert.equal(await run("Yes", "No"), null);
+    assert.equal(await run("Yes", null), "Yes");
+    assert.equal(await run(null, "No"), "No");
+    assert.equal(await run("UNKNOWN", "Yes"), null);
+});
