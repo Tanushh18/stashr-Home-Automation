@@ -12,6 +12,8 @@ import "../Render/RenderDashboard.css";
 import "../WhatsApp/WhatsAppSender.css";
 import "./JobApply.css";
 import CompanyApplications from "./CompanyApplications";
+import JobFacts from "./JobFacts";
+import Paged from "./Paged";
 import JobResumes from "./JobResumes";
 
 const number = (value) => Math.max(0, Number(value) || 0);
@@ -192,7 +194,7 @@ function GmailMonitor({ state, error, loading, onRefresh }) {
           </div>
           <div className="job-email-alerts">
             <h3>Important email alerts</h3>
-            {!state.events?.length ? <p className="wa-muted">No assessment, interview, action-needed or offer emails yet.</p> : state.events.map((event) => (
+            {!state.events?.length ? <p className="wa-muted">No assessment, interview, action-needed or offer emails yet.</p> : <Paged items={state.events} size={5}>{(rows) => rows.map((event) => (
               <article className="job-email-alert" key={event.id}>
                 <div className="job-email-alert__icon">{EMAIL_ICON[event.eventType] || "✉️"}</div>
                 <div className="job-email-alert__body">
@@ -209,7 +211,7 @@ function GmailMonitor({ state, error, loading, onRefresh }) {
                   </div>
                 </div>
               </article>
-            ))}
+            ))}</Paged>}
           </div>
           <p className="wa-muted">Stashr stores only important alert summaries. Rejections are not listed or saved; only their total is counted. Gmail message bodies are processed for matching and then discarded.</p>
         </>
@@ -377,18 +379,26 @@ export default function LinkedInApply() {
         </div>
       </Section>
 
-      <JobResumes />
+      <details className="job-apply-settings">
+        <summary>Resumes, job titles and cities</summary>
+        <JobResumes />
+      </details>
+
+      <JobFacts />
 
       <CompanyApplications />
 
       <GmailMonitor state={gmail} error={gmailError} loading={false} onRefresh={loadGmail} />
 
-      <NaukriCard n={n} onSaved={load} counts={{
-        applied: number(nk.applied),
-        inLine: number(nk.found) + number(nk.queued),
-        ready: number(nk.ready),
-        failed: number(nk.failed)
-      }} />
+      <details className="job-apply-settings">
+        <summary>Naukri</summary>
+        <NaukriCard n={n} onSaved={load} counts={{
+          applied: number(nk.applied),
+          inLine: number(nk.found) + number(nk.queued),
+          ready: number(nk.ready),
+          failed: number(nk.failed)
+        }} />
+      </details>
 
       <details className="job-apply-settings">
         <summary>LinkedIn automation settings</summary>

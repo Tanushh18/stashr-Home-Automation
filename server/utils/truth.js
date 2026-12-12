@@ -115,4 +115,19 @@ function check(question, answer, p = {}, source = "") {
     return { ok: true };
 }
 
-module.exports = { check, capFor, claimed };
+/** The list of information forms are filled from: [{ group, rows: [[label, value, from]] }]. Pure. */
+function factSheet(p) {
+    const R = "Resume", Y = "You", show = (v) => (v === null || v === undefined || v === "" ? "not saved: you are asked" : String(v));
+    const yn = (v) => (v === true ? "Yes" : v === false ? "No" : show(v));
+    const skills = Object.entries(p.skillYears || {}).filter(([, y]) => Number(y) > 0).map(([k, y]) => `${k} ${y}`).join(", ");
+    return [
+        { group: "Contact", rows: [["Name", p.fullName, R], ["Email", p.email, R], ["Phone", p.phone, R], ["Dialing code", "+91 (India)", R], ["City", `${show(p.city)}, ${show(p.state)}, ${show(p.country)}`, R], ["Citizenship", "Indian (no OCI card)", Y]] },
+        { group: "Links", rows: [["LinkedIn", p.linkedin, R], ["GitHub", p.github, R], ["Website / portfolio", p.portfolio, Y], ["Project link", p.projectUrl, Y]] },
+        { group: "Work", rows: [["Current job", `${show(p.currentTitle)} at ${show(p.currentCompany)} (July 2026 to now)`, R], ["Past employers", (p.employers || []).join(", "), R], ["Total experience (most ever claimed)", `${show(p.totalExperienceYears)} year(s)`, R], ["Full-time experience", `${show(p.fullTimeExperienceYears)} year(s)`, Y], ["Current salary", `INR ${show(p.currentCtcAnnual)} a year`, R], ["Expected salary", `INR ${show(p.expectedCtcAnnual)} a year`, Y], ["Notice period", `${show(p.noticePeriodDays)} days`, Y], ["Serving notice", yn(p.servingNotice), Y]] },
+        { group: "Education", rows: [["Degree", p.degree, R], ["University", p.university, R], ["CGPA", p.cgpa, R], ["Graduation year", p.graduationYear, Y], ["Class 12 / Class 10", `${show(p.class12Percent)}% / ${show(p.class10Percent)}%`, R], ["Master's or PhD", "No", R]] },
+        { group: "Skills and certificates", rows: [["Years per skill (others are 0)", skills, R], ["Certificates (no others)", (p.certifications || []).join("; "), R]] },
+        { group: "Preferences", rows: [["Relocate", yn(p.willingToRelocate), Y], ["On-site / hybrid / remote", `${yn(p.openToOnsite)} / ${yn(p.openToHybrid)} / ${yn(p.openToRemote)}`, Y], ["Needs sponsorship (India)", yn(p.needsSponsorship), Y], ["Gender", p.gender || "declined where possible", Y]] }
+    ].map((g) => ({ group: g.group, rows: g.rows.map(([label, value, from]) => [label, show(value), from]) }));
+}
+
+module.exports = { factSheet, check, capFor, claimed };

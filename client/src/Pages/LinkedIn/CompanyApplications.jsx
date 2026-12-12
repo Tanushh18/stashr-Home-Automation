@@ -5,6 +5,7 @@ import { Section, Skeleton, Empty } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
 import CompanyApplicationDetail from "./CompanyApplicationDetail";
+import Paged from "./Paged";
 
 // Status -> [label, tile group]
 const STATUS = {
@@ -26,18 +27,21 @@ function Queue({ queue }) {
           <div key={label} className="job-count-tile"><b>{value}</b><span>Submitted: {label}</span></div>
         ))}
       </div>
+      <details className="job-fold">
+      <summary>Next in line: {queue.company.length} company, {queue.linkedinCount} LinkedIn</summary>
       <div className="job-queues">
         <div>
           <h4>Company sites next ({queue.company.length})</h4>
           {!queue.company.length ? <p className="wa-muted">Nothing in line. It fills again as matching jobs are found.</p> :
-            <ol className="job-queue">{queue.company.map((j) => <li key={j.id}><strong>{j.title}</strong><span className="wa-muted">{j.company} · {j.location || "location not given"} · {j.resume || "no resume"}{j.status === "filling" || j.status === "submitting" ? " · on the tablet now" : ""}</span></li>)}</ol>}
+            <Paged items={queue.company}>{(rows, first) => <ol className="job-queue" start={first + 1}>{rows.map((j) => <li key={j.id}><strong>{j.title}</strong><span className="wa-muted">{j.company} · {j.location || "location not given"} · {j.resume || "no resume"}{j.status === "filling" || j.status === "submitting" ? " · on the tablet now" : ""}</span></li>)}</ol>}</Paged>}
         </div>
         <div>
           <h4>LinkedIn next ({queue.linkedinCount})</h4>
           {!queue.linkedin.length ? <p className="wa-muted">Nothing in line.</p> :
-            <ol className="job-queue">{queue.linkedin.map((j) => <li key={j.id}><strong>{j.title}</strong><span className="wa-muted">{j.company} · {j.location || "—"}{j.companySite ? " · company site" : " · Easy Apply"}</span></li>)}</ol>}
+            <Paged items={queue.linkedin}>{(rows, first) => <ol className="job-queue" start={first + 1}>{rows.map((j) => <li key={j.id}><strong>{j.title}</strong><span className="wa-muted">{j.company} · {j.location || "—"}{j.companySite ? " · company site" : " · Easy Apply"}</span></li>)}</ol>}</Paged>}
         </div>
       </div>
+      </details>
     </Section>
   );
 }
@@ -82,7 +86,7 @@ export default function CompanyApplications() {
             ))}
           </div>
           <input className="wa-input" placeholder="Search by job, company or city" value={search} onChange={(e) => setSearch(e.target.value)} />
-          <ul className="job-apps">{shown.map((a) => (
+          <Paged key={group + needle} items={shown}>{(rows) => <ul className="job-apps">{rows.map((a) => (
             <li key={a.id} className={open === a.id ? "is-open" : ""}>
               <button type="button" className="job-app" aria-expanded={open === a.id} onClick={() => setOpen(open === a.id ? "" : a.id)}>
                 <span><strong>{a.title}</strong><span className="wa-muted">{a.company} · {a.location || "—"} · {a.resumeFileName || "no resume"}</span></span>
@@ -91,7 +95,7 @@ export default function CompanyApplications() {
               {a.status === "needs_input" ? <button className="rd-btn" onClick={() => retry(a)}>Fill again</button> : null}
               {open === a.id ? <CompanyApplicationDetail id={a.id} onChanged={load} /> : null}
             </li>
-          ))}</ul>
+          ))}</ul>}</Paged>
         </>}
       </Section>
     </>

@@ -404,6 +404,21 @@ router.post("/jobs/applications/:id/edit", authenticate, idCheck, writeLimiter, 
     try { res.json(await apps.editAnswers(req.rootUser._id, req.params.id, req.body || {})); } catch (e) { fail(res, e, "Could not save the changes."); }
 });
 /** What is in line, in the order the tablet takes it, and where the next jobs come from. */
+// The information every form is filled from, and your own earlier answers that claim more than the resume shows.
+router.get("/jobs/facts", authenticate, async (req, res) => {
+    try {
+        const li = require("../utils/linkedin"), truth = require("../utils/truth"), LiQuestion = require("../models/liQuestion");
+        const owner = req.rootUser._id, profile = li.profileOf(await li.settingsOf(owner));
+        const saved = await LiQuestion.find({ owner, status: "answered", source: { $in: ["web", "telegram", "learned"] } }).select("text answer source").lean();
+        const corrected = [];
+        for (const q of saved) {
+            const g = truth.check(q.text, q.answer, profile, "web");
+            if (!g.ok) corrected.push({ question: q.text, saved: q.answer, used: g.fix || "you are asked again", why: g.why });
+        }
+        res.json({ sheet: truth.factSheet(profile), corrected });
+    } catch (e) { console.log("[jobs] facts:", e.message); res.status(500).json({ error: "Could not load your information." }); }
+});
+
 router.get("/jobs/queue", authenticate, async (req, res) => {
     try {
         const owner = req.rootUser._id, LiJob = require("../models/liJob");
