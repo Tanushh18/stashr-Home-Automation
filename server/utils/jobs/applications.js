@@ -244,6 +244,8 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     if (!resumeUploaded) b.push("The resume upload was not verified on the page.");
     if (!test && fields.some((f) => (f.action === "fill") && !f.verified)) b.push("Some answers are not grounded in verified facts.");
     if (fields.some((f) => f.action === "manual")) b.push("Some fields need you.");
+    const off = await notWanted(fromLinkedIn ? { owner: app.owner, location: app.location, source: "linkedin", userResubmit: app.userResubmit } : app, settings);
+    if (off) b.push(off);
     if (coded) b.push("This company emails a code to check a person is applying: submit this one yourself.");
     // In the test run the review-only notes (consent boxes, AI wording) are replaced by testBlockers; anything else still stops it.
     for (const x of answerBlockers) if (!test || !/needs your review\)?$/.test(x)) b.push(x);
@@ -498,4 +500,31 @@ async function removeFailed(owner, now = Date.now()) {
     return { company: r.modifiedCount || 0, linkedin: li.modifiedCount || 0 };
 }
 
-module.exports = { editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+/** Why an application should not be in line: a place outside your countries, or a title that is none of your roles. "" = it fits. */
+async function notWanted(app, settings, source = "") {
+    if (app.userResubmit || source === "manual" || app.source === "manual") return "";
+    const { elsewhere, roleFits } = require("./discovery");
+    const prefs = settings.preferences || {};
+    if (elsewhere(app.location, (prefs.countries || []).length ? [...prefs.countries] : ["india"])) return `Outside your countries: ${app.location}`;
+    // LinkedIn's company jobs came from your own searches: only the place is checked.
+    if (app.source === "linkedin") return "";
+    const roles = [...(prefs.targetRoles || [])];
+    if (!roles.length) return "";
+    for (const r of await resumeList(app.owner)) if (r.enabled !== false) roles.push(...(r.categories || []));
+    return roleFits(app.title, roles) ? "" : "Not one of your job titles";
+}
+
+/** Takes jobs that do not fit out of the line (those found before the rules were tightened). */
+async function dropUnwanted(owner, settings, now = Date.now()) {
+    let n = 0;
+    const q = { owner, "submission.intentAt": null, status: { $in: ["ready_to_apply", "awaiting_approval", "needs_input"] } };
+    for (const a of await JobApplication.find(q).select("owner title location source userResubmit posting").lean()) {
+        const why = await notWanted(a, settings);
+        if (!why) continue;
+        n++;
+        await JobApplication.updateOne({ _id: a._id, "submission.intentAt": null }, { $set: { status: "withdrawn", statusAt: new Date(now), nextAction: `Removed: ${why}`, "approval.approvedAt": null }, $push: { logs: { $each: [logLine("info", "removed", why)], $slice: -MAX_LOGS } } });
+    }
+    return n;
+}
+
+module.exports = { notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

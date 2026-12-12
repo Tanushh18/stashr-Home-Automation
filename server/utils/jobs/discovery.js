@@ -61,19 +61,36 @@ async function settingsOf(owner) {
     return s;
 }
 
+/** Is this a place outside your countries? "Remote - Colombia" is; plain "Remote", "Remote - APAC" and an Indian city are not. Pure. */
+function elsewhere(location, countries = ["india"]) {
+    const wanted = countries.map(lower), found = countryOf(location);
+    if (found) return !wanted.includes(found);
+    const rest = lower(location).replace(/\b(fully|remote|hybrid|on-?site|work from home|wfh|anywhere|global|worldwide|distributed|flexible|multiple locations?|in|or|and|the|office|apac|asia( pacific)?|emea)\b/g, " ").replace(/[^a-z]+/g, " ").trim();
+    if (!rest) return false;
+    return !/\b(india|bengaluru|bangalore|gurugram|gurgaon|delhi|ncr|noida|mumbai|pune|hyderabad|chennai|kolkata|ahmedabad|jaipur|chandigarh|kochi|indore)\b/.test(rest);
+}
+
+// Words that alone say nothing about the role: "analyst" or "engineer" is in every third job title.
+const COMMON_WORDS = new Set(["developer", "engineer", "engineering", "analyst", "software", "associate", "junior", "senior", "intern", "trainee", "specialist", "scientist", "i", "ii"]);
+/** Is the title one of your roles: every word of a role, or all of its telling words ("backend" for "Backend Developer")? Pure. */
+function roleFits(title, roles) {
+    const t = normTitle(title);
+    if (!(roles || []).length) return true;
+    const in_ = (w) => new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(t);
+    return roles.some((r) => {
+        const words = normTitle(r).split(" ").filter(Boolean), telling = words.filter((w) => !COMMON_WORDS.has(w));
+        return words.length && (words.every(in_) || (telling.length && telling.every(in_)));
+    });
+}
+
 /** Does a posting fit the preferences at all (before scoring)? -> "" or the reason it was left out. */
 function prefilter(p, prefs, maxAgeDays, now = Date.now()) {
     const title = lower(p.title);
     if (!title) return "no title";
     if ((prefs.excludedCompanies || []).some((c) => c && normCompany(c) === normCompany(p.company))) return "excluded company";
     if (p.postedAt && now - new Date(p.postedAt).getTime() > maxAgeDays * 86400000) return "too old";
-    const countries = (prefs.countries || []).map(lower);
-    const country = countryOf(p.location);
-    if (countries.length && country && !countries.includes(country) && !(p.workplace === "remote" && !country)) return `in ${country}`;
-    if (countries.length && !country && p.workplace !== "remote" && p.location && !/anywhere|global|worldwide|remote/i.test(p.location)) return "location names no preferred country";
-    const words = (prefs.targetRoles || []).flatMap((r) => normTitle(r).split(" ")).filter((w) => w.length > 2 && !["junior", "associate", "senior"].includes(w));
-    const roleHit = !words.length || words.some((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(normTitle(p.title)));
-    if (!roleHit) return "title is not a target role";
+    if ((prefs.countries || []).length && elsewhere(p.location, prefs.countries)) return `outside your countries (${p.location})`;
+    if (!roleFits(p.title, prefs.targetRoles)) return "title is not a target role";
     if ((prefs.workplaces || []).length && p.workplace !== "unknown" && !prefs.workplaces.includes(p.workplace)) return `${p.workplace} not wanted`;
     if ((prefs.employmentTypes || []).length && p.employmentType && !prefs.employmentTypes.some((t) => lower(p.employmentType).includes(lower(t)))) return "employment type";
     return "";
@@ -267,4 +284,4 @@ async function addFromLinkedIn(owner, j, { candidate, settings } = {}) {
           $setOnInsert: { owner, source: "linkedin", sourceJobId: p.sourceJobId, discoveredAt: new Date() } }, { upsert: true, returnDocument: "after" });
 }
 
-module.exports = { DEFAULT_SOURCES, MORE_SOURCES, settingsOf, prefilter, scorePosting, runSource, runDue, rescore, search, addManual, addFromLinkedIn, isCareerPortal };
+module.exports = { elsewhere, roleFits, DEFAULT_SOURCES, MORE_SOURCES, settingsOf, prefilter, scorePosting, runSource, runDue, rescore, search, addManual, addFromLinkedIn, isCareerPortal };

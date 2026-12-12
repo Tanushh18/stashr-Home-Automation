@@ -455,6 +455,19 @@ describe("several resumes: which one, where, and what to search", () => {
     });
 });
 
+describe("only your countries and your roles", () => {
+    const d = require("../utils/jobs/discovery");
+    test("remote in another country is elsewhere", () => {
+        for (const l of ["Remote - Colombia", "Remote - Mexico", "Warsaw, Poland", "Remote, US"]) assert.equal(d.elsewhere(l), true, l);
+        for (const l of ["Remote", "Remote - India", "Bangalore, IND", "Gurugram", "Remote - APAC", "", "Hybrid"]) assert.equal(d.elsewhere(l), false, l);
+    });
+    test("a common word alone is not a role", () => {
+        const roles = ["Software Engineer", "Data Analyst", "Backend Developer", "Python Developer", "AI Engineer"];
+        for (const x of ["Technical Support Engineer 2", "Collections Analyst I", "Escalation Engineer - ZTB"]) assert.equal(d.roleFits(x, roles), false, x);
+        for (const x of ["Software Engineer 3", "Data Analyst", "Backend Engineer", "Python Engineer", "Applied AI Engineer"]) assert.equal(d.roleFits(x, roles), true, x);
+    });
+});
+
 describe("website and project links", () => {
     test("website fields take the portfolio, project links take GgnHome", () => {
         const li = require("../utils/linkedin"), seed = require("../utils/liSeed");

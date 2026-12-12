@@ -52,8 +52,8 @@ async function autoQueue(owner, settings, now = Date.now()) {
     if (!room) return 0;
     // LinkedIn jobs that apply on the company site first (they came from your own LinkedIn searches; LinkedIn's match is kept as
     // sourceScore because the tablet sees no description there), then the company boards' best matches.
-    const fromLinkedIn = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: "linkedin", sourceScore: { $gte: LINKEDIN_MIN_SCORE } }).sort({ sourceScore: -1, discoveredAt: -1 }).limit(room * 3).select("_id match title location workplace").lean();
-    const fromBoards = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: { $ne: "linkedin" }, matchScore: { $gte: settings.minScore } }).sort({ matchScore: -1, postedAt: -1 }).limit(room * 6).select("_id match title location workplace").lean();
+    const fromLinkedIn = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: "linkedin", sourceScore: { $gte: LINKEDIN_MIN_SCORE } }).sort({ sourceScore: -1, discoveredAt: -1 }).limit(room * 3).select("_id match title location workplace source").lean();
+    const fromBoards = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: { $ne: "linkedin" }, matchScore: { $gte: settings.minScore } }).sort({ matchScore: -1, postedAt: -1 }).limit(room * 10).select("_id match title location workplace source").lean();
     const best = [...fromLinkedIn, ...fromBoards];
     const profile = require("./profile");
     const resumes = await profile.resumeList(owner);
@@ -62,6 +62,8 @@ async function autoQueue(owner, settings, now = Date.now()) {
         if (n >= room) break;
         // Only places one of your resumes is sent to.
         if (resumes.length && !profile.pickResume(resumes, p, settings.resumeCategories)) continue;
+        // Never a place outside your countries or a title that is none of your roles, however it was found.
+        if (await apps.notWanted({ owner, title: p.title, location: p.location, source: p.source }, settings)) { await JobPosting.updateOne({ _id: p._id }, { $set: { status: "dismissed" } }); continue; }
         if ((p.match && p.match.flags || []).some((f) => ["work_authorisation", "seniority", "avoided_title", "prompt_injection"].includes(f.kind))) continue;
         try { const r = await apps.create(owner, p._id, { mode: settings.mode === "auto" && settings.autoSubmitEnabled ? "auto" : "assisted", categories: settings.resumeCategories }); if (r.created) n++; }
         catch (e) {
@@ -81,6 +83,7 @@ async function tickAll(now = Date.now()) {
         try { out.followUps = (out.followUps || 0) + await emailLink.followUps(s.owner, now); } catch (e) { console.log("[jobs] follow-ups failed:", e.message); }
         // LinkedIn's company-site jobs join the line; then the next application goes to the tablet (utils/jobs/tablet.js).
         try { await tablet.importLinkedIn(s.owner, s, now); await autoQueue(s.owner, s, now); } catch (e) { console.log("[jobs] LinkedIn import failed:", e.message); }
+        try { await apps.dropUnwanted(s.owner, s, now); } catch (e) { console.log("[jobs] removing unwanted ones:", e.message); }
         try { await apps.removeFailed(s.owner, now); } catch (e) { console.log("[jobs] removing failed ones:", e.message); }
         await require("./telegramApproval").reportDue(s.owner);
         try { const r = await tablet.dispatch(s.owner, s, now); if (r.sent) out.sentToTablet = (out.sentToTablet || 0) + 1; } catch (e) { console.log("[jobs] tablet dispatch failed:", e.message); }
