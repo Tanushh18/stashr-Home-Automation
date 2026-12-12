@@ -199,7 +199,7 @@ const DAILY_SUBMITS = 100;   // applications sent in one day, at most
 // The owner's test of 12 Dec 2026 ("10-12 company-site jobs submitted without Telegram approval for this test"): until midnight,
 // until 12 are confirmed (and never more than 20 sent) applications go without asking. A company whose site gave no confirmation
 // three times comes back to you. It ends by itself. What is filled must still be checkable (see testBlockers).
-const NO_APPROVAL_TEST = { from: Date.parse("2026-12-12T18:25:00+05:30"), until: Date.parse("2026-12-13T00:00:00+05:30"), max: process.env.NODE_ENV === "test" || process.env.NODE_TEST_CONTEXT ? 0 : 12, maxSent: 20 };
+const NO_APPROVAL_TEST = { from: Date.parse("2026-12-12T18:25:00+05:30"), until: Date.parse("2026-12-12T20:45:00+05:30"), max: process.env.NODE_ENV === "test" || process.env.NODE_TEST_CONTEXT ? 0 : 12, maxSent: 20 };
 async function testRunActive(owner, company, now = Date.now()) {
     if (now < NO_APPROVAL_TEST.from || now >= NO_APPROVAL_TEST.until || !NO_APPROVAL_TEST.max) return false;
     const q = { owner, "submission.auto": true, "submission.intentAt": { $gte: new Date(NO_APPROVAL_TEST.from) } };
