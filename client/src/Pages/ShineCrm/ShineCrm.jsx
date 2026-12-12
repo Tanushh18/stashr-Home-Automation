@@ -474,8 +474,8 @@ export default function ShineCrm() {
                       <div className="shine-crm__lead-title"><input type="checkbox" aria-label={"Select " + (lead.name || lead.phone)} checked={!!picked[lead.id]} onChange={(e) => setPicked((p) => { const n = { ...p }; if (e.target.checked) n[lead.id] = lead; else delete n[lead.id]; return n; })} />{isFreshNew(lead) && <span className="shine-crm__new-badge">NEW</span>}<strong>{lead.name || "Unnamed lead"}</strong><span>{lead.phone}</span></div>
                       <div className="shine-crm__lead-meta">
                         {lead.category && <span>{lead.category}</span>}
-                        {lead.origin && <span>{lead.origin}</span>}
                         {lead.ad && <span><strong>Ad: {lead.ad}</strong>{lead.adBanner ? ` (${lead.adBanner})` : ""}</span>}
+                        {lead.origin && <span>{lead.origin}</span>}
                         {lead.requirement && <span>{lead.requirement}</span>}
                         <span>Added {when(lead.createdAt)}</span>
                       </div>
