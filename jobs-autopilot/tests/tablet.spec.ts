@@ -148,16 +148,20 @@ class TabletHost {
                 const control = await this.call<string>("control", f.key, f.widget);
                 await this.tap(control);
                 await sleep(250);                       // a list that closes on blur may still have a close timer running
-                let picked: { sel: string; text: string } | null = null;
-                if (f.widget !== "workday-listbox") { await this.type(value.slice(0, 40)); await sleep(f.widget === "react-select" ? 300 : 900); }
-                picked = await this.call("best", value, f.label);
-                // The list closed before a pick (a late close timer, a re-render): open it again once, the typed filter still in the box.
-                if (!picked && !(await this.call<string[]>("options")).length) { await this.tap(control); await sleep(400); picked = await this.call("best", value, f.label); }
+                if (f.widget !== "workday-listbox") { await this.type(value.slice(0, 40)); await sleep(f.widget === "react-select" ? 400 : 1200); }
+                // Wait first: tapping a list that is still loading closes it, which throws the typed text away.
+                const settle = async (v: string) => { for (let t = 0; t < 12; t++) { const p = await this.call<{ sel: string; text: string } | null>("best", v, f.label); if (p) return p; await sleep(400); } return null; };
+                let picked = await settle(value);
+                if (!picked && !(await this.call<string[]>("options")).length) {
+                    await this.tap(control); await sleep(500);
+                    if (f.widget !== "workday-listbox") await this.type(value.slice(0, 40));
+                    picked = await settle(value);
+                }
                 const head = value.split(",")[0].trim();
-                if (!picked && head && head !== value && f.widget !== "workday-listbox") { await this.call("clearCombo", f.key); await this.type(head.slice(0, 40)); await sleep(900); picked = await this.call("best", head, f.label); }
+                if (!picked && head && head !== value && f.widget !== "workday-listbox") { await this.call("clearCombo", f.key); await this.type(head.slice(0, 40)); await sleep(800); picked = await settle(head); }
                 for (const alt of picked || f.widget === "workday-listbox" ? [] : await this.call<string[]>("searchAlternatives", value, f.label)) {
-                    await this.call("clearCombo", f.key); await this.type(alt); await sleep(900);
-                    picked = (await this.call("best", value, f.label)) ?? (alt === "Other" ? await this.call("best", "Other", f.label) : null);
+                    await this.call("clearCombo", f.key); await this.type(alt); await sleep(800);
+                    picked = await settle(alt === "Other" ? "Other" : value);
                     if (picked) break;
                 }
                 if (!picked) { const seen = await this.call<string[]>("options"); const foc = await this.js<string>("document.activeElement ? document.activeElement.id || document.activeElement.tagName : ''"); await this.key("Escape"); return { ok: false, shown: "", note: `no option "${value}" (open list: ${JSON.stringify(seen)}, focus ${foc})` }; }

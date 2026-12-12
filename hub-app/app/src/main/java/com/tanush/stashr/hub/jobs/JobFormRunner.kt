@@ -385,8 +385,8 @@ object JobFormRunner {
                 bool("clearCombo", f.key); type(head.take(40)); delay(800); picked = await(head)
             }
             if (picked == null && f.widget != "workday-listbox") for (alt in list("searchAlternatives", value, f.label)) {
-                bool("clearCombo", f.key); type(alt); delay(1200)
-                picked = obj("best", value, f.label) ?: if (alt == "Other") obj("best", "Other", f.label) else null
+                bool("clearCombo", f.key); type(alt); delay(800)
+                picked = await(if (alt == "Other") "Other" else value)
                 if (picked != null) break
             }
             if (picked == null) {
