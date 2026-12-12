@@ -172,7 +172,7 @@ async function withinBudget(field, opts, deadline) {
 }
 
 /** How long one form's answers may spend on AI models. The tablet waits 3 minutes: past this, a field goes to you instead. */
-const AI_BUDGET_MS = 90 * 1000;
+const AI_BUDGET_MS = 150 * 1000;
 const noModel = async () => null;
 
 async function answerFields(owner, { fields = [], job = {}, settings = {}, complete, remember = true, aiBudgetMs = AI_BUDGET_MS, overrides = [] } = {}) {

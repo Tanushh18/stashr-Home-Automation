@@ -325,7 +325,9 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false } =
     }
 
     const seeded = seed.SEED_QA.map((x) => ({ _id: null, norm: norm(x.text), kind: "text", status: "answered", answer: x.answer, source: "seed" }));
-    const rule = seed.seedAnswer(field.label, profile);
+    let rule = seed.seedAnswer(field.label, profile);
+    // "Tell us about your experience working remotely" matches the remote rule, but a "Yes" is no description: the models write it.
+    if (rule && /\b(summary|describe|elaborate|tell us|explain|what practices|what challenges)\b/i.test(field.label) && /^(\d+(\.\d+)?|yes|no)$/i.test(String(rule.answer ?? "yes"))) rule = null;
 
     // Saved candidate-provided answers win; stale generated seed/profile answers are recalculated from current facts.
     const hit = bestMatch([...seeded, ...(bank || []).filter((q) => q.source !== "seed" && q.source !== "profile")], n, field.kind);

@@ -41,6 +41,17 @@ async function importLinkedIn(owner, settings, now = Date.now()) {
 }
 
 /** -> { sent: applicationId } or { idle: reason } */
+/** Company forms in line or being filled: the tablet is kept for them (reminders still go first). */
+async function formsWaiting(owner) {
+    const s = await require("../../models/jobAutopilotSettings").findOne({ owner }).select("applyOn").lean();
+    if (!s || (s.applyOn || "tablet") !== "tablet") return false;
+    return Boolean(await JobApplication.exists({ owner, $or: [
+        { status: { $in: ["filling", "submitting"] } },
+        { status: "ready_to_apply", attempts: { $lt: apps.MAX_ATTEMPTS } },
+        { status: "awaiting_approval", "approval.approvedAt": { $ne: null }, "submission.intentAt": null }
+    ] }));
+}
+
 async function dispatch(owner, settings, now = Date.now()) {
     if ((settings.applyOn || "tablet") !== "tablet") return { idle: "the laptop fills company-site forms" };
     if (await JobApplication.exists({ owner, status: { $in: ["filling", "submitting"] }, "lease.until": { $gt: new Date(now) } })) return { idle: "an application is being filled" };
@@ -70,4 +81,4 @@ async function dispatch(owner, settings, now = Date.now()) {
     return { sent: String(next._id) };
 }
 
-module.exports = { importLinkedIn, dispatch, RESEND_MS };
+module.exports = { formsWaiting, importLinkedIn, dispatch, RESEND_MS };

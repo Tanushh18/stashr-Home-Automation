@@ -89,3 +89,10 @@ test("a title that names other countries keeps a remote job out", () => {
     assert.equal(elsewhere("Remote, APAC", ["india"], "Software Engineer - Spark (APAC)"), false);
     assert.equal(elsewhere("Bangalore", ["india"], "Support Engineer (US Shift)"), false);
 });
+
+test("a request for a description is not answered Yes by a rule", async () => {
+    let asked = 0;
+    await require("../utils/liBrain").answerField({ label: "Tell us about your experience working in an async and/or remote environment. What practices have worked well for you?", kind: "textarea", required: true, value: "" },
+        { bank: [], profile: require("../utils/liSeed").DEFAULT_PROFILE, complete: async () => { asked++; throw new Error("no model here"); } });
+    assert.ok(asked > 0, "the models are asked");
+});
