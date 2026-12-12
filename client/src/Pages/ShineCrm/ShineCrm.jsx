@@ -98,6 +98,8 @@ export default function ShineCrm() {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [origin, setOrigin] = useState("all");
+  const [ad, setAd] = useState("all");
+  const [ads, setAds] = useState([]);
   const [archived, setArchived] = useState(false);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -134,12 +136,13 @@ export default function ShineCrm() {
   const loadLeads = useCallback(async () => {
     setLoading(true);
     try {
-      const result = await api.getShineCrmLeads({ page, limit: 10, search, status, origin, archived });
+      const result = await api.getShineCrmLeads({ page, limit: 10, search, status, origin, ad, archived });
       setLeads(result.leads || []);
+      setAds(result.ads || []);
       setLeadPage({ page: result.page || 1, totalPages: result.totalPages || 1, total: result.total || 0, whatsappSent: result.whatsappSent || 0, stageCounts: result.stageCounts || [] });
     } catch (e) { setError(api.errorMessage(e, "Could not load leads.")); }
     finally { setLoading(false); }
-  }, [page, search, status, origin, archived]);
+  }, [page, search, status, origin, ad, archived]);
 
   const loadIds = useCallback(async (append = false) => {
     setIdsLoading(true);
@@ -384,6 +387,12 @@ export default function ShineCrm() {
                 <option value="all">All lists</option>
                 {origins.map((x) => <option key={x.name} value={x.name}>{x.name} ({x.count})</option>)}
               </select>
+              <select className="input" aria-label="Which ad the lead came from" value={ad} onChange={(e) => { setAd(e.target.value); setPage(1); }}>
+                <option value="all">All ads and lists</option>
+                <option value="ads">From any ad ({ads.reduce((n, x) => n + x.count, 0)})</option>
+                {ads.map((x) => <option key={x.name} value={x.name}>Ad: {x.name} ({x.count})</option>)}
+                <option value="none">Not from an ad</option>
+              </select>
               <button type="button" className={"btn btn--sm " + (archived ? "btn--primary" : "btn--ghost")} onClick={() => { setArchived((x) => !x); setPage(1); }}>{archived ? "Showing archived" : "Archived leads"}</button>
             </section>
             <section id="shine-crm-stage-filters" className="shine-crm__stagebar">
@@ -468,6 +477,7 @@ export default function ShineCrm() {
                       <div className="shine-crm__lead-meta">
                         {lead.category && <span>{lead.category}</span>}
                         {lead.origin && <span>{lead.origin}</span>}
+                        {lead.ad && <span><strong>Ad: {lead.ad}</strong>{lead.adBanner ? ` (${lead.adBanner})` : ""}</span>}
                         {lead.requirement && <span>{lead.requirement}</span>}
                         <span>Added {when(lead.createdAt)}</span>
                       </div>

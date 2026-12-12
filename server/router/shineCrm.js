@@ -11,6 +11,7 @@ const authenticate = require("../middlewares/authenticate");
 const rateLimit = require("../middlewares/rateLimit");
 const registry = require("./registry");
 const Lead = require("../models/Lead");
+const LeadBanner = require("../models/LeadBanner");
 const LeadList = require("../models/LeadList");
 const LeadSource = require("../models/LeadSource");
 const LeadTombstone = require("../models/LeadTombstone");
@@ -43,8 +44,13 @@ const normalizePhone = (raw) => {
     return "+91" + digits;
 };
 
-function serializeLead(lead) {
+/** The ad a lead came from, by your name for it. banners: Map of key -> banner. */
+const adName = (b) => (b ? b.name || [b.segment, b.adName].filter(Boolean).join(" · ") : "");
+const bannerMap = async () => new Map((await LeadBanner.find({}).select("key name segment adName").lean()).map((b) => [b.key, b]));
+function serializeLead(lead, banners) {
+    const banner = lead.banner && banners ? banners.get(lead.banner) : null;
     return {
+        ad: adName(banner), adBanner: banner && banner.name ? banner.adName || "" : "",
         id: asId(lead._id), name: lead.name || "", phone: lead.phone || "",
         plotInFarukhNagar: lead.plotInFarukhNagar || "", plotManual: !!lead.plotManual,
         category: lead.category || "", status: lead.status || "", requirement: lead.requirement || "",
@@ -367,6 +373,12 @@ router.get("/shine/crm/leads", async (req, res) => {
     const origin = clean(req.query.origin, 120);
     const sourceId = clean(req.query.sourceId, 40);
     const search = clean(req.query.search, 120);
+    const ad = clean(req.query.ad, 120);
+    const banners = await bannerMap();
+    // "ads": from any ad; "none": from no ad (imported lists); otherwise your name for one ad (several banners may share it).
+    if (ad === "ads") clauses.push({ banner: { $nin: ["", null] } });
+    else if (ad === "none") clauses.push({ banner: { $in: ["", null] } });
+    else if (ad && ad !== "all") clauses.push({ banner: { $in: [...banners.values()].filter((b) => adName(b) === ad).map((b) => b.key) } });
     if (status && status.toLowerCase() !== "all") clauses.push(NEW_STATUS.test(status) ? { status: { $regex: NEW_STATUS } } : { status });
     if (origin && origin.toLowerCase() !== "all") clauses.push({ origin });
     if (sourceId && sourceId.toLowerCase() !== "all") {
@@ -381,7 +393,7 @@ router.get("/shine/crm/leads", async (req, res) => {
         clauses.push({ $or: or });
     }
     const filter = { $and: clauses };
-    const [total, leads, grouped, whatsappSent] = await Promise.all([
+    const [total, leads, grouped, whatsappSent, adRows] = await Promise.all([
         Lead.countDocuments(filter),
         Lead.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
         Lead.aggregate([
@@ -389,11 +401,15 @@ router.get("/shine/crm/leads", async (req, res) => {
             { $group: { _id: { $ifNull: ["$status", "New"] }, count: { $sum: 1 } } },
             { $sort: { count: -1, _id: 1 } }
         ]),
-        Lead.countDocuments({ ...(archived ? { archived: true } : { archived: { $ne: true } }), whatsappSentAt: { $ne: null } })
+        Lead.countDocuments({ ...(archived ? { archived: true } : { archived: { $ne: true } }), whatsappSentAt: { $ne: null } }),
+        Lead.aggregate([{ $match: { ...(archived ? { archived: true } : { archived: { $ne: true } }), banner: { $nin: ["", null] } } }, { $group: { _id: "$banner", count: { $sum: 1 } } }])
     ]);
+    const ads = new Map();
+    for (const row of adRows) { const label = adName(banners.get(row._id)); if (label) ads.set(label, (ads.get(label) || 0) + row.count); }
     res.set("Cache-Control", "private, no-store");
     res.json({
-        leads: leads.map(serializeLead), page, limit, total,
+        ads: [...ads].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+        leads: leads.map((l) => serializeLead(l, banners)), page, limit, total,
         totalPages: Math.max(1, Math.ceil(total / limit)),
         stageCounts: grouped.map((x) => ({ stage: x._id || "New", count: x.count })),
         whatsappSent
@@ -435,7 +451,7 @@ router.post("/shine/crm/leads", limiter, async (req, res) => {
         sourceIds: [source._id], origin, originId: source._id, sheetDate: new Date(),
         ...(/not\s*int[e]?rest/i.test(status) ? { notInterestedAt: new Date() } : {})
     });
-    res.status(201).json({ lead: serializeLead(lead) });
+    res.status(201).json({ lead: serializeLead(lead, await bannerMap()) });
 });
 
 router.post("/shine/crm/leads/import", limiter, async (req, res) => {
@@ -527,7 +543,7 @@ router.patch("/shine/crm/leads/:id", limiter, async (req, res) => {
         if (error && error.code === 11000) return res.status(409).json({ error: "Another lead already has this number." });
         throw error;
     }
-    res.json({ lead: serializeLead(lead) });
+    res.json({ lead: serializeLead(lead, await bannerMap()) });
 });
 
 router.delete("/shine/crm/leads/:id", limiter, async (req, res) => {
