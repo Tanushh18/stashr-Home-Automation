@@ -76,7 +76,25 @@ router.get("/linkedin", authenticate, async (req, res) => {
                 if (source === "llm" || source === "learned") questionStats.aiAnswered += n;
             }
         }
+        // Everything in one place for the page: who answered the questions, what still waits and for which side, and company forms.
+        const JobApplication = require("../models/jobApplication");
+        const forms = await JobApplication.find({ owner }).select("status pendingQuestions.questionId").lean();
+        const companyCounts = {};
+        for (const a of forms) companyCounts[a.status] = (companyCounts[a.status] || 0) + 1;
+        const forCompany = new Set(forms.filter((a) => a.status === "needs_input").flatMap((a) => (a.pendingQuestions || []).map((p) => String(p.questionId))));
+        const waitingIds = (await LiQuestion.find({ owner, status: "pending" }).select("_id askedAt").lean());
+        questionStats.total = questionStats.totalAnswered + questionStats.pending + questionStats.ignored;
+        questionStats.byModels = 0; questionStats.bySaved = 0; questionStats.byYou = 0;
+        for (const row of questionRows) {
+            if (!row._id || row._id.status !== "answered") continue;
+            const src = row._id.source;
+            questionStats[src === "llm" || src === "learned" ? "byModels" : src === "telegram" || src === "web" ? "byYou" : "bySaved"] += Number(row.n) || 0;
+        }
+        questionStats.pendingCompany = waitingIds.filter((q) => forCompany.has(String(q._id))).length;
+        questionStats.pendingEasyApply = waitingIds.length - questionStats.pendingCompany;
+        questionStats.inTelegram = waitingIds.filter((q) => q.askedAt).length;
         res.json({
+            companyCounts,
             settings: { enabled: s.enabled, submit: s.submit, dailyLimit: s.dailyLimit, gapMin: s.gapMin, gapMax: s.gapMax, from: s.from, to: s.to, learnAt: s.learnAt, minScore: s.minScore, searches: s.searches, avoid: s.avoid, nextAt: s.nextAt, lastLearn: s.lastLearn, lastSearchAt: s.lastSearchAt || null, lastStatus: s.lastStatus || "", lastStatusAt: s.lastStatusAt || null },
             naukri: { enabled: nk.enabled, submit: nk.submit, dailyLimit: nk.dailyLimit, gapMin: nk.gapMin, gapMax: nk.gapMax, from: nk.from, to: nk.to, minScore: nk.minScore, searches: nk.searches, nextAt: nk.nextAt, lastSearchAt: nk.lastSearchAt || null, lastStatus: nk.lastStatus || "", lastStatusAt: nk.lastStatusAt || null, today: nkToday },
             profile: li.profileOf(s),

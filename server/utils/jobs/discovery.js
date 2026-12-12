@@ -41,9 +41,12 @@ const MORE_SOURCES = [
     ...[["inmobi", "InMobi"], ["druva", "Druva"], ["twilio", "Twilio"], ["datadog", "Datadog"], ["elastic", "Elastic"], ["okta", "Okta"], ["coinbase", "Coinbase"], ["airbnb", "Airbnb"], ["figma", "Figma"], ["zscaler", "Zscaler"], ["hackerrank", "HackerRank"], ["observeai", "Observe.AI"], ["commvault", "Commvault"], ["newrelic", "New Relic"], ["sumologic", "Sumo Logic"], ["samsara", "Samsara"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
     { type: "lever", board: "fampay", company: "FamPay" },
     ...[["notion", "Notion"], ["atlan", "Atlan"], ["smallest", "Smallest AI"], ["composio", "Composio"], ["supabase", "Supabase"]].map(([board, company]) => ({ type: "ashby", board, company })),
-    ...[["hevodata", "Hevo Data"], ["nium", "Nium"]].map(([board, company]) => ({ type: "lever", board, company }))
+    ...[["hevodata", "Hevo Data"], ["nium", "Nium"]].map(([board, company]) => ({ type: "lever", board, company })),
+    ...[["NielsenIQ", "NielsenIQ"], ["LinkedIn3", "LinkedIn"], ["Sutherland", "Sutherland"], ["Experian", "Experian"], ["BoschGroup", "Bosch"], ["WesternDigital", "Western Digital"]].map(([board, company]) => ({ type: "smartrecruiters", board, company })),
+    ...[["contentstack", "Contentstack"], ["smartsheet", "Smartsheet"], ["sambanovasystems", "SambaNova"], ["yext", "Yext"], ["coupang", "Coupang"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
+    ...[["bolna", "Bolna"], ["plane", "Plane"]].map(([board, company]) => ({ type: "ashby", board, company }))
 ];
-const SOURCES_VERSION = 3;
+const SOURCES_VERSION = 4;
 const addSources = async (owner, list) => { for (const d of list) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {}); };
 
 async function settingsOf(owner) {

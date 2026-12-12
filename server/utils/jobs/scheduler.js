@@ -87,7 +87,8 @@ async function tickAll(now = Date.now()) {
         try { await apps.repairEmailStatus(s.owner, now); } catch (e) { console.log("[jobs] email status repair:", e.message); }
         try {
             const li = require("../linkedin");
-            if (await apps.reviveQuestions(s.owner)) await li.autoResolvePendingQuestions(s.owner, { limit: 5 });
+            await apps.reviveQuestions(s.owner);
+            li.schedulePendingQuestionSweep(s.owner, now);   // the models keep trying, one question at a time, LinkedIn on or off
             await li.askNext(s.owner);
         } catch (e) { console.log("[jobs] waiting questions:", e.message); }
         try { await apps.removeFailed(s.owner, now); } catch (e) { console.log("[jobs] removing failed ones:", e.message); }

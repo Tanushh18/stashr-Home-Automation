@@ -20,7 +20,7 @@ function rangeOf(option) {
     return null;
 }
 
-const NOTICE_LABEL = /notice period|\bnp\b|how soon|(can|will|able to) (you )?(join|start)|join.{0,20}\bdays\b|available to (start|join)/i;
+const NOTICE_LABEL = /notice period|\bnp\b|how soon|(can|will|able to) (you )?(join|start)|join.{0,20}\bdays\b|availab(le|ility) to (start|join)/i;
 /** The days an option of a notice-period list stands for: [from, to], or null when it says nothing about days. */
 function noticeSpan(option) {
     const o = norm(option);

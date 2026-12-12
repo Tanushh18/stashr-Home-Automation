@@ -916,7 +916,8 @@ async function answerFromTelegram(owner, { replyToId, text, questionId, optionIn
  */
 async function autoResolvePendingQuestions(owner, { limit = 2, complete } = {}) {
     const cap = Math.max(1, Math.min(5, Number(limit) || 2));
-    const pending = await LiQuestion.find({ owner, status: "pending" }).sort({ askedAt: 1, createdAt: 1 }).limit(cap).lean();
+    // Ones tried lately wait their turn out here, so they do not stand in front of the ones never tried.
+    const pending = await LiQuestion.find({ owner, status: "pending", $or: [{ autoResolvingAt: null }, { autoResolvingAt: { $lt: new Date(Date.now() - 5 * 60 * 1000) } }] }).sort({ autoResolvingAt: 1, createdAt: 1 }).limit(cap).lean();
     if (!pending.length) return { processed: 0, answered: 0, ignored: 0, remaining: 0, released: 0 };
 
     const settings = await settingsOf(owner);

@@ -379,6 +379,36 @@ export default function LinkedInApply() {
         </div>
       </Section>
 
+      <Section id="apply-numbers" title="All numbers" subtitle="Questions and applications, company career sites and Easy Apply side by side.">
+        <h3 className="wa-muted">Questions</h3>
+        <div className="job-count-grid">
+          <CountTile label="Total questions" value={number(data.questionStats?.total)} />
+          <CountTile label="Left to answer" value={number(data.questionStats?.pending)} note={`Company ${number(data.questionStats?.pendingCompany)} · Easy Apply ${number(data.questionStats?.pendingEasyApply)}`} />
+          <CountTile label="Answered by models" value={number(data.questionStats?.byModels)} tone="is-success" />
+          <CountTile label="From saved facts" value={number(data.questionStats?.bySaved)} />
+          <CountTile label="Answered by you" value={number(data.questionStats?.byYou)} />
+          <CountTile label="Not needed" value={number(data.questionStats?.ignored)} />
+        </div>
+        <h3 className="wa-muted">Company career sites</h3>
+        <div className="job-count-grid">
+          <CountTile label="Submitted" value={number(data.companyCounts?.submitted)} tone="is-success" />
+          <CountTile label="Not confirmed" value={number(data.companyCounts?.submission_unconfirmed)} />
+          <CountTile label="In line" value={number(data.companyCounts?.ready_to_apply)} />
+          <CountTile label="Filling now" value={number(data.companyCounts?.filling) + number(data.companyCounts?.submitting)} />
+          <CountTile label="Waiting for your approval" value={number(data.companyCounts?.awaiting_approval)} />
+          <CountTile label="Waiting for answers" value={number(data.companyCounts?.needs_input)} />
+          <CountTile label="Failed" value={number(data.companyCounts?.failed)} />
+          <CountTile label="Removed" value={number(data.companyCounts?.withdrawn)} />
+        </div>
+        <h3 className="wa-muted">LinkedIn Easy Apply</h3>
+        <div className="job-count-grid">
+          <CountTile label="Applied" value={number(data.counts?.applied)} tone="is-success" />
+          <CountTile label="In line" value={number(data.counts?.found) + number(data.counts?.queued)} />
+          <CountTile label="Waiting for answers" value={number(data.counts?.needs_answer)} />
+          <CountTile label="Failed" value={number(data.counts?.failed)} />
+        </div>
+      </Section>
+
       <details className="job-apply-settings">
         <summary>Resumes, job titles and cities</summary>
         <JobResumes />
