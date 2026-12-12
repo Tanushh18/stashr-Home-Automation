@@ -13,7 +13,6 @@
  */
 const JobApplication = require("../../models/jobApplication");
 const LiJob = require("../../models/liJob");
-const LiSettings = require("../../models/liSettings");
 const WaSend = require("../../models/waSend");
 const automation = require("../homeAutomation");
 const li = require("../linkedin");
@@ -55,8 +54,7 @@ async function dispatch(owner, settings, now = Date.now()) {
     }).sort({ status: 1, updatedAt: 1 }).select("_id company title attempts status").lean();
     if (!next) return { idle: "nothing to fill" };
 
-    const ls = await LiSettings.findOne({ owner }).select("from to timezone").lean();
-    if (ls && !li.inWindow(ls, automation.localParts(now, ls.timezone || "Asia/Kolkata").minutes)) return { idle: "outside the tablet's hours" };
+    // No hours for company forms (your instruction of 12 Dec 2026: the tablet may work all day); reminders still go first, below.
     const tablet = await li.tabletOf(owner, now);
     if (!tablet) return { idle: "tablet offline" };
     if (li.tabletBusy(tablet, now)) return { idle: "tablet busy" };

@@ -207,6 +207,21 @@ async function addManual(owner, { url, company = "", title = "", location = "", 
     return doc;
 }
 
+// Where companies take applications themselves: their hiring systems, or their own domain. Job boards, aggregators and form
+// farms that LinkedIn also links to are not applied on (LinkedIn and Naukri's own Apply go through their tablet flows).
+const HIRING_SYSTEMS = /(^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|workdayjobs\.com|smartrecruiters\.com|icims\.com|successfactors\.(com|eu)|oraclecloud\.com|taleo\.net|eightfold\.ai|darwinbox\.(in|com)|keka\.com|freshteam\.com|zohorecruit\.(com|in)|workable\.com|recruitee\.com|teamtailor\.com|bamboohr\.com|phenompeople\.com)$/;
+const NOT_PORTALS = /(^|\.)(linkedin\.com|naukri\.com|lnkd\.in|indeed\.com|glassdoor\.[a-z.]+|instahyre\.com|hirist\.(com|tech)|foundit\.in|shine\.com|internshala\.com|wellfound\.com|cutshort\.io|google\.com|forms\.gle|bit\.ly)$/;
+function isCareerPortal(host, company) {
+    if (NOT_PORTALS.test(host)) return false;
+    if (HIRING_SYSTEMS.test(host)) return true;
+    // The company's own site: a part of the host name is the company's name ("careers.acme.com" for "Acme Labs").
+    const words = String(company || "").toLowerCase().replace(/\b(pvt|private|ltd|limited|inc|llc|technologies|technology|solutions|labs|india|global|group|the)\b/g, " ").match(/[a-z0-9]+/g) || [];
+    const name = words.join("");
+    // Only the domain itself counts, not a sub-domain someone else can name ("acme.somesite.com").
+    const domain = (host.replace(/\.(co|com|net|org)\.[a-z]{2}$/, ".tld").split(".").slice(-2, -1)[0] || "").replace(/[^a-z0-9]/g, "");
+    return [domain].some((l) => l.length > 2 && (name === l || (words[0] && words[0].length > 2 && l.startsWith(words[0])) || (name.length > 3 && l.includes(name))));
+}
+
 /**
  * A LinkedIn job whose Apply button leads to the company's own site (LiJob status "external", applyUrl set) becomes a posting of this
  * pipeline (source "linkedin"). LinkedIn shows no description to the tablet, so the posting keeps LinkedIn's own match as sourceScore
@@ -217,7 +232,7 @@ async function addFromLinkedIn(owner, j, { candidate, settings } = {}) {
     const clean = canonicalUrl(j.applyUrl);
     if (!clean) return null;
     const host = new URL(clean).hostname.toLowerCase();
-    if (/(^|\.)(linkedin\.com|naukri\.com|lnkd\.in)$/.test(host)) return null;
+    if (!isCareerPortal(host, j.company)) return null;
     settings = settings || await settingsOf(owner);
     candidate = candidate || await candidateOf(owner);
     const location = String(j.location || "").slice(0, 200);
@@ -228,4 +243,4 @@ async function addFromLinkedIn(owner, j, { candidate, settings } = {}) {
           $setOnInsert: { owner, source: "linkedin", sourceJobId: p.sourceJobId, discoveredAt: new Date() } }, { upsert: true, returnDocument: "after" });
 }
 
-module.exports = { DEFAULT_SOURCES, settingsOf, prefilter, scorePosting, runSource, runDue, rescore, search, addManual, addFromLinkedIn };
+module.exports = { DEFAULT_SOURCES, settingsOf, prefilter, scorePosting, runSource, runDue, rescore, search, addManual, addFromLinkedIn, isCareerPortal };

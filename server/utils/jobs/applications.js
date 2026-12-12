@@ -194,13 +194,20 @@ async function progress(owner, id, worker, report = {}) {
 }
 
 /** Why automatic submission is not allowed for this application ([] = allowed). Every rule from the spec, checked on the server. */
+const DAILY_SUBMITS = 100;   // applications sent in one day, at most
+
 async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers = [], missingRequired = [], validationErrors = [], resumeUploaded = false } = {}) {
     const b = [];
-    if (settings.mode !== "auto") b.push("Mode is assisted.");
-    if (!settings.autoSubmitEnabled) b.push("Automatic submission is switched off.");
-    if (app.mode !== "auto") b.push("This application was queued for assisted review.");
-    const posting = app.posting ? await JobPosting.findById(app.posting).select("matchScore match company").lean() : null;
-    if (!posting || posting.matchScore === null || posting.matchScore < settings.minScore) b.push(`Match score ${posting ? posting.matchScore : "n/a"} is below your minimum ${settings.minScore}.`);
+    const posting = app.posting ? await JobPosting.findById(app.posting).select("matchScore match company source").lean() : null;
+    // Jobs from your own LinkedIn searches are sent without asking (your instruction of 12 Dec 2026); the checks on what is in
+    // the form (missing or unverified answers, errors, resume, duplicates, excluded company, daily limit) still apply to them.
+    const fromLinkedIn = Boolean(posting && posting.source === "linkedin");
+    if (!fromLinkedIn) {
+        if (settings.mode !== "auto") b.push("Mode is assisted.");
+        if (!settings.autoSubmitEnabled) b.push("Automatic submission is switched off.");
+        if (app.mode !== "auto") b.push("This application was queued for assisted review.");
+    }
+    if (!fromLinkedIn && (!posting || posting.matchScore === null || posting.matchScore < settings.minScore)) b.push(`Match score ${posting ? posting.matchScore : "n/a"} is below your minimum ${settings.minScore}.`);
     if (posting && (posting.match && posting.match.flags || []).some((f) => ["work_authorisation", "seniority", "prompt_injection", "avoided_title"].includes(f.kind))) b.push("The match has flags that need your eyes (eligibility, seniority, avoided title or suspicious text).");
     if ((settings.preferences.excludedCompanies || []).some((c) => normCompany(c) === normCompany(app.company))) b.push("Company is excluded.");
     const dup = await duplicateOf(app.owner, app, app._id);
@@ -213,7 +220,7 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     for (const x of answerBlockers) b.push(x);
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const sentToday = await JobApplication.countDocuments({ owner: app.owner, appliedAt: { $gte: today } });
-    if (sentToday >= settings.dailyLimit) b.push(`Daily limit of ${settings.dailyLimit} reached.`);
+    if (sentToday >= DAILY_SUBMITS) b.push(`Daily limit of ${DAILY_SUBMITS} reached.`);
     return [...new Set(b)];
 }
 
@@ -265,7 +272,8 @@ async function keepAnswers(app, answers) {
     const cache = new Map((app.answerCache || []).map((c) => [c.label, c.value]));
     let added = false;
     for (const x of answers) {
-        if (x.action !== "fill" || !x.label || x.value === null || x.value === undefined) continue;
+        // Only AI wording is kept: profile facts and your own answers are read fresh, so a corrected one takes effect.
+        if (x.action !== "fill" || x.source !== "llm" || !x.label || x.value === null || x.value === undefined) continue;
         const label = String(x.label).slice(0, 200);
         if (cache.has(label)) x.value = cache.get(label);
         else { cache.set(label, String(x.value)); added = true; }
@@ -278,7 +286,7 @@ async function approve(owner, id, hash, who = "web") {
     if (!app) throw err(404, "Unknown application.");
     if (app.status !== "awaiting_approval") throw err(409, `Only an application awaiting approval can be approved (it is ${app.status}).`);
     if (!hash || hash !== app.progress.reviewHash) throw err(409, "The form changed since you looked at it: reload the review.", "hash_mismatch");
-    await JobApplication.updateOne({ _id: id, owner, status: "awaiting_approval" }, { $set: { "approval.approvedAt": new Date(), "approval.approvedHash": hash, "approval.approvedBy": who, nextAction: "Approved: the worker submits it" }, $push: { logs: { $each: [logLine("info", "approval", `Approved by ${who} (review ${hash})`)], $slice: -MAX_LOGS } } });
+    await JobApplication.updateOne({ _id: id, owner, status: "awaiting_approval" }, { $set: { "approval.approvedAt": new Date(), "approval.approvedHash": hash, "approval.approvedBy": who, tabletSentAt: null, nextAction: "Approved: the worker submits it" }, $push: { logs: { $each: [logLine("info", "approval", `Approved by ${who} (review ${hash})`)], $slice: -MAX_LOGS } } });
     return { ok: true };
 }
 
@@ -381,4 +389,4 @@ async function setStatus(owner, id, to, { note = "" } = {}) {
     return move(owner, id, to, "user", { extra, note: note || "changed on the website" });
 }
 
-module.exports = { MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+module.exports = { DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

@@ -357,7 +357,7 @@ function learnPlan(bank, profile) {
         }
     }
     for (const q of live) if (!gone.has(String(q._id)) && q.source === "llm" && (q.sentUses || 0) >= 2) promoted.push(q._id);
-    for (const q of live) if (q.fact && (q.source === "telegram" || q.source === "web") && q.answer !== null) {
+    for (const q of live) if (q.fact && (q.source === "telegram" || q.source === "web") && q.answer !== null && (!seed.LINK_FACTS.test(q.fact) || seed.isLink(String(q.answer)))) {
         const v = q.answer;
         facts[q.fact] = /^yes$/i.test(v) ? true : /^no$/i.test(v) ? false : (Number.isFinite(Number(v)) && v !== "" ? Number(v) : v);
     }

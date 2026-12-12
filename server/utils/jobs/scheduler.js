@@ -21,7 +21,7 @@ const emailLink = require("./emailLink");
 
 const tablet = require("./tablet");
 
-const LINE_MAX = 10;
+const LINE_MAX = 30;
 const LINKEDIN_MIN_SCORE = 0.5;          // LinkedIn's own match (0-1) a company-site job from LinkedIn needs to be queued
 const LEASE_ID = "jobs-autopilot";
 // The tick runs every minute (utils/homeSweep.js) and renews the lease; a short lease means that after a deploy the new server
@@ -41,14 +41,13 @@ async function lease(now = Date.now()) {
 async function autoQueue(owner, settings, now = Date.now()) {
     if (!settings.autoQueue) return 0;
     const start = new Date(now); start.setHours(0, 0, 0, 0);
-    // The daily limit is on applications sent. New jobs keep joining while fewer than 10 are waiting in line or for your approval;
-    // ones that failed or need your answer do not block them (at most 3 × the limit are queued in a day).
-    const [sent, inLine, queuedToday] = await Promise.all([
+    // New jobs keep joining while fewer than 30 are waiting in line or for your approval; ones that failed or need your answer
+    // do not block them. The only ceiling on a day is DAILY_SUBMITS (the sites' own limits on repeat applicants).
+    const [sent, inLine] = await Promise.all([
         JobApplication.countDocuments({ owner, "submission.intentAt": { $gte: start } }),
-        JobApplication.countDocuments({ owner, status: { $in: ["ready_to_apply", "filling", "awaiting_approval"] } }),
-        JobApplication.countDocuments({ owner, createdAt: { $gte: start } })
+        JobApplication.countDocuments({ owner, status: { $in: ["ready_to_apply", "filling", "awaiting_approval"] } })
     ]);
-    const room = Math.max(0, Math.min(settings.dailyLimit - sent, LINE_MAX - inLine, settings.dailyLimit * 3 - queuedToday));
+    const room = Math.max(0, Math.min(apps.DAILY_SUBMITS - sent, LINE_MAX - inLine));
     if (!room) return 0;
     // LinkedIn jobs that apply on the company site first (they came from your own LinkedIn searches; LinkedIn's match is kept as
     // sourceScore because the tablet sees no description there), then the company boards' best matches.

@@ -428,6 +428,33 @@ describe("field answers", () => {
 });
 
 /* ───────────────────────── tracker: state machine, idempotency, the submit fence ───────────────────────── */
+describe("a link fact only takes a link", () => {
+    test("an answer about AI tools never becomes the GitHub URL", () => {
+        const li = require("../utils/linkedin");
+        assert.equal(li.profileOf({ profile: { github: "I do not use AI tools." } }).github, "https://github.com/Tanushh18");
+        assert.equal(li.profileOf({ profile: { github: "https://github.com/someone" } }).github, "https://github.com/someone");
+        const rule = require("../utils/liSeed").RULES.find((r) => r.key === "github");
+        assert.equal(rule.re.test("how do you currently use ai tools such as github copilot, cursor"), false);
+        for (const q of ["github url", "github", "your github profile link"]) assert.equal(rule.re.test(q), true, q);
+    });
+});
+
+describe("career portals only, and LinkedIn jobs without approval", () => {
+    test("company hiring systems and own domains are applied on; boards and random sites are not", () => {
+        for (const [h, c] of [["jobs.lever.co", "Lumen"], ["acme.wd5.myworkdayjobs.com", "Acme"], ["careers.acme.com", "Acme Technologies Pvt Ltd"], ["www.razorpay.com", "Razorpay"]]) assert.equal(discovery.isCareerPortal(h, c), true, h);
+        for (const [h, c] of [["www.instahyre.com", "Acme"], ["in.indeed.com", "Indeed"], ["weak.example.com", "Weak Co"], ["jobsforfreshers.in", "Acme"], ["forms.gle", "Acme"]]) assert.equal(discovery.isCareerPortal(h, c), false, h);
+    });
+    test("a LinkedIn job needs no approval unless something in the form does", async () => {
+        const owner = oid();
+        const settings = (await discovery.settingsOf(owner)).toObject();
+        const p = await JobPosting.create({ owner, source: "linkedin", sourceJobId: "li1", company: "Lumen", title: "ML Engineer", location: "Gurugram, India", url: "https://jobs.lever.co/lumen/1", applyUrl: "https://jobs.lever.co/lumen/1", fingerprint: "li1", matchScore: 10 });
+        const app = { owner, posting: p._id, company: "Lumen", mode: "assisted", _id: oid() };
+        const fields = [{ action: "fill", value: "Asha", verified: true }];
+        assert.deepEqual(await apps.autoSubmitBlockers(app, settings, { fields, resumeUploaded: true }), []);
+        assert.ok((await apps.autoSubmitBlockers(app, settings, { fields: [{ action: "fill", value: "x", verified: false }], resumeUploaded: true })).length, "an AI-written answer still comes to you");
+    });
+});
+
 describe("job country", () => {
     test("a province alone names its country (it is not 'anywhere remote')", () => {
         assert.equal(text.countryOf("Ontario - Remote"), "canada");
@@ -790,7 +817,6 @@ describe("the tablet fills company-site forms", () => {
         assert.deepEqual(await tablet.dispatch(owner, { applyOn: "tablet" }, NOW), { idle: "tablet busy" });
         await HomeDevice.updateOne({ owner }, { $set: { "commands.$[].status": "done" } });
         assert.deepEqual(await tablet.dispatch(owner, { applyOn: "laptop" }, NOW), { idle: "the laptop fills company-site forms" });
-        assert.deepEqual(await tablet.dispatch(owner, { applyOn: "tablet" }, Date.parse("2026-12-14T15:00:00Z")), { idle: "outside the tablet's hours" });
         const r = await tablet.dispatch(owner, { applyOn: "tablet" }, NOW);
         assert.equal(r.sent, String(a._id));
         const cmd = (await HomeDevice.findOne({ owner }).lean()).commands.find((c) => c.type === "job_apply");
@@ -829,7 +855,7 @@ describe("the tablet fills company-site forms", () => {
         await JobApplication.deleteMany({ owner }); await JobPosting.deleteMany({ owner, source: "linkedin" });
         const mk = (o) => LiJob.create({ owner, key: `li|${o.title}`, title: o.title, company: o.company, location: "Gurugram, Haryana, India", status: "external", score: o.score, applyUrl: o.applyUrl });
         const good = await mk({ title: "Machine Learning Engineer", company: "Lumen", score: 0.8, applyUrl: "https://jobs.lever.co/lumen/0f6c5b7e-1111-4a2b-9c3d-123456789abc?source=linkedin" });
-        const weak = await mk({ title: "Data Analyst", company: "Weak Co", score: 0.4, applyUrl: "https://weak.example.com/careers/123" });
+        const weak = await mk({ title: "Data Analyst", company: "Weak Co", score: 0.4, applyUrl: "https://jobs.lever.co/weakco/123" });
         const back = await mk({ title: "AI Engineer", company: "Loop", score: 0.9, applyUrl: "https://www.linkedin.com/jobs/view/1234567/" });
         await LiJob.collection.insertOne({ owner, key: "li|old", platform: "linkedin", title: "Old Job", company: "Old", status: "external", score: 0.9, applyUrl: "https://boards.greenhouse.io/old/jobs/1", posting: null, events: [], updatedAt: new Date(Date.now() - 10 * 86400e3) });
         const s = (await JobAutopilotSettings.findOne({ owner }).lean());
@@ -879,7 +905,7 @@ describe("the tablet fills company-site forms", () => {
         const refill = await apps.reachedReview(owner, a._id, "tablet", { fields: [{ ...fields[0], key: "other-id" }], answerBlockers: ["Assisted mode"], resumeUploaded: true, resumeSha: "abc", settings: (await discovery.settingsOf(owner)).toObject() });
         assert.equal(refill.action, "submit");
         assert.equal((await JobApplication.findById(a._id).lean()).approval.approvedHash, refill.hash);
-        const first = [{ action: "fill", label: "Why us?", value: "Because A" }], second = [{ action: "fill", label: "Why us?", value: "Because B" }];
+        const first = [{ action: "fill", source: "llm", label: "Why us?", value: "Because A" }], second = [{ action: "fill", source: "llm", label: "Why us?", value: "Because B" }];
         await apps.keepAnswers(await JobApplication.findById(a._id).lean(), first);
         await apps.keepAnswers(await JobApplication.findById(a._id).lean(), second);
         assert.equal(second[0].value, "Because A", "a refill uses the answer you saw");

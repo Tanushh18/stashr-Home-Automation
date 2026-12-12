@@ -140,6 +140,8 @@ function factValue(key, v) {
         return s !== "" && s !== null && typeof s !== "boolean" && Number.isFinite(n) ? n : undefined;
     }
     if (typeof base === "boolean" || (base === null && /^(open|can|willing|needs|authori[sz]ed|is)/.test(key))) return isYes(s) ? true : isNo(s) ? false : undefined;
+    // A link fact only takes a link ("I do not use AI tools." once became the GitHub URL, from a question naming GitHub Copilot).
+    if (seed.LINK_FACTS.test(key)) return seed.isLink(s) ? s : undefined;
     if (typeof s === "string" && s !== "") return s;
     return undefined;
 }

@@ -153,7 +153,7 @@ const RULES = [
     { key: "state", re: /^state\b|which state/, answer: (p) => p.state },
     { key: "country", re: /^country\b(?! code)|which country|country\/region/, answer: (p) => p.country },
     { key: "linkedin", re: /linkedin (profile|url|link|id)|^linkedin\??$/, fact: "linkedin", answer: (p) => p.linkedin },
-    { key: "github", re: /github/, fact: "github", answer: (p) => p.github },
+    { key: "github", re: /^(your )?git ?hub\b(?! copilot)|git ?hub (url|profile|link|username|handle|id\b)|(url|link) (to|of) your git ?hub/, fact: "github", answer: (p) => p.github },
     { key: "portfolio", re: /portfolio|personal (website|site|url)|^website\b/, fact: "portfolio", answer: (p) => p.portfolio },
     { key: "gender", re: /gender|pronoun/, fact: "gender", answer: (p) => p.gender },
     { key: "first_name", re: /^first name/, answer: (p) => p.firstName },
@@ -271,4 +271,7 @@ function seedOne(text, profile) {
     return null;
 }
 
-module.exports = { SEED_QA, DEFAULT_PROFILE, RULES, TEXTS, seedAnswer, skillYears, skillsIn, money };
+const LINK_FACTS = /^(github|linkedin|portfolio)$/;
+const isLink = (v) => typeof v === "string" && /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i.test(v.trim());
+
+module.exports = { LINK_FACTS, isLink, SEED_QA, DEFAULT_PROFILE, RULES, TEXTS, seedAnswer, skillYears, skillsIn, money };
