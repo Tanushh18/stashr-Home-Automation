@@ -271,14 +271,21 @@ async function reachedReview(owner, id, worker, { fields = [], answerBlockers = 
 async function keepAnswers(app, answers) {
     const cache = new Map((app.answerCache || []).map((c) => [c.label, c.value]));
     let added = false;
+    // Only with something kept from the first fill is it known which optional answers that fill had.
+    const locked = Boolean(app.approval && app.approval.approvedAt) && cache.size > 0;
     for (const x of answers) {
+        const known = x.label ? cache.get(String(x.label).slice(0, 200)) : undefined;
+        // An approved form is filled as you saw it: a kept AI answer is used even when the model skips it this time, and one it
+        // did not give the first time is not added (an optional field stays empty).
+        if (known !== undefined && x.action !== "fill") Object.assign(x, { action: "fill", value: known, source: "llm", verified: false });
+        else if (locked && known === undefined && x.action === "fill" && x.source === "llm" && !x.required) Object.assign(x, { action: "skip", value: null, reason: "Left empty, as in the form you approved." });
         // Only AI wording is kept: profile facts and your own answers are read fresh, so a corrected one takes effect.
         if (x.action !== "fill" || x.source !== "llm" || !x.label || x.value === null || x.value === undefined) continue;
         const label = String(x.label).slice(0, 200);
         if (cache.has(label)) x.value = cache.get(label);
         else { cache.set(label, String(x.value)); added = true; }
     }
-    if (added) await JobApplication.updateOne({ _id: app._id }, { $set: { answerCache: [...cache].slice(0, 120).map(([label, value]) => ({ label, value })) } });
+    if (added && !locked) await JobApplication.updateOne({ _id: app._id }, { $set: { answerCache: [...cache].slice(0, 120).map(([label, value]) => ({ label, value })) } });
 }
 
 async function approve(owner, id, hash, who = "web") {

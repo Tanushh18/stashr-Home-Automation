@@ -428,6 +428,17 @@ describe("field answers", () => {
 });
 
 /* ───────────────────────── tracker: state machine, idempotency, the submit fence ───────────────────────── */
+describe("an approved form is refilled as you saw it", () => {
+    test("a privacy dropdown is answered by rule, and the AI cannot add or drop an optional answer", async () => {
+        const fa = require("../utils/jobs/fieldAnswers");
+        assert.equal(fa.categoryOf({ label: "If you agree with our Privacy Policy, please check the box below", kind: "select", options: ["I Agree"] }), "consent");
+        const app = { _id: oid(), approval: { approvedAt: new Date() }, answerCache: [{ label: "Why us?", value: "Because A" }] };
+        const answers = [{ action: "skip", label: "Why us?", value: null }, { action: "fill", source: "llm", label: "Anything else?", value: "New", required: false }];
+        await apps.keepAnswers(app, answers);
+        assert.deepEqual([answers[0].action, answers[0].value, answers[1].action], ["fill", "Because A", "skip"]);
+    });
+});
+
 describe("a server restart does not use up an application", () => {
     test("HTTP 503 while filling puts it back in line with the attempt returned", async () => {
         const owner = oid();

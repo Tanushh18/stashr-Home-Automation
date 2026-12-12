@@ -60,6 +60,8 @@ function categoryOf(f) {
     if (LEGAL.test(l)) return "legal";
     if (f.kind === "checkbox" && CONSENT.test(l)) return "consent";
     if (CONSENT.test(l) && /^(i |by )/i.test(f.label || "")) return "consent";
+    // A privacy / terms question answered from a list ("I Agree"): the same answer every time, never the AI model's.
+    if (CONSENT.test(l) && (f.options || []).some((o) => /^(yes,? )?(i )?(agree|accept|consent|acknowledge)\b/i.test(String(o).trim()))) return "consent";
     if (COVER.test(l)) return "cover_letter_text";
     if (MONEY.test(l)) return "compensation";
     return "general";
