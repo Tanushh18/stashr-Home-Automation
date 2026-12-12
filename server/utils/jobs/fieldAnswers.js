@@ -276,6 +276,22 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         } else answers.push(out(f, { action: "skip", category, reason: (r && r.reason) || "Optional field without a grounded answer: left empty." }));
     }
 
+    // The last word on every answer is the truth guard: identity, links and rule answers pass it too (your own edits stand).
+    const truth = require("../truth");
+    for (let i = 0; i < answers.length; i++) {
+        const a = answers[i];
+        if (a.action !== "fill" || a.source === "user" || a.category === "consent" || a.category === "eeo") continue;
+        const g = truth.check(a.label, a.value, profile, a.source);
+        if (g.ok) continue;
+        const f = fields.find((x) => String(x.key || "") === a.key) || {};
+        const fit = g.fix === undefined ? null : fitOptions(g.fix, { kind: a.kind, options: (f.options || []).map(String), label: a.label });
+        if (fit && fit.ok) answers[i] = { ...a, value: String(fit.value), source: "profile", confidence: 1, verified: true, reason: `Corrected: ${g.why}.` };
+        else {
+            answers[i] = { ...a, action: a.required ? "manual" : "skip", value: null, verified: false, reason: `Not sent: ${g.why}.` };
+            if (a.required) autoBlockers.push(`"${a.label.slice(0, 80)}": ${g.why}`);
+        }
+    }
+
     // Questions only you can answer go into the shared answer bank (and to Telegram, by the caller).
     const saved = [];
     if (remember) {

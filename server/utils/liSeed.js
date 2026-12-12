@@ -67,6 +67,7 @@ const DEFAULT_PROFILE = {
         "php": 0, "ruby": 0, "scala": 0, "c#": 0, ".net": 0, "angular": 0, "vue": 0, "redis": 0, "kafka": 0, "airflow": 0,
         "snowflake": 0, "databricks": 0, "terraform": 0, "jenkins": 0, "linux": 1, "keras": 0, "opencv": 0, "hugging face": 0,
         "mlops": 0, "big data": 0, "jira": 1, "data structures and algorithms": 1, "data structures": 1, "algorithms": 1, "dsa": 1,
+        "data analyst": 1, "data scientist": 1, "data manipulation": 1, "ai engineer": 1, "ml engineer": 2, "python developer": 2, "software developer": 1,
         "asp.net": 0, "asp.net core": 0, "blazor": 0, "nestjs": 0, "prisma": 0, "entra id": 0, "azure ad": 0, "sql server": 0, "microsoft sql server": 0, "stored procedures": 0,
         "celery": 0, "rabbitmq": 0, "sqs": 0, "lambda": 0, "aws lambda": 0, "ec2": 0, "s3": 0, "langgraph": 0, "fastapi": 0, "postman": 1, "agile": 1, "scrum": 1, "ci/cd": 1, "github": 1
     },

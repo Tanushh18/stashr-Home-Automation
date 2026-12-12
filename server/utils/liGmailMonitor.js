@@ -58,8 +58,16 @@ function companyMatch(job, from, text) {
     return hits.length >= Math.min(2, companyTokens.length);
 }
 
+// "If you are shortlisted, we will schedule an interview" is a promise, not an invitation: such sentences say nothing about you.
+const CONDITIONAL = /\b(if|should (you|your)|in case|in the event|once (we|your)|only (those )?(shortlisted|selected) candidates|whether|we will (review|reach|contact|be in touch|get back)|will (reach out|contact you|be in touch))\b/i;
+const THANKS = /(thank(s| you) for (applying|your application|your interest)|application (has been )?(received|submitted)|we (have )?received your application|you('ve| have) applied)/i;
+const plain = (s) => String(s || "").split(/(?<=[.!?])\s+|\n+|\s{2,}/).filter((x) => !CONDITIONAL.test(x)).join(" ");
+
 function classify(subject, snippet, body) {
-    const text = subject + " " + snippet + " " + body;
+    const sure = /\b(we regret|regret to inform|unfortunately|not (be )?moving forward|decided not to|not (been )?selected|interview|offer|assessment|shortlisted|next round)\b/i;
+    const text = subject + " " + plain(snippet) + " " + plain(body);
+    // An acknowledgement ("Thank you for applying") stays one unless its own words plainly say something else happened.
+    if (THANKS.test(subject) && !sure.test(subject) && !/(we regret|regret to inform|unfortunately|not (be )?moving forward|decided not to (move|proceed)|not been selected|we(\'d| would) like to (invite|schedule)|invite you to|you have been shortlisted)/i.test(text)) return "";
     // A rejection is deliberately a count-only outcome: never persist its content or details.
     if (/\b(we regret to inform|regret to inform|not moving forward|decided not to (?:move forward|proceed)|will not be proceeding|not proceeding|not been selected|not selected for|decided to move forward with other|pursue other candidates|application (?:was|has been) unsuccessful|not successful|will not be moving forward|unable to move forward|position has been filled|we must decline|application rejected|rejection notice|unfortunately.{0,100}(?:not proceed|not selected|moving forward)|thank you for your interest.{0,100}(?:however|unfortunately|not selected))\b/i.test(text)) return "rejected";
     if (/\b(offer letter|offer of employment|employment offer|congratulations.{0,80}(?:offer|joining)|pleased to offer|compensation package)\b/i.test(text)) return "offer";

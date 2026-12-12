@@ -327,6 +327,15 @@
             var lab = el.labels && el.labels[0];
             push(textOf(d) || ((lab ? textOf(lab) : "") || el.getAttribute("name") || "A field") + " is invalid");
         });
+        // What the page itself shows: a dialing code other than +91, a wrong country or a half-made self-description is an error.
+        all(".iti__selected-dial-code, .iti__selected-flag, .iti__selected-country, .select__single-value, select, [class*=singleValue], [class*=dial-code], [class*=dialCode]").forEach(function (el) {
+            if (!vis(el) && el.tagName !== "SELECT") return;
+            var t = el.tagName === "SELECT" ? textOf(el.options[el.selectedIndex]) : (el.getAttribute("title") || textOf(el));
+            var m = /\+\s?(\d{1,4})\b/.exec(t || "");
+            if (m && m[1] !== "91") push("The form shows dialing code +" + m[1] + " instead of +91");
+            if (/^afghanistan\b/i.test(t || "")) push("The form shows Afghanistan");
+            if (/prefer to self.?describe/i.test(t || "")) push("The form shows a self-description you did not give");
+        });
         return out.slice(0, 30);
     };
 

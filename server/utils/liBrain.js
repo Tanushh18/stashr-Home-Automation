@@ -268,7 +268,23 @@ async function askAll(field, profile, bank, { localMs = 30000, completeAll = ai.
     return vote(answers, field.kind);
 }
 
-async function answerField(field, { profile, bank, complete, consensus = false } = {}) {
+/**
+ * Every answer passes the truth guard (utils/truth.js) before it can leave: a wrong one is replaced by the true one, and when the
+ * truth is not known the question is left for you. A value the site filled in by itself is checked too.
+ */
+async function answerField(field, opts = {}) {
+    const truth = require("./truth");
+    const r = await rawAnswer(field, opts);
+    const given = r && !r.skip && r.answer !== undefined && r.answer !== null ? r.answer : r && r.skip && !r.discard && !r.ignored ? field.value : null;
+    if (given === null || given === undefined || !String(given).trim()) return r;
+    const g = truth.check(field.label, given, opts.profile || {}, r.source || "");
+    if (g.ok) return r;
+    const fixed = g.fix === undefined ? null : fit(g.fix, field);
+    if (fixed !== null) return { answer: fixed, source: "seed", rule: "truth_guard", guarded: g.why };
+    return { skip: true, discard: true, reason: `Not sent: ${g.why}.` };
+}
+
+async function rawAnswer(field, { profile, bank, complete, consensus = false } = {}) {
     const n = norm(field.label);
     if (!n) return { skip: true };
 

@@ -219,6 +219,21 @@ function testBlockers(fields) {
     return b;
 }
 
+/** The truth guard over what is actually in the form: anything untrue stops the submission. Your own edits stand. */
+async function wrongFacts(app, fields) {
+    const truth = require("../truth"), li = require("../linkedin");
+    const profile = li.profileOf(await li.settingsOf(app.owner));
+    const mine = new Set((app.overrides || []).map((o) => String(o.label || "").replace(/\*/g, "").trim().toLowerCase()));
+    const b = [];
+    for (const f of fields) {
+        const value = String(f.value ?? "");
+        if (f.action !== "fill" || !value || /•|…/.test(value) || mine.has(String(f.label || "").replace(/\*/g, "").trim().toLowerCase())) continue;
+        const g = truth.check(f.label, value, profile);
+        if (!g.ok) b.push(`Wrong information: "${String(f.label).slice(0, 60)}" = "${value.slice(0, 40)}" (${g.why})`);
+    }
+    return b;
+}
+
 async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers = [], missingRequired = [], validationErrors = [], resumeUploaded = false } = {}) {
     const b = [];
     const posting = app.posting ? await JobPosting.findById(app.posting).select("matchScore match company source").lean() : null;
@@ -240,7 +255,8 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     const dup = await duplicateOf(app.owner, app, app._id);
     if (dup) b.push(`Duplicate: ${dup}`);
     if (missingRequired.length) b.push(`${missingRequired.length} required field(s) are empty.`);
-    if (validationErrors.length) b.push("The form shows validation errors.");
+    if (validationErrors.length) b.push(`The form shows validation errors: ${validationErrors.slice(0, 3).join("; ").slice(0, 240)}`);
+    b.push(...await wrongFacts(app, fields));
     if (!resumeUploaded) b.push("The resume upload was not verified on the page.");
     if (!test && fields.some((f) => (f.action === "fill") && !f.verified)) b.push("Some answers are not grounded in verified facts.");
     if (fields.some((f) => f.action === "manual")) b.push("Some fields need you.");
@@ -527,4 +543,19 @@ async function dropUnwanted(owner, settings, now = Date.now()) {
     return n;
 }
 
-module.exports = { notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+/** An acknowledgement ("Thank you for your application") once read as an interview or a rejection: back to submitted. */
+async function repairEmailStatus(owner, now = Date.now()) {
+    const ACK = /thank(s| you) for (applying|your application)|application (has been )?(received|submitted)/i;
+    const NEWS = /interview|shortlist|assessment|offer|regret|unfortunately|not (moving|selected)|update on/i;
+    let n = 0;
+    for (const a of await JobApplication.find({ owner, status: { $in: ["interview", "rejected"] }, "emails.0": { $exists: true } }).select("status emails submission").lean()) {
+        const sent = a.submission && a.submission.intentAt ? +new Date(a.submission.intentAt) : 0;
+        if (!sent || !a.emails.every((e) => ACK.test(e.subject) && !NEWS.test(e.subject) && Math.abs(+new Date(e.receivedAt) - sent) < 30 * 60000)) continue;
+        await JobApplication.updateOne({ _id: a._id }, { $set: { status: "submitted", statusAt: new Date(now), nextAction: "", "emails.$[].eventType": "confirmation" }, $push: { logs: { $each: [logLine("info", "email", `was "${a.status}" from an acknowledgement email: back to submitted`)], $slice: -MAX_LOGS } } });
+        await require("../../models/reminder").updateMany({ jobApplicationId: a._id, status: { $in: ["draft", "scheduled"] } }, { $set: { status: "cancelled" } });
+        n++;
+    }
+    return n;
+}
+
+module.exports = { wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

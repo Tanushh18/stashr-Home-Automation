@@ -84,6 +84,7 @@ async function tickAll(now = Date.now()) {
         // LinkedIn's company-site jobs join the line; then the next application goes to the tablet (utils/jobs/tablet.js).
         try { await tablet.importLinkedIn(s.owner, s, now); await autoQueue(s.owner, s, now); } catch (e) { console.log("[jobs] LinkedIn import failed:", e.message); }
         try { await apps.dropUnwanted(s.owner, s, now); } catch (e) { console.log("[jobs] removing unwanted ones:", e.message); }
+        try { await apps.repairEmailStatus(s.owner, now); } catch (e) { console.log("[jobs] email status repair:", e.message); }
         try { await apps.removeFailed(s.owner, now); } catch (e) { console.log("[jobs] removing failed ones:", e.message); }
         await require("./telegramApproval").reportDue(s.owner);
         try { const r = await tablet.dispatch(s.owner, s, now); if (r.sent) out.sentToTablet = (out.sentToTablet || 0) + 1; } catch (e) { console.log("[jobs] tablet dispatch failed:", e.message); }
