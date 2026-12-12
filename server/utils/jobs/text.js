@@ -117,7 +117,7 @@ const COUNTRIES = [
     ["india", /\b(india|bengaluru|bangalore|mumbai|pune|hyderabad|chennai|gurugram|gurgaon|noida|delhi|new delhi|kolkata|ahmedabad|jaipur|kochi|chandigarh|indore|coimbatore|thiruvananthapuram|trivandrum|mohali|bhopal|nagpur|vadodara|visakhapatnam|ncr)\b/],
     ["united states", /\b(united states|usa|u\.s\.a?\.?|us|new york|nyc|san francisco|seattle|austin|boston|chicago|los angeles|denver|atlanta|remote[- ]us|california|texas|washington|massachusetts|ny|ca|tx|wa|ma|co|il|ga)\b/],
     ["united kingdom", /\b(united kingdom|uk|london|manchester|edinburgh|england|scotland)\b/],
-    ["canada", /\b(canada|toronto|vancouver|montreal|ottawa)\b/],
+    ["canada", /\b(canada|toronto|vancouver|montreal|ottawa|ontario|quebec|british columbia|alberta|calgary|waterloo)\b/],
     ["germany", /\b(germany|berlin|munich|hamburg|frankfurt)\b/],
     ["singapore", /\bsingapore\b/],
     ["united arab emirates", /\b(uae|united arab emirates|dubai|abu dhabi)\b/],

@@ -428,6 +428,14 @@ describe("field answers", () => {
 });
 
 /* ───────────────────────── tracker: state machine, idempotency, the submit fence ───────────────────────── */
+describe("job country", () => {
+    test("a province alone names its country (it is not 'anywhere remote')", () => {
+        assert.equal(text.countryOf("Ontario - Remote"), "canada");
+        assert.equal(text.countryOf("Delhi, India, Mumbai, India, Bangalore - Remote"), "india");
+        assert.equal(text.countryOf("Remote"), "");
+    });
+});
+
 describe("answer time budget", () => {
     test("a model that never answers does not hold the form: the field goes to you", async () => {
         const started = Date.now();
