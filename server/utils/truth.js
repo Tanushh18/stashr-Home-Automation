@@ -84,7 +84,9 @@ function check(question, answer, p = {}, source = "") {
         if (/immediate/.test(q) && yes) return bad(`you need ${days} days' notice`, "No");
         if (/^immediate/.test(a)) return bad(`you need ${days} days' notice`, days);
         const n = a.match(/^(\d+)( days?)?$/);
-        if (n && Number(n[1]) !== days && !/month|week/.test(q)) return bad(`your notice period is ${days} days`, days);
+        // "30 Days" picked from a list that has nothing shorter is not a false claim; a typed number must be exact.
+        const listed = n && n[2] && Number(n[1]) > days && Number(n[1]) <= 30;
+        if (n && !listed && Number(n[1]) !== days && !/month|week/.test(q)) return bad(`your notice period is ${days} days`, days);
     }
 
     // Salary now (what you expect is your call).

@@ -297,6 +297,12 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
     if (remember) {
         for (const p of pending) {
             const q = await brain.remember(owner, { label: p.label, kind: p.kind, options: p.options });
+            // A saved answer that fits none of this form's options cannot fill it: the question is yours again, not silently stuck.
+            if (q.status === "answered" && (p.options || []).length && !fitOptions(String(q.answer), { kind: "select", options: p.options, label: p.label }).ok) {
+                await LiQuestion.updateOne({ _id: q._id, owner }, { $set: { status: "pending", options: p.options.slice(0, 60), source: "telegram", askedAt: null }, $unset: { answer: "" } });
+                saved.push({ questionId: q._id, text: q.text, kind: q.kind, options: p.options, reason: p.reason });
+                continue;
+            }
             if (q.status !== "answered") saved.push({ questionId: q._id, text: q.text, kind: q.kind, options: q.options || [], reason: p.reason });
         }
     }

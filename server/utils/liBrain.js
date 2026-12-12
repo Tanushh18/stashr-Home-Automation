@@ -14,6 +14,7 @@ const ai = require("./aiAssistant");
 
 const STOP = new Set("a an the of to in on for and or with your you do are is be have has what how many much please enter this that at as by from our we can will would any if which".split(" "));
 const { topicOf } = require("./questionTopics");
+const { noticeOption, NOTICE_LABEL } = require("./jobs/options");
 const MATCH = 0.72;                        // how close two questions must be to share an answer
 const PERSONAL = /salary|ctc|compensation|stipend|notice|relocat|sponsor|visa|gender|disabilit|veteran|race|ethnic|religion|caste|date of birth|age\b|marital|address|aadhaar|pan\b|passport|reference|referr|nationality|citizenship|pronoun|sexual orientation|sexual identity|military service|criminal record/i;
 
@@ -74,7 +75,12 @@ function fit(answer, field) {
     const s = String(answer).trim();
     if (!s) return null;
     if (field.kind === "number") { const m = /-?\d+(?:\.\d+)?/.exec(s.replace(/,/g, "")); return m ? m[0] : null; }
-    if (field.kind === "choice" || field.kind === "select") return pickOption(s, field.options);
+    if (field.kind === "choice" || field.kind === "select") {
+        const options = (field.options || []).filter((o) => !/select an option\s*$/i.test(String(o)));
+        const days = /^(\d+)( days?)?$/i.exec(s);
+        if (days && options.length && NOTICE_LABEL.test(field.label || "") && !options.some((o) => String(o).trim().toLowerCase() === s.toLowerCase())) return noticeOption(Number(days[1]), options);
+        return pickOption(s, options);
+    }
     // A single tick box (a one-option question such as "I consent"): the tablet ticks it for "Yes", so every way of saying yes, or
     // the box's own text, becomes "Yes". Without this the one-tap "I consent" answer in Telegram was refused ("Pick one of: I consent").
     if (field.kind === "check") {

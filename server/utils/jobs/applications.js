@@ -54,7 +54,7 @@ const logLine = (level, step, msg) => ({ at: new Date(), level, step: String(ste
 /** Masks values the tracker should not keep in plain text (contact details, money, eligibility). */
 function maskValue(field) {
     const v = String(field.value ?? "");
-    if (!v) return "";
+    if (!v || v === "null") return "";      // the tablet's JSON reader writes a missing value as the word "null"
     if (["identity"].includes(field.category) && /@|\d{6,}/.test(v)) return v.replace(/^(.{2}).*(.{2})$/, "$1…$2");
     if (field.sensitive || ["compensation", "legal"].includes(field.category)) return "•••";
     return v.slice(0, 200);

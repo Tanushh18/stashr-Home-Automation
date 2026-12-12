@@ -20,6 +20,33 @@ function rangeOf(option) {
     return null;
 }
 
+const NOTICE_LABEL = /notice period|\bnp\b|how soon|(can|will|able to) (you )?(join|start)|join.{0,20}\bdays\b|available to (start|join)/i;
+/** The days an option of a notice-period list stands for: [from, to], or null when it says nothing about days. */
+function noticeSpan(option) {
+    const o = norm(option);
+    if (/select|choose|serving/.test(o) && !/\d/.test(o)) return null;
+    if (/immediate/.test(o) && !/\d/.test(o)) return [0, 0];
+    const unit = /month/.test(o) ? 30 : /week/.test(o) ? 7 : 1;
+    let m = /(\d+)\s*(?:-|–|to)\s*(\d+)/.exec(o);
+    if (m) return [Number(m[1]) * unit, Number(m[2]) * unit];
+    m = /(\d+)/.exec(o);
+    if (!m) return null;
+    const n = Number(m[1]) * unit;
+    if (/more than|over|above|or more|\+/.test(o)) return [n + (/or more|\+/.test(o) ? 0 : 1), Infinity];
+    if (/less than|under|below|within|or less|up ?to|maximum|max\b|</.test(o)) return [0, n];
+    return [n - 1, n + 1];
+}
+
+/** The option that is true for a notice of `days`: the narrowest range holding it, else the next longer one. null if none. */
+function noticeOption(days, options) {
+    const d = Number(days);
+    const spans = (options || []).filter((o) => !/select an option|^select|^choose/i.test(String(o).trim())).map((o) => ({ o: String(o), r: noticeSpan(o) })).filter((x) => x.r);
+    const holds = spans.filter((x) => d >= x.r[0] && d <= x.r[1]).sort((a, b) => (a.r[1] - a.r[0]) - (b.r[1] - b.r[0]));
+    if (holds.length) return holds[0].o;
+    const longer = spans.filter((x) => x.r[0] > d && x.r[1] !== Infinity).sort((a, b) => a.r[1] - b.r[1]);
+    return longer.length ? longer[0].o : null;
+}
+
 const DEGREES = [
     { re: /^(mba|m\.?\s?b\.?\s?a\.?|pgdm|master of business)/, want: [/m\.?b\.?a|business administration/, /master/] },
     { re: /^(ph\.?\s?d|doctor(ate)? of philosophy|doctorate)/, want: [/ph\.?\s?d|doctor of philosophy|doctorate/] },
@@ -38,6 +65,7 @@ function matchOption(value, options, label = "") {
     const word = new RegExp(`(^|[^a-z0-9])${esc(v)}([^a-z0-9]|$)`);
     const starts = opts.find((o) => o.n.startsWith(v) && word.test(o.n) && !/^\d/.test(v)) || opts.find((o) => v.startsWith(o.n) && new RegExp(`^${esc(o.n)}([^a-z0-9]|$)`).test(v));
     if (starts) return starts.raw;
+    if (NOTICE_LABEL.test(label) && /^\d+( days?)?$/.test(v)) return noticeOption(parseInt(v, 10), opts.map((o) => o.raw));
     if (/^\d+(\.\d+)?$/.test(v)) {
         const n = Number(v);
         const ranged = opts.map((o) => ({ ...o, r: rangeOf(o.n) })).filter((o) => o.r);
@@ -87,4 +115,4 @@ function fitOptions(value, f) {
     return { ok: true, value };
 }
 
-module.exports = { matchOption, fitOptions, rangeOf, CHOICE_KINDS, MULTI_KINDS, COMPLETE_LIST_MAX };
+module.exports = { noticeOption, NOTICE_LABEL, matchOption, fitOptions, rangeOf, CHOICE_KINDS, MULTI_KINDS, COMPLETE_LIST_MAX };

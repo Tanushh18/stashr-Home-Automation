@@ -60,3 +60,17 @@ describe("questions", () => {
         assert.equal((await LiQuestion.findById(a._id)).status, "pending");
     });
 });
+
+test("a notice of 15 days picks the option that is true for it", () => {
+    const { noticeOption, fitOptions } = require("../utils/jobs/options");
+    assert.equal(noticeOption(15, ["Immediate Joiner", "Within 30 days", "30 - 60 Days"]), "Within 30 days");
+    assert.equal(noticeOption(15, ["Serving Notice Period", "Immediate Joiner", "30 Days", "45 Days", "Pick. Select an option"]), "30 Days");
+    assert.equal(noticeOption(15, ["Immediately / Currently serving notice", "15 days or less", "1 month"]), "15 days or less");
+    assert.equal(noticeOption(15, ["Immediate", "2 weeks", "1 month"]), "2 weeks");
+    assert.equal(noticeOption(15, ["0 to 30 days", "30 to 60 days"]), "0 to 30 days");
+    assert.equal(noticeOption(15, ["Immediate Joiner", "7 days"]), null);
+    assert.deepEqual(fitOptions("15", { kind: "radio", label: "Notice Period?", options: ["Immediate", "Less than 30 days", "60 days"] }), { ok: true, value: "Less than 30 days" });
+    const truth = require("../utils/truth"), p = require("../utils/liSeed").DEFAULT_PROFILE;
+    assert.equal(truth.check("Notice period", "30 Days", p, "web").ok, true);
+    assert.equal(truth.check("Notice period in days", "30", p, "web").ok, false);
+});
