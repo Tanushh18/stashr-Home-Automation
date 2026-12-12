@@ -62,4 +62,12 @@ describe("truth guard", () => {
         assert.equal(classify("Thank you for your application to Zeta", "", "Unfortunately we are not moving forward with your application."), "rejected");
         assert.equal(classify("Interview invitation", "", "We would like to schedule your interview."), "interview");
     });
+    test("receipts and adverts are not alerts; a real invitation is", () => {
+        const { classify } = require("../utils/liGmailMonitor");
+        assert.equal(classify("Tanush, your application was sent to Acme", "Next steps: complete your profile", ""), "");
+        assert.equal(classify("What if your internship was just the beginning?", "Hear how an interview changed it all", ""), "");
+        assert.equal(classify("Your candidature has been shortlisted for the EMBA program", "", "schedule your interview"), "");
+        assert.equal(classify("Next step: Complete your Software Engineer application", "", ""), "action");
+        assert.equal(classify("Update on your application", "We would like to invite you to an interview.", ""), "interview");
+    });
 });

@@ -63,7 +63,20 @@ const CONDITIONAL = /\b(if|should (you|your)|in case|in the event|once (we|your)
 const THANKS = /(thank(s| you) for (applying|your application|your interest)|application (has been )?(received|submitted)|we (have )?received your application|you('ve| have) applied)/i;
 const plain = (s) => String(s || "").split(/(?<=[.!?])\s+|\n+|\s{2,}/).filter((x) => !CONDITIONAL.test(x)).join(" ");
 
+// Receipts, job alerts and adverts that use the same words as real news.
+const NOISE = /(your application was sent to|you.re now using ai-powered job search|job alert|roles this week|jobs? (for you|you may)|newsletter|\bemba\b|applied skills program|translation reviewer|suggest ideas|your profile matches)/i;
+// "Interview" in a mail's small print is not an invitation: the subject says so, or the mail invites you in so many words.
+const INVITED = /(invite you (to|for) (an? |the )?(\w+ )?(interview|call|discussion)|(schedule|book|confirm) (your|an|the) (interview|slot)|you(\'ve| have) been shortlisted|interview (is |has been )?(scheduled|confirmed)|interview (availability|invitation))/i;
+
+/** A stored alert that was never news. Judged on what was stored (no body), so only the clear cases. */
+function isNoise(e) {
+    const text = `${e.subject} ${e.snippet || ""}`;
+    if (NOISE.test(e.subject) || /you.re now using ai-powered job search/i.test(e.snippet || "")) return true;
+    return e.eventType === "interview" && !/interview|shortlist|next round|screening|phone screen|technical round/i.test(e.subject) && !INVITED.test(text);
+}
+
 function classify(subject, snippet, body) {
+    if (NOISE.test(subject) || /you.re now using ai-powered job search/i.test(snippet)) return "";
     const sure = /\b(we regret|regret to inform|unfortunately|not (be )?moving forward|decided not to|not (been )?selected|interview|offer|assessment|shortlisted|next round)\b/i;
     const text = subject + " " + plain(snippet) + " " + plain(body);
     // An acknowledgement ("Thank you for applying") stays one unless its own words plainly say something else happened.
@@ -71,9 +84,9 @@ function classify(subject, snippet, body) {
     // A rejection is deliberately a count-only outcome: never persist its content or details.
     if (/\b(we regret to inform|regret to inform|not moving forward|decided not to (?:move forward|proceed)|will not be proceeding|not proceeding|not been selected|not selected for|decided to move forward with other|pursue other candidates|application (?:was|has been) unsuccessful|not successful|will not be moving forward|unable to move forward|position has been filled|we must decline|application rejected|rejection notice|unfortunately.{0,100}(?:not proceed|not selected|moving forward)|thank you for your interest.{0,100}(?:however|unfortunately|not selected))\b/i.test(text)) return "rejected";
     if (/\b(offer letter|offer of employment|employment offer|congratulations.{0,80}(?:offer|joining)|pleased to offer|compensation package)\b/i.test(text)) return "offer";
-    if (/\b(interview|shortlisted|short-listed|selected for (?:the )?next round|moving to the next round|schedule (?:a|your) (?:call|interview)|book (?:a|your) slot|technical round|screening call|phone screen|meet the hiring team|interview availability)\b/i.test(text)) return "interview";
+    if (/\b(interview|shortlisted|short-listed|selected for (?:the )?next round|moving to the next round|schedule (?:a|your) (?:call|interview)|book (?:a|your) slot|technical round|screening call|phone screen|meet the hiring team|interview availability)\b/i.test(text) && (/interview|shortlist|next round|screening|phone screen|technical round/i.test(subject) || INVITED.test(text))) return "interview";
     if (/\b(assessment|coding test|coding challenge|online test|technical test|hackerrank|codility|take[- ]home assignment|complete the challenge|skills test)\b/i.test(text)) return "assessment";
-    if (/\b(action required|complete your application|next steps|please complete|submit (?:the|your) (?:form|details|documents)|verify your details|upload (?:your )?(?:documents|resume|id proof))\b/i.test(text)) return "action";
+    if (/\b(action required|complete your application|next steps?|please complete|submit (?:the|your) (?:form|details|documents)|verify your details|upload (?:your )?(?:documents|resume|id proof))\b/i.test(text)) return "action";
     return "";
 }
 
@@ -142,6 +155,12 @@ async function runScan(owner, options = {}) {
         const error = new Error("Google sign-in is not configured on this server.");
         error.status = 503;
         throw error;
+    }
+
+    // Alerts raised by the older, looser reading are closed (not deleted).
+    for (const e of await LiEmailEvent.find({ owner, resolvedAt: null }).select("eventType subject snippet").lean()) {
+        if (!isNoise(e)) continue;
+        await LiEmailEvent.updateOne({ _id: e._id }, { $set: { resolvedAt: new Date(now()) } });
     }
 
     const liJobs = await LiJob.find({ owner, company: { $nin: ["", null] } })
