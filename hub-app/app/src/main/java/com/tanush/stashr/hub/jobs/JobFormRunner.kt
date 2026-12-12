@@ -54,7 +54,8 @@ object JobFormRunner {
     private const val PREFS = "stashr_jobs"
     private val ID = Regex("^[a-f0-9]{24}$")
     internal class Yield : Exception("yield")
-    internal class Stop(val result: String) : Exception(result)
+    /** Ends the run. report = the server has not been told yet, so the application would stay "filling" until its lease ran out. */
+    internal class Stop(val result: String, val report: Boolean = false) : Exception(result)
 
     suspend fun apply(ctx: Context, args: JSONObject, api: Api): String {
         val id = args.optString("applicationId")
@@ -95,6 +96,7 @@ object JobFormRunner {
             if (claimed && !clicked()) try { withContext(Dispatchers.IO) { api.post("/jobs/worker/applications/$id/release", JSONObject().put("reason", "a WhatsApp reminder needed the tablet")) } } catch (x: Exception) { }
             return "yield: WhatsApp needed the tablet; the application goes back in line"
         } catch (e: Stop) {
+            if (e.report && claimed) fail(api, id, "window_closed", e.result.removePrefix("failed: "), !clicked())
             return e.result
         } catch (e: TimeoutCancellationException) {
             if (claimed) fail(api, id, "timeout", "The tablet took more than 8 minutes on this form.", !clicked())
@@ -169,7 +171,7 @@ object JobFormRunner {
 
         /* ───────── the page ───────── */
         suspend fun js(expr: String): String = withContext(Dispatchers.Main) {
-            if (act.closed || act.isFinishing) throw Stop("failed: The form window was closed on the tablet")
+            if (act.closed || act.isFinishing) throw Stop("failed: The form window was closed on the tablet", report = true)
             suspendCancellableCoroutine { c -> web.evaluateJavascript(expr) { v -> if (c.isActive) c.resume(v ?: "null") } }
         }
         fun enc(a: Any?): String = when (a) {
@@ -249,7 +251,7 @@ object JobFormRunner {
         suspend fun url(): String = withContext(Dispatchers.Main) { web.url ?: "" }
 
         /* ───────── the server ───────── */
-        suspend fun post(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) { api.post("/jobs/worker/applications/$id/$path", body, timeoutMs = 30000) }
+        suspend fun post(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) { api.post("/jobs/worker/applications/$id/$path", body, timeoutMs = if (path == "answers") 180_000 else 30_000) }
         suspend fun log(step: String, msg: String, level: String = "info") { try { post("log", JSONObject().put("level", level).put("step", step).put("msg", msg.take(500))) } catch (e: Exception) { } }
         suspend fun failNow(category: String, message: String, retry: Boolean): Nothing {
             try { post("fail", JSONObject().put("category", category).put("message", message.take(400)).put("retry", retry)) } catch (e: Exception) { }

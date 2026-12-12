@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JsResult
@@ -76,6 +77,16 @@ class JobFormActivity : Activity() {
         setContentView(web)
         current = this
         opened?.complete(this)
+    }
+
+    /**
+     * A key the page does not use comes back to the window, and Android turns an unused Escape into Back, which closed the form
+     * in the middle of filling a dropdown. Escape (and that stand-in Back) stops here; your own Back button still closes it.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) return true
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && event.flags and KeyEvent.FLAG_FALLBACK != 0) return true
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {
