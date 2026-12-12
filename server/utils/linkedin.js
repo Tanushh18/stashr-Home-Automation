@@ -826,6 +826,7 @@ async function notify(owner, html) {
 
 // Few questions at a time: at most this many unanswered in the chat, and this many in a day. The rest wait their turn.
 const MAX_OPEN = 3, MAX_A_DAY = 10;
+const STARTED = Date.now();
 
 /** Sends one question to Telegram with the answer box open under it (again only if it was asked more than a day ago). */
 async function askInTelegram(owner, q, job, heading = "LinkedIn needs your answer", { blocking = false } = {}) {
@@ -919,7 +920,9 @@ async function answerFromTelegram(owner, { replyToId, text, questionId, optionIn
 async function autoResolvePendingQuestions(owner, { limit = 2, complete } = {}) {
     const cap = Math.max(1, Math.min(5, Number(limit) || 2));
     // Ones tried lately wait their turn out here, so they do not stand in front of the ones never tried.
-    const pending = await LiQuestion.find({ owner, status: "pending", $or: [{ autoResolvingAt: null }, { autoResolvingAt: { $lt: new Date(Date.now() - 5 * 60 * 1000) } }] }).sort({ autoResolvingAt: 1, createdAt: 1 }).limit(cap).lean();
+    // A "not for six hours" set before this server started is void: a deploy brings new rules and models, so they are tried again.
+    const free = () => [{ autoResolvingAt: null }, { autoResolvingAt: { $lt: new Date(Date.now() - 5 * 60 * 1000) } }, { autoResolvingAt: { $gt: new Date(Date.now() + 60000), $lt: new Date(STARTED + 6 * 3600000 - 1) } }];
+    const pending = await LiQuestion.find({ owner, status: "pending", $or: free() }).sort({ autoResolvingAt: 1, createdAt: 1 }).limit(cap).lean();
     if (!pending.length) return { processed: 0, answered: 0, ignored: 0, remaining: 0, released: 0 };
 
     const settings = await settingsOf(owner);
@@ -931,7 +934,7 @@ async function autoResolvePendingQuestions(owner, { limit = 2, complete } = {}) 
         const leaseAt = new Date();
         const leased = await LiQuestion.findOneAndUpdate({
             _id: row._id, owner, status: "pending",
-            $or: [{ autoResolvingAt: null }, { autoResolvingAt: { $lt: new Date(Date.now() - 5 * 60 * 1000) } }]
+            $or: free()
         }, { $set: { autoResolvingAt: leaseAt } }, { returnDocument: "after" }).lean();
         if (!leased) continue;
 
