@@ -26,7 +26,7 @@ const EEO = /\b(gender|sex\b|pronouns?|race|racial|ethnicity|ethnic|hispanic|lat
 const DECLINE = /(decline|prefer not|don'?t wish|do not wish|not to (answer|say|disclose)|choose not|rather not|i don'?t want)/i;
 const AUTH = /(legally )?(authori[sz]ed|eligible|permitted|entitled) to work|work authori[sz]ation|right to work|work permit|employment eligibility/i;
 const SPONSOR = /sponsor|visa\b|immigration/i;
-const LEGAL = /(criminal|convict|felony|misdemeano|\barrest|offen[cs]e|non[- ]?compete|restrictive covenant|non[- ]?solicit|garden leave|government (official|employee)|public official|politically exposed|debarred|security clearance|\b18 years|at least 18|over the age|date of birth|\bage\b|sanction|export control|embargo|\bofac\b|\bitar\b|\bcitizen(ship)?\b|permanent resident|green card|asylum|refugee)/i;
+const LEGAL = /(criminal|convict|felony|misdemeano|\barrest|offen[cs]e|non[- ]?compete|restrictive covenant|non[- ]?solicit|garden leave|government (official|employee)|public official|politically exposed|debarred|security clearance|\b18 years|at least 18|over the age|date of birth|\bage\b|employment agreements?|post[- ]employment|contractual (obligation|restriction)|sanction|export control|embargo|\bofac\b|\bitar\b|\bcitizen(ship)?\b|permanent resident|green card|asylum|refugee)/i;
 const CONSENT = /(consent|i agree|agree to|i accept|accept the|acknowledge|privacy (notice|policy|statement)|data (processing|protection|retention)|terms (and|&) conditions|i certify|i confirm|i declare|attest|true and (accurate|correct)|to the best of my knowledge|gdpr|i have read)/i;
 const MONEY = /(salary|ctc|compensation|pay\b|remuneration|stipend|package)/i;
 const COVER = /cover ?letter/i;
@@ -118,6 +118,9 @@ function validate(value, f) {
     if (value === null || value === undefined) return { ok: false, why: "no value" };
     const s = String(value);
     if (!s.trim()) return { ok: false, why: "empty" };
+    // A saved "answer" that is really the question or a dropdown's prompt, and a bare number where a description is asked.
+    if (/select an option/i.test(s) || (s.includes("?") && s.length > 8 && String(f.label || "").toLowerCase().includes(s.slice(0, 20).toLowerCase()))) return { ok: false, why: "that is the question, not an answer" };
+    if (/\b(summary|describe|explain|tell us|reason for)\b/i.test(f.label || "") && /^(\d+(\.\d+)?|yes|no)$/i.test(s.trim())) return { ok: false, why: "a description is asked for" };
     if (f.maxLength && s.length > f.maxLength) return { ok: false, why: `longer than ${f.maxLength} characters` };
     if (f.inputType === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return { ok: false, why: "not an email address" };
     if ((f.inputType === "number" || f.kind === "number") && !/^-?\d+(\.\d+)?$/.test(s)) return { ok: false, why: "not a number" };
@@ -161,7 +164,8 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
     const deadline = Date.now() + aiBudgetMs;
     const s = await li.settingsOf(owner);
     const profile = li.profileOf(s);
-    const bank = await LiQuestion.find({ owner }).lean();
+    // A dropdown's prompt once saved as an "answer" is left out, so your profile answers that question instead.
+    const bank = (await LiQuestion.find({ owner }).lean()).filter((q) => !/select an option/i.test(String(q.answer || "")));
     const jobCountry = job.country || countryOf(job.location || "");
     const answers = [], pending = [], autoBlockers = [];
 

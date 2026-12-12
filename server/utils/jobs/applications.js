@@ -196,13 +196,34 @@ async function progress(owner, id, worker, report = {}) {
 /** Why automatic submission is not allowed for this application ([] = allowed). Every rule from the spec, checked on the server. */
 const DAILY_SUBMITS = 100;   // applications sent in one day, at most
 
+// The owner's test of 12 Dec 2026 ("10-12 company-site jobs submitted without Telegram approval for this test"): until midnight,
+// at most 12 applications are sent without asking. It ends by itself. What is filled must still be checkable (see testBlockers).
+const NO_APPROVAL_TEST = { from: Date.parse("2026-12-12T18:25:00+05:30"), until: Date.parse("2026-12-13T00:00:00+05:30"), max: process.env.NODE_ENV === "test" || process.env.NODE_TEST_CONTEXT ? 0 : 12 };
+async function testRunActive(owner, now = Date.now()) {
+    if (now < NO_APPROVAL_TEST.from || now >= NO_APPROVAL_TEST.until || !NO_APPROVAL_TEST.max) return false;
+    return await JobApplication.countDocuments({ owner, "submission.auto": true, "submission.intentAt": { $gte: new Date(NO_APPROVAL_TEST.from) } }) < NO_APPROVAL_TEST.max;
+}
+const OPEN_QUESTION = /\b(why|describe|tell us|summary|summari[sz]e|reason|interest|motivat|about (you|yourself)|cover|explain)/i;
+const SKILL_CLAIM = /hands[- ]on|experience (with|in|of|owning|building)|proficien|familiar|which of the following|have you (built|used|owned|led|managed)/i;
+/** What still needs you even in the test run: AI-written answers that are not free text, and claims of hands-on skill. */
+function testBlockers(fields) {
+    const b = [];
+    for (const f of fields.filter((x) => x.action === "fill")) {
+        const label = String(f.label || ""), value = String(f.value ?? "");
+        if (!f.verified && !(OPEN_QUESTION.test(label) && value.length > 40) && !/privacy|terms|consent|acknowledge|agree/i.test(label)) b.push(`"${label.slice(0, 80)}" was answered by the AI model (needs your review)`);
+        else if (SKILL_CLAIM.test(label) && !/^(no|none|0|not applicable|n\/a)\b/i.test(value) && !/^\d+(\.\d+)?$/.test(value)) b.push(`"${label.slice(0, 80)}" claims hands-on experience (needs your review)`);
+    }
+    return b;
+}
+
 async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers = [], missingRequired = [], validationErrors = [], resumeUploaded = false } = {}) {
     const b = [];
     const posting = app.posting ? await JobPosting.findById(app.posting).select("matchScore match company source").lean() : null;
     // Jobs from your own LinkedIn searches are sent without asking (your instruction of 12 Dec 2026); the checks on what is in
     // the form (missing or unverified answers, errors, resume, duplicates, excluded company, daily limit) still apply to them.
     const fromLinkedIn = Boolean(posting && posting.source === "linkedin");
-    if (!fromLinkedIn) {
+    const test = !fromLinkedIn && await testRunActive(app.owner);
+    if (!fromLinkedIn && !test) {
         if (settings.mode !== "auto") b.push("Mode is assisted.");
         if (!settings.autoSubmitEnabled) b.push("Automatic submission is switched off.");
         if (app.mode !== "auto") b.push("This application was queued for assisted review.");
@@ -215,9 +236,11 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     if (missingRequired.length) b.push(`${missingRequired.length} required field(s) are empty.`);
     if (validationErrors.length) b.push("The form shows validation errors.");
     if (!resumeUploaded) b.push("The resume upload was not verified on the page.");
-    if (fields.some((f) => (f.action === "fill") && !f.verified)) b.push("Some answers are not grounded in verified facts.");
+    if (!test && fields.some((f) => (f.action === "fill") && !f.verified)) b.push("Some answers are not grounded in verified facts.");
     if (fields.some((f) => f.action === "manual")) b.push("Some fields need you.");
-    for (const x of answerBlockers) b.push(x);
+    // In the test run the review-only notes (consent boxes, AI wording) are replaced by testBlockers; anything else still stops it.
+    for (const x of answerBlockers) if (!test || !/needs your review\)?$/.test(x)) b.push(x);
+    if (test) b.push(...testBlockers(fields));
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const sentToday = await JobApplication.countDocuments({ owner: app.owner, appliedAt: { $gte: today } });
     if (sentToday >= DAILY_SUBMITS) b.push(`Daily limit of ${DAILY_SUBMITS} reached.`);
@@ -379,6 +402,13 @@ async function recover(now = Date.now()) {
     for (const a of stuckSubmit) await move(a.owner, a._id, "submission_unconfirmed", "system", { from: "submitting", extra: { "submission.outcome": "interrupted", nextAction: "The worker stopped while submitting: check whether it went through", "lease.worker": "", "lease.until": null }, note: "lease expired during submit" }).catch(() => {});
     const stuck = await JobApplication.find({ status: "filling", "lease.until": { $lt: expired } }).select("_id owner attempts").lean();
     for (const a of stuck) await move(a.owner, a._id, a.attempts >= MAX_ATTEMPTS ? "failed" : "ready_to_apply", "system", { from: "filling", extra: { "lease.worker": "", "lease.until": null, ...(a.attempts >= MAX_ATTEMPTS ? { error: { category: "worker_lost", message: "The worker stopped reporting 3 times", at: new Date() } } : {}) }, note: "lease expired (worker stopped)" }).catch(() => {});
+    // The test run: forms that were waiting for your approval, or failed before today's fixes, get one new pass.
+    if (NO_APPROVAL_TEST.max && now >= NO_APPROVAL_TEST.from && now < NO_APPROVAL_TEST.until) {
+        const before = new Date(NO_APPROVAL_TEST.from), again = { "lease.worker": "", "lease.until": null, tabletSentAt: null, nextAction: "Waiting for its turn" };
+        for (const a of await JobApplication.find({ status: "awaiting_approval", "approval.approvedAt": null, statusAt: { $lt: before } }).select("_id owner").lean())
+            await move(a.owner, a._id, "ready_to_apply", "system", { from: "awaiting_approval", extra: again, note: "test run without approval" }).catch(() => {});
+        await JobApplication.updateMany({ status: "failed", statusAt: { $lt: before }, "submission.intentAt": null, "error.category": { $in: ["fill_failed", "crash", "worker_lost"] } }, { $set: { ...again, status: "ready_to_apply", statusAt: new Date(now), attempts: 0, error: null } });
+    }
     // Applications waiting for answers you have now given.
     const waiting = await JobApplication.find({ status: "needs_input" }).select("_id owner pendingQuestions").lean();
     let released = 0;
@@ -399,4 +429,4 @@ async function setStatus(owner, id, to, { note = "" } = {}) {
     return move(owner, id, to, "user", { extra, note: note || "changed on the website" });
 }
 
-module.exports = { DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+module.exports = { NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

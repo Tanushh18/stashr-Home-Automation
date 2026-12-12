@@ -428,6 +428,17 @@ describe("field answers", () => {
 });
 
 /* ───────────────────────── tracker: state machine, idempotency, the submit fence ───────────────────────── */
+describe("what is filled is checked", () => {
+    test("echoed questions, bare numbers for summaries, legal agreements and skill claims", () => {
+        const fa = require("../utils/jobs/fieldAnswers");
+        assert.equal(fa.validate("What will be your notice period? *. Select an option", { label: "What is your Notice period" }).ok, false);
+        assert.equal(fa.validate("1", { label: "Please share a brief summary for your work experience" }).ok, false);
+        assert.equal(fa.categoryOf({ label: "Are you subject to any employment agreements and/or post-employment restrictions?", kind: "select" }), "legal");
+        const b = apps.testBlockers([{ action: "fill", verified: true, label: "Do you have hands-on experience with Spark?", value: "Yes" }, { action: "fill", verified: false, label: "Current employer restriction", value: "CashKaro" }, { action: "fill", verified: false, label: "Why do you want to join us?", value: "Because the role matches the backend work I do today." }]);
+        assert.equal(b.length, 2);
+    });
+});
+
 describe("an approved form is refilled as you saw it", () => {
     test("a privacy dropdown is answered by rule, and the AI cannot add or drop an optional answer", async () => {
         const fa = require("../utils/jobs/fieldAnswers");
