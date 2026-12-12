@@ -528,7 +528,9 @@ object JobFormRunner {
                 try { post("fail", JSONObject().put("category", "rejected_on_submit").put("message", "The form showed errors after Submit: ${errs.take(3).joinToString("; ")}".take(400)).put("retry", false)) } catch (e: Exception) { }
                 return "failed: the form showed errors after Submit"
             }
-            post("submitted", JSONObject().put("evidence", JSONObject().put("kind", "none").put("url", url()).put("text", blockedAfter?.optString("text") ?: "No confirmation was seen.").put("applicationId", "").put("screenshot", "")).put("confirmed", false))
+            val says = (try { str("pageSays") } catch (e: Exception) { "" }).take(600)
+            log("tablet", "no confirmation; the page says: ${says.ifEmpty { "nothing" }}")
+            post("submitted", JSONObject().put("evidence", JSONObject().put("kind", "none").put("url", url()).put("text", blockedAfter?.optString("text") ?: says.ifEmpty { "No confirmation was seen." }).put("applicationId", "").put("screenshot", "")).put("confirmed", false))
             return "submitted but unconfirmed: no confirmation was seen"
         }
 

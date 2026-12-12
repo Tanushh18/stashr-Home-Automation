@@ -221,7 +221,17 @@
         if (formGone && url !== beforeUrl && /(thank|confirm|success|submitted|complete)/i.test(url)) return { kind: "url", url: url, text: text.slice(0, 160), applicationId: appId ? appId[3] : "" };
         return null;
     };
-    S.formStill = function () { return all("form input, form textarea").filter(vis).length; };
+    // Ashby draws its form without a <form> element, so its own container counts too: an error there must not be lost.
+    S.formStill = function () { return all("form input, form textarea, [class*=ashby-application-form] input, [class*=ashby-application-form] textarea").filter(vis).length; };
+    /** What the page says after a tap that brought no confirmation: its alerts and error boxes, for the record. */
+    S.pageSays = function () {
+        var seen = [];
+        all("[role=alert], [role=status], [aria-live=assertive], [class*=error], [class*=Error], [class*=failure], [class*=blocked]").filter(vis).forEach(function (el) {
+            var t = clean(el.innerText || "");
+            if (t.length > 3 && t.length < 400 && seen.indexOf(t) < 0) seen.push(t);
+        });
+        return seen.slice(0, 3).join(" | ");
+    };
 
     /* ───────── what stops a run (the laptop worker's pageChecks) ───────── */
     var AUTH_HOST = /^(accounts\.google\.com|login\.microsoftonline\.com|login\.live\.com|appleid\.apple\.com|www\.facebook\.com|secure\.indeed\.com|[^/]*\.okta\.com|[^/]*\.auth0\.com|login\.[^/]+)$/i;

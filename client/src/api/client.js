@@ -936,3 +936,5 @@ export const sendReminderNow = (id) => instance.post(`/api/reminders/${id}/send-
 export const getReminderBoard = () => instance.get("/api/reminders/board").then((r) => r.data);
 export const getReminderQueue = () => instance.get("/api/reminders/queue").then((r) => r.data);
 export const findReminderLeads = (q) => instance.get("/api/reminders/leads", { params: { q } }).then((r) => r.data);
+
+export const getCompanyApplications = () => instance.get("/jobs/applications", { params: { pageSize: 50 }, timeout: 30000 }).then((r) => r.data);
