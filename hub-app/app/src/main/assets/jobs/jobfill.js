@@ -48,7 +48,10 @@
         try { el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (e) { el.scrollIntoView(); }
         var r = el.getBoundingClientRect(), vv = window.visualViewport;
         if (r.width < 1 || r.height < 1) return null;
-        return { x: r.left + r.width / 2 - (vv ? vv.offsetLeft : 0), y: r.top + r.height / 2 - (vv ? vv.offsetTop : 0), w: r.width, h: r.height, vw: vv ? vv.width : innerWidth, vh: vv ? vv.height : innerHeight };
+        var top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        var hit = !top || top === el || el.contains(top) || top.contains(el);
+        return { hit: hit, cover: hit ? "" : (top.tagName + " " + String(top.className || "").slice(0, 60) + " " + clean(top.textContent || "").slice(0, 60)),
+            x: r.left + r.width / 2 - (vv ? vv.offsetLeft : 0), y: r.top + r.height / 2 - (vv ? vv.offsetTop : 0), w: r.width, h: r.height, vw: vv ? vv.width : innerWidth, vh: vv ? vv.height : innerHeight };
     };
     /** Marks the one element the Hub is to tap next under this name (an older element with the same mark loses it). */
     var mark = function (el, name) {
@@ -222,6 +225,12 @@
         return null;
     };
     // Ashby draws its form without a <form> element, so its own container counts too: an error there must not be lost.
+    /** For the log, shortly after the Submit tap: whether the button reacted. */
+    S.afterTap = function (sel) {
+        var el = document.querySelector(sel);
+        if (!el) return "the button is gone";
+        return "button \"" + clean(el.textContent || el.value || "").slice(0, 40) + "\"" + (el.disabled || el.getAttribute("aria-disabled") === "true" ? " (disabled)" : "") + ", page " + location.pathname.slice(0, 60);
+    };
     S.formStill = function () { return all("form input, form textarea, [class*=ashby-application-form] input, [class*=ashby-application-form] textarea").filter(vis).length; };
     /** What the page says after a tap that brought no confirmation: its alerts and error boxes, for the record. */
     S.pageSays = function () {

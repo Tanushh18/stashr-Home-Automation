@@ -373,9 +373,13 @@ object JobFormRunner {
             if (f.widget != "workday-listbox") { type(value.take(40)); delay(if (f.widget == "react-select") 400L else 1200L) }
             // A searched list (a city, a school) arrives from the site's server: the tablet's network needs longer than one look.
             suspend fun await(v: String): JSONObject? { for (t in 0 until 12) { obj("best", v, f.label)?.let { return it }; delay(400) }; return null }
-            var picked = obj("best", value, f.label)
-            if (picked == null && list("options").isEmpty()) { tap(control); delay(500); picked = obj("best", value, f.label) }
-            if (picked == null && f.widget != "workday-listbox") picked = await(value)
+            // Wait first: tapping a list that is still loading closes it, which throws the typed text away.
+            var picked = await(value)
+            if (picked == null && list("options").isEmpty()) {
+                tap(control); delay(500)
+                if (f.widget != "workday-listbox") type(value.take(40))
+                picked = await(value)
+            }
             val head = value.split(",")[0].trim()
             if (picked == null && head.isNotEmpty() && head != value && f.widget != "workday-listbox") {
                 bool("clearCombo", f.key); type(head.take(40)); delay(800); picked = await(head)
@@ -385,7 +389,10 @@ object JobFormRunner {
                 picked = obj("best", value, f.label) ?: if (alt == "Other") obj("best", "Other", f.label) else null
                 if (picked != null) break
             }
-            if (picked == null) { key(KeyEvent.KEYCODE_ESCAPE); return R(false, "", "no option \"$value\"") }
+            if (picked == null) {
+                val seen = "typed \"${str("value", f.key).take(30)}\", list: ${list("options").take(3).joinToString("/").take(90).ifEmpty { "empty" }}"
+                key(KeyEvent.KEYCODE_ESCAPE); return R(false, "", "no option \"$value\"; $seen")
+            }
             val pickedText = picked.optString("text")
             tap(picked.optString("sel"))
             var shown = str("shown", f.key, f.kind)
@@ -504,6 +511,9 @@ object JobFormRunner {
                 .filter { r -> now.firstOrNull { it.key == r.optString("key") }?.let { it.value.trim() != r.optString("shownAs").trim() } == true }
             if (changed.isNotEmpty()) failNow("form_changed", "Values changed before submit: " + changed.joinToString(", ") { it.optString("label") }.take(300), true)
             val button = obj("buttons", ats, root)?.optJSONObject("submit") ?: failNow("no_submit_button", "The submit button disappeared before submitting.", true)
+            // A tap on a covered button goes to whatever covers it and nothing is sent: found out before the one attempt is used.
+            val aim = obj("at", button.optString("sel"))
+            if (aim != null && !aim.optBoolean("hit", true)) failNow("submit_covered", "Something covers the Submit button on the tablet (${aim.optString("cover")}).", true)
             val fence = post("submit-intent", JSONObject().put("hash", review.optString("hash")).put("auto", review.optBoolean("auto")))
             if (!fence.optBoolean("ok")) return "not submitted: the server refused (${fence.optString("reason")})"
             val beforeUrl = url()
@@ -511,6 +521,8 @@ object JobFormRunner {
             prefs.edit().putStringSet("clicked", (prefs.getStringSet("clicked", emptySet())!! + id).toList().takeLast(200).toSet()).commit()   // BEFORE the tap
             tap(button.optString("sel"))
             log("tablet", "submit tapped once")
+            delay(2_500)
+            log("tablet", "after the tap: " + (try { str("afterTap", button.optString("sel")) } catch (e: Exception) { "" }).take(200))
             var evidence: JSONObject? = null
             var blockedAfter: JSONObject? = null
             for (t in 0 until 40) {
