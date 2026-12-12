@@ -383,16 +383,14 @@ export default function ShineCrm() {
                 <option value="all">All stages</option>
                 {(meta.statusSuggestions || []).map((stage) => <option key={stage} value={stage}>{stage}</option>)}
               </select>
-              <select className="input" value={origin} onChange={(e) => { setOrigin(e.target.value); setPage(1); }}>
+              <select className="input" value={origin} onChange={(e) => { setOrigin(e.target.value); setAd("all"); setPage(1); }}>
                 <option value="all">All lists</option>
                 {origins.map((x) => <option key={x.name} value={x.name}>{x.name} ({x.count})</option>)}
               </select>
-              <select className="input" aria-label="Which ad the lead came from" value={ad} onChange={(e) => { setAd(e.target.value); setPage(1); }}>
-                <option value="all">All ads and lists</option>
-                <option value="ads">From any ad ({ads.reduce((n, x) => n + x.count, 0)})</option>
+              {origin !== "all" && ads.length > 0 && <select className="input" aria-label="Which ad the lead came from" value={ad} onChange={(e) => { setAd(e.target.value); setPage(1); }}>
+                <option value="all">All ads</option>
                 {ads.map((x) => <option key={x.name} value={x.name}>Ad: {x.name} ({x.count})</option>)}
-                <option value="none">Not from an ad</option>
-              </select>
+              </select>}
               <button type="button" className={"btn btn--sm " + (archived ? "btn--primary" : "btn--ghost")} onClick={() => { setArchived((x) => !x); setPage(1); }}>{archived ? "Showing archived" : "Archived leads"}</button>
             </section>
             <section id="shine-crm-stage-filters" className="shine-crm__stagebar">

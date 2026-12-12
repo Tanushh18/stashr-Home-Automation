@@ -402,7 +402,7 @@ router.get("/shine/crm/leads", async (req, res) => {
             { $sort: { count: -1, _id: 1 } }
         ]),
         Lead.countDocuments({ ...(archived ? { archived: true } : { archived: { $ne: true } }), whatsappSentAt: { $ne: null } }),
-        Lead.aggregate([{ $match: { ...(archived ? { archived: true } : { archived: { $ne: true } }), banner: { $nin: ["", null] } } }, { $group: { _id: "$banner", count: { $sum: 1 } } }])
+        Lead.aggregate([{ $match: { ...(archived ? { archived: true } : { archived: { $ne: true } }), ...(origin && origin.toLowerCase() !== "all" ? { origin } : {}), banner: { $nin: ["", null] } } }, { $group: { _id: "$banner", count: { $sum: 1 } } }])
     ]);
     const ads = new Map();
     for (const row of adRows) { const label = adName(banners.get(row._id)); if (label) ads.set(label, (ads.get(label) || 0) + row.count); }
