@@ -13,6 +13,7 @@ const seed = require("./liSeed");
 const ai = require("./aiAssistant");
 
 const STOP = new Set("a an the of to in on for and or with your you do are is be have has what how many much please enter this that at as by from our we can will would any if which".split(" "));
+const { topicOf } = require("./questionTopics");
 const MATCH = 0.72;                        // how close two questions must be to share an answer
 const PERSONAL = /salary|ctc|compensation|stipend|notice|relocat|sponsor|visa|gender|disabilit|veteran|race|ethnic|religion|caste|date of birth|age\b|marital|address|aadhaar|pan\b|passport|reference|referr|nationality|citizenship|pronoun|sexual orientation|sexual identity|military service|criminal record/i;
 
@@ -127,6 +128,15 @@ function redactPrivateText(value, profile) {
         .replace(/https?:\/\/\S+/gi, "[redacted link]");
 }
 
+/** Facts that identify nobody and settle many questions, so that fewer reach you. */
+function careerLines(p, line) {
+    const yn = (v) => (v === true ? "yes" : v === false ? "no" : "");
+    return line("Notice period (days)", p.noticePeriodDays) + line("Serving notice now", yn(p.servingNotice)) + line("Currently employed", yn(p.currentlyEmployed)) +
+        line("Willing to relocate", yn(p.willingToRelocate)) + line("Authorised to work in India", yn(p.authorisedToWorkInIndia)) +
+        line("Needs visa sponsorship in India", yn(p.needsSponsorship)) + line("Graduation year", p.graduationYear) +
+        line("Master's degree or PhD", "none") + line("Work history", "backend developer since July 2026; two internships in 2025 (IT/ML, software development)");
+}
+
 /** The compact facts the model sees (a small local model answers faster with a short prompt; the bank adds what you told it).
  *  { cloud: true } keeps only what does not identify you (experience, skills, open to on-site/remote): it is what leaves the server. */
 function factsOf(p, { cloud = false } = {}) {
@@ -137,7 +147,7 @@ function factsOf(p, { cloud = false } = {}) {
         // Send career facts without identifying contact, employer, university, or location details.
         const summary = redactPrivateText(p.resumeSummary, p);
         return line("Total experience (years)", p.totalExperienceYears) +
-            line("Degree", p.degree) +
+            line("Degree", p.degree) + careerLines(p, line) +
             line("Certifications", (p.certifications || []).join("; ")) +
             line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
             line("Open to hybrid", p.openToHybrid === true ? "yes" : p.openToHybrid === false ? "no" : "") +
@@ -147,7 +157,7 @@ function factsOf(p, { cloud = false } = {}) {
     }
     return line("Name", p.fullName) + line("Location", [p.city, p.state, p.country].filter(Boolean).join(", ")) + line("Total experience (years)", p.totalExperienceYears) +
         line("Current company", p.currentCompany) + line("Current title", p.currentTitle) + line("Highest education", p.highestEducation) + line("Degree", p.degree) +
-        line("University", p.university) + line("CGPA", p.cgpa) + line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
+        careerLines(p, line) + line("University", p.university) + line("CGPA", p.cgpa) + line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
         line("Open to remote", p.openToRemote === true ? "yes" : "") + line("Languages", "English (professional), Hindi (native)") +
         line("Certifications", (p.certifications || []).join("; ")) + line("Skills with years", skills) + line("Skills NOT on the resume", no) + line("Summary", p.resumeSummary);
 }
@@ -321,6 +331,17 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false } =
         }
     }
 
+    // The same thing asked in other words ("notice period" / "how soon can you join") takes the answer you already gave.
+    const topic = topicOf(field.label);
+    if (topic) {
+        const same = (bank || []).filter((q) => q.status === "answered" && q.answer && ["telegram", "web", "learned"].includes(q.source) && topicOf(q.text || q.norm) === topic)
+            .sort((a, b) => new Date(b.answeredAt || 0) - new Date(a.answeredAt || 0));
+        for (const q of same) {
+            const answer = fit(q.answer, field);
+            if (answer !== null) return { answer, source: q.source, questionId: q._id };
+        }
+    }
+
     if (rule && rule.answer !== null && rule.answer !== undefined) {
         const values = Array.isArray(rule.answer) ? rule.answer : [rule.answer];
         for (const value of values) {
@@ -365,8 +386,11 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false } =
 
 /** The local model's guess for a question that waits for you, or null. Never personal questions; never filled in by itself. */
 async function suggest(field, profile, bank, { complete = ai.complete } = {}) {
-    const m = await askModel(field, profile, bank, { complete, local: true });
-    return m ? m.answer : null;
+    if (PERSONAL.test(field.label)) return null;
+    // Every model (Groq first, then the other keys and the local ones) and what they agree on; an untrue guess is not offered.
+    const m = complete === ai.complete ? await askAll(field, profile, bank) : await askModel(field, profile, bank, { complete, local: true });
+    if (!m) return null;
+    return require("./truth").check(field.label, m.answer, profile, "llm").ok ? m.answer : null;
 }
 
 /** Saves (or finds) a question in the bank. -> the document. */
@@ -385,7 +409,17 @@ async function teach(owner, questionId, answer, source = "telegram") {
     if (a === null) return { error: q.options.length ? `Pick one of: ${q.options.join(", ")}` : (q.kind === "number" ? "That needs a number." : "Empty answer.") };
     q.answer = a; q.status = "answered"; q.source = source; q.confidence = 1; q.answeredAt = new Date();
     await q.save();
-    return { question: q };
+    // One answer settles every waiting question that asks the same thing.
+    const also = [], topic = topicOf(q.text);
+    for (const other of await LiQuestion.find({ owner, status: "pending", _id: { $ne: q._id } })) {
+        if (!(topic && topicOf(other.text) === topic) && similarity(other.norm, q.norm) < 0.9) continue;
+        const theirs = fit(a, { kind: other.kind, options: other.options });
+        if (theirs === null) continue;
+        other.answer = theirs; other.status = "answered"; other.source = source; other.confidence = 1; other.answeredAt = new Date();
+        await other.save();
+        also.push(other);
+    }
+    return { question: q, also };
 }
 
 /**

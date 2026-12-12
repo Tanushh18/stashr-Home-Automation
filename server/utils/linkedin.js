@@ -21,6 +21,7 @@ const HomeDevice = require("../models/homeDevice");
 const automation = require("./homeAutomation");
 const home = require("./home");
 const brain = require("./liBrain");
+const { topicOf } = require("./questionTopics");
 const seed = require("./liSeed");
 
 const TABLET_TYPES = ["send_wa", "send_whatsapp", "li_search", "li_apply", "nk_search", "nk_apply", "job_apply"];   // commands that drive the tablet's screen
@@ -822,11 +823,21 @@ async function notify(owner, html) {
     try { const User = require("../models/schema"); const u = await User.findById(owner); if (u) await require("./telegramBot").notifyUser(u, html, { category: "home" }); } catch { /* Telegram is optional */ }
 }
 
-/** Sends one question to Telegram (once; again only if it was asked more than a day ago). */
+// Few questions at a time: at most this many unanswered in the chat, and this many in a day. The rest wait their turn.
+const MAX_OPEN = 3, MAX_A_DAY = 10;
+
+/** Sends one question to Telegram with the answer box open under it (again only if it was asked more than a day ago). */
 async function askInTelegram(owner, q, job, heading = "LinkedIn needs your answer") {
     const fresh = await LiQuestion.findById(q._id).lean();
     if (!fresh || fresh.status !== "pending") return false;
     if (fresh.askedAt && Date.now() - new Date(fresh.askedAt).getTime() < 24 * 3600 * 1000) return false;
+    const dayStart = new Date(`${new Date(Date.now() + 19800000).toISOString().slice(0, 10)}T00:00:00+05:30`);
+    const asked = await LiQuestion.find({ owner, _id: { $ne: fresh._id }, askedAt: { $gte: new Date(Date.now() - 24 * 3600 * 1000) } }).select("status text norm askedAt").lean();
+    const open = asked.filter((x) => x.status === "pending");
+    if (open.length >= MAX_OPEN || asked.filter((x) => new Date(x.askedAt) >= dayStart).length >= MAX_A_DAY) return false;
+    // The same thing is already in the chat: one answer will settle both.
+    const topic = topicOf(fresh.text);
+    if (open.some((x) => (topic && topicOf(x.text) === topic) || brain.similarity(x.norm, fresh.norm) >= 0.72)) return false;
     const User = require("../models/schema");
     const tb = require("./telegramBot");
     const user = await User.findById(owner).select("telegram telegramHookId dataKey name");
@@ -835,20 +846,26 @@ async function askInTelegram(owner, q, job, heading = "LinkedIn needs your answe
     if (!state || !state.chatId || !state.botToken) return false;
     const opts = fresh.options || [];
     const sug = String(fresh.suggestion || "");
-    const sugIdx = opts.findIndex((o) => o.toLowerCase() === sug.toLowerCase());
-    // The suggested option first, starred; the rest two by two.
-    const order = sugIdx >= 0 ? [sugIdx, ...opts.map((o, i) => i).filter((i) => i !== sugIdx)] : opts.map((o, i) => i);
-    const buttons = order.slice(0, 12).map((i) => ({ text: (i === sugIdx ? "⭐ " : "") + opts[i].slice(0, 40), callback_data: `li:${fresh._id}:${i}` }));
-    const rows = [];
-    for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
-    if (!opts.length && sug) rows.push([{ text: `✅ Use: ${sug.slice(0, 40)}`, callback_data: `li:${fresh._id}:s` }]);
+    const list = opts.slice(0, 30).map((o, i) => `${i + 1}) ${esc(o.slice(0, 80))}${o.toLowerCase() === sug.toLowerCase() ? " ⭐" : ""}`).join("\n");
     const text = `💼 <b>${esc(heading)}</b>\n${esc(job.title)} at ${esc(job.company)}\n\n❓ <b>${esc(fresh.text)}</b>` +
-        (fresh.kind === "number" ? "\n(a number)" : "") + (sug ? `\n\n🤖 Qwen suggests: <b>${esc(sug.slice(0, 200))}</b>` : "") +
-        `\n\n${opts.length ? "Tap an answer" : sug ? "Tap ✅ to use the suggestion, or reply to this message with your answer" : "Reply to this message with the answer"}. It is saved and used for every job that asks this; the application waits (not sent) until then.`;
-    const r = await tb.send(state.botToken, state.chatId, text, rows.length ? { reply_markup: { inline_keyboard: rows } } : { reply_markup: { force_reply: true, input_field_placeholder: "Your answer" } });
+        (fresh.kind === "number" ? "\n(a number)" : "") + (list ? `\n${list}` : "") + (sug ? `\n\n🤖 Suggested: <b>${esc(sug.slice(0, 200))}</b>` : "") +
+        `\n\n✍️ Type your answer in the box below${opts.length ? " (the number or the words)" : ""}${sug ? ", or send <b>ok</b> to use the suggestion" : ""}. It is used for every job that asks this.`;
+    const r = await tb.send(state.botToken, state.chatId, text, { reply_markup: { force_reply: true, input_field_placeholder: opts.length ? "Number or answer" : "Your answer" } });
     const mid = r && r.ok && r.result && r.result.message_id;
     await LiQuestion.updateOne({ _id: fresh._id }, { $set: { askedAt: new Date(), ...(mid ? { tgMessageId: mid } : {}) } });
     return Boolean(mid);
+}
+
+/** The next waiting question (the one most jobs wait for first), when there is room in the chat. */
+async function askNext(owner) {
+    const waiting = await LiQuestion.find({ owner, status: "pending" }).lean();
+    waiting.sort((a, b) => (b.jobs || []).length - (a.jobs || []).length || new Date(a.createdAt) - new Date(b.createdAt));
+    for (const q of waiting) {
+        const job = await LiJob.findOne({ _id: { $in: q.jobs || [] } }).select("title company").lean()
+            || await require("../models/jobApplication").findOne({ owner, "pendingQuestions.questionId": q._id }).select("title company").lean();
+        if (job && await askInTelegram(owner, q, job)) return true;
+    }
+    return false;
 }
 
 /** Once a question is answered (on the website or in Telegram), its question message leaves the chat too. Never throws. */
@@ -867,14 +884,22 @@ async function answerFromTelegram(owner, { replyToId, text, questionId, optionIn
     if (questionId && mongoose.isValidObjectId(questionId)) q = await LiQuestion.findOne({ _id: questionId, owner });
     else if (replyToId) q = await LiQuestion.findOne({ owner, tgMessageId: Number(replyToId) });
     if (!q) return null;
-    const answer = useSuggestion ? q.suggestion || undefined : optionIndex !== undefined ? q.options[Number(optionIndex)] : String(text || "").trim();
+    let answer = useSuggestion ? q.suggestion || undefined : optionIndex !== undefined ? q.options[Number(optionIndex)] : String(text || "").trim();
+    // Typed in the box: "2" picks the second option, "ok" takes the suggestion.
+    const opts = q.options || [], typed = String(text || "").trim().toLowerCase();
+    if (typed && !opts.some((o) => o.toLowerCase() === typed)) {
+        if (q.suggestion && /^(ok|okay|yes use it)$/.test(typed)) answer = q.suggestion;
+        else if (opts.length && /^\d{1,2}\)?$/.test(typed) && opts[parseInt(typed, 10) - 1] !== undefined) answer = opts[parseInt(typed, 10) - 1];
+    }
     if (answer === undefined) return "That option is gone.";
     const r = await brain.teach(owner, q._id, answer, "telegram");
     if (!r || r.error) return `❌ ${esc((r && r.error) || "Could not save that.")}`;
     await clearQuestionMessage(owner, q);
+    for (const o of r.also || []) await clearQuestionMessage(owner, o);
     if (q.fact) await setFacts(owner, { [q.fact]: r.question.answer });
     const released = await releaseAnswered(owner);
-    return `✅ Saved: “${esc(q.text.slice(0, 80))}” → <b>${esc(r.question.answer)}</b>.` + (released ? ` ${released} job${released > 1 ? "s" : ""} will be opened and filled again.` : "");
+    await askNext(owner).catch(() => {});
+    return `✅ Saved: “${esc(q.text.slice(0, 80))}” → <b>${esc(r.question.answer)}</b>.` + ((r.also || []).length ? ` Also used for ${r.also.length} similar question${r.also.length > 1 ? "s" : ""}.` : "") + (released ? ` ${released} job${released > 1 ? "s" : ""} will be opened and filled again.` : "");
 }
 
 
@@ -926,6 +951,9 @@ async function autoResolvePendingQuestions(owner, { limit = 2, complete } = {}) 
                 await clearQuestionMessage(owner, leased);
                 if (leased.fact) await setFacts(owner, { [leased.fact]: result.answer });
             }
+        } else if ((result.discard || result.skip) && (leased.askedAt || leased.tgMessageId || await require("../models/jobApplication").exists({ owner, "pendingQuestions.questionId": leased._id }))) {
+            // Put to you, or a company form waits for it: it stays yours to answer. The models try again in six hours.
+            await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, { $set: { autoResolvingAt: new Date(Date.now() + 6 * 3600000) } });
         } else if (result.discard || result.skip) {
             const saved = await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, {
                 $set: {
@@ -944,6 +972,7 @@ async function autoResolvePendingQuestions(owner, { limit = 2, complete } = {}) 
     }
 
     const released = await releaseAnswered(owner);
+    await askNext(owner).catch(() => {});
     const remaining = await LiQuestion.countDocuments({ owner, status: "pending" });
     return { processed, answered, ignored, remaining, released };
 }
@@ -991,11 +1020,8 @@ async function learn(owner, { now = now0() } = {}) {
     const stats = { titleWords: Object.keys(titles.weights).length, learnedAvoid: titles.avoid, rescored, at: new Date(now), questions: bank.length - plan.merged.length, answered: bank.filter((q) => q.status === "answered").length, pending: bank.filter((q) => q.status === "pending").length, merged: plan.merged.length, promoted: plan.promoted.length, facts: Object.keys(plan.facts) };
     stats.trainingRows = await exportTraining(owner, profileOf({ ...s, profile: { ...(s.profile || {}), ...plan.facts } })).catch((e) => { console.log("[linkedin] training export failed:", e.message); return 0; });
     await LiSettings.updateOne({ owner }, { $set: { lastLearnDay: local.date, lastLearn: stats } });
-    // Pending questions not asked for a day are asked again, so nothing waits forever unseen.
-    for (const q of bank.filter((x) => x.status === "pending")) {
-        const job = await LiJob.findOne({ _id: { $in: q.jobs || [] } }).lean();
-        if (job) await askInTelegram(owner, q, job).catch(() => {});
-    }
+    // Pending questions not asked for a day are asked again, a few at a time, so nothing waits forever unseen.
+    for (let i = 0; i < MAX_OPEN; i++) if (!await askNext(owner).catch(() => false)) break;
     if (stats.merged || stats.promoted || stats.facts.length || stats.rescored || stats.learnedAvoid.length) await notify(owner, `🧠 <b>LinkedIn model learned tonight</b>\n${stats.answered} answers known, ${stats.pending} waiting for you. Merged ${stats.merged} duplicate questions, trusted ${stats.promoted} of its own answers that went out${stats.facts.length ? `, profile: ${stats.facts.join(", ")}` : ""}. Titles: ${stats.titleWords} words weighted, ${stats.rescored} jobs re-scored${stats.learnedAvoid.length ? `, now avoiding ${stats.learnedAvoid.join(", ")}` : ""}.`);
     return stats;
 }
@@ -1018,4 +1044,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, askNext, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

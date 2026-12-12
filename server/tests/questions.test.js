@@ -1,0 +1,54 @@
+const { test, describe, before, after, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { MongoMemoryServer } = require("mongodb-memory-server");
+const mongoose = require("mongoose");
+const { topicOf } = require("../utils/questionTopics");
+const brain = require("../utils/liBrain");
+const seed = require("../utils/liSeed");
+
+describe("questions", () => {
+    let mongo, LiQuestion;
+    const owner = new mongoose.Types.ObjectId();
+    before(async () => { process.env.SECRET_KEY = "test-secret"; mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); LiQuestion = require("../models/liQuestion"); await LiQuestion.init(); });
+    after(async () => { await mongoose.disconnect(); await mongo.stop(); });
+    beforeEach(() => LiQuestion.deleteMany({}));
+
+    test("the same thing in other words is one topic; different things are not", () => {
+        const same = [["What is your notice period?", "How soon can you join?", "NP (in days)"], ["Expected CTC", "What is your salary expectation?"],
+            ["How many years of experience do you have with Kubernetes?", "Years of experience in Kubernetes"], ["Are you comfortable working in night shifts?", "Are you willing to work night shift?"]];
+        for (const group of same) assert.equal(new Set(group.map(topicOf)).size, 1, group.join(" / ") + " -> " + group.map(topicOf));
+        assert.ok(topicOf("Expected CTC"));
+        assert.notEqual(topicOf("Expected CTC"), topicOf("Current CTC"));
+        assert.notEqual(topicOf("Expected CTC (USD)"), topicOf("Expected CTC"));
+        assert.notEqual(topicOf("Years of experience with Java"), topicOf("Years of experience with Python"));
+        assert.notEqual(topicOf("Are you comfortable working from the Pune office?"), topicOf("Are you comfortable working from the Noida office?"));
+        assert.equal(topicOf("I certify that my notice period is correct"), "");
+    });
+
+    const q = (text, extra = {}) => LiQuestion.create({ owner, text, norm: brain.norm(text), kind: "text", status: "pending", ...extra });
+
+    test("one answer settles every similar waiting question", async () => {
+        const a = await q("Are you willing to work night shift?");
+        await q("Are you comfortable working in night shifts?", { kind: "choice", options: ["Yes", "No"] });
+        await q("Are you willing to relocate to Pune?");
+        const r = await brain.teach(owner, a._id, "Yes", "telegram");
+        assert.equal(r.also.length, 1);
+        assert.equal(await LiQuestion.countDocuments({ status: "answered" }), 2);
+    });
+
+    test("an answer you gave is used for the same question worded differently, without asking", async () => {
+        const bank = [{ _id: "1", text: "Are you willing to work night shift?", norm: "are you willing to work night shift", kind: "text", status: "answered", answer: "Yes", source: "telegram" }];
+        const r = await brain.answerField({ label: "Are you comfortable working in night shifts?", kind: "choice", options: ["Yes", "No"], required: true }, { profile: seed.DEFAULT_PROFILE, bank, complete: async () => null });
+        assert.equal(r.answer, "Yes");
+    });
+
+    test("'2' picks the second option and only a few questions are open at once", async () => {
+        const li = require("../utils/linkedin");
+        const a = await q("Preferred office?", { kind: "choice", options: ["Noida", "Gurugram"] });
+        await li.answerFromTelegram(owner, { questionId: String(a._id), text: "2" });
+        assert.equal((await LiQuestion.findById(a._id)).answer, "Gurugram");
+        for (let i = 0; i < 3; i++) await q("Waiting question number " + i, { askedAt: new Date(), tgMessageId: 10 + i });
+        const fourth = await q("Something else entirely");
+        assert.equal(await li.askInTelegram(owner, fourth, { title: "T", company: "C" }), false);
+    });
+});

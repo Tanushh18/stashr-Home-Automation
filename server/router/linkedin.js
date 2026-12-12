@@ -220,7 +220,9 @@ router.post("/linkedin/questions/:id", authenticate, writeLimiter, async (req, r
         if (r.error) return res.status(400).json({ error: r.error });
         await li.clearQuestionMessage(req.rootUser._id, before ? { _id: before._id, tgMessageId: before.tgMessageId } : null);
         if (r.question.fact) await li.setFacts(req.rootUser._id, { [r.question.fact]: r.question.answer });
+        for (const o of r.also || []) await li.clearQuestionMessage(req.rootUser._id, o);
         const released = await li.releaseAnswered(req.rootUser._id);
+        li.askNext(req.rootUser._id).catch(() => {});
         res.json({ ok: true, released });
     } catch (e) { fail(res, e, "Could not save the answer."); }
 });
