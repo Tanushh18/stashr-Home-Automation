@@ -169,8 +169,8 @@ const CASES = [
     C("LinkedIn profile URL", "https://www.linkedin.com/in/tanush-chawla-57478728a/", "text"),
     C("LinkedIn Profile", "https://www.linkedin.com/in/tanush-chawla-57478728a/", "text"),
     C("GitHub profile", "https://github.com/Tanushh18", "text"),
-    C("Portfolio / personal website", "https://ggnhome.onrender.com/", "text"),
-    C("Website", "https://ggnhome.onrender.com/", "text"),
+    C("Portfolio / personal website", "https://portfolio.tanush.qd.je/", "text"),
+    C("Website", "https://portfolio.tanush.qd.je/", "text"),
     C("What is your gender?", "SKIP", "choice", ["Male", "Female", "Other"]),
     C("Date of birth", "SKIP", "text"),
 
