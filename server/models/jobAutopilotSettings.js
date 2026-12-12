@@ -16,6 +16,8 @@ const jobAutopilotSettingsSchema = new mongoose.Schema({
     autoSubmitEnabled: { type: Boolean, default: false },        // the explicit switch auto mode needs (mode alone is not enough)
     autoAcceptPrivacyConsent: { type: Boolean, default: false },  // may an application's privacy / data-processing box be ticked without review
     dailyLimit: { type: Number, default: 10, min: 0, max: 60 },
+    companyOn: { type: Boolean, default: true },                  // your switch on the Jobs page: company career-site forms at all
+    companyDailyLimit: { type: Number, default: 100, min: 1, max: 100 },   // company applications sent in one day, at most
     minScore: { type: Number, default: 55, min: 0, max: 100 },    // a job below this is not queued automatically
     autoQueue: { type: Boolean, default: true },                  // queue matching jobs without a click (filled, then waiting for your approval in assisted mode)
     sourcesVersion: { type: Number, default: 0 },                 // which default company feeds this account already has

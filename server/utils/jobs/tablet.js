@@ -41,10 +41,19 @@ async function importLinkedIn(owner, settings, now = Date.now()) {
 }
 
 /** -> { sent: applicationId } or { idle: reason } */
+/** The switch and today's room (India's day) for company forms. */
+async function companyState(owner, now = Date.now()) {
+    const s = await require("../../models/jobAutopilotSettings").findOne({ owner }).select("applyOn companyOn companyDailyLimit").lean() || {};
+    const day = new Date(`${new Date(now + 19800000).toISOString().slice(0, 10)}T00:00:00+05:30`);
+    const sent = await JobApplication.countDocuments({ owner, "submission.intentAt": { $gte: day } });
+    const limit = Math.min(apps.DAILY_SUBMITS, s.companyDailyLimit || apps.DAILY_SUBMITS);
+    return { on: s.companyOn !== false, limit, sent, room: Math.max(0, limit - sent), applyOn: s.applyOn || "tablet" };
+}
+
 /** Company forms in line or being filled: the tablet is kept for them (reminders still go first). */
 async function formsWaiting(owner) {
-    const s = await require("../../models/jobAutopilotSettings").findOne({ owner }).select("applyOn").lean();
-    if (!s || (s.applyOn || "tablet") !== "tablet") return false;
+    const c = await companyState(owner);
+    if (c.applyOn !== "tablet" || !c.on || !c.room) return false;
     return Boolean(await JobApplication.exists({ owner, $or: [
         { status: { $in: ["filling", "submitting"] } },
         { status: "ready_to_apply", attempts: { $lt: apps.MAX_ATTEMPTS } },
@@ -54,6 +63,9 @@ async function formsWaiting(owner) {
 
 async function dispatch(owner, settings, now = Date.now()) {
     if ((settings.applyOn || "tablet") !== "tablet") return { idle: "the laptop fills company-site forms" };
+    const company = await companyState(owner, now);
+    if (!company.on) return { idle: "company applications are switched off" };
+    if (!company.room) return { idle: `today's limit of ${company.limit} company applications is reached` };
     if (await JobApplication.exists({ owner, status: { $in: ["filling", "submitting"] }, "lease.until": { $gt: new Date(now) } })) return { idle: "an application is being filled" };
     const next = await JobApplication.findOne({
         owner,
@@ -81,4 +93,4 @@ async function dispatch(owner, settings, now = Date.now()) {
     return { sent: String(next._id) };
 }
 
-module.exports = { formsWaiting, importLinkedIn, dispatch, RESEND_MS };
+module.exports = { companyState, formsWaiting, importLinkedIn, dispatch, RESEND_MS };

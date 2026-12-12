@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getLinkedIn, saveLinkedInSettings, saveNaukriSettings, runLinkedInSearchNow,
+  getLinkedIn, saveLinkedInSettings, saveNaukriSettings, runLinkedInSearchNow, saveCompanyApplySettings,
   getLinkedInGmail, startLinkedInGmail, scanLinkedInGmail, setLinkedInGmailMonitor,
   resolveLinkedInEmailEvent, disconnectLinkedInGmail
 } from "../../api/client";
@@ -20,6 +20,26 @@ const number = (value) => Math.max(0, Number(value) || 0);
 const fmt = (value) => value ? new Date(value).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
 const EMAIL_LABEL = { assessment: "Assessment", interview: "Interview", action: "Action needed", offer: "Offer" };
 const EMAIL_ICON = { assessment: "🧪", interview: "🗓️", action: "⚡", offer: "🎉" };
+
+/** One switch with its daily limit. */
+function ApplySwitch({ label, on, limit, max, sent, onSave }) {
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async (body) => {
+    setBusy(true);
+    try { await onSave(body); setValue(""); toast.success("Saved."); }
+    catch (err) { toast.error(errorMessage(err)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="wa-row">
+      <label className="wa-check"><input type="checkbox" checked={!!on} disabled={busy} onChange={() => save({ on: !on })} /> <strong>{label}</strong> {on ? "on" : "off"}</label>
+      <label>Daily limit <input className="input" type="number" min="1" max={max} style={{ width: 90 }} value={value === "" ? (limit ?? "") : value} onChange={(e) => setValue(e.target.value)} /></label>
+      <button className="rd-btn" type="button" disabled={busy || value === "" || Number(value) === limit} onClick={() => save({ dailyLimit: Number(value) })}>Save</button>
+      <small className="wa-muted">Sent today: {sent} · most allowed: {max}</small>
+    </div>
+  );
+}
 
 function CountTile({ label, value, note, tone = "" }) {
   return (
@@ -377,6 +397,13 @@ export default function LinkedInApply() {
           {" · "}<span id="linkedin-questions">Questions awaiting you: {number(data.questionStats?.pending)}</span>
           {" · "}<span id="linkedin-answer-bank">AI answered: {number(data.questionStats?.aiAnswered)}</span>
         </div>
+      </Section>
+
+      <Section id="apply-limits" title="Apply switches and limits" subtitle="Turn each kind of applying on or off and set how many go out in a day. Company forms still wait for your ✅ in Telegram.">
+        <ApplySwitch label="Company career sites" on={data.company?.on} limit={data.company?.limit} max={100} sent={number(data.company?.sent)}
+          onSave={async (b) => { await saveCompanyApplySettings(b); await load(); }} />
+        <ApplySwitch label="LinkedIn Easy Apply" on={s.enabled} limit={s.dailyLimit} max={50} sent={number(data.today)}
+          onSave={async (b) => { await saveLinkedInSettings("on" in b ? { enabled: b.on } : b); await load(); }} />
       </Section>
 
       <Section id="apply-numbers" title="All numbers" subtitle="Questions and applications, company career sites and Easy Apply side by side.">

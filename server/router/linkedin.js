@@ -97,6 +97,7 @@ router.get("/linkedin", authenticate, async (req, res) => {
         const [errors, manual] = await Promise.all([eventLog.summary(), require("../utils/jobs/manual").manualJobs(owner).catch(() => [])]);
         res.json({
             errors, manual,
+            company: await require("../utils/jobs/tablet").companyState(owner),
             companyCounts,
             settings: { enabled: s.enabled, submit: s.submit, dailyLimit: s.dailyLimit, gapMin: s.gapMin, gapMax: s.gapMax, from: s.from, to: s.to, learnAt: s.learnAt, minScore: s.minScore, searches: s.searches, avoid: s.avoid, nextAt: s.nextAt, lastLearn: s.lastLearn, lastSearchAt: s.lastSearchAt || null, lastStatus: s.lastStatus || "", lastStatusAt: s.lastStatusAt || null },
             naukri: { enabled: nk.enabled, submit: nk.submit, dailyLimit: nk.dailyLimit, gapMin: nk.gapMin, gapMax: nk.gapMax, from: nk.from, to: nk.to, minScore: nk.minScore, searches: nk.searches, nextAt: nk.nextAt, lastSearchAt: nk.lastSearchAt || null, lastStatus: nk.lastStatus || "", lastStatusAt: nk.lastStatusAt || null, today: nkToday },
@@ -172,6 +173,17 @@ router.get("/linkedin/logs", authenticate, async (req, res) => {
 });
 router.get("/linkedin/logs/summary", authenticate, async (req, res) => {
     try { res.json(await li.logSummary(req.rootUser._id, Math.min(60, Math.max(1, Number(req.query.days) || 7)))); } catch (e) { fail(res, e, "Could not sum up the log."); }
+});
+
+// Company career sites: your on/off switch and how many may be sent in a day (1 to 100).
+router.put("/linkedin/company-settings", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const b = req.body || {}, set = {};
+        if (typeof b.on === "boolean") set.companyOn = b.on;
+        if (b.dailyLimit !== undefined) set.companyDailyLimit = clampNum(b.dailyLimit, 1, 100, 100);
+        await require("../models/jobAutopilotSettings").updateOne({ owner: req.rootUser._id }, { $set: set }, { upsert: true });
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, "Could not save the company settings."); }
 });
 
 router.put("/linkedin/settings", authenticate, writeLimiter, async (req, res) => {

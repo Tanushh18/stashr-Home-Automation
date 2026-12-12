@@ -134,3 +134,9 @@ test("saved log lines hold no contact details or keys", () => {
     const { clean } = require("../utils/eventLog");
     assert.equal(clean("mail a@b.co phone 919999999999 key gsk_abcdefghijklmnopqrstuvwxyz0123456789"), "mail (email) phone (number) key (id)");
 });
+
+test("company applications have a switch and a daily limit", () => {
+    const m = require("../models/jobAutopilotSettings").schema.paths;
+    assert.equal(m.companyOn.defaultValue, true);
+    assert.equal(m.companyDailyLimit.options.max, 100);
+});

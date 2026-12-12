@@ -42,7 +42,7 @@ const LOW_QUEUE = 8;
 // Sites whose application form the tablet cannot open yet: SmartRecruiters ("No application form was found", 12 Dec 2026).
 const NO_TABLET_FORM = ["smartrecruiters"];
 async function autoQueue(owner, settings, now = Date.now()) {
-    if (!settings.autoQueue) return 0;
+    if (!settings.autoQueue || settings.companyOn === false) return 0;
     const start = new Date(now); start.setHours(0, 0, 0, 0);
     // New jobs keep joining while fewer than 30 are waiting in line or for your approval; ones that failed or need your answer
     // do not block them. The only ceiling on a day is DAILY_SUBMITS (the sites' own limits on repeat applicants).
@@ -50,7 +50,7 @@ async function autoQueue(owner, settings, now = Date.now()) {
         JobApplication.countDocuments({ owner, "submission.intentAt": { $gte: start } }),
         JobApplication.countDocuments({ owner, status: { $in: ["ready_to_apply", "filling", "awaiting_approval"] } })
     ]);
-    const room = Math.max(0, Math.min(apps.DAILY_SUBMITS - sent, LINE_MAX - inLine));
+    const room = Math.max(0, Math.min((settings.companyDailyLimit || apps.DAILY_SUBMITS) - sent, apps.DAILY_SUBMITS - sent, LINE_MAX - inLine));
     if (!room) return 0;
     // LinkedIn jobs that apply on the company site first (they came from your own LinkedIn searches; LinkedIn's match is kept as
     // sourceScore because the tablet sees no description there), then the company boards' best matches.
