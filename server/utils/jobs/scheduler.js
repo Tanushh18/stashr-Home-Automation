@@ -23,7 +23,9 @@ const tablet = require("./tablet");
 
 const LINKEDIN_MIN_SCORE = 0.5;          // LinkedIn's own match (0-1) a company-site job from LinkedIn needs to be queued
 const LEASE_ID = "jobs-autopilot";
-const LEASE_MS = 20 * 60 * 1000;
+// The tick runs every minute (utils/homeSweep.js) and renews the lease; a short lease means that after a deploy the new server
+// takes over within 2 minutes (a 20-minute lease paused the tablet's job line for up to 20 minutes after every deploy).
+const LEASE_MS = 2 * 60 * 1000;
 const INSTANCE = crypto.randomUUID();
 let discovering = false;
 
