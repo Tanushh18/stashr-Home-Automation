@@ -164,23 +164,26 @@ function modelPrompt(field, profile, bank = [], { cloud = false } = {}) {
         (field.options && field.options.length ? `\nOptions: ${field.options.map((o) => JSON.stringify(o)).join(", ")}` : "");
 }
 
+/** One model's reply -> { answer, provider }, or null. */
+function parseModel(r, prompt, field) {
+    if (!r || !r.text) return null;
+    let j = null;
+    const json = String(r.text).match(/\{[\s\S]*\}/);
+    try { j = json ? JSON.parse(json[0]) : null; } catch { return null; }
+    if (!j || j.sure !== true || !j.answer || /^unknown$/i.test(String(j.answer).trim())) return null;
+    // A model must cite a verbatim phrase from the supplied resume facts/known answer bank; this rejects confident guesses.
+    // (whole text: norm() keeps only the first 300 characters, so evidence from anywhere past them was always rejected)
+    const evidence = normFull(j.evidence || "");
+    const evidenceSource = normFull(String(prompt).split("\n\nQuestion:")[0]);
+    if (evidence.length < 6 || !evidenceSource.includes(evidence)) return null;
+    const answer = fit(j.answer, field);
+    return answer === null ? null : { answer, provider: r.provider || "unknown" };
+}
+
 async function askModel(field, profile, bank, { complete = ai.complete, local = false, providers = null } = {}) {
     if (PERSONAL.test(field.label)) return null;
     const prompt = modelPrompt(field, profile, bank, { cloud: !local });
-    const parse = (r) => {
-        if (!r || !r.text) return null;
-        let j = null;
-        const json = String(r.text).match(/\{[\s\S]*\}/);
-        try { j = json ? JSON.parse(json[0]) : null; } catch { return null; }
-        if (!j || j.sure !== true || !j.answer || /^unknown$/i.test(String(j.answer).trim())) return null;
-        // A model must cite a verbatim phrase from the supplied resume facts/known answer bank; this rejects confident guesses.
-        // (whole text: norm() keeps only the first 300 characters, so evidence from anywhere past them was always rejected)
-        const evidence = normFull(j.evidence || "");
-        const evidenceSource = normFull(String(prompt).split("\n\nQuestion:")[0]);
-        if (evidence.length < 6 || !evidenceSource.includes(evidence)) return null;
-        const answer = fit(j.answer, field);
-        return answer === null ? null : { answer, provider: r.provider || "unknown" };
-    };
+    const parse = (r) => parseModel(r, prompt, field);
 
     // Production cloud mode collects one response from every configured key/provider. The gateway continues after
     // a non-empty UNKNOWN response, so every Groq key and other configured cloud provider gets a chance.
@@ -236,7 +239,36 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
  * Answers one form field. -> { answer, source } when known, { pending: true, fact } when it must be asked.
  * `field`: { label, kind, options, required, value }. A field that already has a value and is not a question we know is left as it is.
  */
-async function answerField(field, { profile, bank, complete } = {}) {
+const CHOICE = new Set(["select", "choice", "multi", "check"]);
+/** Every model's grounded answer -> one: a choice needs more than half of those that answered; free text takes the first. Pure. */
+function vote(answers, kind) {
+    if (!answers.length) return null;
+    const by = new Map();
+    for (const a of answers) { const k = norm(String(a.answer)); (by.get(k) || by.set(k, []).get(k)).push(a); }
+    const [best] = [...by.values()].sort((x, y) => y.length - x.length);
+    if (CHOICE.has(kind) && best.length * 2 <= answers.length) return null;
+    const pick = CHOICE.has(kind) ? best[0] : answers[0];
+    return { answer: pick.answer, provider: `${answers.map((a) => a.provider).join("+")} (${CHOICE.has(kind) ? best.length : 1} of ${answers.length} agree)` };
+}
+
+/** Company forms: ask all of them, the cloud (Groq first) and each local model, and go by what they agree on. */
+async function askAll(field, profile, bank, { localMs = 30000, completeAll = ai.complete, localModels = ai.localModels } = {}) {
+    const answers = [];
+    const collect = async (prompt, opts) => {
+        const r = await completeAll(SYSTEM, prompt, { consumer: "linkedin", ...opts }).catch(() => null);
+        for (const x of Array.isArray(r) ? r : r ? [r] : []) { const a = parseModel(x, prompt, field); if (a) answers.push(a); }
+    };
+    await collect(modelPrompt(field, profile, bank, { cloud: true }), { maxTokens: 220, prefer: "groq", exclude: "local", collectAll: true });
+    let timer;
+    const locals = (async () => {
+        for (const model of await localModels().catch(() => [])) await collect(modelPrompt(field, profile, bank, { cloud: false }), { maxTokens: 180, only: "local", model });
+    })();
+    await Promise.race([locals, new Promise((resolve) => { timer = setTimeout(resolve, localMs); })]);
+    clearTimeout(timer);
+    return vote(answers, field.kind);
+}
+
+async function answerField(field, { profile, bank, complete, consensus = false } = {}) {
     const n = norm(field.label);
     if (!n) return { skip: true };
 
@@ -296,6 +328,13 @@ async function answerField(field, { profile, bank, complete } = {}) {
     const skillHits = seed.skillsIn(profile, field.label);
     if (experienceQuestion && !rule?.answer && !skillHits.length && !/total|overall|professional experience/i.test(field.label)) {
         return { skip: true, discard: true, reason: "The requested skill or duration is not evidenced by the resume; no experience was invented." };
+    }
+
+    if (consensus && !complete) {
+        const all = await askAll(field, profile, bank || []);
+        if (all) return { answer: all.answer, source: "llm", provider: all.provider };
+        if (!field.required) return { skip: true };
+        return { skip: true, discard: true, reason: "The models gave no answer they agree on; the field was left for you." };
     }
 
     // Try every configured cloud provider (Groq first, then the others, rotating all configured keys), then local Ollama.
@@ -389,4 +428,4 @@ function learnTitles(jobs, protect = []) {
     return { weights, avoid, liked: Object.values(good).length ? jobs.filter((j) => j.status === "applied" || j.status === "ready").length : 0 };
 }
 
-module.exports = { learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };
+module.exports = { vote, askAll, learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };

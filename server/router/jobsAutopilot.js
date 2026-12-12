@@ -462,6 +462,12 @@ router.get("/jobs/ai/usage", authenticate, async (req, res) => {
 
 /* ───────── the laptop worker ───────── */
 const wOwner = (req) => req.worker.owner;
+// The page scripts the tablet fills forms with, so a fix to them needs only a server deploy, not a new app.
+router.post("/jobs/worker/script", workerLimiter, workerAuth, (req, res) => {
+    const read = (name) => require("fs").readFileSync(require("path").join(__dirname, "..", "assets", "jobs", name), "utf8");
+    try { res.json({ inpage: read("inpage.js"), jobfill: read("jobfill.js") }); } catch (e) { fail(res, e, "Could not load the form scripts."); }
+});
+
 router.post("/jobs/worker/hello", workerLimiter, workerAuth, async (req, res) => {
     try {
         const s = await discovery.settingsOf(wOwner(req));

@@ -84,6 +84,20 @@ function identityAnswer(f, p) {
     return null;
 }
 
+/** Questions your saved facts settle by themselves, so they are never put to you or to a model. */
+function factAnswer(f, p) {
+    const l = lower(String(f.label || "").replace(/\*/g, "")).trim();
+    const has = (list, name) => (list || []).some((x) => lower(x).includes(name) || name.includes(lower(x)));
+    let m;
+    if (/country (of (your )?(current )?residence|where you (currently )?(reside|live))|current country|where do you (currently )?reside|countr(y|ies)( or countries)? you anticipate working/.test(l)) return p.country;
+    if ((m = l.match(/^are you (currently )?(living|located|based|residing) in (the )?(.+?)\?/))) return (p.homeArea || []).some((c) => m[4].includes(c)) ? "Yes" : "No";
+    if ((m = l.match(/^have you (ever )?(been employed|worked|previously worked)( (by|at|for)) (.+?)( or (an? |any of its )?[a-z ]*affiliates?)?\?/)) && p.employers) return has(p.employers, m[5].trim()) ? "Yes" : "No";
+    if (/opt[- ]?in.*(whatsapp|sms|text message|marketing)/.test(l)) return "No";
+    if (/^(school|university|college)( name)?$/.test(l)) return p.university;
+    if (/primary programming language/.test(l)) return "Python";
+    return null;
+}
+
 /** "Yes"/"No" for a country-dependent eligibility question, or null (= ask you). */
 function eligibility(category, jobCountry, p) {
     const country = jobCountry || "";
@@ -183,6 +197,9 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         const idRaw = category === "general" ? identityAnswer(f, profile) : null;
         const idFit = idRaw ? fitOptions(String(idRaw), f) : null;
         if (idFit && idFit.ok) { answers.push(out(f, { value: String(idFit.value), source: "profile", confidence: 1, verified: true, category: "identity" })); continue; }
+        const fact = category === "general" ? factAnswer(f, profile) : null;
+        const factFit = fact ? fitOptions(String(fact), f) : null;
+        if (factFit && factFit.ok) { answers.push(out(f, { value: String(factFit.value), source: "profile", confidence: 1, verified: true, category })); continue; }
 
         if (category === "eeo") {
             const decline = f.options.find((o) => DECLINE.test(o));
@@ -225,7 +242,7 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         // Everything else: the shared answer model (bank -> rules -> AI, never personal guesses).
         const bf = { label: f.label, kind: brainKind(f), options: f.options, required: f.required, value: f.value };
         let r;
-        try { r = await withinBudget(bf, { profile, bank, complete }, deadline); }
+        try { r = await withinBudget(bf, { profile, bank, complete, consensus: true }, deadline); }
         catch (e) { r = { skip: true, discard: true, reason: `Answer model failed: ${e.message}` }; }
         if (category === "legal" && r && !r.skip && !BANK_SOURCES.has(r.source)) r = { skip: true, discard: true, reason: "Legal declarations are answered only from your own saved answers." };
         if (r && !r.skip && r.answer !== undefined && r.answer !== null) {
@@ -262,4 +279,4 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
     return { answers, pending: remember ? saved : pending, autoBlockers: [...new Set(autoBlockers)] };
 }
 
-module.exports = { answerFields, categoryOf, identityAnswer, eligibility, validate, fitDate, brainKind, HONEYPOT, EEO, CONSENT };
+module.exports = { factAnswer, answerFields, categoryOf, identityAnswer, eligibility, validate, fitDate, brainKind, HONEYPOT, EEO, CONSENT };

@@ -415,8 +415,9 @@ async function recover(now = Date.now()) {
     for (const a of waiting) {
         const ids = (a.pendingQuestions || []).map((q) => q.questionId).filter(Boolean);
         if (!ids.length) continue;   // a required field nothing can answer: it stays with you (refilling it would loop for ever)
-        const open = await LiQuestion.countDocuments({ _id: { $in: ids }, status: "pending" });
-        if (!open) { await move(a.owner, a._id, "ready_to_apply", "system", { from: "needs_input", extra: { pendingQuestions: [], attempts: 0, nextAction: "Waiting for its turn" }, note: "your answers arrived" }).catch(() => {}); released++; }
+        // Only real answers release it: a question that was dismissed would be asked again by the next fill, for ever.
+        const answered = await LiQuestion.countDocuments({ _id: { $in: ids }, status: "answered" });
+        if (answered >= ids.length) { await move(a.owner, a._id, "ready_to_apply", "system", { from: "needs_input", extra: { pendingQuestions: [], attempts: 0, nextAction: "Waiting for its turn" }, note: "your answers arrived" }).catch(() => {}); released++; }
     }
     return { submitInterrupted: stuckSubmit.length, requeued: stuck.length, released };
 }

@@ -164,8 +164,8 @@ object JobFormRunner {
     }
 
     private class Run(val ctx: Context, val api: Api, val id: String, val app: JSONObject, val resume: Resume, val act: JobFormActivity, val prefs: android.content.SharedPreferences) {
-        val inpage: String = ctx.assets.open("jobs/inpage.js").bufferedReader().use { it.readText() }.trim()
-        val jobfill: String = ctx.assets.open("jobs/jobfill.js").bufferedReader().use { it.readText() }
+        var inpage: String = ctx.assets.open("jobs/inpage.js").bufferedReader().use { it.readText() }.trim()
+        var jobfill: String = ctx.assets.open("jobs/jobfill.js").bufferedReader().use { it.readText() }
         val web get() = act.web
         val notes = ArrayList<String>()
 
@@ -407,6 +407,11 @@ object JobFormRunner {
 
         /* ───────── the application ───────── */
         suspend fun go(): String {
+            // The server's copy of the page scripts, so fixes arrive without a new app; the app's own copy if it cannot be had.
+            try {
+                val s = post("script", JSONObject())
+                if (s.optString("jobfill").contains("__sja") && s.optString("inpage").isNotEmpty()) { jobfill = s.optString("jobfill"); inpage = s.optString("inpage").trim() }
+            } catch (e: Exception) { Log.w(TAG, "using the app's own form scripts: ${e.message}") }
             val startUrl = app.optString("applyUrl").ifEmpty { app.optString("url") }
             if (!startUrl.startsWith("https://") && !startUrl.startsWith("http://")) failNow("unsupported", "The application has no web address.", false)
             log("tablet", "opening the form on the tablet")

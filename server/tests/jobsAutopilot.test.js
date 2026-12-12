@@ -428,6 +428,27 @@ describe("field answers", () => {
 });
 
 /* ───────────────────────── tracker: state machine, idempotency, the submit fence ───────────────────────── */
+describe("facts, model agreement and the served scripts", () => {
+    test("saved facts answer residence, past employers and school", () => {
+        const { factAnswer } = require("../utils/jobs/fieldAnswers");
+        const p = { country: "India", homeArea: ["gurugram"], employers: ["CashKaro"], university: "VIT" };
+        assert.equal(factAnswer({ label: "Please select the country where you currently reside." }, p), "India");
+        assert.equal(factAnswer({ label: "Are you currently living in Hyderabad?" }, p), "No");
+        assert.equal(factAnswer({ label: "Have you ever been employed by Stripe or a Stripe affiliate?" }, p), "No");
+        assert.equal(factAnswer({ label: "Have you ever worked for CashKaro?" }, p), "Yes");
+        assert.equal(factAnswer({ label: "School" }, p), "VIT");
+    });
+    test("a choice needs most models to agree", () => {
+        const { vote } = require("../utils/liBrain");
+        assert.equal(vote([{ answer: "Yes", provider: "a" }, { answer: "No", provider: "b" }], "select"), null);
+        assert.equal(vote([{ answer: "Yes", provider: "a" }, { answer: "Yes", provider: "b" }, { answer: "No", provider: "c" }], "select").answer, "Yes");
+    });
+    test("the server serves the same scripts the app ships", () => {
+        const fs = require("fs"), path = require("path");
+        for (const n of ["jobfill.js", "inpage.js"]) assert.equal(fs.readFileSync(path.join(__dirname, "..", "assets", "jobs", n), "utf8"), fs.readFileSync(path.join(__dirname, "..", "..", "hub-app", "app", "src", "main", "assets", "jobs", n), "utf8"), n);
+    });
+});
+
 describe("what is filled is checked", () => {
     test("echoed questions, bare numbers for summaries, legal agreements and skill claims", () => {
         const fa = require("../utils/jobs/fieldAnswers");
