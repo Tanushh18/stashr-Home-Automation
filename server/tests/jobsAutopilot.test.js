@@ -428,6 +428,17 @@ describe("field answers", () => {
 });
 
 /* ───────────────────────── tracker: state machine, idempotency, the submit fence ───────────────────────── */
+describe("answer time budget", () => {
+    test("a model that never answers does not hold the form: the field goes to you", async () => {
+        const started = Date.now();
+        const r = await fieldAnswers.answerFields(oid(), { fields: [1, 2, 3].map((n) => ({ key: "q" + n, label: `Describe your favourite deployment story number ${n}`, kind: "textarea", required: true })), complete: () => new Promise(() => {}), remember: false, aiBudgetMs: 300 });
+        assert.ok(Date.now() - started < 5000);
+        assert.equal(r.answers.length, 3);
+        assert.ok(r.answers.every((a) => a.action !== "fill"));
+        assert.equal(r.pending.length, 3);
+    });
+});
+
 describe("applications", () => {
     const owner = oid();
     let n = 0;

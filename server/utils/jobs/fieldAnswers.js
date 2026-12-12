@@ -139,7 +139,24 @@ const out = (f, o) => ({ key: f.key, label: String(f.label || "").slice(0, 300),
  * @param settings JobAutopilotSettings (autoAcceptPrivacyConsent)
  * @param complete injectable model call (tests); defaults to the server's providers through liBrain
  */
-async function answerFields(owner, { fields = [], job = {}, settings = {}, complete, remember = true } = {}) {
+/** brain.answerField, giving up on the models when the form's time is used up (saved answers and rules still apply). */
+async function withinBudget(field, opts, deadline) {
+    const left = deadline - Date.now();
+    if (left <= 0) return brain.answerField(field, { ...opts, complete: noModel });
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, left, "late"); });
+    try {
+        const r = await Promise.race([brain.answerField(field, opts), late]);
+        return r === "late" ? await brain.answerField(field, { ...opts, complete: noModel }) : r;
+    } finally { clearTimeout(timer); }
+}
+
+/** How long one form's answers may spend on AI models. The tablet waits 3 minutes: past this, a field goes to you instead. */
+const AI_BUDGET_MS = 90 * 1000;
+const noModel = async () => null;
+
+async function answerFields(owner, { fields = [], job = {}, settings = {}, complete, remember = true, aiBudgetMs = AI_BUDGET_MS } = {}) {
+    const deadline = Date.now() + aiBudgetMs;
     const s = await li.settingsOf(owner);
     const profile = li.profileOf(s);
     const bank = await LiQuestion.find({ owner }).lean();
@@ -202,7 +219,7 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         // Everything else: the shared answer model (bank -> rules -> AI, never personal guesses).
         const bf = { label: f.label, kind: brainKind(f), options: f.options, required: f.required, value: f.value };
         let r;
-        try { r = await brain.answerField(bf, { profile, bank, complete }); }
+        try { r = await withinBudget(bf, { profile, bank, complete }, deadline); }
         catch (e) { r = { skip: true, discard: true, reason: `Answer model failed: ${e.message}` }; }
         if (category === "legal" && r && !r.skip && !BANK_SOURCES.has(r.source)) r = { skip: true, discard: true, reason: "Legal declarations are answered only from your own saved answers." };
         if (r && !r.skip && r.answer !== undefined && r.answer !== null) {
