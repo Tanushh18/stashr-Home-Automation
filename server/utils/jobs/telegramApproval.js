@@ -27,6 +27,40 @@ function approvalText(app) {
         `\n\nTap ✅ Submit to send exactly this form (the tablet fills it again the same way and taps Submit once), or ⏭ Skip.`;
 }
 
+const SITE = "https://stashr.tanush.qd.je/linkedin";
+/** Everything one sent application carried (pure: tested). Sensitive values stay masked, as stored. */
+function reportText(app) {
+    const s = app.submission || {}, ok = app.status === "submitted";
+    const head = `${ok ? "✅ <b>Submitted</b>" : "⚠️ <b>Sent, but not confirmed</b>"}\n${esc(app.title)} at <b>${esc(app.company)}</b>${app.location ? `\n📍 ${esc(app.location)}` : ""}` +
+        `\n📎 ${esc(app.resumeFileName || "resume")}\n🔗 ${esc(app.applyUrl || app.url)}` + (ok ? "" : `\n${esc(app.nextAction || "")}`);
+    const rows = ((app.progress && app.progress.fields) || []).filter((f) => f.value && f.ok !== false).map((f) => `• ${esc(String(f.label).replace(/\s+/g, " ").slice(0, 80))}: <b>${esc(String(f.value).slice(0, 160))}</b>`);
+    const said = s.evidence && s.evidence.text ? `\n\n🧾 The site said: ${esc(String(s.evidence.text).replace(/\s+/g, " ").slice(0, 200))}` : "";
+    const tail = `${said}\n\n✏️ Something wrong? Edit and send again: ${SITE}?application=${app._id}`;
+    let body = "";
+    for (const r of rows) { if (head.length + body.length + r.length + tail.length > 3900) { body += "\n…more on the website"; break; } body += `\n${r}`; }
+    return `${head}\n${body || "\n(no answers stored)"}${tail}`;
+}
+
+/** Sends the details of up to `limit` applications sent since 12 Dec 2026 that you have not had yet. Never throws. */
+async function reportDue(owner, limit = 3) {
+    let sent = 0;
+    try {
+        const User = require("../../models/schema");
+        const tb = require("../telegramBot");
+        const user = await User.findById(owner).select("telegram telegramHookId dataKey name");
+        const state = user && await tb.readState(user);
+        if (!state || !state.chatId || !state.botToken) return 0;
+        const due = await JobApplication.find({ owner, reportedAt: null, status: { $in: ["submitted", "submission_unconfirmed"] }, "submission.intentAt": { $gte: new Date("2026-12-12T00:00:00+05:30") } }).sort({ "submission.intentAt": 1 }).limit(limit).lean();
+        for (const app of due) {
+            const claimed = await JobApplication.updateOne({ _id: app._id, reportedAt: null }, { $set: { reportedAt: new Date() } });
+            if (!claimed.modifiedCount) continue;
+            const r = await tb.send(state.botToken, state.chatId, reportText(app));
+            if (r && r.ok) sent++; else await JobApplication.updateOne({ _id: app._id }, { $set: { reportedAt: null } });
+        }
+    } catch (e) { console.log("[jobs] Telegram report failed:", e.message); }
+    return sent;
+}
+
 /** Sends the approval message for an application waiting for approval. Never throws; -> whether it was sent. */
 async function ask(owner, id) {
     try {
@@ -61,4 +95,4 @@ async function answer(owner, { id, hash, choice }) {
     return `✅ Approved: ${what}. The tablet fills it again and submits it at its next free moment; you get the result here.`;
 }
 
-module.exports = { ask, answer, approvalText, HASH_LEN };
+module.exports = { reportText, reportDue, ask, answer, approvalText, HASH_LEN };

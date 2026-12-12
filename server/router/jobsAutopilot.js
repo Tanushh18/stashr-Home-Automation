@@ -205,10 +205,13 @@ router.put("/jobs/profile/facts", authenticate, writeLimiter, async (req, res) =
     } catch (e) { fail(res, e, "Could not save the facts."); }
 });
 
-const resumeOut = (r) => ({ id: String(r._id), label: r.label, fileName: r.fileName, kind: r.kind, size: r.size, sha256: r.sha256, primary: r.primary, categories: r.categories, parsedAt: r.parsedAt, parseError: r.parseError, summary: r.parsed ? { skills: r.parsed.skills.all.length, experience: r.parsed.experience.length, fullTimeYears: r.parsed.totals.fullTimeYears, internshipYears: r.parsed.totals.internshipYears, education: r.parsed.education.length, certifications: r.parsed.certifications.length, projects: r.parsed.projects.length } : null, createdAt: r.createdAt });
+const resumeOut = (r) => ({ id: String(r._id), label: r.label, fileName: r.fileName, kind: r.kind, size: r.size, sha256: r.sha256, primary: r.primary, categories: r.categories, locations: r.locations || [], enabled: r.enabled !== false, parsedAt: r.parsedAt, parseError: r.parseError, summary: r.parsed ? { skills: r.parsed.skills.all.length, experience: r.parsed.experience.length, fullTimeYears: r.parsed.totals.fullTimeYears, internshipYears: r.parsed.totals.internshipYears, education: r.parsed.education.length, certifications: r.parsed.certifications.length, projects: r.parsed.projects.length } : null, createdAt: r.createdAt });
 router.get("/jobs/resumes", authenticate, async (req, res) => {
     try { res.json({ resumes: (await CandidateResume.find({ owner: req.rootUser._id }).sort({ primary: -1, createdAt: -1 }).lean()).map(resumeOut) }); } catch (e) { fail(res, e, "Could not load the resumes."); }
 });
+const tags = (v, n = 20) => (Array.isArray(v) ? [...new Set(v.map((x) => String(x || "").trim().slice(0, 40)).filter(Boolean))].slice(0, n) : []);
+/** Queued jobs take the resume that now fits, and scores are made again. */
+const resumesChanged = (owner) => discovery.settingsOf(owner).then((s) => apps.reassignResumes(owner, s.resumeCategories)).then(() => discovery.rescore(owner)).catch(() => {});
 /** Saves an uploaded resume (parsed here, no AI): the website's upload and the paired laptop's one-time setup. -> { code, body } */
 async function saveResume(owner, b) {
     const no = (code, error, why) => ({ code, body: { error, code: why } });
@@ -224,9 +227,9 @@ async function saveResume(owner, b) {
     if (primary) await CandidateResume.updateMany({ owner }, { $set: { primary: false } });
     let doc;
     try {
-        doc = await CandidateResume.create({ owner, label: String(b.label || "").slice(0, 80), fileName, mime: read.kind === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document", size: buf.length, sha256: hash, data: buf, kind: read.kind, primary, categories: Array.isArray(b.categories) ? b.categories.map((x) => String(x).slice(0, 30)).slice(0, 10) : [], text: read.text.slice(0, 60000), parsed, parsedAt: new Date() });
+        doc = await CandidateResume.create({ owner, label: String(b.label || "").slice(0, 80), fileName, mime: read.kind === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document", size: buf.length, sha256: hash, data: buf, kind: read.kind, primary, categories: tags(b.categories), locations: tags(b.locations), text: read.text.slice(0, 60000), parsed, parsedAt: new Date() });
     } catch (e) { if (e.code === 11000) return no(409, "This exact file is already uploaded.", "duplicate"); throw e; }
-    discovery.rescore(owner).catch(() => {});
+    resumesChanged(owner);
     return { code: 200, body: { resume: resumeOut(doc.toObject()), parsed } };
 }
 router.post("/jobs/resumes", authenticate, writeLimiter, uploadJson, async (req, res) => {
@@ -236,11 +239,13 @@ router.patch("/jobs/resumes/:id", authenticate, idCheck, writeLimiter, async (re
     try {
         const owner = req.rootUser._id, b = req.body || {}, set = {};
         if (typeof b.label === "string") set.label = b.label.slice(0, 80);
-        if (Array.isArray(b.categories)) set.categories = b.categories.map((x) => String(x).slice(0, 30)).slice(0, 10);
+        if (Array.isArray(b.categories)) set.categories = tags(b.categories);
+        if (Array.isArray(b.locations)) set.locations = tags(b.locations);
+        if (typeof b.enabled === "boolean") set.enabled = b.enabled;
         if (b.primary === true) { await CandidateResume.updateMany({ owner }, { $set: { primary: false } }); set.primary = true; }
         const r = await CandidateResume.findOneAndUpdate({ _id: req.params.id, owner }, { $set: set }, { returnDocument: "after" }).lean();
         if (!r) return res.status(404).json({ error: "Unknown resume." });
-        if (set.primary) discovery.rescore(owner).catch(() => {});
+        resumesChanged(owner);
         res.json({ resume: resumeOut(r) });
     } catch (e) { fail(res, e, "Could not change the resume."); }
 });
@@ -249,6 +254,7 @@ router.delete("/jobs/resumes/:id", authenticate, idCheck, writeLimiter, async (r
         const r = await CandidateResume.findOneAndDelete({ _id: req.params.id, owner: req.rootUser._id }).lean();
         if (!r) return res.status(404).json({ error: "Unknown resume." });
         if (r.primary) { const next = await CandidateResume.findOne({ owner: req.rootUser._id }).sort({ createdAt: -1 }); if (next) { next.primary = true; await next.save(); } }
+        resumesChanged(req.rootUser._id);
         res.json({ ok: true });
     } catch (e) { fail(res, e, "Could not delete the resume."); }
 });
@@ -371,7 +377,8 @@ router.get("/jobs/applications/:id", authenticate, idCheck, async (req, res) => 
         const a = await JobApplication.findOne({ _id: req.params.id, owner: req.rootUser._id }).lean();
         if (!a) return res.status(404).json({ error: "Unknown application." });
         const reminders = await Reminder.find({ owner: req.rootUser._id, jobApplicationId: a._id }).sort({ dueAt: 1 }).lean();
-        res.json({ application: appOut(a, true), reminders: reminders.map((r) => ({ id: String(r._id), title: r.title, text: r.text, dueAt: r.dueAt, status: r.status, priority: r.priority })) });
+        const p = a.posting ? await JobPosting.findOne({ _id: a.posting, owner: req.rootUser._id }).lean() : null;
+        res.json({ application: appOut(a, true), posting: p ? postingOut(p, true) : null, reminders: reminders.map((r) => ({ id: String(r._id), title: r.title, text: r.text, dueAt: r.dueAt, status: r.status, priority: r.priority })) });
     } catch (e) { fail(res, e, "Could not load the application."); }
 });
 router.patch("/jobs/applications/:id", authenticate, idCheck, writeLimiter, async (req, res) => {
@@ -392,6 +399,35 @@ router.post("/jobs/applications/:id/approve", authenticate, idCheck, writeLimite
 });
 router.post("/jobs/applications/:id/retry", authenticate, idCheck, writeLimiter, async (req, res) => {
     try { await apps.setStatus(req.rootUser._id, req.params.id, "ready_to_apply", { note: "retry" }); res.json({ ok: true }); } catch (e) { fail(res, e, "Could not retry."); }
+});
+router.post("/jobs/applications/:id/edit", authenticate, idCheck, writeLimiter, async (req, res) => {
+    try { res.json(await apps.editAnswers(req.rootUser._id, req.params.id, req.body || {})); } catch (e) { fail(res, e, "Could not save the changes."); }
+});
+/** What is in line, in the order the tablet takes it, and where the next jobs come from. */
+router.get("/jobs/queue", authenticate, async (req, res) => {
+    try {
+        const owner = req.rootUser._id, LiJob = require("../models/liJob");
+        const start = new Date(); start.setHours(0, 0, 0, 0);
+        const li = { owner, platform: { $ne: "naukri" } };
+        const [company, linkedin, linkedinCount, s, sources, sentToday, sent, applied, appliedToday] = await Promise.all([
+            JobApplication.find({ owner, $or: [{ status: { $in: ["filling", "submitting", "ready_to_apply"] } }, { status: "awaiting_approval", "approval.approvedAt": { $ne: null }, "submission.intentAt": null }] }).sort({ status: 1, updatedAt: 1 }).limit(60).select("company title location status matchScore resumeFileName source nextAction").lean(),
+            LiJob.find({ ...li, status: { $in: ["applying", "queued", "found"] } }).sort({ score: -1 }).limit(25).select("company title location status score easyApply").lean(),
+            LiJob.countDocuments({ ...li, status: { $in: ["applying", "queued", "found"] } }),
+            discovery.settingsOf(owner),
+            require("../models/jobSource").countDocuments({ owner, enabled: true }),
+            JobApplication.countDocuments({ owner, status: "submitted", "submission.intentAt": { $gte: start } }),
+            JobApplication.countDocuments({ owner, status: "submitted" }),
+            LiJob.countDocuments({ ...li, status: "applied" }),
+            LiJob.countDocuments({ ...li, status: "applied", updatedAt: { $gte: start } })
+        ]);
+        const rank = (a) => (a.status === "submitting" ? 0 : a.status === "filling" ? 1 : 2);
+        res.json({
+            company: company.sort((a, b) => rank(a) - rank(b)).map((a) => ({ id: String(a._id), company: a.company, title: a.title, location: a.location, status: a.status, matchScore: a.matchScore, resume: a.resumeFileName, source: a.source })),
+            linkedin: linkedin.map((j) => ({ id: String(j._id), company: j.company, title: j.title, location: j.location, status: j.status, companySite: j.easyApply === false })), linkedinCount,
+            counts: { companyToday: sentToday, companyTotal: sent, easyApplyToday: appliedToday, easyApplyTotal: applied },
+            sources, lastSearchedAt: s.discovery && s.discovery.lastRunAt
+        });
+    } catch (e) { fail(res, e, "Could not load the queue."); }
 });
 router.post("/jobs/applications/:id/answers", authenticate, idCheck, writeLimiter, async (req, res) => {
     try {
@@ -514,7 +550,7 @@ wroute("heartbeat", async (req, owner, id, worker) => ({ ok: await apps.heartbea
 wroute("answers", async (req, owner, id, worker, b) => {
     const a = await apps.leased(owner, id, worker);
     const s = await discovery.settingsOf(owner);
-    const r = await fieldAnswers.answerFields(owner, { fields: Array.isArray(b.fields) ? b.fields : [], job: { title: a.title, company: a.company, country: a.country, location: a.location }, settings: s });
+    const r = await fieldAnswers.answerFields(owner, { fields: Array.isArray(b.fields) ? b.fields : [], job: { title: a.title, company: a.company, country: a.country, location: a.location }, overrides: a.overrides, settings: s });
     await apps.keepAnswers(a, r.answers);
     // Questions only you can answer go to Telegram (the same flow as LinkedIn's), without holding the worker up.
     if (r.pending.length) (async () => { for (const q of r.pending) { try { await li.askInTelegram(owner, { _id: q.questionId }, { title: a.title, company: a.company }, "A job application needs your answer"); } catch { /* optional */ } } })();

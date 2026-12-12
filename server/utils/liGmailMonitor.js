@@ -8,7 +8,9 @@ const API = "https://gmail.googleapis.com/gmail/v1/users/me";
 const SCAN_EVERY_MS = 10 * 60 * 1000;
 const MESSAGE_LIMIT = 100;
 const MAX_PAGES = 3; // 300 messages per scan; the saved Gmail page cursor continues the historical backfill.
-const SEEN_LIMIT = 1000;
+const SEEN_LIMIT = 3000;
+const PER_SCAN = 80;          // messages opened in one scan, so it finishes; the rest wait for the next one
+const SAVE_EVERY = 10;
 const MAX_BODY_CHARS = 18000;
 
 const safeText = (value, max = 400) => String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -67,20 +69,23 @@ function classify(subject, snippet, body) {
     return "";
 }
 
-async function googleGet(fetchFn, token, path) {
-    const response = await fetchFn(API + path, { headers: { Authorization: "Bearer " + token } });
-    if (response.status === 401 || response.status === 403) {
-        const error = new Error("Gmail access expired. Reconnect Gmail.");
-        error.status = 401;
-        error.code = "reauth";
+/** A Gmail call. A "too many requests" answer is waited out; the reason for any refusal is logged (never the mail or token). */
+async function googleGet(fetchFn, token, path, sleep = (ms) => new Promise((r) => setTimeout(r, ms))) {
+    for (let attempt = 0; ; attempt++) {
+        const response = await fetchFn(API + path, { headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(30000) });
+        if (response.ok) return response.json();
+        let reason = "";
+        try { const body = await response.json(); const e = (body && body.error) || {}; reason = `${(e.errors && e.errors[0] && e.errors[0].reason) || e.status || ""} ${e.message || ""}`.trim().slice(0, 160); } catch (e) { /* no body */ }
+        const busy = response.status === 429 || (response.status === 403 && /rate|quota/i.test(reason)) || response.status >= 500;
+        if (busy && attempt < 4) { await sleep(1000 * 2 ** attempt); continue; }
+        console.log(`[job-gmail] Gmail answered ${response.status} ${reason.replace(/[\w.+-]+@[\w.-]+/g, "<email>")}`);
+        const off = /accessNotConfigured|has not been used|is disabled|SERVICE_DISABLED/i.test(reason);
+        const auth = response.status === 401 || (response.status === 403 && !busy && !off);
+        const error = new Error(off ? "The Gmail API is switched off for Stashr's Google project." : auth ? "Gmail access expired. Reconnect Gmail." : busy ? "Gmail is limiting requests. It continues on the next check." : "Gmail did not respond. Try again.");
+        error.status = auth ? 401 : 502;
+        if (auth) error.code = "reauth";
         throw error;
     }
-    if (!response.ok) {
-        const error = new Error("Gmail did not respond. Try again.");
-        error.status = 502;
-        throw error;
-    }
-    return response.json();
 }
 
 function gmailQuery() {
@@ -162,25 +167,30 @@ async function runScan(owner, options = {}) {
     const token = await gmail.accessToken(secrets.refreshToken, fetchFn);
     const query = gmailQuery();
     const ids = [];
-    let pageToken = String(link.historyPageToken || "");
-    for (let page = 0; page < MAX_PAGES; page++) {
+    // New mail first, every time; then carry on back through the older mail from where the last scan stopped.
+    const newest = await googleGet(fetchFn, token, "/messages?maxResults=" + MESSAGE_LIMIT + "&q=" + encodeURIComponent(query));
+    ids.push(...(newest.messages || []).map((message) => String(message.id || "")).filter(Boolean));
+    let pageToken = String(link.historyPageToken || newest.nextPageToken || "");
+    for (let page = 0; pageToken && page < MAX_PAGES - 1; page++) {
         const path = "/messages?maxResults=" + MESSAGE_LIMIT + "&q=" + encodeURIComponent(query) +
-            (pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : "");
+            "&pageToken=" + encodeURIComponent(pageToken);
         const listed = await googleGet(fetchFn, token, path);
         ids.push(...(listed.messages || []).map((message) => String(message.id || "")).filter(Boolean));
         pageToken = String(listed.nextPageToken || "");
         if (!pageToken) break;
     }
-    const nextHistoryPageToken = pageToken;
-    const uniqueIds = [...new Set(ids)];
     const seen = new Set(link.seenMessageIds || []);
+    const unread = [...new Set(ids)].filter((id) => !seen.has(id));
+    const uniqueIds = unread.slice(0, PER_SCAN);
+    // The place in the older mail moves on only when everything listed has been looked at.
+    const nextHistoryPageToken = unread.length > PER_SCAN ? String(link.historyPageToken || "") : pageToken;
     let scanned = 0, importantAdded = 0, rejectedAdded = 0;
     const handled = [];
     const rejectedJobIds = [];
     const knownRejectedJobs = new Set((link.rejectedJobIds || []).map((id) => String(id)));
 
+    const remember = () => LiGmailLink.updateOne({ _id: link._id }, { $set: { seenMessageIds: [...new Set([...(link.seenMessageIds || []), ...handled])].slice(-SEEN_LIMIT) } });
     for (const messageId of uniqueIds) {
-        if (seen.has(messageId)) continue;
         const message = await googleGet(fetchFn, token, "/messages/" + encodeURIComponent(messageId) + "?format=full");
         const headers = headersOf(message.payload);
         const receivedAt = Number(message.internalDate) || Date.parse(headers.date) || now();
@@ -189,8 +199,10 @@ async function runScan(owner, options = {}) {
         const searchText = headers.subject + " " + snippet + " " + body;
         const job = matchJob(jobs, receivedAt, headers.from, searchText);
         scanned++;
-        if (!job) continue;
+        // Looked at, whatever it is: a scan cut short does not start over.
         handled.push(messageId);
+        if (handled.length % SAVE_EVERY === 0) await remember();
+        if (!job) continue;
         if (job.autopilot) {
             const linked = await require("./jobs/emailLink").onEmail(owner, job, { messageId, subject: headers.subject, from: headers.from, snippet, body, receivedAt });
             if (linked.linked && linked.type && linked.type !== "rejected" && linked.type !== "confirmation") importantAdded++;

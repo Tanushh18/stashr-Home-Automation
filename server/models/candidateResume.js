@@ -3,8 +3,8 @@ const mongoose = require("mongoose");
 /*
  * One resume version (PDF or DOCX) and what Stashr read from it (utils/jobs/resumeParse.js). The file itself is kept (at most 5 MB)
  * so the laptop worker can upload exactly this version to an application and verify the name the form shows.
- * `categories` ties a version to kinds of jobs ("ai-ml", "backend", "data"): the matcher picks the version whose categories fit the
- * job, else the primary one.
+ * `categories` are the job titles this version is for ("Python Developer", "Java Developer") and `locations` the cities it is
+ * sent to (none = anywhere). The matcher picks the version that fits a job's title and place, else the primary one.
  */
 const candidateResumeSchema = new mongoose.Schema({
     owner: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
@@ -17,6 +17,8 @@ const candidateResumeSchema = new mongoose.Schema({
     kind: { type: String, enum: ["pdf", "docx"], required: true },
     primary: { type: Boolean, default: false },
     categories: { type: [String], default: [] },
+    locations: { type: [String], default: [] },
+    enabled: { type: Boolean, default: true },
     text: { type: String, default: "", select: false, maxlength: 60000 },
     parsed: { type: mongoose.Schema.Types.Mixed, default: null },
     parsedAt: { type: Date, default: null },

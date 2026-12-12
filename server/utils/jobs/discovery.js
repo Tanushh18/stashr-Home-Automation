@@ -14,7 +14,7 @@ const { fetchSource, atsOfUrl } = require("./sources");
 const { fingerprint, countryOf, lower, normTitle, normCompany } = require("./text");
 const { parseJobDescription } = require("./jdParse");
 const { matchJob } = require("./match");
-const { candidateOf } = require("./profile");
+const { candidateOf, candidateFinder } = require("./profile");
 
 const HISTORY = 30;
 
@@ -36,13 +36,27 @@ const DEFAULT_SOURCES = [
     { type: "smartrecruiters", board: "Freshworks", company: "Freshworks" },
     { type: "workday", url: "https://salesforce.wd12.myworkdayjobs.com/External_Career_Site", company: "Salesforce", searchText: "India" }
 ];
+/** Added later (each had India openings when checked on 12 Dec 2026); existing accounts get them once. */
+const MORE_SOURCES = [
+    ...[["inmobi", "InMobi"], ["druva", "Druva"], ["twilio", "Twilio"], ["datadog", "Datadog"], ["elastic", "Elastic"], ["okta", "Okta"], ["coinbase", "Coinbase"], ["airbnb", "Airbnb"], ["figma", "Figma"], ["zscaler", "Zscaler"], ["hackerrank", "HackerRank"], ["observeai", "Observe.AI"], ["commvault", "Commvault"], ["newrelic", "New Relic"], ["sumologic", "Sumo Logic"], ["samsara", "Samsara"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
+    { type: "lever", board: "fampay", company: "FamPay" },
+    ...[["notion", "Notion"], ["atlan", "Atlan"], ["smallest", "Smallest AI"], ["composio", "Composio"]].map(([board, company]) => ({ type: "ashby", board, company }))
+];
+const SOURCES_VERSION = 2;
+const addSources = async (owner, list) => { for (const d of list) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {}); };
 
 async function settingsOf(owner) {
     let s = await JobAutopilotSettings.findOne({ owner });
     if (!s) {
         s = await JobAutopilotSettings.findOneAndUpdate({ owner }, { $setOnInsert: { owner } }, { upsert: true, returnDocument: "after" });
         // A new account starts with the default feeds (they can be switched off or removed on the website).
-        for (const d of DEFAULT_SOURCES) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {});
+        await addSources(owner, [...DEFAULT_SOURCES, ...MORE_SOURCES]);
+        s.sourcesVersion = SOURCES_VERSION;
+        await s.save();
+    } else if ((s.sourcesVersion || 0) < SOURCES_VERSION) {
+        await addSources(owner, MORE_SOURCES);
+        s.sourcesVersion = SOURCES_VERSION;
+        await JobAutopilotSettings.updateOne({ owner }, { $set: { sourcesVersion: SOURCES_VERSION } });
     }
     return s;
 }
@@ -94,7 +108,12 @@ async function runSource(owner, src, { candidate, settings, fetchImpl, now = Dat
         await noteHealth(src, { ok: false, ms: Date.now() - started, error: e.message, code: e.code || "" });
         return { source: String(src._id), type: src.type, board: src.board || src.url, ok: false, error: e.message, code: e.code || "" };
     }
-    const prefs = settings.preferences || {};
+    // The job titles on your resumes count as target roles too, and each job is scored with the resume that would be sent.
+    const resumes = await require("./profile").resumeList(owner);
+    const roles = resumes.filter((r) => r.enabled !== false).flatMap((r) => r.categories || []);
+    const base = settings.preferences && settings.preferences.toObject ? settings.preferences.toObject() : settings.preferences || {};
+    const prefs = roles.length && (base.targetRoles || []).length ? { ...base, targetRoles: [...base.targetRoles, ...roles] } : base;
+    const candidateFor = await candidateFinder(owner, settings.resumeCategories);
     const maxAge = (settings.discovery && settings.discovery.maxAgeDays) || 30;
     let kept = 0, added = 0, updated = 0;
     const seenIds = [];
@@ -105,7 +124,7 @@ async function runSource(owner, src, { candidate, settings, fetchImpl, now = Dat
         if (why) { skipped[why] = (skipped[why] || 0) + 1; continue; }
         kept++;
         const fp = fingerprint(p);
-        const scored = scorePosting(p, candidate, settings);
+        const scored = scorePosting(p, candidateFor(p), settings);
         const doc = {
             board: p.board, sourceRef: src._id, ats: p.ats || atsOfUrl(p.applyUrl || p.url), company: p.company, title: p.title, location: p.location,
             country: countryOf(p.location), workplace: ["remote", "hybrid", "onsite"].includes(p.workplace) ? p.workplace : "unknown",
@@ -133,7 +152,7 @@ async function runSource(owner, src, { candidate, settings, fetchImpl, now = Dat
     return { source: String(src._id), type: src.type, board: src.board || src.url, ok: true, found: list.length, kept, added, updated, closed: closed.modifiedCount || 0, skipped, ms };
 }
 
-async function runDue(owner, { force = false, fetchImpl, now = Date.now(), only = null } = {}) {
+async function runDue(owner, { force = false, fetchImpl, now = Date.now(), only = null, staleMin = null } = {}) {
     const settings = await settingsOf(owner);
     const candidate = await candidateOf(owner);
     const q = { owner, enabled: true };
@@ -141,7 +160,7 @@ async function runDue(owner, { force = false, fetchImpl, now = Date.now(), only 
     const sources = await JobSource.find(q).sort({ _id: 1 }).lean();      // oldest source first: the canonical copy of a duplicate is stable
     const out = [];
     for (const src of sources) {
-        const every = (src.everyMin || settings.discovery.everyMin || 360) * 60000;
+        const every = (staleMin || src.everyMin || settings.discovery.everyMin || 360) * 60000;
         if (!force && src.lastRunAt && now - new Date(src.lastRunAt).getTime() < every) continue;
         out.push(await runSource(owner, src, { candidate, settings, fetchImpl, now }));
     }
@@ -153,12 +172,17 @@ async function runDue(owner, { force = false, fetchImpl, now = Date.now(), only 
 async function rescore(owner, { limit = 2000 } = {}) {
     const settings = await settingsOf(owner);
     const candidate = await candidateOf(owner);
-    const rows = await JobPosting.find({ owner, closedAt: null, $or: [{ "match.profileHash": { $ne: candidate.hash } }, { match: null }] }).limit(limit).lean();
+    const candidateFor = await candidateFinder(owner, settings.resumeCategories);
+    const rows = await JobPosting.find({ owner, closedAt: null }).limit(limit).lean();
+    let n = 0;
     for (const p of rows) {
-        const scored = scorePosting(p, candidate, settings);
+        const who = candidateFor(p);
+        if (p.match && p.match.profileHash === who.hash) continue;
+        n++;
+        const scored = scorePosting(p, who, settings);
         await JobPosting.updateOne({ _id: p._id }, { $set: { requirements: scored.requirements, match: scored.match, matchScore: scored.match.score } });
     }
-    return { rescored: rows.length, profileHash: candidate.hash };
+    return { rescored: n, profileHash: candidate.hash };
 }
 
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -243,4 +267,4 @@ async function addFromLinkedIn(owner, j, { candidate, settings } = {}) {
           $setOnInsert: { owner, source: "linkedin", sourceJobId: p.sourceJobId, discoveredAt: new Date() } }, { upsert: true, returnDocument: "after" });
 }
 
-module.exports = { DEFAULT_SOURCES, settingsOf, prefilter, scorePosting, runSource, runDue, rescore, search, addManual, addFromLinkedIn, isCareerPortal };
+module.exports = { DEFAULT_SOURCES, MORE_SOURCES, settingsOf, prefilter, scorePosting, runSource, runDue, rescore, search, addManual, addFromLinkedIn, isCareerPortal };

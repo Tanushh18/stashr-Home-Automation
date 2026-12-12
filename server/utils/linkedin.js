@@ -384,7 +384,13 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     }
     await releaseAnswered(owner);
     if (!s.enabled) return { idle: "off" };
-    if (!inWindow(s, local.minutes)) return { idle: "outside the time window" };
+    if (!inWindow(s, local.minutes)) {
+        // Outside your hours nothing is applied to, but new jobs are still looked for, so the line is ready when they begin.
+        const free = await tabletOf(owner, now);
+        if (!free || tabletBusy(free, now) || await whatsappDueSoon(owner, now)) return { idle: "outside the time window" };
+        const r = await searchStep(owner, s, free, now, SEARCH_EVERY_MS);
+        return r.searching ? r : { idle: "outside the time window" };
+    }
     // A new day starts with fresh searches (see refreshLine): the emptier line makes the next search come sooner.
     if (s.lineDay !== local.date) await refreshLine(owner, local, now);
 
@@ -457,8 +463,16 @@ async function refreshLine(owner, local, now) {
 }
 
 /** Sends the next saved search to the tablet, unless one was sent less than `every` ms ago. -> { searching } or { idle } */
+/** The searches to rotate through: those your resumes ask for first, then the saved ones (no repeats). */
+async function searchesFor(owner, s) {
+    const profile = require("./jobs/profile");
+    const mine = profile.resumeSearches(await profile.resumeList(owner).catch(() => []));
+    const seen = new Set(mine.map(searchKey));
+    return [...mine, ...(s.searches || []).filter((x) => x.on !== false && x.keywords && !seen.has(searchKey(x)))];
+}
+
 async function searchStep(owner, s, tablet, now, every) {
-    const searches = (s.searches || []).filter((x) => x.on !== false && x.keywords);
+    const searches = await searchesFor(owner, s);
     if (!searches.length) return { idle: "no searches set" };
     if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < every) return { idle: "searched recently" };
     const pick = pickSearch(s, searches, now);
@@ -479,7 +493,7 @@ async function searchStep(owner, s, tablet, now, every) {
 async function searchNow(owner, now = now0()) {
     const refuse = (status, message) => Object.assign(new Error(message), { status });
     const s = await settingsOf(owner);
-    const searches = (s.searches || []).filter((x) => x.on !== false && x.keywords);
+    const searches = await searchesFor(owner, s);
     if (!searches.length) throw refuse(400, "No searches are set. Add some under Settings.");
     const tablet = await tabletOf(owner, now);
     if (!tablet) throw refuse(409, "The tablet is offline.");

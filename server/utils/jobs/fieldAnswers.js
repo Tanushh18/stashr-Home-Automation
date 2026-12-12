@@ -91,7 +91,7 @@ function factAnswer(f, p) {
     let m;
     if (/country (of (your )?(current )?residence|where you (currently )?(reside|live))|current country|where do you (currently )?reside|countr(y|ies)( or countries)? you anticipate working/.test(l)) return p.country;
     if ((m = l.match(/^are you (currently )?(living|located|based|residing) in (the )?(.+?)\?/))) return (p.homeArea || []).some((c) => m[4].includes(c)) ? "Yes" : "No";
-    if ((m = l.match(/^have you (ever )?(been employed|worked|previously worked)( (by|at|for)) (.+?)( or (an? |any of its )?[a-z ]*affiliates?)?\?/)) && p.employers) return has(p.employers, m[5].trim()) ? "Yes" : "No";
+    if ((m = l.match(/^have you (ever )?(been employed|worked|previously worked)( (by|at|for)) (.+?)( before| previously| in the past)?( or (an? |any of its )?[a-z ]*affiliates?)?\?/)) && p.employers) return has(p.employers, m[5].trim()) ? "Yes" : "No";
     if (/opt[- ]?in.*(whatsapp|sms|text message|marketing)/.test(l)) return "No";
     if (/^(school|university|college)( name)?$/.test(l)) return p.university;
     if (/^(what(['’]s| is) )?your primary programming language\b/.test(l)) return "Python";
@@ -174,7 +174,9 @@ async function withinBudget(field, opts, deadline) {
 const AI_BUDGET_MS = 90 * 1000;
 const noModel = async () => null;
 
-async function answerFields(owner, { fields = [], job = {}, settings = {}, complete, remember = true, aiBudgetMs = AI_BUDGET_MS } = {}) {
+async function answerFields(owner, { fields = [], job = {}, settings = {}, complete, remember = true, aiBudgetMs = AI_BUDGET_MS, overrides = [] } = {}) {
+    const same = (a) => String(a || "").replace(/\s+/g, " ").replace(/\*/g, "").trim().toLowerCase();
+    const mine = new Map((overrides || []).map((o) => [same(o.label), o.value]));
     const deadline = Date.now() + aiBudgetMs;
     const s = await li.settingsOf(owner);
     const profile = li.profileOf(s);
@@ -192,6 +194,10 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
             const a = out(f, { action: f.required ? "manual" : "skip", category, reason: f.required ? "A document other than the resume is required: attach it yourself." : "Optional document: left empty." });
             answers.push(a); if (f.required) autoBlockers.push(`Required document "${f.label}"`); continue;
         }
+        // What you corrected on the website for this application wins.
+        const own = mine.get(same(f.label));
+        const ownFit = own !== undefined ? fitOptions(String(own), f) : null;
+        if (ownFit && ownFit.ok) { answers.push(out(f, { value: String(ownFit.value), source: "user", confidence: 1, verified: true, category })); continue; }
         // Identity and links: straight from the saved profile.
         // (A choice field takes it only as one of its own options: an email is never offered to a Yes / No list.)
         const idRaw = category === "general" ? identityAnswer(f, profile) : null;

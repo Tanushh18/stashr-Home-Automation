@@ -38,6 +38,7 @@ async function lease(now = Date.now()) {
     } catch { return false; }
 }
 
+const LOW_QUEUE = 8;
 async function autoQueue(owner, settings, now = Date.now()) {
     if (!settings.autoQueue) return 0;
     const start = new Date(now); start.setHours(0, 0, 0, 0);
@@ -51,12 +52,16 @@ async function autoQueue(owner, settings, now = Date.now()) {
     if (!room) return 0;
     // LinkedIn jobs that apply on the company site first (they came from your own LinkedIn searches; LinkedIn's match is kept as
     // sourceScore because the tablet sees no description there), then the company boards' best matches.
-    const fromLinkedIn = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: "linkedin", sourceScore: { $gte: LINKEDIN_MIN_SCORE } }).sort({ sourceScore: -1, discoveredAt: -1 }).limit(room * 3).select("_id match").lean();
-    const fromBoards = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: { $ne: "linkedin" }, matchScore: { $gte: settings.minScore } }).sort({ matchScore: -1, postedAt: -1 }).limit(room * 3).select("_id match").lean();
+    const fromLinkedIn = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: "linkedin", sourceScore: { $gte: LINKEDIN_MIN_SCORE } }).sort({ sourceScore: -1, discoveredAt: -1 }).limit(room * 3).select("_id match title location workplace").lean();
+    const fromBoards = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: { $ne: "linkedin" }, matchScore: { $gte: settings.minScore } }).sort({ matchScore: -1, postedAt: -1 }).limit(room * 6).select("_id match title location workplace").lean();
     const best = [...fromLinkedIn, ...fromBoards];
+    const profile = require("./profile");
+    const resumes = await profile.resumeList(owner);
     let n = 0;
     for (const p of best) {
         if (n >= room) break;
+        // Only places one of your resumes is sent to.
+        if (resumes.length && !profile.pickResume(resumes, p, settings.resumeCategories)) continue;
         if ((p.match && p.match.flags || []).some((f) => ["work_authorisation", "seniority", "avoided_title", "prompt_injection"].includes(f.kind))) continue;
         try { const r = await apps.create(owner, p._id, { mode: settings.mode === "auto" && settings.autoSubmitEnabled ? "auto" : "assisted", categories: settings.resumeCategories }); if (r.created) n++; }
         catch (e) {
@@ -76,6 +81,8 @@ async function tickAll(now = Date.now()) {
         try { out.followUps = (out.followUps || 0) + await emailLink.followUps(s.owner, now); } catch (e) { console.log("[jobs] follow-ups failed:", e.message); }
         // LinkedIn's company-site jobs join the line; then the next application goes to the tablet (utils/jobs/tablet.js).
         try { await tablet.importLinkedIn(s.owner, s, now); await autoQueue(s.owner, s, now); } catch (e) { console.log("[jobs] LinkedIn import failed:", e.message); }
+        try { await apps.removeFailed(s.owner, now); } catch (e) { console.log("[jobs] removing failed ones:", e.message); }
+        await require("./telegramApproval").reportDue(s.owner);
         try { const r = await tablet.dispatch(s.owner, s, now); if (r.sent) out.sentToTablet = (out.sentToTablet || 0) + 1; } catch (e) { console.log("[jobs] tablet dispatch failed:", e.message); }
     }
     if (!discovering) {
@@ -84,7 +91,9 @@ async function tickAll(now = Date.now()) {
             try {
                 for (const s of accounts) {
                     if (!s.discovery || !s.discovery.enabled) continue;
-                    const res = await discovery.runDue(s.owner, { now });
+                    // The line about to run out: the company feeds are read again after an hour instead of six.
+                    const waiting = await JobApplication.countDocuments({ owner: s.owner, status: { $in: ["ready_to_apply", "filling"] } });
+                    const res = await discovery.runDue(s.owner, { now, staleMin: waiting < LOW_QUEUE ? 60 : null });
                     if (res.length) {
                         const fresh = await JobAutopilotSettings.findOne({ owner: s.owner }).lean();
                         const queued = await autoQueue(s.owner, fresh, now);

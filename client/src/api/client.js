@@ -937,5 +937,16 @@ export const getReminderBoard = () => instance.get("/api/reminders/board").then(
 export const getReminderQueue = () => instance.get("/api/reminders/queue").then((r) => r.data);
 export const findReminderLeads = (q) => instance.get("/api/reminders/leads", { params: { q } }).then((r) => r.data);
 
-export const getCompanyApplications = () => instance.get("/jobs/applications", { params: { pageSize: 50 }, timeout: 30000 }).then((r) => r.data);
+export const getCompanyApplications = () => instance.get("/jobs/applications", { params: { pageSize: 100 }, timeout: 30000 }).then((r) => r.data);
 export const retryCompanyApplication = (id) => instance.post(`/jobs/applications/${encodeURIComponent(id)}/retry`).then((r) => r.data);
+
+// Job Apply: resumes, the queue and one application in detail.
+const jobPath = (id) => encodeURIComponent(id);
+export const getJobResumes = () => instance.get("/jobs/resumes").then((r) => r.data);
+export const uploadJobResume = (body) => instance.post("/jobs/resumes", body, { timeout: 90000 }).then((r) => r.data);
+export const updateJobResume = (id, body) => instance.patch(`/jobs/resumes/${jobPath(id)}`, body).then((r) => r.data);
+export const deleteJobResume = (id) => instance.delete(`/jobs/resumes/${jobPath(id)}`).then((r) => r.data);
+export const getJobQueue = () => instance.get("/jobs/queue", { timeout: 30000 }).then((r) => r.data);
+export const getCompanyApplication = (id) => instance.get(`/jobs/applications/${jobPath(id)}`, { timeout: 30000 }).then((r) => r.data);
+export const editCompanyApplication = (id, body) => instance.post(`/jobs/applications/${jobPath(id)}/edit`, body).then((r) => r.data);
+export const approveCompanyApplication = (id, hash) => instance.post(`/jobs/applications/${jobPath(id)}/approve`, { hash }).then((r) => r.data);

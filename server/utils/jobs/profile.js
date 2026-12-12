@@ -50,18 +50,82 @@ async function candidateOf(owner) {
     return buildCandidate(facts, resume);
 }
 
-/** The resume version for a job: the one whose categories' keywords appear in the title, else the primary. */
-async function resumeForJob(owner, title, categories = {}) {
-    const list = await CandidateResume.find({ owner }).select("fileName primary categories label size sha256 kind").lean();
-    if (!list.length) return null;
+/* ───────── which resume goes where ───────── */
+const CITY_ALIASES = [["gurugram", "gurgaon"], ["bengaluru", "bangalore"], ["mumbai", "bombay", "navi mumbai", "thane"], ["delhi", "new delhi"], ["noida", "greater noida"],
+    ["chennai", "madras"], ["kolkata", "calcutta"], ["pune"], ["hyderabad"], ["ahmedabad"], ["jaipur"], ["chandigarh", "mohali"], ["kochi", "cochin"], ["indore"], ["ncr", "delhi ncr", "delhi", "gurugram", "gurgaon", "noida", "faridabad", "ghaziabad"]];
+const GENERIC_TITLE_WORDS = new Set(["developer", "engineer", "software", "associate", "junior", "intern", "trainee", "specialist", "i", "ii"]);
+const has = (text, phrase) => new RegExp(`(^|[^a-z0-9+#])${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9+#]|$)`).test(text);
+const namesOf = (city) => { const c = lower(city).trim(); return [...new Set([c, ...CITY_ALIASES.filter((g) => g[0] === c || (g[0] !== "ncr" && g.includes(c))).flat()])]; };
+const KNOWN_CITIES = [...new Set(CITY_ALIASES.flat())].filter((c) => c !== "ncr");
+
+/** Does a job at this place suit a resume sent to these cities? No cities = anywhere; a place naming no city is not ruled out. */
+function locationFits(cities, location, workplace = "") {
+    const list = (cities || []).map((c) => lower(c).trim()).filter(Boolean);
+    if (!list.length) return true;
+    const at = lower(location);
+    const remote = workplace === "remote" || /remote|work from home/.test(at);
+    if (remote && list.includes("remote")) return true;
+    const wanted = list.filter((c) => c !== "remote");
+    if (wanted.some((c) => namesOf(c).some((n) => has(at, n)))) return true;
+    // "India" or nothing at all: the city is unknown, so it is not left out (unless only remote work is wanted).
+    return wanted.length > 0 && !remote && !KNOWN_CITIES.some((n) => has(at, n));
+}
+
+const termsOf = (r, categories = {}) => (r.categories || []).flatMap((c) => categories[c] || [c]).map((t) => lower(t).trim()).filter(Boolean);
+/** How well a job title fits a resume's job titles: every word of one of them beats a single distinctive word. */
+function titleHits(r, title, categories) {
     const t = lower(title);
-    let best = null, bestHits = 0;
-    for (const r of list) {
-        let hits = 0;
-        for (const cat of r.categories || []) for (const kw of categories[cat] || [cat]) if (kw && t.includes(lower(kw))) hits++;
-        if (hits > bestHits) { best = r; bestHits = hits; }
+    let hits = 0;
+    for (const term of termsOf(r, categories)) {
+        const words = term.split(/\s+/), key = words.filter((w) => !GENERIC_TITLE_WORDS.has(w));
+        if (words.every((w) => has(t, w))) hits += 10;
+        else if (key.length && key.every((w) => has(t, w))) hits += 1;
     }
-    return best || list.find((r) => r.primary) || list[0];
+    return hits;
+}
+
+/** The resume for a job among those switched on and sent to its city: best title fit, else the primary. null: no resume wants it. Pure. */
+function pickResume(list, { title = "", location = "", workplace = "" } = {}, categories = {}) {
+    const fits = (list || []).filter((r) => r.enabled !== false && locationFits(r.locations, location, workplace));
+    if (!fits.length) return null;
+    const scored = fits.map((r) => ({ r, n: titleHits(r, title, categories) })).sort((a, b) => b.n - a.n || Number(b.r.primary) - Number(a.r.primary));
+    return scored[0].r;
+}
+
+const resumeList = (owner) => CandidateResume.find({ owner }).select("fileName primary categories locations enabled label size sha256 kind parsed").sort({ primary: -1, createdAt: 1 }).lean();
+
+/** The resume version for a job (a job no resume wants, added by hand, takes the primary one). */
+async function resumeForJob(owner, title, categories = {}, location = "", workplace = "") {
+    const list = await resumeList(owner);
+    return pickResume(list, { title, location, workplace }, categories) || list.find((r) => r.primary) || list[0] || null;
+}
+
+/** For scoring many jobs: -> (job) => the candidate as the resume picked for that job describes them. */
+async function candidateFinder(owner, categories = {}) {
+    const facts = li.profileOf(await li.settingsOf(owner));
+    const list = await resumeList(owner);
+    const main = list.find((r) => r.primary) || list[0] || null;
+    const made = new Map();
+    return (job) => {
+        const r = pickResume(list, job, categories) || main, key = r ? String(r._id) : "";
+        if (!made.has(key)) made.set(key, buildCandidate(facts, r));
+        return made.get(key);
+    };
+}
+
+/** The searches your resumes ask for: each job title in each of its cities. Pure. */
+function resumeSearches(list) {
+    const seen = new Set(), out = [];
+    for (const r of (list || []).filter((x) => x.enabled !== false)) {
+        const places = (r.locations || []).length ? r.locations : [""];
+        for (const keywords of r.categories || []) for (const location of places) {
+            const k = `${lower(keywords)}|${lower(location)}`;
+            if (!keywords.trim() || seen.has(k)) continue;
+            seen.add(k);
+            out.push({ keywords: keywords.trim(), location: lower(location) === "remote" ? "" : location.trim(), on: true });
+        }
+    }
+    return out.slice(0, 60);
 }
 
 /** Facts the resume states that differ from the saved profile: shown to you to confirm, never written by themselves. */
@@ -82,4 +146,4 @@ function resumeFactDiff(facts, parsed) {
     return out;
 }
 
-module.exports = { candidateOf, buildCandidate, primaryResume, resumeForJob, resumeFactDiff, factSkills };
+module.exports = { candidateOf, buildCandidate, primaryResume, resumeForJob, resumeFactDiff, factSkills, locationFits, titleHits, pickResume, resumeList, candidateFinder, resumeSearches };

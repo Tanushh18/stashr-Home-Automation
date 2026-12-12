@@ -18,7 +18,7 @@ const JobPosting = require("../../models/jobPosting");
 const LiJob = require("../../models/liJob");
 const LiQuestion = require("../../models/liQuestion");
 const { canonicalUrl, sha, fingerprint, normTitle, normCompany } = require("./text");
-const { resumeForJob } = require("./profile");
+const { resumeForJob, resumeList, pickResume } = require("./profile");
 
 const LEASE_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
@@ -120,7 +120,7 @@ async function create(owner, postingId, { mode = "assisted", status = "ready_to_
         const left = await require("./siteGate").blockedReason(owner, target);
         if (left) throw err(409, left, "site_left_alone");
     }
-    const resume = await resumeForJob(owner, target.title, categories);
+    const resume = await resumeForJob(owner, target.title, categories, target.location, target.workplace);
     try {
         const doc = await JobApplication.create({
             owner, posting: target._id, company: target.company, title: target.title, location: target.location, country: target.country,
@@ -225,14 +225,16 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     // Jobs from your own LinkedIn searches are sent without asking (your instruction of 12 Dec 2026); the checks on what is in
     // the form (missing or unverified answers, errors, resume, duplicates, excluded company, daily limit) still apply to them.
     const fromLinkedIn = Boolean(posting && posting.source === "linkedin");
-    const test = !fromLinkedIn && await testRunActive(app.owner, app.company);
+    // "Save and submit again" on the website is you asking for this one, like your LinkedIn searches: form checks still apply.
+    const asked = fromLinkedIn || Boolean(app.userResubmit);
+    const test = !asked && await testRunActive(app.owner, app.company);
     const coded = await JobApplication.exists({ owner: app.owner, company: app.company, "error.category": "email_code" });
-    if (!fromLinkedIn && !test) {
+    if (!asked && !test) {
         if (settings.mode !== "auto") b.push("Mode is assisted.");
         if (!settings.autoSubmitEnabled) b.push("Automatic submission is switched off.");
         if (app.mode !== "auto") b.push("This application was queued for assisted review.");
     }
-    if (!fromLinkedIn && (!posting || posting.matchScore === null || posting.matchScore < settings.minScore)) b.push(`Match score ${posting ? posting.matchScore : "n/a"} is below your minimum ${settings.minScore}.`);
+    if (!asked && (!posting || posting.matchScore === null || posting.matchScore < settings.minScore)) b.push(`Match score ${posting ? posting.matchScore : "n/a"} is below your minimum ${settings.minScore}.`);
     if (posting && (posting.match && posting.match.flags || []).some((f) => ["work_authorisation", "seniority", "prompt_injection", "avoided_title"].includes(f.kind))) b.push("The match has flags that need your eyes (eligibility, seniority, avoided title or suspicious text).");
     if ((settings.preferences.excludedCompanies || []).some((c) => normCompany(c) === normCompany(app.company))) b.push("Company is excluded.");
     const dup = await duplicateOf(app.owner, app, app._id);
@@ -437,4 +439,63 @@ async function setStatus(owner, id, to, { note = "" } = {}) {
     return move(owner, id, to, "user", { extra, note: note || "changed on the website" });
 }
 
-module.exports = { NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+/** After a change to your resumes: jobs still waiting in line get the resume that now fits; those no resume wants leave the line. */
+async function reassignResumes(owner, categories = {}) {
+    const list = await resumeList(owner);
+    let moved = 0, parked = 0;
+    for (const a of await JobApplication.find({ owner, status: "ready_to_apply", "submission.intentAt": null }).select("_id title location resume").lean()) {
+        const r = pickResume(list, a, categories);
+        if (!r && list.length) {
+            parked++;
+            await move(owner, a._id, "shortlisted", "user", { from: "ready_to_apply", extra: { nextAction: "No resume is switched on for this location" }, note: "location not on any resume" }).catch(() => {});
+        } else if (r && String(r._id) !== String(a.resume || "")) {
+            moved++;
+            await JobApplication.updateOne({ _id: a._id }, { $set: { resume: r._id, resumeFileName: r.fileName } });
+        }
+    }
+    return { moved, parked };
+}
+
+/**
+ * Your corrections to an application's answers. remember: they become saved answers for later forms too. resubmit: it goes back in
+ * line to be filled and sent again (also one already sent or unconfirmed: that is your own click, after a warning on the website).
+ */
+async function editAnswers(owner, id, { answers = [], remember = false, resubmit = false } = {}) {
+    const app = await JobApplication.findOne({ _id: id, owner }).lean();
+    if (!app) throw err(404, "Unknown application.");
+    if (["filling", "submitting"].includes(app.status)) throw err(409, "The tablet is on this form right now: try again in a few minutes.");
+    const fields = new Map(((app.progress && app.progress.fields) || []).map((f) => [f.label, f]));
+    const changed = (Array.isArray(answers) ? answers : []).slice(0, 80)
+        .map((a) => ({ label: String((a && a.label) || ""), value: String((a && a.value) ?? "").trim().slice(0, 2000) }))
+        .filter((a) => fields.has(a.label) && a.value);
+    if (!changed.length && !resubmit) throw err(400, "Nothing was changed.");
+    const overrides = new Map((app.overrides || []).map((o) => [o.label, o.value]));
+    for (const a of changed) overrides.set(a.label, a.value);
+    if (remember) {
+        const brain = require("../liBrain");
+        for (const a of changed) {
+            const q = await brain.remember(owner, { label: a.label, kind: fields.get(a.label).kind || "text", options: [] });
+            await brain.teach(owner, q._id, a.value, "web");
+        }
+    }
+    const set = { overrides: [...overrides].map(([label, value]) => ({ label, value })) };
+    let note = `You corrected ${changed.length} answer(s)`;
+    if (resubmit) {
+        Object.assign(set, { status: "ready_to_apply", statusAt: new Date(), userResubmit: true, attempts: 0, error: null, tabletSentAt: null, reportedAt: null, answerCache: [], "lease.worker": "", "lease.until": null,
+            "submission.intentAt": null, "submission.intentHash": "", "submission.auto": false, "submission.outcome": "", "approval.approvedAt": null, "approval.approvedHash": "",
+            "progress.reviewHash": "", "progress.reviewParts": [], "progress.autoGrantedHash": "", nextAction: "Waiting to be filled again with your changes" });
+        const before = app.submission && app.submission.intentAt ? `; it was ${app.status.replace(/_/g, " ")} on ${new Date(app.submission.intentAt).toISOString().slice(0, 16)}Z` : "";
+        note += `; you asked to submit it again${before}`;
+    }
+    await JobApplication.updateOne({ _id: id, owner }, { $set: set, $push: { logs: { $each: [logLine("info", "edit", note)], $slice: -MAX_LOGS } } });
+    return { changed: changed.length, resubmit };
+}
+
+/** Applications that failed leave the list (kept as withdrawn, so the same job is not queued again). LinkedIn's failed ones too. */
+async function removeFailed(owner, now = Date.now()) {
+    const r = await JobApplication.updateMany({ owner, status: "failed", "submission.intentAt": null }, { $set: { status: "withdrawn", statusAt: new Date(now), nextAction: "Removed: it could not be filled" }, $push: { logs: { $each: [logLine("info", "removed", "Removed because it failed")], $slice: -MAX_LOGS } } });
+    const li = await require("../../models/liJob").updateMany({ owner, status: "failed" }, { $set: { status: "skipped" } });
+    return { company: r.modifiedCount || 0, linkedin: li.modifiedCount || 0 };
+}
+
+module.exports = { editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

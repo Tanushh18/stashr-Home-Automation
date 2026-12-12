@@ -58,6 +58,10 @@ const jobApplicationSchema = new mongoose.Schema({
     },
     // The answers put in on the first fill (field label -> value), used again on every refill so an approved form stays the same.
     answerCache: { type: [{ _id: false, label: String, value: String }], default: [] },
+    // Answers you corrected on the website (they win over everything), and whether you asked for it to be sent again.
+    overrides: { type: [{ _id: false, label: String, value: String }], default: [] },
+    userResubmit: { type: Boolean, default: false },
+    reportedAt: { type: Date, default: null },                  // when its full details were sent to Telegram
     pendingQuestions: { type: [{ questionId: mongoose.Schema.Types.ObjectId, text: String, kind: String, options: [String], reason: String, _id: false }], default: [] },
     approval: { requestedAt: Date, approvedAt: Date, approvedHash: String, approvedBy: String, rejectedAt: Date, note: String },
     submission: {

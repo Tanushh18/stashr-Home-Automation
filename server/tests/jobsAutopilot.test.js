@@ -232,7 +232,7 @@ describe("discovery", () => {
     test("a new account gets the default feeds", async () => {
         const o2 = oid();
         await discovery.settingsOf(o2);
-        assert.equal(await JobSource.countDocuments({ owner: o2 }), discovery.DEFAULT_SOURCES.length);
+        assert.equal(await JobSource.countDocuments({ owner: o2 }), discovery.DEFAULT_SOURCES.length + discovery.MORE_SOURCES.length);
     });
     test("first run: keeps only matching roles in preferred countries; the same opening on another board is a duplicate", async () => {
         const res = await discovery.runDue(owner, { force: true, fetchImpl: fakeFetch });
@@ -428,6 +428,44 @@ describe("field answers", () => {
 });
 
 /* ───────────────────────── tracker: state machine, idempotency, the submit fence ───────────────────────── */
+describe("several resumes: which one, where, and what to search", () => {
+    const prof = require("../utils/jobs/profile");
+    const list = [
+        { _id: "py", primary: true, categories: ["Python Developer"], locations: ["Gurgaon", "Bangalore"] },
+        { _id: "java", categories: ["Java Developer"], locations: ["Pune"] },
+        { _id: "off", categories: ["Data Analyst"], locations: [], enabled: false }
+    ];
+    test("cities match their other names; a place with no city is not ruled out", () => {
+        assert.equal(prof.locationFits(["Gurgaon"], "Gurugram, Haryana, India"), true);
+        assert.equal(prof.locationFits(["Bangalore"], "Bengaluru"), true);
+        assert.equal(prof.locationFits(["Gurgaon"], "Hyderabad, India"), false);
+        assert.equal(prof.locationFits(["Gurgaon"], "India"), true);
+        assert.equal(prof.locationFits(["Remote"], "Remote - India", "remote"), true);
+        assert.equal(prof.locationFits(["Remote"], "Pune"), false);
+        assert.equal(prof.locationFits([], "Anywhere at all"), true);
+    });
+    test("title picks the resume, the city limits it, a switched-off one is never used", () => {
+        assert.equal(prof.pickResume(list, { title: "Senior Java Developer", location: "Pune" })._id, "java");
+        assert.equal(prof.pickResume(list, { title: "Java Developer", location: "Bengaluru" })._id, "py");
+        assert.equal(prof.pickResume(list, { title: "Data Analyst", location: "Chennai" }), null);
+        assert.equal(prof.titleHits(list[1], "JavaScript Engineer"), 0);
+    });
+    test("each title in each city is a search", () => {
+        assert.deepEqual(prof.resumeSearches(list).map((x) => `${x.keywords}@${x.location}`), ["Python Developer@Gurgaon", "Python Developer@Bangalore", "Java Developer@Pune"]);
+    });
+});
+
+describe("the Telegram report", () => {
+    test("carries what was filled and a link to edit", () => {
+        const { reportText } = require("../utils/jobs/telegramApproval");
+        const text = reportText({ _id: "abc", status: "submitted", title: "Dev <x>", company: "Acme", applyUrl: "https://a.example/j", progress: { fields: [{ label: "City", value: "Gurugram" }, { label: "CTC", value: "•••" }] }, submission: { evidence: { text: "Thanks for applying" } } });
+        assert.match(text, /City: <b>Gurugram/);
+        assert.match(text, /Dev &lt;x&gt;/);
+        assert.match(text, /application=abc/);
+        assert.ok(reportText({ _id: "a", status: "submitted", progress: { fields: Array.from({ length: 90 }, (_, i) => ({ label: "Question " + i, value: "v".repeat(150) })) } }).length < 4096);
+    });
+});
+
 describe("facts, model agreement and the served scripts", () => {
     test("saved facts answer residence, past employers and school", () => {
         const { factAnswer } = require("../utils/jobs/fieldAnswers");
