@@ -54,7 +54,7 @@ const jobApplicationSchema = new mongoose.Schema({
         missingRequired: { type: [String], default: [] }, validationErrors: { type: [String], default: [] },
         resumeUploaded: { type: Boolean, default: false }, resumeShownAs: { type: String, default: "" },
         blockers: { type: [{ kind: String, text: String, _id: false }], default: [] },
-        reviewHash: { type: String, default: "" }, autoGrantedHash: { type: String, default: "" }, at: { type: Date, default: null }
+        reviewHash: { type: String, default: "" }, reviewParts: { type: [String], default: [] }, autoGrantedHash: { type: String, default: "" }, at: { type: Date, default: null }
     },
     pendingQuestions: { type: [{ questionId: mongoose.Schema.Types.ObjectId, text: String, kind: String, options: [String], reason: String, _id: false }], default: [] },
     approval: { requestedAt: Date, approvedAt: Date, approvedHash: String, approvedBy: String, rejectedAt: Date, note: String },

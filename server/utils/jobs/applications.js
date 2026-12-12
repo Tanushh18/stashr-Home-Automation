@@ -224,8 +224,16 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
 async function reachedReview(owner, id, worker, { fields = [], answerBlockers = [], missingRequired = [], validationErrors = [], resumeUploaded = false, resumeSha = "", pendingQuestions = [], settings }) {
     const app = await leased(owner, id, worker);
     const hash = reviewHash({ fields, resumeSha });
+    // What each reviewed answer was (hashed), so an approved form that differs on refill says which field changed.
+    const parts = fields.filter((f) => f.action === "fill").map((f) => `${sha(String(f.value ?? "")).slice(0, 10)}|${String(f.label || "").slice(0, 80)}`);
+    if (app.approval && app.approval.approvedAt && app.approval.approvedHash !== hash) {
+        const before = new Set((app.progress && app.progress.reviewParts) || []);
+        const changed = parts.filter((p) => !before.has(p)).map((p) => p.slice(11));
+        await log(id, "warn", "approval", `The form differs from the one you approved: ${changed.join("; ").slice(0, 300) || "fields added or removed"}`);
+    }
+    await JobApplication.updateOne({ _id: id }, { $set: { "progress.reviewParts": parts } });
     if (pendingQuestions.length || missingRequired.length) {
-        await move(owner, id, "needs_input", "worker", { from: app.status, extra: { pendingQuestions, "progress.reviewHash": hash, nextAction: `Answer ${pendingQuestions.length || missingRequired.length} question(s)`, "lease.until": null, "lease.worker": "" }, note: `${pendingQuestions.length} question(s) need you` });
+        await move(owner, id, "needs_input", "worker", { from: app.status, extra: { pendingQuestions, "progress.reviewHash": hash, nextAction: pendingQuestions.length ? `Answer ${pendingQuestions.length} question(s)` : `Fill it yourself: ${missingRequired.join("; ")}`.slice(0, 300), "lease.until": null, "lease.worker": "" }, note: `${pendingQuestions.length} question(s) need you` });
         return { action: "needs_input", hash, blockers: missingRequired.map((m) => `Missing: ${m}`) };
     }
     // Already approved for exactly this state: go.
@@ -337,6 +345,7 @@ async function recover(now = Date.now()) {
     let released = 0;
     for (const a of waiting) {
         const ids = (a.pendingQuestions || []).map((q) => q.questionId).filter(Boolean);
+        if (!ids.length) continue;   // a required field nothing can answer: it stays with you (refilling it would loop for ever)
         if (!ids.length) continue;
         const open = await LiQuestion.countDocuments({ _id: { $in: ids }, status: "pending" });
         if (!open) { await move(a.owner, a._id, "ready_to_apply", "system", { from: "needs_input", extra: { pendingQuestions: [], attempts: 0, nextAction: "Waiting for its turn" }, note: "your answers arrived" }).catch(() => {}); released++; }
