@@ -161,6 +161,7 @@ async function setFacts(owner, facts) {
 /** The resume profile with your saved facts on top; a saved value of the wrong kind (left by an older bug) is ignored. */
 const profileOf = (s) => {
     const saved = Object.fromEntries(Object.entries(s.profile || {}).filter(([k, v]) => k === "skillYears" || v === null || typeof v === "object" || factValue(k, v) !== undefined));
+    if (saved.portfolio && /ggnhome/i.test(saved.portfolio)) delete saved.portfolio;
     return { ...seed.DEFAULT_PROFILE, ...saved, skillYears: { ...seed.DEFAULT_PROFILE.skillYears, ...(saved.skillYears || {}) } };
 };
 

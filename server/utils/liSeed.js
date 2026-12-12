@@ -43,7 +43,8 @@ const DEFAULT_PROFILE = {
     class10Percent: 90,
     linkedin: "https://www.linkedin.com/in/tanush-chawla-57478728a/",
     github: "https://github.com/Tanushh18",
-    portfolio: "https://ggnhome.onrender.com/",
+    portfolio: "https://portfolio.tanush.qd.je/",
+    projectUrl: "https://www.ggnhome.com/",
     gender: null,
     nationality: "Indian",
     highestEducation: ["Bachelor's Degree", "B.Tech", "B.E. / B.Tech", "Bachelors", "Bachelor", "Graduate", "Undergraduate"],
@@ -154,6 +155,8 @@ const RULES = [
     { key: "country", re: /^country\b(?! code)|which country|country\/region/, answer: (p) => p.country },
     { key: "linkedin", re: /linkedin (profile|url|link|id)|^linkedin\??$/, fact: "linkedin", answer: (p) => p.linkedin },
     { key: "github", re: /^(your )?git ?hub\b(?! copilot)|git ?hub (url|profile|link|username|handle|id\b)|(url|link) (to|of) your git ?hub/, fact: "github", answer: (p) => p.github },
+    // A link to a project goes to GgnHome; a website or portfolio field to the portfolio (your instruction of 12 Dec 2026).
+    { key: "project_link", re: /^(?!.*(open[- ]source|git ?hub)).*(projects?\b.{0,30}\b(links?|urls?|website|demo)\b|\b(links?|urls?|website|demo)\b.{0,30}\bprojects?\b|live (demo|project))/, fact: "projectUrl", answer: (p) => p.projectUrl },
     { key: "portfolio", re: /portfolio|personal (website|site|url)|^website\b/, fact: "portfolio", answer: (p) => p.portfolio },
     { key: "gender", re: /gender|pronoun/, fact: "gender", answer: (p) => p.gender },
     { key: "first_name", re: /^first name/, answer: (p) => p.firstName },
@@ -271,7 +274,9 @@ function seedOne(text, profile) {
     return null;
 }
 
-const LINK_FACTS = /^(github|linkedin|portfolio)$/;
+const LINK_FACTS = /^(github|linkedin|portfolio|projectUrl)$/;
+/** An answer saved with the old project address as "your website" now means the portfolio. */
+const OLD_SITE = /https?:\/\/ggnhome\.onrender\.com\/?/gi;
 const isLink = (v) => typeof v === "string" && /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i.test(v.trim());
 
-module.exports = { LINK_FACTS, isLink, SEED_QA, DEFAULT_PROFILE, RULES, TEXTS, seedAnswer, skillYears, skillsIn, money };
+module.exports = { OLD_SITE, LINK_FACTS, isLink, SEED_QA, DEFAULT_PROFILE, RULES, TEXTS, seedAnswer, skillYears, skillsIn, money };

@@ -455,6 +455,17 @@ describe("several resumes: which one, where, and what to search", () => {
     });
 });
 
+describe("website and project links", () => {
+    test("website fields take the portfolio, project links take GgnHome", () => {
+        const li = require("../utils/linkedin"), seed = require("../utils/liSeed");
+        const p = li.profileOf({ profile: { portfolio: "https://ggnhome.onrender.com/" } });
+        assert.equal(p.portfolio, "https://portfolio.tanush.qd.je/");
+        assert.equal(seed.seedAnswer("Portfolio URL", p).answer, "https://portfolio.tanush.qd.je/");
+        assert.equal(seed.seedAnswer("Please share a link to your project", p).answer, "https://www.ggnhome.com/");
+        assert.notEqual(seed.seedAnswer("Links of open source projects you contributed to", p)?.answer, "https://www.ggnhome.com/");
+    });
+});
+
 describe("the Telegram report", () => {
     test("carries what was filled and a link to edit", () => {
         const { reportText } = require("../utils/jobs/telegramApproval");

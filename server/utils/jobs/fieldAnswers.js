@@ -80,6 +80,7 @@ function identityAnswer(f, p) {
     if (t === "tel" || /^(mobile |cell |contact )?phone( number)?$|^mobile( number)?$/.test(l)) return p.phone;
     if (/linkedin/.test(l) && (t === "url" || /url|profile|link/.test(l) || l === "linkedin")) return p.linkedin;
     if (/github/.test(l)) return p.github;
+    if (!/open[- ]source/.test(l) && /projects?\b.{0,30}\b(links?|urls?|website)\b|\b(links?|urls?|website)\b.{0,30}\bprojects?\b/.test(l)) return p.projectUrl;
     if (/^(personal )?(website|portfolio)( url| link)?$|^other website$/.test(l)) return p.portfolio;
     return null;
 }
@@ -181,7 +182,8 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
     const s = await li.settingsOf(owner);
     const profile = li.profileOf(s);
     // A dropdown's prompt once saved as an "answer" is left out, so your profile answers that question instead.
-    const bank = (await LiQuestion.find({ owner }).lean()).filter((q) => !/select an option/i.test(String(q.answer || "")));
+    const bank = (await LiQuestion.find({ owner }).lean()).filter((q) => !/select an option/i.test(String(q.answer || "")))
+        .map((q) => (q.answer && profile.portfolio ? { ...q, answer: String(q.answer).replace(require("../liSeed").OLD_SITE, profile.portfolio) } : q));
     const jobCountry = job.country || countryOf(job.location || "");
     const answers = [], pending = [], autoBlockers = [];
 
