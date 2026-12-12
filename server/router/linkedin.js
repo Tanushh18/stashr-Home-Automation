@@ -78,7 +78,7 @@ router.get("/linkedin", authenticate, async (req, res) => {
         }
         // Everything in one place for the page: who answered the questions, what still waits and for which side, and company forms.
         const JobApplication = require("../models/jobApplication");
-        const forms = await JobApplication.find({ owner }).select("status pendingQuestions.questionId").lean();
+        const forms = await JobApplication.find({ owner }).select("status pendingQuestions.questionId title company location url updatedAt").lean();
         const companyCounts = {};
         for (const a of forms) companyCounts[a.status] = (companyCounts[a.status] || 0) + 1;
         const forCompany = new Set(forms.filter((a) => a.status === "needs_input").flatMap((a) => (a.pendingQuestions || []).map((p) => String(p.questionId))));
@@ -97,6 +97,9 @@ router.get("/linkedin", authenticate, async (req, res) => {
         const [errors, manual] = await Promise.all([eventLog.summary(), require("../utils/jobs/manual").manualJobs(owner).catch(() => [])]);
         res.json({
             errors, manual,
+            // Company forms in line, in the order they go to the tablet (what is being filled or waits for your ✅ first).
+            companyQueue: forms.filter((a) => QUEUE_ORDER.includes(a.status)).sort((a, b) => QUEUE_ORDER.indexOf(a.status) - QUEUE_ORDER.indexOf(b.status) || new Date(a.updatedAt) - new Date(b.updatedAt))
+                .map((a) => ({ id: String(a._id), title: a.title, company: a.company, location: a.location || "", status: a.status, link: /^https:\/\//i.test(a.url || "") ? a.url : "" })),
             company: await require("../utils/jobs/tablet").companyState(owner),
             companyCounts,
             settings: { enabled: s.enabled, submit: s.submit, dailyLimit: s.dailyLimit, gapMin: s.gapMin, gapMax: s.gapMax, from: s.from, to: s.to, learnAt: s.learnAt, minScore: s.minScore, searches: s.searches, avoid: s.avoid, nextAt: s.nextAt, lastLearn: s.lastLearn, lastSearchAt: s.lastSearchAt || null, lastStatus: s.lastStatus || "", lastStatusAt: s.lastStatusAt || null },
@@ -176,6 +179,8 @@ router.get("/linkedin/logs/summary", authenticate, async (req, res) => {
 });
 
 // Company career sites: your on/off switch and how many may be sent in a day (1 to 100).
+const QUEUE_ORDER = ["submitting", "filling", "awaiting_approval", "ready_to_apply"];
+
 router.put("/linkedin/company-settings", authenticate, writeLimiter, async (req, res) => {
     try {
         const b = req.body || {}, set = {};

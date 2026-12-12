@@ -21,6 +21,8 @@ const fmt = (value) => value ? new Date(value).toLocaleString(undefined, { day: 
 const EMAIL_LABEL = { assessment: "Assessment", interview: "Interview", action: "Action needed", offer: "Offer" };
 const EMAIL_ICON = { assessment: "🧪", interview: "🗓️", action: "⚡", offer: "🎉" };
 
+const QUEUE_LABEL = { submitting: "Submitting", filling: "Filling now", awaiting_approval: "Waiting for your ✅ in Telegram", ready_to_apply: "In line" };
+
 /** One switch with its daily limit. */
 function ApplySwitch({ label, on, limit, max, sent, onSave }) {
   const [value, setValue] = useState("");
@@ -404,6 +406,15 @@ export default function LinkedInApply() {
           onSave={async (b) => { await saveCompanyApplySettings(b); await load(); }} />
         <ApplySwitch label="LinkedIn Easy Apply" on={s.enabled} limit={s.dailyLimit} max={50} sent={number(data.today)}
           onSave={async (b) => { await saveLinkedInSettings("on" in b ? { enabled: b.on } : b); await load(); }} />
+      </Section>
+
+      <Section id="apply-queue" title={`Company jobs in line (${(data.companyQueue || []).length})`} subtitle="In the order they go to the tablet.">
+        {(data.companyQueue || []).map((j) => (
+          <div className="wa-row" key={j.id}>
+            {j.link ? <a className="rd-btn" href={j.link} target="_blank" rel="noopener noreferrer">Open</a> : null}
+            <span><strong>{j.title}</strong> · {j.company}{j.location ? ` · ${j.location}` : ""} <small className="wa-muted">({QUEUE_LABEL[j.status] || j.status})</small></span>
+          </div>
+        ))}
       </Section>
 
       <Section id="apply-numbers" title="All numbers" subtitle="Questions and applications, company career sites and Easy Apply side by side.">
