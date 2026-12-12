@@ -371,11 +371,14 @@ object JobFormRunner {
             tap(control)
             delay(250)                                // a list that closes on blur may still have a close timer running
             if (f.widget != "workday-listbox") { type(value.take(40)); delay(if (f.widget == "react-select") 400L else 1200L) }
+            // A searched list (a city, a school) arrives from the site's server: the tablet's network needs longer than one look.
+            suspend fun await(v: String): JSONObject? { for (t in 0 until 12) { obj("best", v, f.label)?.let { return it }; delay(400) }; return null }
             var picked = obj("best", value, f.label)
             if (picked == null && list("options").isEmpty()) { tap(control); delay(500); picked = obj("best", value, f.label) }
+            if (picked == null && f.widget != "workday-listbox") picked = await(value)
             val head = value.split(",")[0].trim()
             if (picked == null && head.isNotEmpty() && head != value && f.widget != "workday-listbox") {
-                bool("clearCombo", f.key); type(head.take(40)); delay(1200); picked = obj("best", head, f.label)
+                bool("clearCombo", f.key); type(head.take(40)); delay(800); picked = await(head)
             }
             if (picked == null && f.widget != "workday-listbox") for (alt in list("searchAlternatives", value, f.label)) {
                 bool("clearCombo", f.key); type(alt); delay(1200)

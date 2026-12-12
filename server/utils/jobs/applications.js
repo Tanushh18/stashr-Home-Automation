@@ -342,9 +342,13 @@ const NEXT_STEP = {
 };
 const nextStepFor = (category) => NEXT_STEP[category] || `Needs your attention (${category}).`;
 
+const TRANSIENT = /HTTP 5\d\d|timed? ?out|unable to resolve|failed to connect|connection (reset|refused|abort)|unexpected end of stream/i;
+
 async function fail(owner, id, worker, { category = "error", message = "", retry = false } = {}) {
     const app = await leased(owner, id, worker);
     // A failure after the fence can never be retried automatically: the click may have gone through.
+    // The server restarting or the network dropping is not the form's fault: back in line without using up an attempt (six times at most).
+    if (app.status === "filling" && category === "crash" && TRANSIENT.test(String(message)) && (app.logs || []).filter((l) => /^released: server unreachable/.test(l.msg || "") || /released: server unreachable/.test(l.msg || "")).length < 6) return release(owner, id, worker, { reason: `server unreachable (${String(message).slice(0, 80)})` });
     if (app.status === "submitting") return move(owner, id, "submission_unconfirmed", "worker", { from: "submitting", extra: { error: { category, message: String(message).slice(0, 400), at: new Date() }, "submission.outcome": "error", nextAction: "Check whether it was submitted", "lease.worker": "", "lease.until": null }, note: `error during submit: ${message}` });
     // A CAPTCHA / bot check / sign-in / emailed code: never retried, and the site is left alone from now on.
     const gate = require("./siteGate");
@@ -374,7 +378,6 @@ async function recover(now = Date.now()) {
     for (const a of waiting) {
         const ids = (a.pendingQuestions || []).map((q) => q.questionId).filter(Boolean);
         if (!ids.length) continue;   // a required field nothing can answer: it stays with you (refilling it would loop for ever)
-        if (!ids.length) continue;
         const open = await LiQuestion.countDocuments({ _id: { $in: ids }, status: "pending" });
         if (!open) { await move(a.owner, a._id, "ready_to_apply", "system", { from: "needs_input", extra: { pendingQuestions: [], attempts: 0, nextAction: "Waiting for its turn" }, note: "your answers arrived" }).catch(() => {}); released++; }
     }

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { getCompanyApplications } from "../../api/client";
+import { toast } from "react-toastify";
+import { getCompanyApplications, retryCompanyApplication } from "../../api/client";
 import { Section, Skeleton, Empty } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
@@ -22,6 +23,10 @@ export default function CompanyApplications() {
   }, []);
   useEffect(() => { load(); }, [load]);
   usePolling(load, 20000);
+  const retry = async (a) => {
+    try { await retryCompanyApplication(a.id); toast.success(`Back in line: ${a.title}`); await load(); }
+    catch (e) { toast.error(errorMessage(e, "Could not retry.")); }
+  };
 
   const rows = data?.applications || [];
   const count = (group) => rows.filter((a) => STATUS[a.status]?.[1] === group).length;
@@ -42,7 +47,7 @@ export default function CompanyApplications() {
               <td>{when(a.updatedAt)}</td>
               <td><a href={a.url || a.applyUrl} target="_blank" rel="noopener noreferrer"><strong>{a.title}</strong></a><br /><span className="wa-muted">{a.company}{a.source === "linkedin" ? " · from LinkedIn" : ""}</span></td>
               <td>{STATUS[a.status]?.[0] || a.status.replace(/_/g, " ")}</td>
-              <td className="wa-muted">{(a.status === "failed" ? a.error?.message : a.nextAction) || "—"}</td>
+              <td className="wa-muted">{(a.status === "failed" ? a.error?.message : a.nextAction) || "—"}{a.status === "failed" ? <> <button className="rd-btn" onClick={() => retry(a)}>Try again</button></> : null}</td>
             </tr>
           ))}</tbody>
         </table></div>

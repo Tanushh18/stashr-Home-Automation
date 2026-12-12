@@ -428,6 +428,16 @@ describe("field answers", () => {
 });
 
 /* ───────────────────────── tracker: state machine, idempotency, the submit fence ───────────────────────── */
+describe("a server restart does not use up an application", () => {
+    test("HTTP 503 while filling puts it back in line with the attempt returned", async () => {
+        const owner = oid();
+        const a = await JobApplication.create({ owner, company: "Lumen", title: "Engineer", status: "filling", attempts: 3, lease: { worker: "tablet", until: new Date(Date.now() + 60000) }, idempotencyKey: "t503", dedupeKey: "t503" });
+        const r = await apps.fail(owner, a._id, "tablet", { category: "crash", message: "The server answered HTTP 503.", retry: true });
+        assert.equal(r.status, "ready_to_apply");
+        assert.equal(r.attempts, 2);
+    });
+});
+
 describe("a link fact only takes a link", () => {
     test("an answer about AI tools never becomes the GitHub URL", () => {
         const li = require("../utils/linkedin");
