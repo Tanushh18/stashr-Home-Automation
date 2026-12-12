@@ -23,7 +23,7 @@ const home = require("./home");
 const brain = require("./liBrain");
 const seed = require("./liSeed");
 
-const TABLET_TYPES = ["send_wa", "send_whatsapp", "li_search", "li_apply", "nk_search", "nk_apply"];   // commands that drive the tablet's screen
+const TABLET_TYPES = ["send_wa", "send_whatsapp", "li_search", "li_apply", "nk_search", "nk_apply", "job_apply"];   // commands that drive the tablet's screen
 const APPLY_TIMEOUT_MS = 12 * 60 * 1000;
 const DUE_SOON_MS = 5 * 60 * 1000;       // don't start a multi-minute form just before a due reminder
 const SEARCH_TIMEOUT_MS = 6 * 60 * 1000;
@@ -383,6 +383,8 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     await releaseAnswered(owner);
     if (!s.enabled) return { idle: "off" };
     if (!inWindow(s, local.minutes)) return { idle: "outside the time window" };
+    // A new day starts with fresh searches (see refreshLine): the emptier line makes the next search come sooner.
+    if (s.lineDay !== local.date) await refreshLine(owner, local, now);
 
     // Real sending counts only applications really sent today; a dry run counts its filled forms (so it never runs all day).
     const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
@@ -429,6 +431,27 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", s.submit ? "Opening it on the tablet" : "Opening it on the tablet (dry run: it stops before Submit)")], $slice: -MAX_EVENTS } } });
     await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + nextApplicationGapMs(s, random, minutesLeft, applicationsLeft)) } });
     return { applying: String(next._id) };
+}
+
+/** Jobs set aside at the start of a day are marked with this; today's search brings such a job back (saveFound). */
+const PUT_ASIDE = "Put aside: ";
+/**
+ * The first run of each day puts aside the LinkedIn jobs still waiting from earlier days (not seen or touched today), so the day
+ * starts with fresh searches: by the next day most of them are no longer in LinkedIn's search, and opening them failed as "The job
+ * was not in LinkedIn's search any more" (12 Dec 2026: 23 of the day's first failures). Jobs you queued yourself, or whose questions
+ * you answered, stay in line. A job put aside that today's search finds again goes back in line. -> how many were put aside, or
+ * null when another server did it.
+ */
+async function refreshLine(owner, local, now) {
+    if (!await automation.claim(`li-line:${owner}:${local.date}`)) return null;
+    const dayStart = new Date(now - local.minutes * 60000 - (now % 60000));
+    const r = await LiJob.updateMany({ owner, platform: { $ne: "naukri" }, status: "found", updatedAt: { $lt: dayStart } }, {
+        $set: { status: "skipped", result: `${PUT_ASIDE}found before ${local.date} and not applied that day; today starts with fresh searches` },
+        $push: { events: { $each: [event("put_aside", "A new day: put aside for today's fresh searches (it comes back if a search finds it again)")], $slice: -MAX_EVENTS } }
+    });
+    await LiSettings.updateOne({ owner }, { $set: { lineDay: local.date } });
+    await runLog(owner, null, "dispatch", `New day: ${r.modifiedCount} job(s) from earlier days put aside; searching fresh`, { putAside: r.modifiedCount });
+    return r.modifiedCount;
 }
 
 /** Sends the next saved search to the tablet, unless one was sent less than `every` ms ago. -> { searching } or { idle } */
@@ -556,6 +579,14 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
             $set: { score: sc.score, scoreWhy: sc.why, easyApply: raw.easyApply !== false, expMin, posted, ...(postedAt ? { postedAt: new Date(postedAt) } : {}), ...(jobUrl ? { jobUrl } : {}) }
         }, { upsert: true });
         if (r.upsertedCount) { added++; if (sc.score >= minScore) fresh++; }
+        else if (sc.score >= minScore && !naukri) {
+            // Put aside at the start of the day (refreshLine) and found again by today's search: it is still on LinkedIn, back in line.
+            const back = await LiJob.updateOne({ owner, key, status: "skipped", result: { $regex: `^${PUT_ASIDE}` } }, {
+                $set: { status: "found", result: "", search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120) },
+                $push: { events: { $each: [event("found", `Found again by today's search “${keywords}”: back in line`)], $slice: -MAX_EVENTS } }
+            });
+            if (back.modifiedCount) fresh++;
+        }
         if (raw.easyApply !== false) easy++;
     }
     const total = Array.isArray(jobs) ? jobs.length : 0;
@@ -769,7 +800,7 @@ async function notify(owner, html) {
 }
 
 /** Sends one question to Telegram (once; again only if it was asked more than a day ago). */
-async function askInTelegram(owner, q, job) {
+async function askInTelegram(owner, q, job, heading = "LinkedIn needs your answer") {
     const fresh = await LiQuestion.findById(q._id).lean();
     if (!fresh || fresh.status !== "pending") return false;
     if (fresh.askedAt && Date.now() - new Date(fresh.askedAt).getTime() < 24 * 3600 * 1000) return false;
@@ -788,7 +819,7 @@ async function askInTelegram(owner, q, job) {
     const rows = [];
     for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
     if (!opts.length && sug) rows.push([{ text: `✅ Use: ${sug.slice(0, 40)}`, callback_data: `li:${fresh._id}:s` }]);
-    const text = `💼 <b>LinkedIn needs your answer</b>\n${esc(job.title)} at ${esc(job.company)}\n\n❓ <b>${esc(fresh.text)}</b>` +
+    const text = `💼 <b>${esc(heading)}</b>\n${esc(job.title)} at ${esc(job.company)}\n\n❓ <b>${esc(fresh.text)}</b>` +
         (fresh.kind === "number" ? "\n(a number)" : "") + (sug ? `\n\n🤖 Qwen suggests: <b>${esc(sug.slice(0, 200))}</b>` : "") +
         `\n\n${opts.length ? "Tap an answer" : sug ? "Tap ✅ to use the suggestion, or reply to this message with your answer" : "Reply to this message with the answer"}. It is saved and used for every job that asks this; the application waits (not sent) until then.`;
     const r = await tb.send(state.botToken, state.chatId, text, rows.length ? { reply_markup: { inline_keyboard: rows } } : { reply_markup: { force_reply: true, input_field_placeholder: "Your answer" } });

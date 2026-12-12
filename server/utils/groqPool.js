@@ -15,6 +15,7 @@
 const SERVICES = [
     { id: "dealradar", group: "dealradar", label: "Deal Radar", hint: "labelling and live corrections" },
     { id: "linkedin", group: "stashr", label: "LinkedIn", hint: "auto-apply form answers" },
+    { id: "jobs", group: "stashr", label: "Jobs Autopilot", hint: "company-site applications: job analysis, screening answers, cover letters" },
     { id: "jarvis", group: "stashr", label: "Jarvis", hint: "voice and chat brain" },
     { id: "assistant", group: "stashr", label: "Assistant", hint: "Ask AI in the launcher" },
     { id: "chat", group: "stashr", label: "Stashr Chat", hint: "answers the local model could not give, and teaches it" },

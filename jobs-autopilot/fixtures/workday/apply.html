@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Apply - Software Engineer (Workday-style multi-step test form)</title>
+<style>body{font-family:sans-serif;max-width:760px;margin:20px auto}[data-automation-id^=formField-]{margin:12px 0}label{display:block;font-weight:600}
+ [role=listbox]{border:1px solid #444;background:#fff;max-width:300px}[data-automation-id=promptOption]{padding:4px;cursor:pointer}
+ .err{color:#b00}.step{display:none}.step.active{display:block}.sr{position:absolute;width:1px;height:1px;opacity:0}</style>
+<script src="../common.js"></script></head>
+<body>
+<div data-automation-id="applyFlowPage">
+ <ol data-automation-id="progressBar">
+  <li data-step="0">My Information</li><li data-step="1">My Experience</li><li data-step="2">Application Questions</li><li data-step="3">Voluntary Disclosures</li><li data-step="4">Review</li>
+ </ol>
+ <div data-automation-id="errorBanner"></div>
+ <input name="beecatcher" data-automation-id="beecatcher" style="display:none">
+
+ <section class="step" data-name="My Information">
+  <h2>My Information</h2>
+  <div data-automation-id="formField-legalNameSection_firstName"><label for="fn">First Name*</label><input id="fn" data-automation-id="legalNameSection_firstName" aria-required="true"></div>
+  <div data-automation-id="formField-legalNameSection_lastName"><label for="ln">Last Name*</label><input id="ln" data-automation-id="legalNameSection_lastName" aria-required="true"></div>
+  <div data-automation-id="formField-email"><label for="em">Email Address*</label><input id="em" type="email" data-automation-id="email" aria-required="true"></div>
+  <div data-automation-id="formField-phone-number"><label for="ph">Phone Number*</label><input id="ph" type="tel" data-automation-id="phone-number" aria-required="true"></div>
+  <div data-automation-id="formField-source"><label id="src-label">How Did You Hear About Us?*</label>
+   <button type="button" id="src" aria-haspopup="listbox" aria-labelledby="src-label" aria-required="true" data-automation-id="sourceDropdown">Select One</button></div>
+ </section>
+
+ <section class="step" data-name="My Experience">
+  <h2>My Experience</h2>
+  <div data-automation-id="formField-resume"><label for="resume-input">Resume/CV*</label>
+   <input id="resume-input" type="file" class="sr" data-automation-id="file-upload-input-ref" aria-required="true">
+   <button type="button" data-automation-id="select-files" onclick="document.getElementById('resume-input').click()">Select files</button>
+   <div data-automation-id="file-upload-item"></div></div>
+ </section>
+
+ <section class="step" data-name="Application Questions">
+  <h2>Application Questions</h2>
+  <fieldset role="radiogroup" aria-required="true" data-automation-id="formField-auth"><legend>Are you legally authorized to work in India?*</legend>
+   <label><input type="radio" name="auth" value="Yes"> Yes</label><label><input type="radio" name="auth" value="No"> No</label></fieldset>
+  <div data-automation-id="formField-notice"><label for="notice">What is your notice period?*</label>
+   <select id="notice" aria-required="true"><option value="">Select One</option><option>Immediate</option><option>15 days</option><option>30 days</option><option>60 days</option></select></div>
+  <div data-automation-id="formField-why"><label for="why">Anything else you'd like us to know?</label><textarea id="why"></textarea></div>
+ </section>
+
+ <section class="step" data-name="Voluntary Disclosures">
+  <h2>Voluntary Disclosures</h2>
+  <div data-automation-id="formField-gender"><label for="gender">Gender</label><select id="gender"><option value="">Select One</option><option>Male</option><option>Female</option><option>I do not wish to answer</option></select></div>
+  <div data-automation-id="formField-agree"><label><input type="checkbox" id="agree" data-automation-id="agreementCheckbox" aria-required="true"> I acknowledge that I have read and agree to the Terms and Conditions*</label></div>
+ </section>
+
+ <section class="step" data-name="Review">
+  <h2>Review</h2><div id="review"></div>
+ </section>
+
+ <div><button type="button" data-automation-id="pageFooterNextButton" id="next">Save and Continue</button></div>
+</div>
+<script>
+  let step = 0;
+  const steps = [...document.querySelectorAll(".step")];
+  const bar = document.querySelectorAll("[data-automation-id=progressBar] li");
+  const next = document.getElementById("next");
+  const banner = document.querySelector("[data-automation-id=errorBanner]");
+  const src = document.getElementById("src");
+  src.addEventListener("click", () => {
+    if (document.getElementById("src-list")) return;
+    const l = document.createElement("div"); l.id = "src-list"; l.setAttribute("role", "listbox");
+    for (const o of ["LinkedIn", "Company Website", "Referral"]) { const d = document.createElement("div"); d.setAttribute("role", "option"); d.dataset.automationId = "promptOption"; d.setAttribute("data-automation-id", "promptOption"); d.textContent = o; d.onclick = () => { src.textContent = o; l.remove(); }; l.appendChild(d); }
+    src.after(l);
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { const l = document.getElementById("src-list"); if (l) l.remove(); } });
+  document.getElementById("resume-input").addEventListener("change", (e) => { document.querySelector("[data-automation-id=file-upload-item]").textContent = e.target.files[0] ? e.target.files[0].name : ""; });
+  function show() {
+    steps.forEach((s, i) => s.classList.toggle("active", i === step));
+    bar.forEach((b, i) => { b.removeAttribute("data-automation-id"); if (i === step) { b.setAttribute("data-automation-id", "progressBarActiveStep"); } });
+    bar[step].textContent = "current step " + (step + 1) + " of 5 " + steps[step].dataset.name;
+    next.textContent = step === steps.length - 1 ? "Submit" : "Save and Continue";
+    if (step === 4) document.getElementById("review").textContent = "Name: " + document.getElementById("fn").value + " " + document.getElementById("ln").value + " · Source: " + src.textContent;
+  }
+  function errors() {
+    banner.innerHTML = "";
+    const errs = [];
+    const s = steps[step];
+    for (const el of s.querySelectorAll("[aria-required=true]")) {
+      const empty = el.tagName === "BUTTON" ? el.textContent === "Select One" : el.type === "file" ? !el.files.length : el.type === "checkbox" ? !el.checked : el.getAttribute("role") === "radiogroup" ? !el.querySelector(":checked") : !el.value;
+      if (empty) errs.push(((el.labels && el.labels[0]) ? el.labels[0].textContent : el.getAttribute("aria-labelledby") ? document.getElementById(el.getAttribute("aria-labelledby")).textContent : el.querySelector ? (el.querySelector("legend") || {}).textContent : "Field").replace("*", "").trim());
+    }
+    for (const e of errs) { const d = document.createElement("div"); d.setAttribute("data-automation-id", "errorMessage"); d.className = "err"; d.textContent = "Error: " + e + " is required"; banner.appendChild(d); }
+    return errs.length;
+  }
+  next.addEventListener("click", () => {
+    if (errors()) return;
+    if (step === steps.length - 1) {
+      sja.countSubmit();
+      document.querySelector("[data-automation-id=applyFlowPage]").outerHTML = '<div data-automation-id="applicationSubmittedPage"><h2>Application Submitted</h2><p>Congratulations, your application was successfully submitted.</p></div>';
+      return;
+    }
+    const sp = document.createElement("div"); sp.setAttribute("data-automation-id", "loadingSpinner"); sp.textContent = "Loading…"; document.body.appendChild(sp);
+    setTimeout(() => { sp.remove(); step++; show(); }, 300);
+  });
+  show();
+</script>
+</body></html>

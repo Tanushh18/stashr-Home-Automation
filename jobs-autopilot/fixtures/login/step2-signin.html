@@ -1,0 +1,13 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Apply</title><script src="/common.js"></script></head><body>
+<h2 id="step">My Information</h2>
+<form id="f" onsubmit="event.preventDefault()">
+ <div id="s1"><label for="fn">First Name *</label><input id="fn" name="fn" required><label for="ln">Last Name *</label><input id="ln" name="ln" required>
+ <label for="em">Email *</label><input id="em" type="email" name="em" required><button type="button" id="next">Next</button></div>
+</form>
+<script>
+document.getElementById("next").addEventListener("click", () => {
+  document.getElementById("step").textContent = "Sign In";
+  document.getElementById("f").innerHTML = '<p>Please sign in to save your progress.</p><label for="u">Email</label><input id="u" type="email" name="u"><button type="button" id="cont">Continue</button>';
+  document.getElementById("cont").addEventListener("click", () => sessionStorage.setItem("sja-login-continue", "1"));
+});
+</script></body></html>

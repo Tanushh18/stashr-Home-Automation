@@ -32,9 +32,14 @@ const reminderSchema = new mongoose.Schema({
     leads: { type: [{ _id: false, id: { type: mongoose.Schema.Types.ObjectId }, name: { type: String, default: "" }, phone: { type: String, default: "" } }], default: [] },  // every linked lead (leadId = the first)
     withLead: { type: Boolean, default: true },
     digestMonth: { type: String, default: "" },                    // "2026-12": the month's lead follow-ups, listed when it is sent                    // add the lead's details under the message
-    doneAt: { type: Date, default: null }
+    doneAt: { type: Date, default: null },
+    // Stashr Jobs Autopilot: a reminder tied to one tracked application (assessment deadline, interview, follow-up)
+    jobApplicationId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
+    priority: { type: String, enum: ["low", "normal", "high", "urgent"], default: "normal" },
+    jobKey: { type: String, default: undefined }                  // what created it (e.g. "email:<messageId>"): never twice
 }, { timestamps: true });
 reminderSchema.index({ owner: 1, status: 1, dueAt: 1 });
 reminderSchema.index({ "leads.id": 1 });
+reminderSchema.index({ owner: 1, jobKey: 1 }, { unique: true, partialFilterExpression: { jobKey: { $type: "string" } } });
 
 module.exports = mongoose.models.Reminder || mongoose.model("Reminder", reminderSchema);

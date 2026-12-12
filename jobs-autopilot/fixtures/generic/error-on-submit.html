@@ -1,0 +1,4 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Server error after submit</title><script src="../common.js"></script></head><body><h1>Apply</h1>
+<form id="f" novalidate><label for="n">Full name*</label><input id="n" name="n" required><label for="e">Email*</label><input id="e" type="email" name="e" required>
+<button type="submit">Submit</button></form>
+<script>document.getElementById("f").addEventListener("submit",(e)=>{e.preventDefault();sja.countSubmit();const d=document.createElement("div");d.setAttribute("role","alert");d.className="error";d.textContent="Something went wrong while saving your application. Please try again.";document.body.prepend(d);});</script></body></html>

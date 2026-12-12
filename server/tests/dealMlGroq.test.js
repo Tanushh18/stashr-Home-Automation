@@ -28,6 +28,8 @@ beforeAll(async () =>
 });
 afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
 const flush = () => new Promise((r) => setTimeout(r, 150));
+// The usage is saved in the background: wait until it is there (up to 3 s) instead of a fixed pause, which a busy machine can outrun.
+const settle = async (ready) => { for (let i = 0; i < 60; i++) { if (await ready()) return; await new Promise((r) => setTimeout(r, 50)); } };
 
 describe("what Groq reports", () =>
 {
@@ -64,7 +66,7 @@ describe("the Groq limits page", () =>
     {
         process.env.GROQ_API_KEY = env.GROQ_API_KEY; process.env.GROQ_API_KEY_2 = env.GROQ_API_KEY_2; process.env.DEAL_ML_GROQ_MODELS = env.DEAL_ML_GROQ_MODELS;
         await labeler.labelBatch([{ id: "a", text: POST }], { fetchImpl: async () => reply([{ i: 0, is_deal: true, title: "Triggr TWS Earbuds", price: 630 }]), env });
-        await flush();
+        await settle(async () => (await groqStore.overview({ env })).keys.some((k) => k.models.some((m) => m.limits && m.today && m.today.requests >= 1)));
         const o = await groqStore.overview({ env });
         const k = o.keys.find((x) => x.models.find((m) => m.limits));
         expect(Boolean(k)).toBe(true);
@@ -87,7 +89,7 @@ describe("the Groq limits page", () =>
             ? { status: 429, ok: false, headers: headers({ "retry-after": "180", "x-ratelimit-remaining-requests": "0", "x-ratelimit-limit-requests": "1000" }), json: async () => ({ error: { message: msg.replace("`small`", "`big`") } }) }
             : reply([{ i: 0, is_deal: false }]));
         await labeler.labelBatch([{ id: "a", text: POST }, { id: "b", text: "Upto 70% off\nhttps://x.co/z" }], { fetchImpl, env: { ...env, GROQ_API_KEY_2: "" } });
-        await flush();
+        await settle(async () => (await groqStore.overview({ env })).keys.some((k) => k.models.some((m) => m.lastHit)));
         const o = await groqStore.overview({ env });
         const row = o.keys.flatMap((k) => k.models.map((m) => ({ ...m, key: k.id }))).find((m) => m.lastHit);
         expect(row.lastHit.kind).toBe("RPD");

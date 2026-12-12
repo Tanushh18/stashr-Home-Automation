@@ -1,0 +1,50 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Apply</title>
+<style>
+ body{font-family:sans-serif;max-width:720px;margin:20px auto} .field,.application-question{margin:12px 0;list-style:none} label{display:block;font-weight:600}
+ .select__control{border:1px solid #888;padding:6px;cursor:pointer;min-height:20px} .select__control input{border:0;outline:0;width:60%}
+ [role=listbox]{border:1px solid #444;background:#fff} .select__option{padding:4px}
+ .dropdown-no-results,.dropdown-loading-results{display:none} .dropdown-location{padding:4px;cursor:pointer}
+ .react-datepicker{border:1px solid #444;padding:6px;background:#fff}
+</style>
+<script src="../common.js"></script></head>
+<body>
+<h1>Data Engineer</h1>
+<p><b>Application Limit:</b> Candidates may submit no more than 3 applications in any 90 days. Within that time, they may apply to each role only once.</p>
+<form id="f" onsubmit="event.preventDefault(); sja.countSubmit && sja.countSubmit();">
+ <div class="field"><label for="fn">First name *</label><input id="fn" name="first_name" required></div>
+ <ul><li class="application-question"><label><div class="application-label">Current location <span class="required">✱</span></div>
+  <div class="application-field"><input class="location-input" id="location-input" type="text" maxlength="100" name="location" required><input id="selected-location" type="hidden" name="selectedLocation">
+   <div class="dropdown-container"><div class="dropdown-results"></div><div class="dropdown-no-results">No location found. Try entering a different location</div><div class="dropdown-loading-results"><span>Loading</span></div></div></div></label></li></ul>
+ <div class="field"><label for="start">When can you start a new role? *</label>
+  <div class="react-datepicker-wrapper"><div class="react-datepicker__input-container"><input type="text" id="start" placeholder="Pick date..." class="ashby-application-form-input-date" required value=""></div></div><div id="cal"></div></div>
+ <div class="field"><label for="uni">Which university are you currently attending or did you last attend? *</label>
+  <select id="uni" name="uni" required><option value="">Click Here (If you encounter an issue, make sure your browser is updated)</option><option>Aalborg University</option><option>Aalto University</option><option>Other - School Not Listed</option></select></div>
+ <div class="field"><label for="degree" id="degree-label">Degree *</label>
+  <div class="select__control" data-options='["Associate&apos;s Degree","Bachelor&apos;s Degree","Master&apos;s Degree","Other"]'><span class="select__placeholder select__value">Select...</span>
+  <input role="combobox" id="degree" aria-expanded="false" aria-controls="degree-list" aria-required="true" autocomplete="off"></div><div id="degree-list" role="listbox" hidden></div></div>
+ <div class="field"><label for="yrs">How many years of experience do you have with Python? *</label>
+  <div class="select__control" data-options='["0-1 years","2-4 years","5+ years"]'><span class="select__placeholder select__value">Select...</span>
+  <input role="combobox" id="yrs" aria-expanded="false" aria-controls="yrs-list" aria-required="true" autocomplete="off"></div><div id="yrs-list" role="listbox" hidden></div></div>
+ <div class="field"><label for="emailme">Please email me about future job openings</label>
+  <div class="select__control" data-options='["Yes","No"]'><span class="select__placeholder select__value">Select...</span>
+  <input role="combobox" id="emailme" aria-expanded="false" aria-controls="emailme-list" autocomplete="off"></div><div id="emailme-list" role="listbox" hidden></div></div>
+ <button type="submit">Submit application</button>
+</form>
+<script>
+document.querySelectorAll(".select__control").forEach((c) => sja.reactSelect(c));
+// Lever-like location search: results arrive after a short delay; a non-Indian "Bengaluru" is listed first.
+const loc = document.getElementById("location-input"), res = document.querySelector(".dropdown-results"), picked = document.getElementById("selected-location");
+const PLACES = ["Bengaluru, Ohio, USA", "Bengaluru, Bengaluru Urban, Karnataka, IND", "Bengaluru, Bangalore, Karnataka, IND", "Mumbai, Maharashtra, IND"];
+let t = null;
+loc.addEventListener("input", () => { picked.value = ""; clearTimeout(t); res.innerHTML = ""; t = setTimeout(() => {
+  PLACES.filter((p) => p.toLowerCase().startsWith(loc.value.toLowerCase())).forEach((p, i) => { const d = document.createElement("div"); d.className = "dropdown-location"; d.id = "location-" + i; d.textContent = p;
+    d.addEventListener("mousedown", (e) => { e.preventDefault(); loc.value = p; picked.value = JSON.stringify({ name: p }); res.innerHTML = ""; }); res.appendChild(d); });
+}, 400); });
+// react-datepicker-like: MM/DD/YYYY; the calendar marks the chosen day; an unparseable value is cleared on blur.
+const start = document.getElementById("start"), cal = document.getElementById("cal");
+const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const parse = (v) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v); if (!m) return null; const d = new Date(Number(m[3]), Number(m[1]) - 1, Number(m[2])); return d.getMonth() === Number(m[1]) - 1 ? d : null; };
+const sfx = (n) => (n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th");
+start.addEventListener("input", () => { const d = parse(start.value); cal.innerHTML = d ? `<div class="react-datepicker"><div class="react-datepicker__day react-datepicker__day--selected" aria-label="Choose ${d.toLocaleDateString("en-US", { weekday: "long" })}, ${MONTHS[d.getMonth()]} ${d.getDate()}${sfx(d.getDate())}, ${d.getFullYear()}">${d.getDate()}</div></div>` : ""; });
+start.addEventListener("blur", () => { if (!parse(start.value)) start.value = ""; setTimeout(() => { cal.innerHTML = ""; }, 50); });
+</script></body></html>

@@ -267,20 +267,22 @@ object LinkedInRunner {
         val missing = r.optJSONArray("missing")
         if (missing != null && missing.length() > 0) throw NeedsAnswer((0 until missing.length()).joinToString("; ") { missing.getString(it) }.take(180))
         val answers = r.optJSONArray("answers") ?: JSONArray()
+        // A link or number the form shows its own way still counts ("linkedin.com/in/x" for "https://www.linkedin.com/in/x/", "3,00,000" for "300000").
+        // A dropdown's value may be read off the screen (LinkedIn 4.1.1283): a misread character or two still counts.
+        fun loose(x: String) = x.trim().lowercase().removePrefix("https://").removePrefix("http://").removePrefix("www.").trimEnd('/').replace(Regex("[\\s,]"), "")
+        fun done(f: LiScreen.Field, answer: String, v: String) = v.equals(answer, true) || (v.isNotEmpty() && loose(v) == loose(answer)) ||
+            (f.kind == "select" && (v.contains(answer, true) || LiScreen.nearlySame(v, answer))) ||
+            (f.kind == "multi" && answer.split(";").map { it.trim() }.filter { it.isNotEmpty() }.all { a -> v.split(",").any { it.trim().equals(a, true) } }) ||
+            (f.kind == "check" && v.isNotEmpty() && Regex("^(yes|true|agree)$", RegexOption.IGNORE_CASE).matches(answer))
         val want = ArrayList<Pair<LiScreen.Field, String>>()
         for (k in 0 until answers.length()) {
             val a = answers.getJSONObject(k)
             val f = fields.getOrNull(a.optInt("i", -1)) ?: continue
             val answer = a.optString("answer")
-            if (answer.isNotEmpty() && answer != f.value) want.add(Pair(f, answer))
+            if (answer.isNotEmpty() && !done(f, answer, f.value)) want.add(Pair(f, answer))
         }
         // Like a person: from the top, answer each question as it comes into view, check it right there, then scroll on a little.
         // One pass down the page (a second only for what did not stick), never back to the top for every question.
-        // A link or number the form shows its own way still counts ("linkedin.com/in/x" for "https://www.linkedin.com/in/x/", "3,00,000" for "300000").
-        fun loose(x: String) = x.trim().lowercase().removePrefix("https://").removePrefix("http://").removePrefix("www.").trimEnd('/').replace(Regex("[\\s,]"), "")
-        fun done(f: LiScreen.Field, answer: String, v: String) = v.equals(answer, true) || (v.isNotEmpty() && loose(v) == loose(answer)) || (f.kind == "select" && v.contains(answer, true)) ||
-            (f.kind == "multi" && answer.split(";").map { it.trim() }.filter { it.isNotEmpty() }.all { a -> v.split(",").any { it.trim().equals(a, true) } }) ||
-            (f.kind == "check" && v.isNotEmpty() && Regex("^(yes|true|agree)$", RegexOption.IGNORE_CASE).matches(answer))
         var todo: MutableList<Pair<LiScreen.Field, String>> = want.toMutableList()
         // Which questions were ever found on screen again, and what the screen showed instead (a box whose label is read differently
         // the second time, e.g. off the screenshot, is silently skipped otherwise).
@@ -299,7 +301,7 @@ object LinkedInRunner {
                     delay(humanPause())
                     val now = LiScreen.fields().let { v -> v.firstOrNull { it.label == f.label } ?: v.firstOrNull { LiScreen.sameLabel(it.label, f.label) } }
                     if (now == null || done(f, answer, now.value)) todo.remove(Pair(f, answer))
-                    else lw("did not stick: ${f.label.take(40)}→$answer (now “${now.value}”)")
+                    else lw("did not stick: ${f.label.take(40)}→$answer (now “${now.value}”)" + if (f.kind == "select") " | ${LiScreen.describe(now.node)}" else "")
                 }
                 if (todo.isEmpty() || !LiScreen.scrollDownChecked()) break
                 delay(humanPause())

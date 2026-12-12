@@ -381,6 +381,7 @@ router.use(require("./homeRoom"));
 router.use(require("./wa"));
 router.use(require("./linkedin"));
 router.use(require("./linkedinGmail"));
+router.use(require("./jobsAutopilot"));
 router.use(require("./dealMl"));
 router.use(require("./groqPool"));
 router.use(require("./sms"));

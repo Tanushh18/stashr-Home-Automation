@@ -1,0 +1,355 @@
+/*
+ * The application tracker's state machine, the laptop worker's work queue, and the submit fence.
+ *
+ *   create(owner, postingId, opts)        idempotent: the same apply URL is one application; the same opening found on another source
+ *                                         (or already applied to through LinkedIn / Naukri) is refused as a duplicate
+ *   claim(owner, worker)                  the next ready_to_apply application, leased to one worker for LEASE_MS
+ *   progress(owner, id, worker, report)   what the worker filled on a page (values of sensitive fields are masked before storing)
+ *   reachedReview(...)                    the form is complete and the worker is on the final page: auto-submit only if every rule passes
+ *   approve(owner, id, hash)              you approved exactly the reviewed state (the hash of fields + answers + resume)
+ *   submitIntent(owner, id, worker, hash) THE FENCE: an atomic, one-time switch to "submitting" right before Submit is clicked
+ *   submitted / unconfirmed / fail        the outcome, with evidence
+ *   recover(now)                          leases that expired go back in line; an interrupted submit becomes submission_unconfirmed
+ *   setStatus(owner, id, status)          your own moves (interview, rejected, offer...)
+ */
+const mongoose = require("mongoose");
+const JobApplication = require("../../models/jobApplication");
+const JobPosting = require("../../models/jobPosting");
+const LiJob = require("../../models/liJob");
+const LiQuestion = require("../../models/liQuestion");
+const { canonicalUrl, sha, fingerprint, normTitle, normCompany } = require("./text");
+const { resumeForJob } = require("./profile");
+
+const LEASE_MS = 15 * 60 * 1000;
+const MAX_ATTEMPTS = 3;
+const MAX_LOGS = 200;
+const ACTIVE = ["shortlisted", "matching", "ready_to_apply", "filling", "needs_input", "awaiting_approval", "submitting"];
+const DONE = ["submitted", "submission_unconfirmed", "assessment_received", "interview", "offer_received", "selected"];
+
+/** Allowed moves. `user` moves come from the website; `worker` moves from the laptop worker; `system` from the scheduler. */
+const MOVES = {
+    discovered: { user: ["shortlisted", "ready_to_apply", "withdrawn"] },
+    shortlisted: { user: ["matching", "ready_to_apply", "withdrawn"] },
+    matching: { user: ["ready_to_apply", "shortlisted", "withdrawn"], system: ["ready_to_apply", "shortlisted"] },
+    ready_to_apply: { user: ["shortlisted", "withdrawn"], worker: ["filling"] },
+    filling: { worker: ["needs_input", "awaiting_approval", "submitting", "failed", "ready_to_apply"], system: ["ready_to_apply", "failed"], user: ["withdrawn"] },
+    needs_input: { user: ["ready_to_apply", "withdrawn"], system: ["ready_to_apply"] },
+    awaiting_approval: { user: ["ready_to_apply", "withdrawn"], worker: ["submitting", "filling", "failed", "needs_input"], system: ["ready_to_apply"] },
+    submitting: { worker: ["submitted", "submission_unconfirmed", "failed"], system: ["submission_unconfirmed"] },
+    submitted: { user: ["assessment_received", "interview", "rejected", "offer_received", "withdrawn"], system: ["assessment_received", "interview", "rejected", "offer_received"] },
+    submission_unconfirmed: { user: ["submitted", "assessment_received", "interview", "rejected", "withdrawn", "ready_to_apply"], system: ["submitted", "assessment_received", "interview", "rejected", "offer_received"] },
+    assessment_received: { user: ["interview", "rejected", "offer_received", "withdrawn"], system: ["interview", "rejected", "offer_received"] },
+    interview: { user: ["offer_received", "rejected", "selected", "withdrawn", "assessment_received"], system: ["offer_received", "rejected", "assessment_received"] },
+    offer_received: { user: ["selected", "rejected", "withdrawn"], system: [] },
+    selected: { user: ["withdrawn"] },
+    rejected: { user: ["interview", "withdrawn"] },
+    withdrawn: { user: ["shortlisted"] },
+    failed: { user: ["ready_to_apply", "withdrawn"], system: ["ready_to_apply"] }
+};
+const canMove = (from, to, actor) => Boolean(((MOVES[from] || {})[actor] || []).includes(to));
+
+const err = (status, message, code = "") => Object.assign(new Error(message), { status, code });
+const logLine = (level, step, msg) => ({ at: new Date(), level, step: String(step).slice(0, 40), msg: String(msg).slice(0, 500) });
+
+/** Masks values the tracker should not keep in plain text (contact details, money, eligibility). */
+function maskValue(field) {
+    const v = String(field.value ?? "");
+    if (!v) return "";
+    if (["identity"].includes(field.category) && /@|\d{6,}/.test(v)) return v.replace(/^(.{2}).*(.{2})$/, "$1…$2");
+    if (field.sensitive || ["compensation", "legal"].includes(field.category)) return "•••";
+    return v.slice(0, 200);
+}
+
+/** The hash you approve: everything that would be sent (labels, values, resume). A change after approval needs approval again. */
+function reviewHash({ fields = [], resumeSha = "" }) {
+    const norm = fields.filter((f) => f.action === "fill" || f.action === "upload_resume").map((f) => `${f.key}|${f.label}|${f.action}|${f.value ?? ""}`).sort();
+    return sha(JSON.stringify([norm, resumeSha])).slice(0, 24);
+}
+
+async function log(id, level, step, msg) {
+    await JobApplication.updateOne({ _id: id }, { $push: { logs: { $each: [logLine(level, step, msg)], $slice: -MAX_LOGS } } });
+}
+
+/** Moves an application, checking the move is allowed for the actor. `extra` is merged into $set. Atomic on the current status. */
+async function move(owner, id, to, actor, { extra = {}, note = "", from = null } = {}) {
+    const app = await JobApplication.findOne({ _id: id, owner }).select("status").lean();
+    if (!app) throw err(404, "Unknown application.");
+    const cur = from || app.status;
+    if (cur !== app.status) throw err(409, `The application is ${app.status}, not ${cur}.`, "stale");
+    if (!canMove(cur, to, actor)) throw err(409, `Cannot move from ${cur} to ${to} (${actor}).`, "bad_move");
+    const res = await JobApplication.findOneAndUpdate({ _id: id, owner, status: cur },
+        { $set: { status: to, statusAt: new Date(), ...extra }, $push: { logs: { $each: [logLine("info", "status", `${cur} → ${to}${note ? `: ${note}` : ""}`)], $slice: -MAX_LOGS } } },
+        { returnDocument: "after" });
+    if (!res) throw err(409, "The application changed meanwhile; reload.", "stale");
+    if (res.posting && ["submitted", "submission_unconfirmed"].includes(to)) await JobPosting.updateOne({ _id: res.posting }, { $set: { status: "applied" } });
+    return res;
+}
+
+/** Already applied (or applying) to the same opening, here or through the LinkedIn / Naukri appliers? -> the reason, or "". */
+async function duplicateOf(owner, { company, title, location, applyUrl }, exceptId = null) {
+    const dedupeKey = fingerprint({ company, title, location });
+    const same = await JobApplication.findOne({ owner, dedupeKey, status: { $in: [...ACTIVE, ...DONE] }, ...(exceptId ? { _id: { $ne: exceptId } } : {}) }).select("_id status company title").lean();
+    if (same) return `Already tracked (${same.status}): ${same.title} at ${same.company}.`;
+    const key = canonicalUrl(applyUrl);
+    if (key) {
+        const byUrl = await JobApplication.findOne({ owner, idempotencyKey: sha(`${owner}|${key}`), ...(exceptId ? { _id: { $ne: exceptId } } : {}) }).select("_id status").lean();
+        if (byUrl) return `This apply page is already tracked (${byUrl.status}).`;
+    }
+    // The tablet appliers key jobs by title + company; an applied LinkedIn / Naukri job is the same opening.
+    const li = await LiJob.findOne({ owner, key: require("../linkedin").keyOf(title, company), status: { $in: ["applied", "applying", "acked"] } }).select("platform status").lean();
+    if (li) return `Already applied through ${li.platform} (${li.status}).`;
+    const loose = await LiJob.find({ owner, status: "applied" }).select("title company").limit(2000).lean();
+    if (loose.some((j) => normCompany(j.company) === normCompany(company) && normTitle(j.title) === normTitle(title))) return "Already applied to this role at this company through LinkedIn / Naukri.";
+    return "";
+}
+
+async function create(owner, postingId, { mode = "assisted", status = "ready_to_apply", force = false, categories = {} } = {}) {
+    const p = await JobPosting.findOne({ _id: postingId, owner }).lean();
+    if (!p) throw err(404, "Unknown posting.");
+    const target = p.dupOf ? await JobPosting.findOne({ _id: p.dupOf, owner }).lean() || p : p;
+    const applyUrl = target.applyUrl || target.url;
+    const key = canonicalUrl(applyUrl);
+    if (!key) throw err(400, "The posting has no apply URL.");
+    const idempotencyKey = sha(`${owner}|${key}`);
+    const existing = await JobApplication.findOne({ owner, idempotencyKey }).lean();
+    if (existing) return { application: existing, created: false };
+    if (!force) {
+        const dup = await duplicateOf(owner, target);
+        if (dup) throw err(409, dup, "duplicate");
+        // CAPTCHA / bot-check / sign-in sites are left alone (you apply there yourself).
+        const left = await require("./siteGate").blockedReason(owner, target);
+        if (left) throw err(409, left, "site_left_alone");
+    }
+    const resume = await resumeForJob(owner, target.title, categories);
+    try {
+        const doc = await JobApplication.create({
+            owner, posting: target._id, company: target.company, title: target.title, location: target.location, country: target.country,
+            url: target.url, applyUrl, ats: target.ats, source: target.source, status, mode, idempotencyKey,
+            dedupeKey: fingerprint(target), matchScore: target.matchScore, matchWhy: target.match ? target.match.why : "",
+            resume: resume ? resume._id : null, resumeFileName: resume ? resume.fileName : "",
+            nextAction: status === "ready_to_apply" ? "Waiting for the laptop worker" : "Review and queue",
+            logs: [logLine("info", "created", `Tracked from ${target.source} (${target.ats}); score ${target.matchScore ?? "n/a"}`)]
+        });
+        await JobPosting.updateOne({ _id: target._id }, { $set: { status: "applying" } });
+        return { application: doc.toObject(), created: true };
+    } catch (e) {
+        if (e && e.code === 11000) return { application: await JobApplication.findOne({ owner, idempotencyKey }).lean(), created: false };
+        throw e;
+    }
+}
+
+/** The next application for this worker: one at a time per account, oldest first; a lease stops two workers taking the same one. */
+async function claim(owner, worker, { now = Date.now(), ats = null, id = null } = {}) {
+    const busy = await JobApplication.findOne({ owner, status: { $in: ["filling", "submitting"] }, "lease.until": { $gt: new Date(now) }, "lease.worker": { $ne: worker } }).select("_id").lean();
+    if (busy) return null;
+    // An approved application waiting for its submit, or one this worker was filling (a restart), comes first.
+    const q = { owner, $or: [
+        { status: "ready_to_apply", attempts: { $lt: MAX_ATTEMPTS } },
+        { status: "awaiting_approval", "approval.approvedAt": { $ne: null }, "submission.intentAt": null },
+        { status: "filling", "lease.worker": worker }
+    ] };
+    if (ats) q.ats = { $in: ats };
+    if (id) q._id = id;                       // the one the server sent to the tablet (utils/jobs/tablet.js)
+    const app = await JobApplication.findOneAndUpdate(q,
+        { $set: { "lease.worker": worker, "lease.until": new Date(now + LEASE_MS) }, $inc: { attempts: 1 } },
+        { sort: { status: 1, updatedAt: 1 }, returnDocument: "after" });
+    if (!app) return null;
+    if (app.status === "ready_to_apply") {
+        await JobApplication.updateOne({ _id: app._id }, { $set: { status: "filling", statusAt: new Date(now), nextAction: worker === "tablet" ? "Filling on the tablet" : "Filling on the laptop" }, $push: { logs: { $each: [logLine("info", "status", `ready_to_apply → filling (worker ${worker}, attempt ${app.attempts})`)], $slice: -MAX_LOGS } } });
+        app.status = "filling";
+    }
+    return app.toObject();
+}
+
+async function leased(owner, id, worker) {
+    const app = await JobApplication.findOne({ _id: id, owner });
+    if (!app) throw err(404, "Unknown application.");
+    if (app.lease.worker !== worker) throw err(409, "This application is leased to another worker.", "not_leased");
+    return app;
+}
+
+async function heartbeat(owner, id, worker, now = Date.now()) {
+    const r = await JobApplication.updateOne({ _id: id, owner, "lease.worker": worker }, { $set: { "lease.until": new Date(now + LEASE_MS) } });
+    return r.matchedCount > 0;
+}
+
+/** The worker's report of one page: fields with what was filled, errors, the step. */
+async function progress(owner, id, worker, report = {}) {
+    const app = await leased(owner, id, worker);
+    const fields = (report.fields || []).slice(0, 120).map((f) => ({
+        key: String(f.key || "").slice(0, 120), label: String(f.label || "").slice(0, 200), kind: String(f.kind || ""), required: Boolean(f.required), section: String(f.section || "").slice(0, 80),
+        value: maskValue(f), source: String(f.source || ""), confidence: Number(f.confidence) || 0, verified: Boolean(f.verified), ok: f.ok !== false, note: String(f.note || f.reason || "").slice(0, 200)
+    }));
+    const set = {
+        "progress.step": String(report.step || "").slice(0, 80), "progress.stepIndex": Number(report.stepIndex) || 0, "progress.fields": fields,
+        "progress.filled": fields.filter((f) => f.ok && f.value).length, "progress.required": fields.filter((f) => f.required).length,
+        "progress.missingRequired": (report.missingRequired || []).slice(0, 40).map((x) => String(x).slice(0, 160)),
+        "progress.validationErrors": (report.validationErrors || []).slice(0, 40).map((x) => String(x).slice(0, 200)),
+        "progress.resumeUploaded": Boolean(report.resumeUploaded), "progress.resumeShownAs": String(report.resumeShownAs || "").slice(0, 160),
+        "progress.blockers": (report.blockers || []).slice(0, 20).map((b) => ({ kind: String(b.kind || ""), text: String(b.text || "").slice(0, 200) })),
+        "progress.at": new Date(), "lease.until": new Date(Date.now() + LEASE_MS)
+    };
+    await JobApplication.updateOne({ _id: app._id }, { $set: set, $addToSet: { "progress.stepsSeen": String(report.step || "").slice(0, 80) }, $push: { logs: { $each: [logLine((report.validationErrors || []).length ? "warn" : "info", "page", `${report.step || "page"}: ${set["progress.filled"]} filled, ${set["progress.missingRequired"].length} required missing${set["progress.validationErrors"].length ? `, errors: ${set["progress.validationErrors"].slice(0, 3).join("; ")}` : ""}`)], $slice: -MAX_LOGS } } });
+    return { ok: true };
+}
+
+/** Why automatic submission is not allowed for this application ([] = allowed). Every rule from the spec, checked on the server. */
+async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers = [], missingRequired = [], validationErrors = [], resumeUploaded = false } = {}) {
+    const b = [];
+    if (settings.mode !== "auto") b.push("Mode is assisted.");
+    if (!settings.autoSubmitEnabled) b.push("Automatic submission is switched off.");
+    if (app.mode !== "auto") b.push("This application was queued for assisted review.");
+    const posting = app.posting ? await JobPosting.findById(app.posting).select("matchScore match company").lean() : null;
+    if (!posting || posting.matchScore === null || posting.matchScore < settings.minScore) b.push(`Match score ${posting ? posting.matchScore : "n/a"} is below your minimum ${settings.minScore}.`);
+    if (posting && (posting.match && posting.match.flags || []).some((f) => ["work_authorisation", "seniority", "prompt_injection", "avoided_title"].includes(f.kind))) b.push("The match has flags that need your eyes (eligibility, seniority, avoided title or suspicious text).");
+    if ((settings.preferences.excludedCompanies || []).some((c) => normCompany(c) === normCompany(app.company))) b.push("Company is excluded.");
+    const dup = await duplicateOf(app.owner, app, app._id);
+    if (dup) b.push(`Duplicate: ${dup}`);
+    if (missingRequired.length) b.push(`${missingRequired.length} required field(s) are empty.`);
+    if (validationErrors.length) b.push("The form shows validation errors.");
+    if (!resumeUploaded) b.push("The resume upload was not verified on the page.");
+    if (fields.some((f) => (f.action === "fill") && !f.verified)) b.push("Some answers are not grounded in verified facts.");
+    if (fields.some((f) => f.action === "manual")) b.push("Some fields need you.");
+    for (const x of answerBlockers) b.push(x);
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const sentToday = await JobApplication.countDocuments({ owner: app.owner, appliedAt: { $gte: today } });
+    if (sentToday >= settings.dailyLimit) b.push(`Daily limit of ${settings.dailyLimit} reached.`);
+    return [...new Set(b)];
+}
+
+/**
+ * The worker reached the final review page with everything filled. -> { action: "submit" | "wait_approval" | "needs_input", hash, blockers }
+ * The worker submits only on "submit"; otherwise it waits (assisted) or stops (needs_input).
+ */
+async function reachedReview(owner, id, worker, { fields = [], answerBlockers = [], missingRequired = [], validationErrors = [], resumeUploaded = false, resumeSha = "", pendingQuestions = [], settings }) {
+    const app = await leased(owner, id, worker);
+    const hash = reviewHash({ fields, resumeSha });
+    if (pendingQuestions.length || missingRequired.length) {
+        await move(owner, id, "needs_input", "worker", { from: app.status, extra: { pendingQuestions, "progress.reviewHash": hash, nextAction: `Answer ${pendingQuestions.length || missingRequired.length} question(s)`, "lease.until": null, "lease.worker": "" }, note: `${pendingQuestions.length} question(s) need you` });
+        return { action: "needs_input", hash, blockers: missingRequired.map((m) => `Missing: ${m}`) };
+    }
+    // Already approved for exactly this state: go.
+    if (app.approval && app.approval.approvedAt && app.approval.approvedHash === hash) return { action: "submit", hash, blockers: [] };
+    const blockers = await autoSubmitBlockers(app.toObject(), settings, { fields, answerBlockers, missingRequired, validationErrors, resumeUploaded });
+    if (!blockers.length) {
+        // Auto-submit is granted for exactly this reviewed state; submitIntent(auto) checks the same hash.
+        await JobApplication.updateOne({ _id: id }, { $set: { "progress.reviewHash": hash, "progress.autoGrantedHash": hash } });
+        return { action: "submit", hash, blockers: [], auto: true };
+    }
+    // You approve in Telegram (utils/jobs/telegramApproval.js): one message per filled form; a form that changed gets a new one.
+    const askAgain = app.status !== "awaiting_approval" || (app.progress && app.progress.reviewHash !== hash);
+    if (app.status !== "awaiting_approval") {
+        await move(owner, id, "awaiting_approval", "worker", { from: app.status, extra: { "progress.reviewHash": hash, "approval.requestedAt": new Date(), "approval.approvedAt": null, "approval.approvedHash": "", nextAction: "Approve it in Telegram (✅ Submit)" }, note: blockers.slice(0, 3).join(" ") });
+    } else await JobApplication.updateOne({ _id: id }, { $set: { "progress.reviewHash": hash } });
+    if (askAgain) require("./telegramApproval").ask(owner, id).catch(() => {});
+    return { action: "wait_approval", hash, blockers };
+}
+
+async function approve(owner, id, hash, who = "web") {
+    const app = await JobApplication.findOne({ _id: id, owner }).lean();
+    if (!app) throw err(404, "Unknown application.");
+    if (app.status !== "awaiting_approval") throw err(409, `Only an application awaiting approval can be approved (it is ${app.status}).`);
+    if (!hash || hash !== app.progress.reviewHash) throw err(409, "The form changed since you looked at it: reload the review.", "hash_mismatch");
+    await JobApplication.updateOne({ _id: id, owner, status: "awaiting_approval" }, { $set: { "approval.approvedAt": new Date(), "approval.approvedHash": hash, "approval.approvedBy": who, nextAction: "Approved: the worker submits it" }, $push: { logs: { $each: [logLine("info", "approval", `Approved by ${who} (review ${hash})`)], $slice: -MAX_LOGS } } });
+    return { ok: true };
+}
+
+/**
+ * THE FENCE. Succeeds exactly once per application: sets submission.intentAt atomically, only when the state is right and the
+ * hash is the approved one (or auto-submit was granted for it by reachedReview). After this the worker may click Submit ONCE.
+ */
+async function submitIntent(owner, id, worker, { hash, auto = false } = {}) {
+    const q = { _id: id, owner, "lease.worker": worker, "submission.intentAt": null, status: { $in: auto ? ["filling", "awaiting_approval"] : ["awaiting_approval"] } };
+    if (!auto) { q["approval.approvedAt"] = { $ne: null }; q["approval.approvedHash"] = hash; }
+    if (auto) q["progress.autoGrantedHash"] = hash;
+    const app = await JobApplication.findOneAndUpdate(q, { $set: { status: "submitting", statusAt: new Date(), "submission.intentAt": new Date(), "submission.intentHash": hash, "submission.intentBy": worker, "submission.auto": Boolean(auto), nextAction: "Submitting" }, $push: { logs: { $each: [logLine("info", "fence", `Submit intent granted (${auto ? "auto" : "approved"}, ${hash})`)], $slice: -MAX_LOGS } } }, { returnDocument: "after" });
+    if (!app) {
+        const cur = await JobApplication.findOne({ _id: id, owner }).select("status submission approval progress.reviewHash progress.autoGrantedHash").lean();
+        const approved = Boolean(cur && cur.approval && cur.approval.approvedAt);
+        const why = !cur ? "unknown application"
+            : cur.submission && cur.submission.intentAt ? "a submit was already attempted (never repeated)"
+            : auto ? (cur.progress && cur.progress.autoGrantedHash === hash ? `status is ${cur.status}` : "automatic submission was not granted for this form")
+            : cur.status !== "awaiting_approval" ? `status is ${cur.status}`
+            : !approved ? "not approved"
+            : "the approved review does not match this form";
+        return { ok: false, reason: why };
+    }
+    return { ok: true };
+}
+
+async function submitted(owner, id, worker, { evidence = {}, confirmed = true } = {}) {
+    const app = await leased(owner, id, worker);
+    if (app.status !== "submitting") throw err(409, `Not submitting (it is ${app.status}).`);
+    const ev = { kind: String(evidence.kind || ""), url: String(evidence.url || "").slice(0, 500), text: String(evidence.text || "").slice(0, 400), applicationId: String(evidence.applicationId || "").slice(0, 80), screenshot: String(evidence.screenshot || "").slice(0, 300) };
+    const to = confirmed && (ev.text || ev.applicationId || ev.kind === "url") ? "submitted" : "submission_unconfirmed";
+    const res = await move(owner, id, to, "worker", { from: "submitting", extra: { "submission.clickedAt": new Date(), "submission.confirmedAt": to === "submitted" ? new Date() : null, "submission.evidence": ev, "submission.outcome": to === "submitted" ? "confirmed" : "unconfirmed", appliedAt: new Date(), followUpAt: new Date(Date.now() + 7 * 86400000), nextAction: to === "submitted" ? "Wait for a reply (follow up in 7 days)" : "Check the company site or your email: confirmation was not seen", "lease.worker": "", "lease.until": null }, note: to === "submitted" ? `confirmed by ${ev.kind}` : "no confirmation evidence" });
+    return res;
+}
+
+/** What you do next when the worker stops (shown on the Hub). The worker never gets past these checks itself. */
+const NEXT_STEP = {
+    captcha: "The form has a CAPTCHA: open it and apply yourself (the worker never solves these).",
+    captcha_invisible: "The form has a hidden human check: open it and apply yourself.",
+    access_denied: "The site's bot protection blocked the browser: apply yourself on the site.",
+    login_required: "The site wants you to sign in or create an account: do that yourself on the laptop, then retry.",
+    mfa: "The site asked for a sign-in code: enter it yourself, then retry.",
+    email_code: "The site sent a code by email: enter it yourself, then retry.",
+    already_applied: "The site says you already applied for this job.",
+    application_cap: "The site's limit on applications was reached.",
+    closed: "The job is no longer open.",
+    not_found: "The job page was not found: check the link.",
+    error_page: "The page did not open: check the link, then retry.",
+    unsupported: "This form is not supported yet: apply yourself.",
+    fill_failed: "Some fields could not be filled: see the log, then retry.",
+    rejected_on_submit: "The site showed an error after Submit: check the form yourself.",
+    already_clicked: "Submit had already been clicked once: check whether it went through."
+};
+const nextStepFor = (category) => NEXT_STEP[category] || `Needs your attention (${category}).`;
+
+async function fail(owner, id, worker, { category = "error", message = "", retry = false } = {}) {
+    const app = await leased(owner, id, worker);
+    // A failure after the fence can never be retried automatically: the click may have gone through.
+    if (app.status === "submitting") return move(owner, id, "submission_unconfirmed", "worker", { from: "submitting", extra: { error: { category, message: String(message).slice(0, 400), at: new Date() }, "submission.outcome": "error", nextAction: "Check whether it was submitted", "lease.worker": "", "lease.until": null }, note: `error during submit: ${message}` });
+    // A CAPTCHA / bot check / sign-in / emailed code: never retried, and the site is left alone from now on.
+    const gate = require("./siteGate");
+    const leave = Boolean(gate.LEAVE[category]);
+    if (leave) await gate.remember(owner, app.applyUrl || app.url, category);
+    const to = retry && !leave && app.attempts < MAX_ATTEMPTS ? "ready_to_apply" : "failed";
+    return move(owner, id, to, "worker", { from: app.status, extra: { error: { category, message: String(message).slice(0, 400), at: new Date() }, nextAction: to === "failed" ? nextStepFor(category) + (leave ? " Autopilot leaves this site from now on." : "") : "Retrying", "lease.worker": "", "lease.until": null }, note: `${category}: ${message}` });
+}
+
+/** The tablet gave the screen back (a WhatsApp reminder needed it) before Submit: back in line, without using up an attempt. */
+async function release(owner, id, worker, { reason = "" } = {}) {
+    const app = await leased(owner, id, worker);
+    if (app.status !== "filling") return app.toObject();
+    return move(owner, id, "ready_to_apply", "worker", { from: "filling", extra: { attempts: Math.max(0, (app.attempts || 1) - 1), tabletSentAt: null, nextAction: "Back in line", "lease.worker": "", "lease.until": null }, note: `released: ${String(reason || "the tablet was needed").slice(0, 200)}` });
+}
+
+/** Expired leases go back in line; an interrupted submit is never retried. Questions you answered release their applications. */
+async function recover(now = Date.now()) {
+    const expired = new Date(now);
+    const stuckSubmit = await JobApplication.find({ status: "submitting", "lease.until": { $lt: expired } }).select("_id owner").lean();
+    for (const a of stuckSubmit) await move(a.owner, a._id, "submission_unconfirmed", "system", { from: "submitting", extra: { "submission.outcome": "interrupted", nextAction: "The worker stopped while submitting: check whether it went through", "lease.worker": "", "lease.until": null }, note: "lease expired during submit" }).catch(() => {});
+    const stuck = await JobApplication.find({ status: "filling", "lease.until": { $lt: expired } }).select("_id owner attempts").lean();
+    for (const a of stuck) await move(a.owner, a._id, a.attempts >= MAX_ATTEMPTS ? "failed" : "ready_to_apply", "system", { from: "filling", extra: { "lease.worker": "", "lease.until": null, ...(a.attempts >= MAX_ATTEMPTS ? { error: { category: "worker_lost", message: "The worker stopped reporting 3 times", at: new Date() } } : {}) }, note: "lease expired (worker stopped)" }).catch(() => {});
+    // Applications waiting for answers you have now given.
+    const waiting = await JobApplication.find({ status: "needs_input" }).select("_id owner pendingQuestions").lean();
+    let released = 0;
+    for (const a of waiting) {
+        const ids = (a.pendingQuestions || []).map((q) => q.questionId).filter(Boolean);
+        if (!ids.length) continue;
+        const open = await LiQuestion.countDocuments({ _id: { $in: ids }, status: "pending" });
+        if (!open) { await move(a.owner, a._id, "ready_to_apply", "system", { from: "needs_input", extra: { pendingQuestions: [], attempts: 0, nextAction: "Waiting for the laptop worker" }, note: "your answers arrived" }).catch(() => {}); released++; }
+    }
+    return { submitInterrupted: stuckSubmit.length, requeued: stuck.length, released };
+}
+
+async function setStatus(owner, id, to, { note = "" } = {}) {
+    const extra = {};
+    if (to === "ready_to_apply") Object.assign(extra, { attempts: 0, error: null, "approval.approvedAt": null, "approval.approvedHash": "", nextAction: "Waiting for the laptop worker" });
+    if (to === "submitted") Object.assign(extra, { "submission.outcome": "confirmed_by_you", "submission.confirmedAt": new Date() });
+    if (to === "withdrawn") Object.assign(extra, { "lease.worker": "", "lease.until": null });
+    return move(owner, id, to, "user", { extra, note: note || "changed on the website" });
+}
+
+module.exports = { MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

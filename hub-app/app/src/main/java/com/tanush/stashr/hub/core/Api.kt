@@ -68,6 +68,17 @@ class Api(ctx: Context) {
         } finally { c.disconnect() }
     }
 
+    /** A GET whose answer is a file (the resume for a job form): the bytes and the response headers asked for (lower-case names). */
+    fun getBytes(path: String, headers: List<String> = emptyList(), timeoutMs: Int = 40000): Pair<ByteArray, Map<String, String>> = failover {
+        val c = open(path, "GET", true, timeoutMs)
+        try {
+            c.setRequestProperty("Accept", "*/*")
+            val code = c.responseCode
+            if (code !in 200..299) { read(c); throw ApiError(code, "The server answered HTTP $code.") }
+            val bytes = c.inputStream.use { it.readBytes() }
+            Pair(bytes, headers.associateWith { (c.getHeaderField(it) ?: "") })
+        } finally { c.disconnect() }
+    }
     /** A POST whose answer is a file (Jarvis's voice): the bytes, or null when the server answers 204 (no voice trained yet). */
     fun postBytes(path: String, body: JSONObject, timeoutMs: Int = 40000): ByteArray? = failover {
         val c = open(path, "POST", true, timeoutMs)

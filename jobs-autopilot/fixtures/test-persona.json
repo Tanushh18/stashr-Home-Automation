@@ -1,0 +1,22 @@
+{
+  "firstName": "Testa",
+  "lastName": "Candidate",
+  "email": "testa.candidate@example.com",
+  "phone": "+91 90000 12345",
+  "phoneCountryCode": "+91",
+  "city": "Bengaluru",
+  "country": "India",
+  "location": "Bengaluru, India",
+  "linkedin": "https://www.linkedin.com/in/example-test-candidate",
+  "github": "https://github.com/example-test-candidate",
+  "website": "https://example.com",
+  "currentCompany": "Example Test Company",
+  "currentTitle": "Software Engineer (test)",
+  "school": "Example Institute of Technology",
+  "degree": "B.Tech",
+  "authorisedToWork": true,
+  "needsSponsorship": false,
+  "noticePeriodDays": 30,
+  "yearsExperience": 1,
+  "expectedSalary": "1000000"
+}

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Testco - Data Engineer (Lever-style test form)</title>
+<style>body{font-family:sans-serif;max-width:720px;margin:20px auto}.application-question{margin:14px 0}.application-label{font-weight:600}.error{color:#b00}</style>
+<script src="../common.js"></script></head>
+<body>
+<h2>Data Engineer</h2>
+<form id="application-form" class="application-form" data-sja-ats="lever" novalidate>
+  <h4>Submit your application</h4>
+  <ul>
+   <li class="application-question"><div class="application-label">Resume/CV<span class="required">✱</span></div><div class="application-field"><input type="file" name="resume" id="resume-upload-input" required><span class="filename"></span></div></li>
+   <li class="application-question"><div class="application-label">Full name<span class="required">✱</span></div><div class="application-field"><input type="text" name="name" required></div></li>
+   <li class="application-question"><div class="application-label">Email<span class="required">✱</span></div><div class="application-field"><input type="email" name="email" required></div></li>
+   <li class="application-question"><div class="application-label">Phone</div><div class="application-field"><input type="text" name="phone"></div></li>
+   <li class="application-question"><div class="application-label">Current company</div><div class="application-field"><input type="text" name="org"></div></li>
+   <li class="application-question"><div class="application-label">LinkedIn URL</div><div class="application-field"><input type="text" name="urls[LinkedIn]"></div></li>
+   <li class="application-question"><div class="application-label">Are you authorized to work in India?<span class="required">✱</span></div>
+     <div class="application-field"><ul><li><label><input type="radio" name="auth" value="Yes" required> Yes</label></li><li><label><input type="radio" name="auth" value="No"> No</label></li></ul></div></li>
+   <li class="application-question"><div class="application-label">Which locations are you open to?</div>
+     <div class="application-field"><label><input type="checkbox" name="locs" value="Bengaluru"> Bengaluru</label><label><input type="checkbox" name="locs" value="Pune"> Pune</label><label><input type="checkbox" name="locs" value="Remote"> Remote</label></div></li>
+   <li class="application-question"><div class="application-label">Additional information</div><div class="application-field"><textarea name="comments" maxlength="50"></textarea></div></li>
+  </ul>
+  <div class="captcha-slot"></div>
+  <button type="submit" id="btn-submit">Submit application</button>
+</form>
+<script>
+  const form = document.getElementById("application-form");
+  if (new URLSearchParams(location.search).get("captcha") === "1") form.querySelector(".captcha-slot").innerHTML = '<iframe title="hCaptcha challenge" src="about:blank" width="320" height="90" style="border:1px solid #999"></iframe>';
+  form.resume.addEventListener("change", () => { form.querySelector(".filename").textContent = form.resume.files[0] ? form.resume.files[0].name : ""; });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault(); sja.countSubmit(); sja.clearErrors(form);
+    let ok = true;
+    if (!form.resume.files.length) { sja.markError(form.resume, "Resume required"); ok = false; }
+    for (const n of ["name", "email"]) if (!form[n].value.trim()) { sja.markError(form[n], "Required"); ok = false; }
+    if (!form.querySelector("input[name=auth]:checked")) { sja.markError(form.querySelector("input[name=auth]"), "Please answer"); ok = false; }
+    if (ok) location.href = "thanks.html";
+  });
+</script>
+</body></html>

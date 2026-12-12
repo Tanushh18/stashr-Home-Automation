@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Software Engineer (Workday-style test posting)</title>
+<style>body{font-family:sans-serif;max-width:760px;margin:20px auto}#apply-modal{border:1px solid #888;padding:12px;margin-top:10px}</style></head>
+<body>
+<div data-automation-id="jobPostingHeader"><h2>Software Engineer</h2><p>Testco · Bengaluru</p></div>
+<p>Join our platform team.</p>
+<a href="#" role="button" data-automation-id="adventureButton" onclick="document.getElementById('apply-modal').hidden=false;return false;">Apply</a>
+<div id="apply-modal" hidden>
+  <h3>Start Your Application</h3>
+  <a href="#" role="button" data-automation-id="autofillWithResume">Autofill with Resume</a>
+  <a href="#" role="button" data-automation-id="applyManually" onclick="location.href=(new URLSearchParams(location.search).get('signin')==='1'?'signin.html':'apply.html');return false;">Apply Manually</a>
+</div>
+</body></html>

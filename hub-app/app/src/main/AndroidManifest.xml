@@ -52,6 +52,10 @@
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
 
         <activity android:name=".formagent.FormTestActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <!-- Company-site job forms: the Hub's own browser (jobs/JobFormRunner.kt). Not exported: only the Hub opens it. -->
+        <activity android:name=".jobs.JobFormActivity" android:exported="false" android:launchMode="singleTask" android:showWhenLocked="true" android:turnScreenOn="true"
+            android:excludeFromRecents="true" android:windowSoftInputMode="stateAlwaysHidden|adjustNothing"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation" />
         <activity android:name=".ui.MainActivity" android:exported="true" android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
             <intent-filter>

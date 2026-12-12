@@ -1,0 +1,24 @@
+{
+  "name": "stashr-jobs-autopilot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Stashr Jobs Autopilot laptop worker: fills company job applications (Greenhouse, Lever, Ashby, Workday, SmartRecruiters, generic forms) with Playwright, under the Stashr server's rules.",
+  "type": "module",
+  "scripts": {
+    "worker": "tsx src/cli.ts worker",
+    "setup": "tsx src/cli.ts setup",
+    "dry": "tsx src/cli.ts dry",
+    "scan": "tsx src/cli.ts scan",
+    "fixtures": "node fixtures/serve.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "playwright test"
+  },
+  "engines": { "node": ">=20" },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "^20.17.0",
+    "playwright": "1.63.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

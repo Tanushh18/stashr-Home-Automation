@@ -15,6 +15,7 @@ const liJobSchema = new mongoose.Schema({
     searchLocation: { type: String, default: "" },
     easyApply: { type: Boolean, default: true },
     applyUrl: { type: String, default: "" },              // the company's own apply page, for jobs that leave LinkedIn / Naukri
+    posting: { type: mongoose.Schema.Types.ObjectId, default: null },   // the Jobs Autopilot posting made from that page (utils/jobs/tablet.js)
     jobUrl: { type: String, default: "" },                // the job's own page on LinkedIn (linkedin.com/jobs/view/<id>), when the tablet read it: opens it directly
     score: { type: Number, default: 0 },
     scoreWhy: { type: String, default: "" },

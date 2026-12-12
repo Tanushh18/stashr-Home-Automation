@@ -753,7 +753,7 @@ async function askJarvis(owner, sentence, opts = {}) {
         if (!out || !out.reply) return;
         const owned = await HomeDevice.find({ owner, kind: "hub" }).lean();
         const target = hubsFor(owned, "announce")[0];
-        const busy = target && (target.commands || []).some((c) => ["send_wa", "send_whatsapp", "li_apply", "li_search"].includes(c.type) && (c.status === "pending" || c.status === "sent") && Date.now() - new Date(c.createdAt).getTime() < 15 * 60 * 1000);
+        const busy = target && (target.commands || []).some((c) => ["send_wa", "send_whatsapp", "li_apply", "li_search", "job_apply"].includes(c.type) && (c.status === "pending" || c.status === "sent") && Date.now() - new Date(c.createdAt).getTime() < 15 * 60 * 1000);
         if (target && !busy) await automation.queue(target, "announce", { text: out.reply.slice(0, 200), speak: true });
     };
     const timed = opts.fromHub && !opts.onText;           // a streaming talk never needs the "answer later" path

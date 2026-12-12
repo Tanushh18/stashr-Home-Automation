@@ -18,8 +18,8 @@ const DURABLE = new Set(["remove_movie"]);
  * WARMUP_MS after it comes back online. While it is offline they wait in its queue; when it is back they go one by one, never
  * all at once. Light commands (lights, announcements, volume...) are not held.
  */
-const LINKEDIN_COMMANDS = new Set(["li_search", "li_apply", "nk_search", "nk_apply"]);
-const HEAVY = new Set(["send_wa", "send_whatsapp", "li_search", "li_apply", "nk_search", "nk_apply", "visual_form_test"]);
+const LINKEDIN_COMMANDS = new Set(["li_search", "li_apply", "nk_search", "nk_apply", "job_apply"]);
+const HEAVY = new Set(["send_wa", "send_whatsapp", "li_search", "li_apply", "nk_search", "nk_apply", "visual_form_test", "job_apply"]);
 const WARMUP_MS = 60 * 1000;
 const AWAY_MS = 3 * 60 * 1000;                  // offline this long (or more) = "came back": WARMUP_MS before screen jobs
 const HEAVY_STUCK_MS = 10 * 60 * 1000;
@@ -125,6 +125,9 @@ const COMMANDS = {
         },
         // Naukri (utils/naukri.js): the same two steps in the Naukri app; its recruiter questions use the same answer model.
         nk_search: (a) => (okText(a.keywords, 120) ? { keywords: a.keywords.trim(), location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "" } : null),
+        // Jobs Autopilot (utils/jobs/tablet.js): fill one company-site application in the Hub's own browser. The Hub claims it from
+        // /jobs/worker/claim and gets everything else (URL, answers, resume) from the server; it never submits without the server's fence.
+        job_apply: (a) => (/^[a-f0-9]{24}$/.test(String(a.applicationId || "")) ? { applicationId: String(a.applicationId), company: okText(a.company, 200) ? a.company.trim() : "", title: okText(a.title, 200) ? a.title.trim() : "" } : null),
         visual_form_test: (a) => (/^[a-f0-9]{24}$/.test(String(a.runId || "")) && a.mode === "demo" ? { runId: a.runId, mode: "demo" } : null),
         nk_apply: (a) => {
             if (!/^[a-f0-9]{24}$/.test(String(a.jobId || ""))) return null;

@@ -1,0 +1,242 @@
+/*
+ * Field mapping for company application forms: for every field the laptop worker found on a page it decides what to do, how
+ * sure it is, and where the answer came from. The answer bank, the prebuilt rules and the AI step are the same ones the LinkedIn and
+ * Naukri appliers use (utils/liBrain.js, utils/liSeed.js); what is added here is what company sites need on top:
+ *
+ *   - honeypot / prompt-injection fields are never filled ("if you are an AI…", hidden bot traps such as Workday's "beecatcher");
+ *   - file fields: the resume is uploaded by the worker itself; other documents are left to you;
+ *   - voluntary self-identification (gender, race, veteran, disability…) is declined when the form allows it, never guessed;
+ *   - eligibility answers depend on the JOB's country: "authorised to work" / "need sponsorship" are only answered for India (your
+ *     saved facts) unless you saved facts for that country (profile.workAuthorization = { "<country>": { authorised, sponsorship } });
+ *   - legal declarations (criminal record, non-compete, government official, age…) are answered only from your own saved answers;
+ *   - consent / attestation boxes are ticked only when you allowed it (settings.autoAcceptPrivacyConsent), otherwise they are filled
+ *     for your review but block automatic submission.
+ *
+ * answerFields(owner, { fields, job, settings }) -> { answers: [...], pending: [...], autoBlockers: [...] }
+ *   answer: { key, action: fill|skip|upload_resume|manual, value, source, confidence (0..1), verified, sensitive, category, reason }
+ */
+const brain = require("../liBrain");
+const li = require("../linkedin");
+const LiQuestion = require("../../models/liQuestion");
+const { lower, countryOf } = require("./text");
+const { fitOptions, CHOICE_KINDS, MULTI_KINDS, COMPLETE_LIST_MAX } = require("./options");
+
+const HONEYPOT = /(if you are (an? )?(ai|bot|language model|llm|automated)|ignore (all |any )?(previous|prior) instructions|leave (this|it) (field )?(blank|empty)|do not fill|don'?t fill|bots? only|beecatcher|honeypot|for robots)/i;
+const EEO = /\b(gender|sex\b|pronouns?|race|racial|ethnicity|ethnic|hispanic|latino|veteran|disability|disabled|sexual orientation|transgender|lgbtq?|self[- ]identif|eeo|equal (employment )?opportunity|voluntary (self|disclosure))/i;
+const DECLINE = /(decline|prefer not|don'?t wish|do not wish|not to (answer|say|disclose)|choose not|rather not|i don'?t want)/i;
+const AUTH = /(legally )?(authori[sz]ed|eligible|permitted|entitled) to work|work authori[sz]ation|right to work|work permit|employment eligibility/i;
+const SPONSOR = /sponsor|visa\b|immigration/i;
+const LEGAL = /(criminal|convict|felony|misdemeano|\barrest|offen[cs]e|non[- ]?compete|restrictive covenant|non[- ]?solicit|garden leave|government (official|employee)|public official|politically exposed|debarred|security clearance|\b18 years|at least 18|over the age|date of birth|\bage\b|sanction|export control|embargo|\bofac\b|\bitar\b|\bcitizen(ship)?\b|permanent resident|green card|asylum|refugee)/i;
+const CONSENT = /(consent|i agree|agree to|i accept|accept the|acknowledge|privacy (notice|policy|statement)|data (processing|protection|retention)|terms (and|&) conditions|i certify|i confirm|i declare|attest|true and (accurate|correct)|to the best of my knowledge|gdpr|i have read)/i;
+const MONEY = /(salary|ctc|compensation|pay\b|remuneration|stipend|package)/i;
+const COVER = /cover ?letter/i;
+const RESUME = /\b(resume|résumé|cv|curriculum vitae)\b/i;
+const NAME_PART = { first: /^(legal )?first name|^given name|^forename/i, last: /^(legal )?(last|family|sur) ?name/i, preferred: /^preferred (first )?name|^nick ?name/i, full: /^(your |legal |full |candidate )?(full )?name\b(?! of)|^(your )?(legal |full )?(first and last|first & last|full legal|legal full) name\b|^(your )?legal name\b/i };
+
+const BANK_SOURCES = new Set(["telegram", "web", "learned"]);
+
+/** Form kind -> the answer model's kind (utils/liBrain.js). */
+function brainKind(f) {
+    switch (f.kind) {
+        case "number": return "number";
+        case "select": case "combobox": return "select";
+        case "radio": return "choice";
+        case "checkbox": return "check";
+        case "checkboxes": case "multiselect": return "multi";
+        default: return "text";
+    }
+}
+
+/** Which policy bucket a field label belongs to (most specific first). */
+function categoryOf(f) {
+    const l = `${f.label || ""} ${f.section || ""}`;
+    if (f.honeypot || HONEYPOT.test(l)) return "honeypot";
+    if (f.kind === "file") return COVER.test(l) ? "cover_letter_file" : RESUME.test(l) || /attach|upload/i.test(l) && !/transcript|portfolio|certificate|photo|id proof/i.test(l) ? "resume" : "other_file";
+    // An "I agree / acknowledge" box is consent even inside a "Voluntary Disclosures" section: judged by its own label first.
+    if (f.kind === "checkbox" && CONSENT.test(f.label || "") && !EEO.test(f.label || "")) return "consent";
+    if (EEO.test(l)) return "eeo";
+    if (AUTH.test(l)) return "work_authorisation";
+    if (SPONSOR.test(l)) return "sponsorship";
+    if (LEGAL.test(l)) return "legal";
+    if (f.kind === "checkbox" && CONSENT.test(l)) return "consent";
+    if (CONSENT.test(l) && /^(i |by )/i.test(f.label || "")) return "consent";
+    if (COVER.test(l)) return "cover_letter_text";
+    if (MONEY.test(l)) return "compensation";
+    return "general";
+}
+
+/** Facts that answer identity fields directly (verified: they are your saved profile values). */
+function identityAnswer(f, p) {
+    const label = String(f.label || "").replace(/\*/g, "").trim();
+    const l = lower(label);
+    const t = f.inputType || "";
+    if (NAME_PART.first.test(label)) return p.firstName;
+    if (NAME_PART.last.test(label)) return p.lastName;
+    if (NAME_PART.preferred.test(label)) return p.firstName;
+    if (NAME_PART.full.test(label)) return p.fullName;
+    if (t === "email" || /^(your |primary )?e-?mail( address)?$/.test(l)) return p.email;
+    if (t === "tel" || /^(mobile |cell |contact )?phone( number)?$|^mobile( number)?$/.test(l)) return p.phone;
+    if (/linkedin/.test(l) && (t === "url" || /url|profile|link/.test(l) || l === "linkedin")) return p.linkedin;
+    if (/github/.test(l)) return p.github;
+    if (/^(personal )?(website|portfolio)( url| link)?$|^other website$/.test(l)) return p.portfolio;
+    return null;
+}
+
+/** "Yes"/"No" for a country-dependent eligibility question, or null (= ask you). */
+function eligibility(category, jobCountry, p) {
+    const country = jobCountry || "";
+    if (!country || country === "india") {
+        if (category === "work_authorisation") return p.authorisedToWorkInIndia === true ? "Yes" : p.authorisedToWorkInIndia === false ? "No" : null;
+        if (category === "sponsorship") return p.needsSponsorship === false ? "No" : p.needsSponsorship === true ? "Yes" : null;
+    }
+    const saved = (p.workAuthorization || {})[country];
+    if (!saved) return null;
+    if (category === "work_authorisation" && typeof saved.authorised === "boolean") return saved.authorised ? "Yes" : "No";
+    if (category === "sponsorship" && typeof saved.sponsorship === "boolean") return saved.sponsorship ? "Yes" : "No";
+    return null;
+}
+
+/**
+ * Date inputs need YYYY-MM-DD. A notice-period answer ("30" days) for "earliest start date" becomes today + 30 days (India time);
+ * dd/mm/yyyy becomes ISO. Anything else is left as it is and fails validation (the question then goes to you).
+ */
+function fitDate(value, f, now = new Date()) {
+    if (!(f.inputType === "date" || f.kind === "date")) return value;
+    const s = String(value ?? "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const ist = (d) => new Date(d.getTime() + 330 * 60000).toISOString().slice(0, 10);
+    if (/^\d{1,3}$/.test(s) && /(start|join|available|notice|begin)/i.test(f.label || "")) return ist(new Date(now.getTime() + Number(s) * 86400000));
+    if (/^(yes|immediately|immediate)$/i.test(s) && /(start|join|available)/i.test(f.label || "")) return ist(now);
+    const m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+    if (m && Number(m[2]) <= 12 && Number(m[1]) <= 31) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+    return s;
+}
+
+function validate(value, f) {
+    if (value === null || value === undefined) return { ok: false, why: "no value" };
+    const s = String(value);
+    if (!s.trim()) return { ok: false, why: "empty" };
+    if (f.maxLength && s.length > f.maxLength) return { ok: false, why: `longer than ${f.maxLength} characters` };
+    if (f.inputType === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return { ok: false, why: "not an email address" };
+    if ((f.inputType === "number" || f.kind === "number") && !/^-?\d+(\.\d+)?$/.test(s)) return { ok: false, why: "not a number" };
+    if (f.inputType === "url" && !/^https?:\/\//.test(s)) return { ok: false, why: "not a URL" };
+    if ((f.inputType === "date" || f.kind === "date") && !/^\d{4}-\d{2}-\d{2}$/.test(s)) return { ok: false, why: "not a date" };
+    // Every choice field with a complete option list: the answer must BE one of its options (searchable lists sent cut short are
+    // checked by the worker, which proves its pick on the page).
+    const opts = f.options || [];
+    if (opts.length && opts.length <= COMPLETE_LIST_MAX) {
+        if (CHOICE_KINDS.has(f.kind) && !opts.includes(s)) return { ok: false, why: "not one of the options" };
+        if (MULTI_KINDS.has(f.kind) && !s.split(/\s*,\s*/).every((x) => opts.includes(x) || opts.some((o) => o === s))) return { ok: false, why: "not one of the options" };
+    }
+    return { ok: true };
+}
+
+const out = (f, o) => ({ key: f.key, label: String(f.label || "").slice(0, 300), kind: f.kind, required: Boolean(f.required), action: "fill", value: null, source: "none", confidence: 0, verified: false, sensitive: false, category: "general", reason: "", ...o });
+
+/**
+ * @param fields  [{ key, label, kind, inputType, options, required, placeholder, maxLength, section, honeypot, value }]
+ * @param job     { title, company, country, location }
+ * @param settings JobAutopilotSettings (autoAcceptPrivacyConsent)
+ * @param complete injectable model call (tests); defaults to the server's providers through liBrain
+ */
+async function answerFields(owner, { fields = [], job = {}, settings = {}, complete, remember = true } = {}) {
+    const s = await li.settingsOf(owner);
+    const profile = li.profileOf(s);
+    const bank = await LiQuestion.find({ owner }).lean();
+    const jobCountry = job.country || countryOf(job.location || "");
+    const answers = [], pending = [], autoBlockers = [];
+
+    for (const raw of fields.slice(0, 80)) {
+        const f = { key: String(raw.key || ""), label: String(raw.label || "").slice(0, 400), kind: String(raw.kind || "text"), inputType: String(raw.inputType || ""), options: Array.isArray(raw.options) ? raw.options.slice(0, 60).map(String) : [], required: Boolean(raw.required), maxLength: Number(raw.maxLength) || 0, section: String(raw.section || "").slice(0, 120), honeypot: Boolean(raw.honeypot), value: String(raw.value || "").slice(0, 300) };
+        const category = categoryOf(f);
+        if (category === "honeypot") { answers.push(out(f, { action: "skip", category, reason: "Bot trap / instruction aimed at AI tools: never filled." })); continue; }
+        if (category === "resume") { answers.push(out(f, { action: "upload_resume", category, source: "resume", confidence: 1, verified: true })); continue; }
+        if (category === "cover_letter_file" || category === "other_file") {
+            const a = out(f, { action: f.required ? "manual" : "skip", category, reason: f.required ? "A document other than the resume is required: attach it yourself." : "Optional document: left empty." });
+            answers.push(a); if (f.required) autoBlockers.push(`Required document "${f.label}"`); continue;
+        }
+        // Identity and links: straight from the saved profile.
+        // (A choice field takes it only as one of its own options: an email is never offered to a Yes / No list.)
+        const idRaw = category === "general" ? identityAnswer(f, profile) : null;
+        const idFit = idRaw ? fitOptions(String(idRaw), f) : null;
+        if (idFit && idFit.ok) { answers.push(out(f, { value: String(idFit.value), source: "profile", confidence: 1, verified: true, category: "identity" })); continue; }
+
+        if (category === "eeo") {
+            const decline = f.options.find((o) => DECLINE.test(o));
+            if (decline) answers.push(out(f, { value: decline, source: "policy", confidence: 1, verified: true, category, reason: "Voluntary self-identification: declined." }));
+            else if (!f.required) answers.push(out(f, { action: "skip", category, reason: "Voluntary self-identification left blank." }));
+            else { answers.push(out(f, { action: "manual", category, sensitive: true, reason: "Required self-identification without a decline option: only you can answer." })); autoBlockers.push(`Self-identification "${f.label}"`); }
+            continue;
+        }
+        if (category === "work_authorisation" || category === "sponsorship") {
+            const yn = eligibility(category, jobCountry, profile);
+            const fitYn = yn ? fitOptions(yn, f) : null;
+            const value = fitYn && fitYn.ok ? fitYn.value : null;
+            if (value) answers.push(out(f, { value, source: "profile", confidence: 1, verified: true, sensitive: true, category, reason: `From your saved ${jobCountry || "India"} eligibility facts.` }));
+            else {
+                answers.push(out(f, { action: "manual", sensitive: true, category, reason: `Eligibility for a job in ${jobCountry || "an unstated country"} is not in your saved facts: never guessed.` }));
+                autoBlockers.push(`Eligibility "${f.label}"`);
+                pending.push({ label: f.label, kind: brainKind(f), options: f.options, reason: "eligibility" });
+            }
+            continue;
+        }
+        if (category === "consent") {
+            const value = f.kind === "checkbox" ? "Yes" : (brain.pickOption("Yes", f.options) || brain.pickOption("I agree", f.options) || null);
+            if (!value) { answers.push(out(f, { action: "manual", category, sensitive: true, reason: "Consent wording without a clear accept option." })); autoBlockers.push(`Consent "${f.label}"`); continue; }
+            const allowed = Boolean(settings.autoAcceptPrivacyConsent);
+            answers.push(out(f, { value, source: "policy", confidence: allowed ? 1 : 0.7, verified: allowed, sensitive: true, category, reason: allowed ? "You allowed privacy / consent boxes to be accepted." : "Filled for your review: automatic submission waits for your OK on consents." }));
+            if (!allowed) autoBlockers.push(`Consent "${f.label.slice(0, 80)}" needs your review`);
+            continue;
+        }
+        if (category === "compensation" && jobCountry && jobCountry !== "india") {
+            answers.push(out(f, { action: f.required ? "manual" : "skip", category, sensitive: true, reason: `Salary in another currency (${jobCountry}) is not in your saved facts.` }));
+            if (f.required) { autoBlockers.push(`Salary "${f.label}"`); pending.push({ label: f.label, kind: brainKind(f), options: f.options, reason: "compensation" }); }
+            continue;
+        }
+        if (category === "cover_letter_text") {
+            answers.push(out(f, { action: f.required ? "manual" : "skip", category, reason: f.required ? "A written cover letter is required: generate one on the review screen or write it." : "Optional cover letter left empty." }));
+            if (f.required) autoBlockers.push("Required cover letter");
+            continue;
+        }
+
+        // Everything else: the shared answer model (bank -> rules -> AI, never personal guesses).
+        const bf = { label: f.label, kind: brainKind(f), options: f.options, required: f.required, value: f.value };
+        let r;
+        try { r = await brain.answerField(bf, { profile, bank, complete }); }
+        catch (e) { r = { skip: true, discard: true, reason: `Answer model failed: ${e.message}` }; }
+        if (category === "legal" && r && !r.skip && !BANK_SOURCES.has(r.source)) r = { skip: true, discard: true, reason: "Legal declarations are answered only from your own saved answers." };
+        if (r && !r.skip && r.answer !== undefined && r.answer !== null) {
+            // The field's own option text ("1" → "0-1 years", "B.Tech" → "Bachelor's Degree"); no option meaning it → it goes to you.
+            const fit = fitOptions(String(fitDate(r.answer, f)), f);
+            const value = String(fit.value);
+            const v = fit.ok ? validate(value, f) : { ok: false, why: "not one of the options" };
+            const verified = r.source !== "llm";
+            const conf = r.source === "llm" ? 0.6 : r.source === "learned" ? 0.85 : 1;
+            if (!v.ok) {
+                answers.push(out(f, { action: f.required ? "manual" : "skip", source: r.source, category, reason: `The answer "${value.slice(0, 60)}" does not fit the field (${v.why}).` }));
+                if (f.required) { autoBlockers.push(`"${f.label}" (answer does not fit)`); pending.push({ label: f.label, kind: bf.kind, options: f.options, reason: "invalid" }); }
+                continue;
+            }
+            answers.push(out(f, { value, source: r.source === "seed" ? "profile" : r.source, confidence: conf, verified, sensitive: category === "legal" || category === "compensation", category, reason: r.rule ? `rule ${r.rule}` : r.provider ? `model ${r.provider}` : "" }));
+            if (!verified) autoBlockers.push(`"${f.label.slice(0, 80)}" was answered by the AI model (needs your review)`);
+            continue;
+        }
+        if (f.required) {
+            answers.push(out(f, { action: "manual", category, reason: (r && r.reason) || "No grounded answer: waiting for yours." }));
+            pending.push({ label: f.label, kind: bf.kind, options: f.options, reason: (r && r.reason) || "unknown" });
+            autoBlockers.push(`"${f.label.slice(0, 80)}" has no grounded answer`);
+        } else answers.push(out(f, { action: "skip", category, reason: (r && r.reason) || "Optional field without a grounded answer: left empty." }));
+    }
+
+    // Questions only you can answer go into the shared answer bank (and to Telegram, by the caller).
+    const saved = [];
+    if (remember) {
+        for (const p of pending) {
+            const q = await brain.remember(owner, { label: p.label, kind: p.kind, options: p.options });
+            if (q.status !== "answered") saved.push({ questionId: q._id, text: q.text, kind: q.kind, options: q.options || [], reason: p.reason });
+        }
+    }
+    return { answers, pending: remember ? saved : pending, autoBlockers: [...new Set(autoBlockers)] };
+}
+
+module.exports = { answerFields, categoryOf, identityAnswer, eligibility, validate, fitDate, brainKind, HONEYPOT, EEO, CONSENT };

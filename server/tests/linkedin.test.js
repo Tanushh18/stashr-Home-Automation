@@ -203,6 +203,38 @@ describe("the dispatcher shares the tablet", () => {
         assert.equal(cmd.args.submit, false);                      // a dry run until it is switched to really submit
     });
 
+    test("a new day puts aside yesterday's waiting jobs and searches fresh; a job found again comes back; queued ones stay", async () => {
+        await setup(); await tablet();
+        await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW - 60000) } });      // searched a minute ago
+        const old = new Date(NOW - 26 * 3600e3);
+        const base = { owner, platform: "linkedin", score: 1, attempts: 0, events: [], createdAt: old, updatedAt: old };
+        await LiJob.collection.insertMany([
+            { ...base, key: li.keyOf("Machine Learning Engineer", "Yesterday Co"), title: "Machine Learning Engineer", company: "Yesterday Co", status: "found" },
+            { ...base, key: "old|queued", title: "Data Scientist", company: "Queued Co", status: "queued" }
+        ]);
+        await LiJob.create({ owner, key: "new|found", title: "AI Engineer", company: "Today Co", status: "found", score: 1 });
+        const r = await li.tickOwner(owner, NOW);
+        const by = async (key) => LiJob.findOne({ owner, key }).lean();
+        const OLD = li.keyOf("Machine Learning Engineer", "Yesterday Co");
+        assert.equal((await by(OLD)).status, "skipped");
+        assert.match((await by(OLD)).result, /^Put aside: /);
+        assert.ok(["queued", "applying"].includes((await by("old|queued")).status), "a job you queued yourself stays (and goes first)");
+        assert.equal((await by("old|queued")).result || "", "");
+        assert.equal((await by("new|found")).status, "found", "today's job stays");
+        assert.equal((await LiSettings.findOne({ owner }).lean()).lineDay, "2026-11-28");
+        assert.ok(r.applying || r.searching, JSON.stringify(r));
+        // the same day: nothing more is put aside
+        await LiJob.collection.insertOne({ ...base, key: "old|second", title: "ML Engineer", company: "Second Co", status: "found" });
+        await HomeDevice.updateOne({ owner }, { $set: { "commands.$[].status": "done" } });
+        await li.tickOwner(owner, NOW + 1000);
+        assert.equal((await by("old|second")).status, "found", "only the day's first run puts jobs aside");
+        // today's search finds yesterday's job again: back in line
+        await li.saveFound(owner, { keywords: "ml engineer", location: "Gurugram", jobs: [{ title: "Machine Learning Engineer", company: "Yesterday Co" }] });
+        const back = await by(OLD);
+        assert.equal(back.status, "found");
+        assert.equal(back.result, "");
+    });
+
     test("with 3 or fewer in line, the gap between two applications is used to search again", async () => {
         await setup(); await tablet();
         await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(NOW + 10 * 60000), lastSearchAt: new Date(NOW - 60 * 60000) } });

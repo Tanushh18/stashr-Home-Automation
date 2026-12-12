@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Careers - Platform Engineer (generic test form with every field type)</title>
+<style>body{font-family:sans-serif;max-width:760px;margin:20px auto}.field{margin:12px 0}.error{color:#b00}.trap{position:absolute;left:-10000px;width:1px;height:1px}</style>
+<script src="../common.js"></script></head>
+<body>
+<h1>Platform Engineer</h1>
+<form id="careers" novalidate>
+  <h2>Personal details</h2>
+  <div class="field"><span id="lbl-fname">Given name</span> <span aria-hidden="true">*</span><input aria-labelledby="lbl-fname" name="given" required></div>
+  <div class="field"><label>Family name * <input name="family" required></label></div>
+  <div class="field"><label for="mail">E-mail address</label><input id="mail" name="mail" type="email" aria-required="true"></div>
+  <div class="field"><label for="mob">Mobile number</label><input id="mob" name="mob" type="tel" required placeholder="98765 43210"></div>
+  <div class="field"><input name="city" placeholder="City" list="cities"><datalist id="cities"><option value="Bengaluru"><option value="Mumbai"><option value="Pune"></datalist></div>
+  <div class="field"><label for="yrs">Years of experience</label><input id="yrs" name="yrs" type="number" min="0" max="50" required></div>
+  <div class="field"><label for="site">Portfolio website</label><input id="site" name="site" type="url"></div>
+  <div class="field"><label for="start">Earliest start date</label><input id="start" name="start" type="date" required></div>
+  <div class="field"><label for="ref">Referral code (assigned)</label><input id="ref" name="ref" value="REF-001" readonly></div>
+  <div class="field"><label for="legacy">Legacy ID</label><input id="legacy" name="legacy" disabled></div>
+  <input class="trap" name="fax_number" tabindex="-1" autocomplete="off" aria-label="Fax number">
+  <h2>Questions</h2>
+  <fieldset class="field"><legend>Are you authorised to work in India? *</legend>
+    <input type="radio" id="auth-y" name="auth" value="yes" required><label for="auth-y">Yes</label>
+    <input type="radio" id="auth-n" name="auth" value="no"><label for="auth-n">No</label></fieldset>
+  <div class="field" id="auth-detail" style="display:none"><label for="auth-why">If no, please explain</label><input id="auth-why" name="auth_why"></div>
+  <fieldset class="field"><legend>Languages you use at work</legend>
+    <label><input type="checkbox" name="langs" value="python"> Python</label><label><input type="checkbox" name="langs" value="go"> Go</label><label><input type="checkbox" name="langs" value="js"> JavaScript</label></fieldset>
+  <div class="field"><label for="level">Highest education</label><select id="level" name="level" required><option value="">-- choose --</option><option>High school</option><option>Bachelor's degree</option><option>Master's degree</option></select></div>
+  <div class="field"><label for="motivation">Short note (max 40 characters)</label><textarea id="motivation" name="motivation" maxlength="40"></textarea></div>
+  <div class="field"><label for="cv">Upload your CV *</label><input id="cv" type="file" name="cv" accept=".pdf" required></div>
+  <div class="field"><label for="cover">Cover letter</label><input id="cover" type="file" name="cover"></div>
+  <div class="field"><input type="checkbox" id="tos" name="tos" required><label for="tos">I confirm the information is true and I accept the privacy notice *</label></div>
+  <button type="submit">Submit</button>
+</form>
+<script>
+  const form = document.getElementById("careers");
+  // A phone mask: keeps the last 10 digits and shows them as "XXXXX XXXXX".
+  form.mob.addEventListener("input", () => { let d = form.mob.value.replace(/\D/g, ""); if (d.length > 10) d = d.slice(-10); form.mob.value = d.length > 5 ? d.slice(0, 5) + " " + d.slice(5) : d; });
+  form.querySelectorAll("input[name=auth]").forEach((r) => r.addEventListener("change", () => { document.getElementById("auth-detail").style.display = form.auth.value === "no" ? "block" : "none"; }));
+  form.addEventListener("submit", (e) => {
+    e.preventDefault(); sja.countSubmit(); sja.clearErrors(form);
+    let ok = true;
+    for (const n of ["given", "family", "mail", "mob", "yrs", "start", "level"]) if (!form[n].value.trim()) { sja.markError(form[n], "Required"); ok = false; }
+    if (!form.querySelector("input[name=auth]:checked")) { sja.markError(form.querySelector("input[name=auth]"), "Required"); ok = false; }
+    if (!form.cv.files.length) { sja.markError(form.cv, "Required"); ok = false; }
+    if (!form.tos.checked) { sja.markError(form.tos, "Required"); ok = false; }
+    if (form.fax_number.value) ok = false;
+    if (ok) form.outerHTML = '<div id="done"><h2>Thank you for applying!</h2><p>Your application has been received. Reference number: APP-20261212</p></div>';
+  });
+</script>
+</body></html>

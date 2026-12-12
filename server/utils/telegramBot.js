@@ -411,6 +411,15 @@ async function handleUpdate(hookId, secret, update) {
       await tg(state.botToken, "answerCallbackQuery", { callback_query_id: q.id, text: "Saved" });
       return void (await send(state.botToken, state.chatId, reply || "That question is gone."));
     }
+    // A filled company-site application ("ja:<application>:<review hash start>:s|x"): ✅ Submit approves exactly that form, ⏭ Skip withdraws it.
+    const ja = /^ja:([a-f0-9]{24}):([a-f0-9]{6,16}):([sx])$/.exec(data);
+    if (ja) {
+      const q = update.callback_query;
+      if (!state.chatId || String(q.message?.chat?.id) !== String(state.chatId)) return;
+      const reply = await require("./jobs/telegramApproval").answer(light._id, { id: ja[1], hash: ja[2], choice: ja[3] }).catch((e) => `❌ ${e.message || "Could not do that."}`);
+      await tg(state.botToken, "answerCallbackQuery", { callback_query_id: q.id, text: ja[3] === "s" ? "Approved" : "Skipped" });
+      return void (await send(state.botToken, state.chatId, reply));
+    }
     return void (await handleButton(/^(rm:|mn:|fm:(r|from):)/.test(data) ? light : await User.findById(light._id), state, update.callback_query));
   }
   const msg = update?.message;

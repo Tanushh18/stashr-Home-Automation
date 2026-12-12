@@ -1,0 +1,93 @@
+/*
+ * The Jobs Autopilot background tick (called every minute by utils/homeSweep.js):
+ *   - recovery: expired worker leases go back in line, an interrupted submit becomes submission_unconfirmed, answered questions
+ *     release their applications (utils/jobs/applications.recover);
+ *   - discovery: each account's due sources are read (scheduled discovery), one run at a time per server;
+ *   - auto queue: when switched on, the best new matches above the minimum score become ready_to_apply (assisted unless auto mode);
+ *   - follow-ups: a reminder for applications without a reply after a week;
+ *   - the tablet: LinkedIn's company-site jobs join the line, and the next application is sent to the Hub (utils/jobs/tablet.js).
+ * A database lease (SchedulerLease "jobs-autopilot") keeps two servers from running discovery at the same time; everything survives a
+ * restart because all state is in MongoDB.
+ */
+const mongoose = require("mongoose");
+const crypto = require("crypto");
+const SchedulerLease = require("../../models/SchedulerLease");
+const JobAutopilotSettings = require("../../models/jobAutopilotSettings");
+const JobPosting = require("../../models/jobPosting");
+const JobApplication = require("../../models/jobApplication");
+const apps = require("./applications");
+const discovery = require("./discovery");
+const emailLink = require("./emailLink");
+
+const tablet = require("./tablet");
+
+const LINKEDIN_MIN_SCORE = 0.5;          // LinkedIn's own match (0-1) a company-site job from LinkedIn needs to be queued
+const LEASE_ID = "jobs-autopilot";
+const LEASE_MS = 20 * 60 * 1000;
+const INSTANCE = crypto.randomUUID();
+let discovering = false;
+
+async function lease(now = Date.now()) {
+    try {
+        const l = await SchedulerLease.findOneAndUpdate({ _id: LEASE_ID, $or: [{ leaseUntil: { $lte: new Date(now) } }, { owner: INSTANCE }] },
+            { $set: { owner: INSTANCE, leaseUntil: new Date(now + LEASE_MS), updatedAt: new Date(now) } }, { upsert: true, returnDocument: "after" });
+        return l && l.owner === INSTANCE;
+    } catch { return false; }
+}
+
+async function autoQueue(owner, settings, now = Date.now()) {
+    if (!settings.autoQueue) return 0;
+    const start = new Date(now); start.setHours(0, 0, 0, 0);
+    const queuedToday = await JobApplication.countDocuments({ owner, createdAt: { $gte: start } });
+    const room = Math.max(0, settings.dailyLimit - queuedToday);
+    if (!room) return 0;
+    // LinkedIn jobs that apply on the company site first (they came from your own LinkedIn searches; LinkedIn's match is kept as
+    // sourceScore because the tablet sees no description there), then the company boards' best matches.
+    const fromLinkedIn = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: "linkedin", sourceScore: { $gte: LINKEDIN_MIN_SCORE } }).sort({ sourceScore: -1, discoveredAt: -1 }).limit(room * 3).select("_id match").lean();
+    const fromBoards = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: { $ne: "linkedin" }, matchScore: { $gte: settings.minScore } }).sort({ matchScore: -1, postedAt: -1 }).limit(room * 3).select("_id match").lean();
+    const best = [...fromLinkedIn, ...fromBoards];
+    let n = 0;
+    for (const p of best) {
+        if (n >= room) break;
+        if ((p.match && p.match.flags || []).some((f) => ["work_authorisation", "seniority", "avoided_title", "prompt_injection"].includes(f.kind))) continue;
+        try { const r = await apps.create(owner, p._id, { mode: settings.mode === "auto" && settings.autoSubmitEnabled ? "auto" : "assisted", categories: settings.resumeCategories }); if (r.created) n++; }
+        catch (e) {
+            if (e.code === "duplicate") await JobPosting.updateOne({ _id: p._id }, { $set: { status: "applied" } });
+            else if (e.code === "site_left_alone") await JobPosting.updateOne({ _id: p._id }, { $set: { status: "dismissed" } });   // CAPTCHA / sign-in site: left for you
+        }
+    }
+    return n;
+}
+
+async function tickAll(now = Date.now()) {
+    if (mongoose.connection.readyState !== 1) return { skipped: "database" };
+    const out = { recovered: await apps.recover(now) };
+    if (!(await lease(now))) return { ...out, skipped: "lease" };
+    const accounts = await JobAutopilotSettings.find({}).lean();
+    for (const s of accounts) {
+        try { out.followUps = (out.followUps || 0) + await emailLink.followUps(s.owner, now); } catch (e) { console.log("[jobs] follow-ups failed:", e.message); }
+        // LinkedIn's company-site jobs join the line; then the next application goes to the tablet (utils/jobs/tablet.js).
+        try { if (await tablet.importLinkedIn(s.owner, s, now)) await autoQueue(s.owner, s, now); } catch (e) { console.log("[jobs] LinkedIn import failed:", e.message); }
+        try { const r = await tablet.dispatch(s.owner, s, now); if (r.sent) out.sentToTablet = (out.sentToTablet || 0) + 1; } catch (e) { console.log("[jobs] tablet dispatch failed:", e.message); }
+    }
+    if (!discovering) {
+        discovering = true;
+        (async () => {
+            try {
+                for (const s of accounts) {
+                    if (!s.discovery || !s.discovery.enabled) continue;
+                    const res = await discovery.runDue(s.owner, { now });
+                    if (res.length) {
+                        const fresh = await JobAutopilotSettings.findOne({ owner: s.owner }).lean();
+                        const queued = await autoQueue(s.owner, fresh, now);
+                        console.log(`[jobs] discovery: ${res.filter((r) => r.ok).length}/${res.length} sources ok, ${res.reduce((a, r) => a + (r.added || 0), 0)} new, ${queued} queued`);
+                    }
+                }
+            } catch (e) { console.log("[jobs] discovery failed:", e.message); }
+            finally { discovering = false; }
+        })();
+    }
+    return out;
+}
+
+module.exports = { tickAll, autoQueue, lease, LINKEDIN_MIN_SCORE };

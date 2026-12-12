@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Testco - ML Engineer (Ashby-style test form)</title>
+<style>body{font-family:sans-serif;max-width:720px;margin:20px auto}.ashby-application-form-field-entry{margin:14px 0}label{display:block;font-weight:600}
+ ._yesno button{padding:6px 18px;margin-right:6px}._yesno button._active{background:#225;color:#fff}.error{color:#b00}</style>
+<script src="../common.js"></script></head>
+<body>
+<h1>ML Engineer</h1>
+<div class="ashby-application-form-container">
+ <form id="ashby-form" novalidate>
+  <div class="ashby-application-form-field-entry"><label for="_systemfield_name">Name<span>*</span></label><input id="_systemfield_name" name="_systemfield_name" required></div>
+  <div class="ashby-application-form-field-entry"><label for="_systemfield_email">Email<span>*</span></label><input id="_systemfield_email" type="email" name="_systemfield_email" required></div>
+  <div class="ashby-application-form-field-entry"><label for="phone">Phone</label><input id="phone" type="tel" name="phone"></div>
+  <div class="ashby-application-form-field-entry"><label for="_systemfield_resume">Resume<span>*</span></label><input id="_systemfield_resume" type="file" name="_systemfield_resume" required><div class="upload-status"></div></div>
+  <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title" for="b0c1-office">Are you willing to work from our Bengaluru office three days a week?<span>*</span></label>
+    <div class="_yesno ashby-application-form-input-yesno"><button aria-pressed="false" data-option="yes">Yes</button><button aria-pressed="false" data-option="no">No</button><input type="checkbox" tabindex="-1" name="b0c1-office" style="position:absolute;opacity:0;width:1px;height:1px"></div></div>
+  <div class="ashby-application-form-field-entry"><label for="li">LinkedIn</label><input id="li" name="li"></div>
+  <button type="submit">Submit Application</button>
+ </form>
+</div>
+<script>
+  // Like a React form: a text value counts only when it was TYPED (keyup); setting the value programmatically is not committed.
+  const state = {};
+  const form = document.getElementById("ashby-form");
+  for (const el of form.querySelectorAll("input:not([type=file])")) el.addEventListener("keyup", () => { state[el.name] = el.value; });
+  const yesno = form.querySelector("._yesno");
+  yesno.querySelectorAll("button").forEach((b) => b.addEventListener("click", (ev) => { ev.preventDefault(); yesno.querySelectorAll("button").forEach((x) => { x.classList.remove("_active"); x.setAttribute("aria-pressed", "false"); }); b.classList.add("_active"); b.setAttribute("aria-pressed", "true"); state.office = b.textContent; yesno.querySelector("input").checked = b.textContent === "Yes"; }));
+  // Like Ashby: the file name shows at once with a spinner beside it; the upload finishes 1.5 s later.
+  form._systemfield_resume.addEventListener("change", (e) => { const s = form.querySelector(".upload-status"); s.innerHTML = '<span role="progressbar" aria-label="Loading..." class="_spinner">◝</span> <span></span>'; s.lastChild.textContent = e.target.files[0].name; state.resumeUploading = true; setTimeout(() => { s.querySelector("._spinner").remove(); state.resumeUploading = false; }, 1500); });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault(); sja.countSubmit(); sja.clearErrors(form);
+    let ok = true;
+    for (const n of ["_systemfield_name", "_systemfield_email"]) if (!state[n] || state[n] !== form[n].value) { sja.markError(form[n], "This field is required"); ok = false; }
+    if (!form._systemfield_resume.files.length) { sja.markError(form._systemfield_resume, "Resume is required"); ok = false; }
+    if (state.resumeUploading) { sja.markError(form._systemfield_resume, "Please wait for the upload to finish"); ok = false; }
+    if (!state.office) { ok = false; const d = document.createElement("div"); d.className = "error"; d.textContent = "Please answer this question"; yesno.after(d); }
+    if (ok) document.querySelector(".ashby-application-form-container").innerHTML = "<h2>Thanks for applying!</h2><p>Your application has been submitted. We'll be in touch.</p>";
+  });
+</script>
+</body></html>

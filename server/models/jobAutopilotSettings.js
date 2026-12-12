@@ -1,0 +1,53 @@
+const mongoose = require("mongoose");
+const LiSettings = require("./liSettings");
+
+/*
+ * Stashr Jobs Autopilot settings, one per account. The candidate's facts (the answers forms ask for) are NOT here: they stay in
+ * LiSettings.profile, the one profile the LinkedIn, Naukri and company-site appliers all share (utils/linkedin.js profileOf).
+ *
+ * mode
+ *   assisted   the laptop worker fills the form, uploads the resume and STOPS on the review page until you approve it
+ *   auto       it may submit by itself, but only when every rule in utils/jobs/applications.autoSubmitBlockers passes;
+ *              otherwise it falls back to assisted for that application
+ */
+const jobAutopilotSettingsSchema = new mongoose.Schema({
+    owner: { type: mongoose.Schema.Types.ObjectId, required: true, unique: true },
+    mode: { type: String, enum: ["assisted", "auto"], default: "assisted" },
+    autoSubmitEnabled: { type: Boolean, default: false },        // the explicit switch auto mode needs (mode alone is not enough)
+    autoAcceptPrivacyConsent: { type: Boolean, default: false },  // may an application's privacy / data-processing box be ticked without review
+    dailyLimit: { type: Number, default: 10, min: 0, max: 60 },
+    minScore: { type: Number, default: 55, min: 0, max: 100 },    // a job below this is not queued automatically
+    autoQueue: { type: Boolean, default: true },                  // queue matching jobs without a click (filled, then waiting for your approval in assisted mode)
+    applyOn: { type: String, enum: ["tablet", "laptop"], default: "tablet" },   // who fills company-site forms: the Hub tablet, or the laptop worker
+    importLinkedIn: { type: Boolean, default: true },             // LinkedIn jobs that apply on the company site join this pipeline
+    // Sites that asked for a CAPTCHA / bot check / sign-in / emailed code are left alone from then on (utils/jobs/siteGate.js)
+    leaveBlockedSites: { type: Boolean, default: true },
+    blockedSites: { type: [{ _id: false, key: { type: String, required: true }, category: { type: String, default: "" }, at: { type: Date, default: Date.now } }], default: [] },
+    discovery: {
+        enabled: { type: Boolean, default: true },
+        everyMin: { type: Number, default: 360, min: 30, max: 10080 },
+        lastRunAt: { type: Date, default: null },
+        maxAgeDays: { type: Number, default: 30, min: 1, max: 365 }   // postings older than this are not kept
+    },
+    preferences: {
+        targetRoles: { type: [String], default: () => LiSettings.DEFAULT_SEARCHES.map((s) => s.keywords) },
+        avoidTitleWords: { type: [String], default: () => ["senior", "sr.", "lead", "principal", "staff", "manager", "director", "architect", "head of", "vp"] },
+        countries: { type: [String], default: () => ["india"] },
+        locations: { type: [String], default: [] },               // cities ("" = anywhere in the countries)
+        workplaces: { type: [String], default: () => ["remote", "hybrid", "onsite"] },
+        employmentTypes: { type: [String], default: [] },
+        excludedCompanies: { type: [String], default: [] },
+        salaryMinAnnual: { type: Number, default: null },
+        internshipCredit: { type: Number, default: 0.5, min: 0, max: 1 }
+    },
+    weights: { type: mongoose.Schema.Types.Mixed, default: () => ({ mandatorySkills: 40, preferredSkills: 10, experience: 20, education: 10, title: 15, location: 5 }) },
+    resumeCategories: { type: mongoose.Schema.Types.Mixed, default: () => ({ "ai-ml": ["ai", "ml", "machine learning", "genai", "llm", "nlp", "data scientist"], backend: ["backend", "node", "python developer", "software engineer", "api"], data: ["data analyst", "bi", "analytics"] }) },
+    worker: {
+        lastSeenAt: { type: Date, default: null },
+        name: { type: String, default: "" },
+        version: { type: String, default: "" },
+        state: { type: String, default: "" }
+    }
+}, { timestamps: true, minimize: false });
+
+module.exports = mongoose.models.JobAutopilotSettings || mongoose.model("JobAutopilotSettings", jobAutopilotSettingsSchema);

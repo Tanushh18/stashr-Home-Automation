@@ -1,0 +1,18 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Styled widgets (hidden checkbox, place search)</title>
+<style>body{font-family:sans-serif;max-width:700px;margin:20px auto}.field{margin:14px 0}.box{display:inline-block;border:1px solid #555;padding:6px 10px;cursor:pointer}
+input.sr{position:absolute;opacity:0;width:0;height:0;margin:0}input.sr:checked+label{background:#225;color:#fff}[role=listbox]{border:1px solid #444}[role=option]{padding:4px;cursor:pointer}</style></head>
+<body><h1>Apply</h1><form id="w" novalidate>
+<div class="field"><label for="loc" id="loc-label">Location</label><input id="loc" role="combobox" aria-labelledby="loc-label" aria-autocomplete="list" aria-expanded="false" aria-controls="loc-list" autocomplete="off"><div id="loc-list" role="listbox" hidden></div></div>
+<div class="field"><p id="anchor-q">Are you able to commit to working from our office on Anchor Days each week?</p><input class="sr" type="checkbox" id="anchor" aria-labelledby="anchor-q"><label for="anchor" class="box">Yes, I can</label></div>
+<div class="field"><fieldset class="checkbox-group"><label class="question-title" for="q-hear">How did you hear about this opportunity? (select all that apply)</label>
+ <div><span><input type="checkbox" id="hear-0" name="LinkedIn"></span><label for="hear-0">LinkedIn</label></div>
+ <div><span><input type="checkbox" id="hear-1" name="Glassdoor"></span><label for="hear-1">Glassdoor</label></div>
+ <div><span><input type="checkbox" id="hear-2" name="Company Blog"></span><label for="hear-2">Company Blog</label></div></fieldset></div>
+<button type="submit">Submit application</button></form>
+<script>
+const PLACES=["Bengaluru, Karnataka, India","Bengaluru Rural, Karnataka, India","Mumbai, Maharashtra, India","Pune, Maharashtra, India"];
+const loc=document.getElementById("loc"),list=document.getElementById("loc-list");
+loc.addEventListener("input",()=>{const q=loc.value.toLowerCase().trim();list.innerHTML="";const hits=q?PLACES.filter(p=>p.toLowerCase().includes(q)):[];
+ hits.forEach((p,i)=>{const d=document.createElement("div");d.setAttribute("role","option");d.id="o"+i;d.textContent=p;d.onmousedown=(e)=>{e.preventDefault();loc.value=p;list.hidden=true;loc.setAttribute("aria-expanded","false")};list.appendChild(d)});
+ list.hidden=!hits.length;loc.setAttribute("aria-expanded",String(!!hits.length));});
+</script></body></html>

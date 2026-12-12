@@ -180,6 +180,43 @@ object LiScreen {
         return lines.joinToString(" ") { it.text }.trim()
     }
 
+    private val NOT_A_VALUE = Regex("^(select an option|select|choose( one)?|please select|dropdown( menu)?|expanded|collapsed|double tap.*)$", RegexOption.IGNORE_CASE)
+
+    /** What a dropdown shows as chosen when its own text does not say: an inner text, else the text drawn inside it ("" = nothing). */
+    fun shownValue(sp: AccessibilityNodeInfo, label: String): String {
+        fun isValue(s: String): Boolean {
+            val x = s.trim()
+            return x.length >= 2 && !NOT_A_VALUE.matches(x) && !NOT_A_LABEL.matches(x) && !x.endsWith("*") &&
+                !x.equals(label, true) && !sameLabel(x, label) && !label.startsWith(x, true)
+        }
+        all(sp).drop(1).flatMap { listOf(txt(it), desc(it)) }.firstOrNull { isValue(it) }?.let { return it.trim() }
+        val r = bounds(sp)
+        if (r.isEmpty) return ""
+        return screenLines().filter { l -> val c = l.box.centerY(); c >= r.top && c <= r.bottom && l.box.left >= r.left - 12 && l.box.left < r.right && isValue(l.text) }
+            .sortedBy { it.box.left }.joinToString(" ") { it.text.trim() }.trim()
+    }
+
+    /** One dropdown as the accessibility service sees it, for a failure report: its text, description and inner texts. */
+    fun describe(n: AccessibilityNodeInfo?): String {
+        if (n == null) return "(gone)"
+        val kids = all(n).drop(1).map { "${it.className?.toString()?.substringAfterLast('.')}:${txt(it).take(40)}/${desc(it).take(40)}" }.filter { !it.endsWith(":/") }.take(6)
+        return "${n.className?.toString()?.substringAfterLast('.')} text=“${txt(n).take(80)}” desc=“${desc(n).take(80)}” kids=$kids"
+    }
+
+    /** Two values that are the same apart from a misread character or two (a value read off the screen). */
+    fun nearlySame(a: String, b: String): Boolean {
+        val x = a.lowercase().replace(Regex("[^a-z0-9@+]"), ""); val y = b.lowercase().replace(Regex("[^a-z0-9@+]"), "")
+        if (x.isEmpty() || y.isEmpty()) return false
+        if (x == y) return true
+        if (minOf(x.length, y.length) < 8 || kotlin.math.abs(x.length - y.length) > 2) return false
+        val d = IntArray(y.length + 1) { it }
+        for (i in 1..x.length) {
+            var prev = d[0]; d[0] = i
+            for (j in 1..y.length) { val tmp = d[j]; d[j] = minOf(d[j] + 1, d[j - 1] + 1, prev + if (x[i - 1] == y[j - 1]) 0 else 1); prev = tmp }
+        }
+        return d[y.length] <= 2
+    }
+
     /** Two labels of the same box, read at different times (a label read off the screen can differ by a few characters). */
     fun sameLabel(a: String, b: String): Boolean {
         if (a == b) return true
@@ -271,12 +308,19 @@ object LiScreen {
             var t = txt(sp).ifEmpty { desc(sp) }.trim()
             var value = ""
             val label: String
-            if (t.endsWith(". Select an option", true)) label = t.dropLast(". Select an option".length).trim()
-            else if (t.startsWith("Select an option. ", true)) label = t.drop("Select an option. ".length).trim()
+            var chosen = true      // false: the dropdown says itself that nothing is chosen
+            if (t.endsWith(". Select an option", true)) { label = t.dropLast(". Select an option".length).trim(); chosen = false }
+            else if (t.startsWith("Select an option. ", true)) { label = t.drop("Select an option. ".length).trim(); chosen = false }
             else {
                 val cut = t.indexOf(". ")
-                if (cut in 1..80) { value = t.substring(0, cut).trim(); label = t.substring(cut + 2).trim() } else label = t
+                // "Label *. value" (the label first, marked required) as well as "value. Label *".
+                if (cut in 1..120 && t.substring(0, cut).trim().endsWith("*")) { label = t.substring(0, cut).trim(); value = t.substring(cut + 2).trim() }
+                else if (cut in 1..80) { value = t.substring(0, cut).trim(); label = t.substring(cut + 2).trim() } else label = t
             }
+            // LinkedIn 4.1.1283 (11 Dec 2026) no longer puts the chosen value in the dropdown's own text: the email and the phone
+            // country code it fills in by itself were read as empty, so every form stopped on "Email address". The value is then read
+            // from the dropdown's inner text, else from what is drawn inside it on the screen.
+            if (value.isEmpty() && chosen) value = shownValue(sp, label.removeSuffix("*").trim())
             out.add(Field(label.removeSuffix("*").trim(), "select", emptyList(), label.endsWith("*"), value, sp))
         }
         return out.filter { it.label.isNotEmpty() }

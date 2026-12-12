@@ -378,6 +378,7 @@ class HubService : LifecycleService() {
                     "li_apply" -> linkedInGuarded { com.tanush.stashr.hub.linkedin.LinkedInRunner.apply(this@HubService, args, com.tanush.stashr.hub.linkedin.ApiBackend(Api(this@HubService))) }
                     "nk_search" -> linkedInGuarded { com.tanush.stashr.hub.linkedin.NaukriRunner.search(this@HubService, args, com.tanush.stashr.hub.linkedin.ApiBackend(Api(this@HubService))) }
                     "nk_apply" -> linkedInGuarded { com.tanush.stashr.hub.linkedin.NaukriRunner.apply(this@HubService, args, com.tanush.stashr.hub.linkedin.ApiBackend(Api(this@HubService))) }
+                    "job_apply" -> linkedInGuarded { com.tanush.stashr.hub.jobs.JobFormRunner.apply(this@HubService, args, Api(this@HubService)) }
                     "visual_form_test" -> linkedInGuarded { com.tanush.stashr.hub.formagent.VisualFormRunner.run(this@HubService, args, Api(this@HubService)) }
                     "announce" -> {
                         val text = args.optString("text").trim().take(200)
@@ -401,16 +402,16 @@ class HubService : LifecycleService() {
                 }
                 // Wake the tablet automatically when a WhatsApp send or job application actually fails.
                 // "yield" and LinkedIn's normal waiting states are not failures and must not interrupt the user.
-                val screenAutomation = type0 in setOf("send_wa", "send_whatsapp", "li_apply", "nk_apply")
+                val screenAutomation = type0 in setOf("send_wa", "send_whatsapp", "li_apply", "nk_apply", "job_apply")
                 if (screenAutomation && msg.startsWith("failed:", ignoreCase = true)) {
-                    val label = if (type0.startsWith("li_") || type0.startsWith("nk_")) "Job application failed" else "WhatsApp automation failed"
+                    val label = if (type0.startsWith("li_") || type0.startsWith("nk_") || type0 == "job_apply") "Job application failed" else "WhatsApp automation failed"
                     com.tanush.stashr.hub.ui.AnnounceActivity.show(this@HubService, "$label: ${msg.removePrefix("failed:").trim().take(130)}", false, true)
                 }
                 ack(id, true, msg)
             } catch (e: Exception) {
                 val reason = (e.message ?: "Failed").take(130)
-                if (type0 in setOf("send_wa", "send_whatsapp", "li_apply", "nk_apply")) {
-                    val label = if (type0.startsWith("li_") || type0.startsWith("nk_")) "Job application failed" else "WhatsApp automation failed"
+                if (type0 in setOf("send_wa", "send_whatsapp", "li_apply", "nk_apply", "job_apply")) {
+                    val label = if (type0.startsWith("li_") || type0.startsWith("nk_") || type0 == "job_apply") "Job application failed" else "WhatsApp automation failed"
                     com.tanush.stashr.hub.ui.AnnounceActivity.show(this@HubService, "$label: $reason", false, true)
                 }
                 ack(id, false, e.message ?: "Failed")

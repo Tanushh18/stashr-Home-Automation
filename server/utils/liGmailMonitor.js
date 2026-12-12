@@ -131,10 +131,16 @@ async function runScan(owner, options = {}) {
         throw error;
     }
 
-    const jobs = await LiJob.find({ owner, company: { $nin: ["", null] } })
+    const liJobs = await LiJob.find({ owner, company: { $nin: ["", null] } })
         .select("_id title company platform appliedAt createdAt status")
         .sort({ updatedAt: -1 })
         .lean();
+    // Jobs Autopilot applications (company career sites) are matched too; a match there goes to utils/jobs/emailLink.js.
+    const autopilotApps = await require("../models/jobApplication").find({ owner, company: { $nin: ["", null] }, status: { $in: ["submitted", "submission_unconfirmed", "assessment_received", "interview", "offer_received", "submitting"] } })
+        .select("_id title company appliedAt createdAt status")
+        .sort({ updatedAt: -1 })
+        .lean();
+    const jobs = [...liJobs, ...autopilotApps.map((a) => ({ ...a, autopilot: true }))];
     if (!jobs.length) {
         await LiGmailLink.updateOne({ _id: link._id }, { $set: { lastScanAt: new Date(now()), lastSuccessAt: new Date(now()), lastError: "" } });
         return { scanned: 0, importantAdded: 0, rejectedAdded: 0, message: "No jobs with a company name are available to match yet." };
@@ -185,6 +191,12 @@ async function runScan(owner, options = {}) {
         scanned++;
         if (!job) continue;
         handled.push(messageId);
+        if (job.autopilot) {
+            const linked = await require("./jobs/emailLink").onEmail(owner, job, { messageId, subject: headers.subject, from: headers.from, snippet, body, receivedAt });
+            if (linked.linked && linked.type && linked.type !== "rejected" && linked.type !== "confirmation") importantAdded++;
+            if (linked.type === "rejected") rejectedAdded++;
+            continue;
+        }
 
         const eventType = classify(headers.subject, snippet, body);
         if (!eventType) continue;
