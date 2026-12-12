@@ -297,7 +297,8 @@ async function keepAnswers(app, answers) {
     // Only with something kept from the first fill is it known which optional answers that fill had.
     const locked = Boolean(app.approval && app.approval.approvedAt) && cache.size > 0;
     for (const x of answers) {
-        const known = x.label ? cache.get(String(x.label).slice(0, 200)) : undefined;
+        // Legal questions never replay AI wording kept from an earlier fill: only your own answer counts.
+        const known = x.label && x.category !== "legal" ? cache.get(String(x.label).slice(0, 200)) : undefined;
         // An approved form is filled as you saw it: a kept AI answer is used even when the model skips it this time, and one it
         // did not give the first time is not added (an optional field stays empty).
         if (known !== undefined && x.action !== "fill") Object.assign(x, { action: "fill", value: known, source: "llm", verified: false });
