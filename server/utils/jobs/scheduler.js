@@ -39,6 +39,8 @@ async function lease(now = Date.now()) {
 }
 
 const LOW_QUEUE = 8;
+// Sites whose application form the tablet cannot open yet: SmartRecruiters ("No application form was found", 12 Dec 2026).
+const NO_TABLET_FORM = ["smartrecruiters"];
 async function autoQueue(owner, settings, now = Date.now()) {
     if (!settings.autoQueue) return 0;
     const start = new Date(now); start.setHours(0, 0, 0, 0);
@@ -53,7 +55,7 @@ async function autoQueue(owner, settings, now = Date.now()) {
     // LinkedIn jobs that apply on the company site first (they came from your own LinkedIn searches; LinkedIn's match is kept as
     // sourceScore because the tablet sees no description there), then the company boards' best matches.
     const fromLinkedIn = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: "linkedin", sourceScore: { $gte: LINKEDIN_MIN_SCORE } }).sort({ sourceScore: -1, discoveredAt: -1 }).limit(room * 3).select("_id match title location workplace source").lean();
-    const fromBoards = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: { $ne: "linkedin" }, matchScore: { $gte: settings.minScore } }).sort({ matchScore: -1, postedAt: -1 }).limit(room * 10).select("_id match title location workplace source").lean();
+    const fromBoards = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: { $nin: ["linkedin", ...NO_TABLET_FORM] }, matchScore: { $gte: settings.minScore } }).sort({ matchScore: -1, postedAt: -1 }).limit(room * 10).select("_id match title location workplace source").lean();
     const best = [...fromLinkedIn, ...fromBoards];
     const profile = require("./profile");
     const resumes = await profile.resumeList(owner);
