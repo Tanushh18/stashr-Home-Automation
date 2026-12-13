@@ -514,10 +514,10 @@ async function messageOf(r) {
     let out = (r.kind === "task" ? "✅ Task: " : "") + head + r.text;
     const linked = storedLeads(r);
     if (linked.length && r.withLead !== false && r.contact !== "lead") {
-        const { leadText } = require("./leadWhatsApp");
+        const { leadText, placeOf } = require("./leadWhatsApp");
         for (const [i, l] of linked.entries()) {
             const lead = (await leadOf(l._id)) || l;
-            out += "\n\n" + (linked.length > 1 ? `*Lead ${i + 1} of ${linked.length}*\n` : "") + leadText(lead);
+            out += "\n\n" + (linked.length > 1 ? `*Lead ${i + 1} of ${linked.length}*\n` : "") + leadText(lead, "", await placeOf(lead));
         }
     }
     return out.slice(0, linked.length > 1 ? 3500 : 1800);

@@ -5,6 +5,7 @@
  */
 const mongoose = require("mongoose");
 const Lead = require("../models/Lead");
+const LeadBanner = require("../models/LeadBanner");
 const WaSend = require("../models/waSend");
 const User = require("../models/schema");
 const automation = require("./homeAutomation");
@@ -29,10 +30,17 @@ async function senderOwner() {
     return u._id;
 }
 
+/** The project the lead asked about: the name you gave the ad banner it came from ("Reliance Met City", "Pyramid-86"). */
+async function placeOf(l) {
+    if (!l || !l.banner) return "";
+    const b = await LeadBanner.findOne({ key: l.banner }).select("name adName segment").lean();
+    return b ? String(b.name || `${b.segment} ${b.adName}`).trim() : "";
+}
+
 /** The lead's details as one WhatsApp message. */
-function leadText(l, note = "") {
+function leadText(l, note = "", place = "") {
     const rows = [
-        ["Name", l.name], ["Phone", l.phone], ["List", l.origin], ["Status", l.status || "New"], ["Category", l.category],
+        ["Project", place], ["Name", l.name], ["Phone", l.phone], ["List", l.origin], ["Status", l.status || "New"], ["Category", l.category],
         ["Requirement", l.requirement], ["Budget", l.budget], ["Address", l.address], ["Plot", l.plotInFarukhNagar], ["Notes", l.notes]
     ].filter(([, v]) => v && String(v).trim());
     return [String(note || "").trim(), "*Lead*", ...rows.map(([k, v]) => `${k}: ${String(v).trim()}`)].filter(Boolean).join("\n").slice(0, 900);
@@ -58,12 +66,12 @@ async function shareLead(leadId, { phone = "", toName = "", note = "", byName = 
         if (!hold) throw err(409, why);
         const name = String(toName || "").trim().slice(0, 80);
         const b = await Batch.create({ leadIds: [lead._id], phone: to, name, note: String(note || "").slice(0, 300), byName: String(byName || "").slice(0, 80), runAt: new Date(now), gapMin: 1 });
-        return { held: true, why, batchId: String(b._id), text: leadText(lead, String(note || "").slice(0, 300)), contact: { id: "", name, phone: to } };
+        return { held: true, why, batchId: String(b._id), text: leadText(lead, String(note || "").slice(0, 300), await placeOf(lead)), contact: { id: "", name, phone: to } };
     };
     if (!tablet) return holdIt("The home tablet is offline");
     if (await WaSend.exists({ owner, status: "queued" })) return holdIt("The tablet is sending another message");
     const s = await wa.settingsOf(owner);
-    const text = leadText(lead, String(note || "").slice(0, 300));
+    const text = leadText(lead, String(note || "").slice(0, 300), await placeOf(lead));
     const local = automation.localParts(now, s.timezone);
     const name = String(toName || "").trim().slice(0, 80);
     const send = await wa.dispatch({ owner, tablet, sheet: null, recipient: null, phone: to, name, text, kind: "lead", day: local.date, now,
@@ -132,4 +140,4 @@ async function tickBatches(now = Date.now()) {
     }
 }
 
-module.exports = { scheduleBatch, listBatches, cancelBatch, tickBatches, senderOwner, leadText, contacts, removeContact, shareLead, ShareContact };
+module.exports = { scheduleBatch, listBatches, cancelBatch, tickBatches, senderOwner, leadText, placeOf, contacts, removeContact, shareLead, ShareContact };
