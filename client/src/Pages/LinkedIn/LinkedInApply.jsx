@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getLinkedIn, getAppliedJobs, saveLinkedInSettings, runLinkedInSearchNow, saveCompanyApplySettings,
+  getLinkedIn, getAppliedJobs, getLearningData, saveLinkedInSettings, runLinkedInSearchNow, saveCompanyApplySettings,
   getLinkedInGmail, startLinkedInGmail, scanLinkedInGmail, setLinkedInGmailMonitor,
   resolveLinkedInEmailEvent, disconnectLinkedInGmail
 } from "../../api/client";
@@ -135,6 +135,29 @@ function CompanyQueue({ queue = [], onChanged }) {
           </ul>
         )}</Paged>
       )}
+    </Section>
+  );
+}
+
+/** What is kept so the system gets better, and the questions that fail most. */
+function Learning() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => { getLearningData().then(setData).catch((e) => setError(errorMessage(e, "Could not load the learning data."))); }, []);
+  return (
+    <Section id="learning-data" title="Learning data">
+      {error ? <p className="wa-error">{error}</p> : null}
+      {!data ? <Skeleton lines={4} /> : <>
+        <ul className="job-applied">
+          {data.rows.map((r) => <li key={r.name}><span><strong>{r.name}</strong><span className="wa-muted">{r.note}</span></span><b>{number(r.count).toLocaleString()}</b></li>)}
+        </ul>
+        {data.failures.length ? <>
+          <h3 className="wa-muted">Form questions that fail most</h3>
+          <ul className="job-applied">
+            {data.failures.map((f) => <li key={f.where + f.label}><span><strong>{f.label}</strong><span className="wa-muted">{f.where === "company" ? "Company site" : "Easy Apply"} · {f.reason}</span></span><b>{f.count}</b></li>)}
+          </ul>
+        </> : null}
+      </>}
     </Section>
   );
 }
@@ -367,6 +390,7 @@ export default function LinkedInApply() {
           <summary>Resumes, job titles and cities</summary>
           <JobResumes />
         </details>
+        <Learning />
         <JobFacts />
         <GmailMonitor state={gmail} error={gmailError} loading={false} onRefresh={loadGmail} />
       </> : null}

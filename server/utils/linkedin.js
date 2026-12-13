@@ -574,6 +574,7 @@ async function tabletLog(owner, jobId, lines = []) {
         at: l && l.at && Number.isFinite(Number(l.at)) ? new Date(Number(l.at)) : new Date()
     }));
     for (const d of docs) require("./eventLog").record("tablet", `${d.step}: ${d.msg}`, d.level);
+    for (const d of docs) await require("./formFailures").record(owner, "linkedin", d.msg);
     if (docs.length) await LiLog.insertMany(docs, { ordered: false }).catch(() => {});
     return docs.length;
 }
@@ -1051,7 +1052,7 @@ async function learn(owner, { now = now0() } = {}) {
     await LiSettings.updateOne({ owner }, { $set: { titleWeights: titles.weights, learnedAvoid: titles.avoid } });
     const fresh = { ...s, titleWeights: titles.weights, learnedAvoid: titles.avoid };
     let rescored = 0;
-    for (const j of await LiJob.find({ owner, status: { $in: ["found", "skipped"] } }).lean()) {
+    for (const j of await LiJob.find({ owner, $or: [{ status: "found" }, { status: "skipped", result: { $in: ["", null] } }] }).lean()) {
         if (j.status === "skipped" && (j.events || []).some((e) => e.step === "skipped")) continue;     // your own skips stay skipped
         const sc = scoreJob(j, fresh);
         const status = sc.score >= (Number(s.minScore) || 0.25) ? "found" : "skipped";

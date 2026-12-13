@@ -126,6 +126,41 @@ router.get("/linkedin", authenticate, async (req, res) => {
     } catch (e) { fail(res, e, "Could not load LinkedIn."); }
 });
 
+/** What is kept so the system gets better, and how much of it. */
+router.get("/linkedin/learning", authenticate, async (req, res) => {
+    try {
+        const owner = req.rootUser._id;
+        const fs = require("fs"), path = require("path"), os = require("os");
+        let training = 0, trainedFileAt = null;
+        try {
+            const t = JSON.parse(fs.readFileSync(process.env.LI_TRAIN_FILE || path.join(os.homedir(), "stashr", "li-train.json"), "utf8"));
+            training = t.rows.length; trainedFileAt = t.at;
+        } catch { /* not written yet */ }
+        const FormFailure = require("../models/formFailure");
+        const [answered, pending, ignored, register, jobs, lines, failures, chat, places, location] = await Promise.all([
+            LiQuestion.countDocuments({ owner, status: "answered" }), LiQuestion.countDocuments({ owner, status: "pending" }), LiQuestion.countDocuments({ owner, status: "ignored" }),
+            require("../models/jobDone").countDocuments({ owner }), LiJob.countDocuments({ owner }), require("../models/liLog").countDocuments({ owner }),
+            FormFailure.find({ owner }).sort({ count: -1 }).limit(8).lean(),
+            require("../models/aiLearningExample").countDocuments({ submittedBy: owner, status: "pending" }),
+            require("../models/placeSample").countDocuments({ owner }), require("../models/homeTrainLog").countDocuments({ owner })
+        ]);
+        res.json({
+            rows: [
+                { name: "Saved form answers", count: answered, note: `${pending} waiting for you, ${ignored} not needed. Used on every new form.` },
+                { name: "Your answers exported for model training", count: training, note: "Written every night. No retrain job runs on the Mac, so the model does not learn from them yet." },
+                { name: "Roles applied to", count: register, note: "Kept for good, so no role is applied to twice." },
+                { name: "Jobs seen on LinkedIn and Naukri", count: jobs, note: "Teaches which titles are worth applying to." },
+                { name: "Chat answers waiting for your review", count: chat, note: "Not used until you approve them in AI Manager." },
+                { name: "Location points", count: places, note: "Learns your places and routines." },
+                { name: "Location decisions", count: location, note: "Kept one year for the location models." },
+                { name: "Run log lines", count: lines, note: "What each application did, step by step." }
+            ],
+            trainedFileAt,
+            failures: failures.map((f) => ({ where: f.where, label: f.label, reason: f.reason, count: f.count }))
+        });
+    } catch (e) { fail(res, e, "Could not load the learning data."); }
+});
+
 /** Jobs applied to, newest first, a page at a time: GET /linkedin/applied?type=easy|company&page=1 */
 router.get("/linkedin/applied", authenticate, async (req, res) => {
     try {

@@ -77,5 +77,6 @@ export function searchAlternatives(value: string, label = ""): string[] {
         else out.push("High School");
     }
     if (/school|university|college|institut|alma mater/i.test(label)) out.push("Other");
+    if (/nationality|citizen/i.test(label) && value.trim().toLowerCase() === "indian") out.push("India");
     return out;
 }

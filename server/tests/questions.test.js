@@ -98,10 +98,11 @@ test("a request for a description is not answered Yes by a rule", async () => {
 });
 
 test("a question about a programming language is not treated as personal", async () => {
-    let asked = 0;
-    await require("../utils/liBrain").answerField({ label: "Is your primary programming language Go?", kind: "select", required: true, value: "" },
-        { bank: [], profile: require("../utils/liSeed").DEFAULT_PROFILE, complete: async () => { asked++; throw new Error("no model here"); } });
-    assert.ok(asked > 0);
+    const brain = require("../utils/liBrain"), profile = require("../utils/liSeed").DEFAULT_PROFILE;
+    const ask = (label) => brain.answerField({ label, kind: "select", required: true, value: "" }, { bank: [], profile, complete: async () => { throw new Error("no model here"); } });
+    // Yes or no, not the language's name (a company form refused "Python" here).
+    assert.equal((await ask("Is your primary programming language Go?")).answer, "No");
+    assert.equal((await ask("Is your primary programming language Python?")).answer, "Yes");
 });
 
 test("a description that names tools the resume does not is refused", async () => {

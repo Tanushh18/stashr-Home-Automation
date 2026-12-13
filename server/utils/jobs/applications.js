@@ -20,6 +20,7 @@ const LiQuestion = require("../../models/liQuestion");
 const { canonicalUrl, sha, fingerprint, normTitle, normCompany } = require("./text");
 const { resumeForJob, resumeList, pickResume } = require("./profile");
 const done = require("./done");
+const formFailures = require("../formFailures");
 
 const LEASE_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
@@ -417,6 +418,7 @@ async function fail(owner, id, worker, { category = "error", message = "", retry
     if (app.status === "filling" && category === "crash" && TRANSIENT.test(String(message)) && (app.logs || []).filter((l) => /^released: server unreachable/.test(l.msg || "") || /released: server unreachable/.test(l.msg || "")).length < 6) return release(owner, id, worker, { reason: `server unreachable (${String(message).slice(0, 80)})` });
     if (app.status === "submitting") return move(owner, id, "submission_unconfirmed", "worker", { from: "submitting", extra: { error: { category, message: String(message).slice(0, 400), at: new Date() }, "submission.outcome": "error", nextAction: "Check whether it was submitted", "lease.worker": "", "lease.until": null }, note: `error during submit: ${message}` });
     // A CAPTCHA / bot check / sign-in / emailed code: never retried, and the site is left alone from now on.
+    await formFailures.record(owner, "company", message);
     const gate = require("./siteGate");
     const leave = Boolean(gate.LEAVE[category]);
     if (leave) await gate.remember(owner, app.applyUrl || app.url, category);

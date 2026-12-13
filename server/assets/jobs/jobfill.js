@@ -394,6 +394,7 @@
         var d = DEGREES.find(function (x) { return x.re.test(v); });
         if (d) out = out.concat(d.alt);
         if (/school|university|college|institut|alma mater/i.test(label || "")) out.push("Other");
+        if (/nationality|citizen/i.test(label || "") && v === "indian") out.push("India");
         return out;
     };
 

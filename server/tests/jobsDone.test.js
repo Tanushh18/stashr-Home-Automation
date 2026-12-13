@@ -52,3 +52,10 @@ describe("the register of applied roles", () => {
         assert.equal(await eventLog.today(), 1);
     });
 });
+
+test("a failed question is read out of the tablet's line and a company form's message", () => {
+    const { parse } = require("../utils/formFailures");
+    assert.deepEqual(parse("linkedin", "could not fill “Please enter your LinkedIn profile URL” (text): never found on screen again; the last screen showed:"), { label: "Please enter your LinkedIn profile URL", reason: "never found on screen again" });
+    assert.equal(parse("company", "Could not fill: Is your primary programming language Go? (no option \"Python\"; typed \"Python\", list: empty)").label, "Is your primary programming language Go?");
+    assert.equal(parse("linkedin", "page read: all fine"), null);
+});

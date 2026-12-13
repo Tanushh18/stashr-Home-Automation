@@ -163,6 +163,8 @@ const RULES = [
     { key: "first_name", re: /^first name/, answer: (p) => p.firstName },
     { key: "last_name", re: /^(last|sur) ?name/, answer: (p) => p.lastName },
     { key: "full_name", re: /^(your )?(full )?name\b(?! of)/, answer: (p) => p.fullName },
+    // "Is your primary programming language Go?" asks yes or no, not which.
+    { key: "primary_language_yn", re: /^is your primary (programming |coding )?language\b/, answer: (p, q) => (/\bpython\b/.test(q) ? "Yes" : "No") },
     { key: "email", re: /^(your |primary |personal )?e-?mail\b(?! (as|to|the|me|us))|e-?mail (address|id)\b/, answer: (p) => p.email },
     { key: "phone_code", re: /phone country code|country code|dial(l)?ing code/, answer: (p) => [p.phoneCountry || "India (+91)", "India (+91)", "+91", "India"] },
     { key: "phone", re: /(mobile|phone|contact) (phone )?number/, answer: (p) => p.phone },

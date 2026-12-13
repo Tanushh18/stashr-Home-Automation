@@ -278,6 +278,8 @@ object LinkedInRunner {
         // A link or number the form shows its own way still counts ("linkedin.com/in/x" for "https://www.linkedin.com/in/x/", "3,00,000" for "300000").
         // A dropdown's value may be read off the screen (LinkedIn 4.1.1283): a misread character or two still counts.
         fun loose(x: String) = x.trim().lowercase().removePrefix("https://").removePrefix("http://").removePrefix("www.").trimEnd('/').replace(Regex("[\\s,]"), "")
+            // Read off the screen, a zero comes back as the letter O ("0 month" read as "O month").
+            .replace(Regex("(?<![a-z])o(?![a-z])"), "0")
         fun done(f: LiScreen.Field, answer: String, v: String) = v.equals(answer, true) || (v.isNotEmpty() && loose(v) == loose(answer)) ||
             (f.kind == "select" && (v.contains(answer, true) || LiScreen.nearlySame(v, answer))) ||
             (f.kind == "multi" && answer.split(";").map { it.trim() }.filter { it.isNotEmpty() }.all { a -> v.split(",").any { it.trim().equals(a, true) } }) ||
@@ -315,11 +317,16 @@ object LinkedInRunner {
                 delay(humanPause())
             }
         }
+        // LinkedIn's email list always holds one of your account's addresses already: not reading it back is no reason to give up.
+        todo.removeAll { it.first.kind == "select" && it.first.label.startsWith("Email", true) }
         if (todo.isNotEmpty()) {
+            if (lastShown.isEmpty()) lw("the form was not on screen at the end: ${LiScreen.summary()}")
             for ((f, _) in todo) lw(if (f.label in matched) "could not fill “${f.label.take(60)}” (${f.kind}): found on screen but the answer did not stick" else "could not fill “${f.label.take(60)}” (${f.kind}): never found on screen again; the last screen showed: ${lastShown.joinToString(" | ")}")
             throw Stop("failed: Could not fill ${todo.joinToString("; ") { "“${it.first.label.take(50)}”" }} on $page".take(190))
         }
     }
+
+    private val SUGGESTS = Regex("location|city|school|university|college|company|employer|skill|title|degree|country", RegexOption.IGNORE_CASE)
 
     /** A short, uneven pause between steps, the way a person moves through a form. */
     private fun humanPause(): Long = 400L + (Math.random() * 800).toLong()
@@ -343,7 +350,8 @@ object LinkedInRunner {
                 delay(900)
                 node.refresh()
                 li("set “${f.label.take(50)}” to “$answer”: now “${LiScreen.txt(node)}”")
-                pickSuggestion(answer)
+                // Only boxes that suggest as you type: after "1" this pressed any text starting with 1 and left the form.
+                if (SUGGESTS.containsMatchIn(f.label)) pickSuggestion(answer)
             }
             "choice", "check" -> {
                 // Find the row, bring it on screen, find it again (the list moved, the old node can be stale), click, and make sure it is
