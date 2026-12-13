@@ -7,7 +7,7 @@ import { Section, Skeleton, Empty, useConfirm } from "../Render/RenderUi";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
 import { stateOf, STATE_LABEL, fmtBytes, ago, nowPlaying, signalWord } from "../../lib/smartHome";
-import { AppCostCard, PairCard, useHomePagination, HomePagination } from "./HomeExtras";
+import { PairCard, useHomePagination, HomePagination } from "./HomeExtras";
 import "../Render/RenderDashboard.css";
 import "./SmartHome.css";
 
@@ -210,7 +210,6 @@ export default function SmartHome() {
         {devices === null ? <Skeleton lines={5} /> : tvDevices.length === 0 ? (
           <Empty icon="📺" title="No TVs connected yet">Open Stashr TV on your television and link it with the Stashr TV code above.</Empty>
         ) : tvDevices.map((d) => <TvCard key={d.id} device={d} send={send} onChanged={load} />)}
-        <AppCostCard />
       </CardBoundary>
     </main>
   );

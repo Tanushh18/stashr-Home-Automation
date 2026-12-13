@@ -6,7 +6,7 @@ import { getHomeTrail, getHomeAddress } from "../../api/client";
 import { Section } from "../Render/RenderUi";
 import "./techie.css";
 import { errorMessage } from "../Render/renderUtils";
-import { colourFor, pointsSince, itemsSince, coordKey, placeLabel, mapsLink, kmOf } from "../../lib/trailView";
+import { colourFor, pointsSince, itemsSince, coordKey, placeLabel, mapsLink } from "../../lib/trailView";
 
 const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -16,14 +16,13 @@ const badge = (text, colour, pos = "") => L.divIcon({ className: `tm-badge ${pos
 
 /**
  * Where everyone went in the last 24 hours, on a map: pick whose phones to show, the hours to show, and see the route (a line through
- * every stored location, in time order), where each person stayed, and the address and exact coordinates of any point (click it).
+ * every stored location, in time order), where each person stayed (numbered), and the address and exact coordinates of any point (click it).
  * The line is straight between locations: the phones report every 1 to 30 minutes, so the road taken in between is not known.
  */
 export function TrailCard() {
   const [d, setD] = useState(null);
   const [sel, setSel] = useState(null);                 // Set of phone ids shown; null = everybody
   const [hours, setHours] = useState(24);
-  const [addr, setAddr] = useState({});                 // "lat,lon" -> { name, address, full }
   const box = useRef(null);
   const live = useRef({});
   const cache = useRef(new Map());
@@ -36,7 +35,7 @@ export function TrailCard() {
   const resolve = useCallback((lat, lon) => {
     const k = coordKey(lat, lon);
     if (cache.current.has(k)) return cache.current.get(k);
-    const job = chain.current.then(() => getHomeAddress(lat, lon)).then((r) => { setAddr((a) => ({ ...a, [k]: r })); return r; }).catch(() => null);
+    const job = chain.current.then(() => getHomeAddress(lat, lon)).catch(() => null);
     chain.current = job.catch(() => {});
     cache.current.set(k, job);
     return job;
@@ -91,19 +90,12 @@ export function TrailCard() {
     if (bounds.length) map.fitBounds(L.latLngBounds(bounds).pad(0.15), { maxZoom: 17 });
   }, [d, sel, hours, resolve]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // street addresses for the stays in the list, one after another
-  useEffect(() => {
-    if (!d) return;
-    shown.forEach((p) => itemsSince(p.timeline, hours, now).filter((e) => e.type === "stay").slice(0, 15).forEach((e) => resolve(e.lat, e.lon)));
-  }, [d, sel, hours, resolve]);   // eslint-disable-line react-hooks/exhaustive-deps
-
   if (!d) return null;
   const toggle = (id) => { const next = new Set(sel || people.map((p) => p.phone)); if (next.has(id)) next.delete(id); else next.add(id); setSel(next); };
-  const label = (lat, lon, name) => placeLabel({ name, address: (addr[coordKey(lat, lon)] || {}).address }, lat, lon);
 
   return (
     <div className="dev"><div className="dev-prompt">stashr trail --last 24h</div>
-    <Section title="Where everyone went (last 24 hours)" subtitle="Pick whose phones to show. The line goes through every stored location in time order; click any point for its address and exact coordinates. Each point is deleted automatically 24 hours after it is stored. Shown only here and in your own Telegram chat.">
+    <Section title="Where everyone went (last 24 hours)" subtitle="Click a point for its time and address.">
       <div className="sh-row">
         {people.map((p) => (
           <label key={p.phone} className="sh-switch">
@@ -115,35 +107,6 @@ export function TrailCard() {
         <button type="button" className="rd-btn rd-btn--quiet" onClick={load}>Refresh</button>
       </div>
       {!people.length ? <p className="sh-dim">No family phone is linked yet.</p> : <div ref={box} className="tm-map" role="region" aria-label="Map of where everyone went" />}
-      <p className="sh-dim">The line is straight between locations: phones report every 1–30 minutes, so the road taken in between is not known (it is an estimate of where they went, not the exact road).</p>
-      {shown.map((p) => {
-        const pts = pointsSince(p.points, hours, now), items = itemsSince(p.timeline, hours, now);
-        return (
-          <div key={p.phone} className="sh-editor">
-            <b><span className="tm-swatch" style={{ background: colourFor(people.indexOf(p)) }} />{p.person}</b>
-            <span className="sh-dim">{pts.length ? `${pts.length} locations · ${kmOf(pts)} km${p.last ? ` · last ${clock(p.last.at)}` : ""}` : "No location in this time yet (the phone has to report once)."}</span>
-            {items.length ? (
-              <ol className="sh-dim" style={{ margin: "4px 0 0 18px" }}>
-                {items.map((e, i) => (e.type === "stay"
-                  ? <li key={i}>📍 {clock(e.from)}–{e.here ? "now" : clock(e.to)} · <b>{label(e.lat, e.lon, e.name)}</b> · {dur(e.minutes)} · <a href={mapsLink(e.lat, e.lon)} target="_blank" rel="noreferrer">{e.lat}, {e.lon}</a></li>
-                  : <li key={i} style={{ listStyle: "none" }}>↪ {dur(e.minutes)} on the way · {e.km} km</li>))}
-              </ol>
-            ) : null}
-            {pts.length ? (
-              <details>
-                <summary className="sh-dim">All {pts.length} locations with coordinates</summary>
-                <table className="sh-table"><thead><tr><th>Time</th><th>Latitude</th><th>Longitude</th><th>Accuracy</th><th>Address</th></tr></thead>
-                  <tbody>{[...pts].reverse().map((x) => {
-                    const a = addr[coordKey(x.lat, x.lon)];
-                    return (<tr key={x.at}><td>{clock(x.at)}</td><td>{x.lat}</td><td>{x.lon}</td><td>±{x.acc} m</td>
-                      <td>{a ? placeLabel(a, x.lat, x.lon) : <button type="button" className="rd-btn rd-btn--quiet" onClick={() => resolve(x.lat, x.lon)}>Find</button>}</td></tr>);
-                  })}</tbody>
-                </table>
-              </details>
-            ) : null}
-          </div>
-        );
-      })}
     </Section></div>
   );
 }
