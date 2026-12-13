@@ -47,9 +47,12 @@ const MORE_SOURCES = [
     ...[["bolna", "Bolna"], ["plane", "Plane"], ["ema", "Ema"], ["signoz", "SigNoz"]].map(([board, company]) => ({ type: "ashby", board, company })),
     // Added 13 Dec 2026, each with an early-career India opening that day.
     ...[["sigmoid", "Sigmoid"], ["purestorage", "Pure Storage"], ["starburst", "Starburst"], ["fivetran", "Fivetran"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
-    { type: "lever", board: "mindtickle", company: "Mindtickle" }
+    { type: "lever", board: "mindtickle", company: "Mindtickle" },
+    // Added 13 Dec 2026 (second round): big tech on open boards, each with a target-role India opening that day.
+    ...[["cloudflare", "Cloudflare"], ["netskope", "Netskope"], ["anthropic", "Anthropic"], ["coursera", "Coursera"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
+    ...[["snowflake", "Snowflake"], ["kong", "Kong"], ["tekion", "Tekion"], ["clickhouse", "ClickHouse"]].map(([board, company]) => ({ type: "ashby", board, company }))
 ];
-const SOURCES_VERSION = 5;
+const SOURCES_VERSION = 6;
 const addSources = async (owner, list) => { for (const d of list) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {}); };
 
 async function settingsOf(owner) {
