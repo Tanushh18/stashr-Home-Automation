@@ -59,3 +59,10 @@ test("a failed question is read out of the tablet's line and a company form's me
     assert.equal(parse("company", "Could not fill: Is your primary programming language Go? (no option \"Python\"; typed \"Python\", list: empty)").label, "Is your primary programming language Go?");
     assert.equal(parse("linkedin", "page read: all fine"), null);
 });
+
+test("the company finder's board name, and abroad allowed only when asked for", () => {
+    assert.equal(require("../utils/jobs/companyBot").slugOf("Acme Technologies Pvt. Ltd. (India)"), "acme");
+    const { elsewhere } = require("../utils/jobs/discovery");
+    assert.equal(elsewhere("London, United Kingdom", ["india"]), true);
+    assert.equal(elsewhere("London, United Kingdom", ["india", "anywhere"]), false);
+});

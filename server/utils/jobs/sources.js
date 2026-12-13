@@ -171,7 +171,23 @@ async function workday(src, { fetchImpl, query = "", now = Date.now() } = {}) {
     return out;
 }
 
-const ADAPTERS = { greenhouse, lever, ashby, smartrecruiters, workday };
+/* ───────── Amazon (amazon.jobs, the search the career site itself calls) ───────── */
+async function amazon(src, { fetchImpl, query = "" } = {}) {
+    const q = query || src.searchText || "";
+    const j = await getJson(`https://www.amazon.jobs/en/search.json?base_query=${encodeURIComponent(q)}&normalized_country_code%5B%5D=IND&result_limit=100&sort=recent`, { fetchImpl });
+    return (j.jobs || []).map((x) => {
+        const location = squash(x.normalized_location || x.location);
+        const url = `https://www.amazon.jobs${x.job_path}`;
+        return {
+            source: "amazon", sourceJobId: String(x.id_icims || x.id), board: src.board, company: "Amazon",
+            title: squash(x.title), location: location.replace(/\bIND\b/, "India"), workplace: workplaceOf(location, x.title), employmentType: "",
+            description: htmlToText([x.description, x.basic_qualifications, x.preferred_qualifications].filter(Boolean).join("<br/><br/>")),
+            salary: null, postedAt: date(x.posted_date), postedAtKind: "published", url, applyUrl: url, ats: "amazon"
+        };
+    });
+}
+
+const ADAPTERS = { greenhouse, lever, ashby, smartrecruiters, workday, amazon };
 
 /** The ATS that serves an apply URL (also used by the laptop worker to pick its adapter). */
 function atsOfUrl(url) {
@@ -187,6 +203,7 @@ function atsOfUrl(url) {
     if (/successfactors|jobs\.sap\.com|career\d*\.sapsf/.test(s)) return "successfactors";
     if (/bamboohr\.com/.test(s)) return "bamboohr";
     if (/jobvite\.com/.test(s)) return "jobvite";
+    if (/amazon\.jobs/.test(s)) return "amazon";
     if (/naukri\.com/.test(s)) return "naukri";
     if (/linkedin\.com/.test(s)) return "linkedin";
     return "custom";

@@ -50,9 +50,11 @@ const MORE_SOURCES = [
     { type: "lever", board: "mindtickle", company: "Mindtickle" },
     // Added 13 Dec 2026 (second round): big tech on open boards, each with a target-role India opening that day.
     ...[["cloudflare", "Cloudflare"], ["netskope", "Netskope"], ["anthropic", "Anthropic"], ["coursera", "Coursera"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
-    ...[["snowflake", "Snowflake"], ["kong", "Kong"], ["tekion", "Tekion"], ["clickhouse", "ClickHouse"]].map(([board, company]) => ({ type: "ashby", board, company }))
+    ...[["snowflake", "Snowflake"], ["kong", "Kong"], ["tekion", "Tekion"], ["clickhouse", "ClickHouse"]].map(([board, company]) => ({ type: "ashby", board, company })),
+    // Amazon's own career site (public search feed). Applying needs an Amazon sign-in, so its matches are listed for you.
+    ...["software engineer", "data", "machine learning"].map((q) => ({ type: "amazon", board: q, company: "Amazon", searchText: q }))
 ];
-const SOURCES_VERSION = 6;
+const SOURCES_VERSION = 7;
 const addSources = async (owner, list) => { for (const d of list) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {}); };
 
 async function settingsOf(owner) {
@@ -66,7 +68,9 @@ async function settingsOf(owner) {
     } else if ((s.sourcesVersion || 0) < SOURCES_VERSION) {
         await addSources(owner, MORE_SOURCES);
         s.sourcesVersion = SOURCES_VERSION;
-        await JobAutopilotSettings.updateOne({ owner }, { $set: { sourcesVersion: SOURCES_VERSION } });
+        // Once: jobs outside India are wanted too (your instruction of 13 Dec 2026).
+        await JobAutopilotSettings.updateOne({ owner }, { $set: { sourcesVersion: SOURCES_VERSION }, $addToSet: { "preferences.countries": "anywhere" } });
+        s = await JobAutopilotSettings.findOne({ owner });
     }
     return s;
 }
@@ -77,8 +81,9 @@ function elsewhere(location, countries = ["india"], title = "") {
     // "Engineer (Japan, Singapore)" posted as "Remote, APAC": the title says where you must live.
     const named = (String(title).match(/\([^)]*\)|\[[^\]]*\]/g) || []).join(" ");
     const here = /\b(india|bengaluru|bangalore|gurugram|gurgaon|delhi|ncr|noida|mumbai|pune|hyderabad|chennai)\b/i;
-    if (countries.map(lower).includes("india") && FOREIGN_IN_TITLE.test(named) && !here.test(`${location} ${title}`)) return true;
+    if (countries.map(lower).includes("india") && !countries.map(lower).includes("anywhere") && FOREIGN_IN_TITLE.test(named) && !here.test(`${location} ${title}`)) return true;
     const wanted = countries.map(lower), found = countryOf(location);
+    if (wanted.includes("anywhere")) return false;              // abroad is fine too (your choice)
     if (found) return !wanted.includes(found);
     const rest = lower(location).replace(/\b(fully|remote|hybrid|on-?site|work from home|wfh|anywhere|global|worldwide|distributed|flexible|multiple locations?|in|or|and|the|office|apac|asia( pacific)?|emea)\b/g, " ").replace(/[^a-z]+/g, " ").trim();
     if (!rest) return false;

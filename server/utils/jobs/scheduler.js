@@ -20,6 +20,7 @@ const discovery = require("./discovery");
 const emailLink = require("./emailLink");
 
 const tablet = require("./tablet");
+const { countryOf } = require("./text");
 
 const LINE_MAX = 30;
 const LINKEDIN_MIN_SCORE = 0.5;          // LinkedIn's own match (0-1) a company-site job from LinkedIn needs to be queued
@@ -41,6 +42,8 @@ async function lease(now = Date.now()) {
 const LOW_QUEUE = 8;
 // Sites whose application form the tablet cannot open yet: SmartRecruiters ("No application form was found", 12 Dec 2026).
 const NO_TABLET_FORM = ["smartrecruiters"];
+const placeRank = (location) => (/gurgaon|gurugram|delhi|noida|\bncr\b|faridabad/i.test(location || "") ? 0 : ["", "india"].includes(countryOf(location || "")) ? 1 : 2);
+
 async function autoQueue(owner, settings, now = Date.now()) {
     if (!settings.autoQueue || settings.companyOn === false) return 0;
     const start = new Date(now); start.setHours(0, 0, 0, 0);
@@ -55,8 +58,9 @@ async function autoQueue(owner, settings, now = Date.now()) {
     // LinkedIn jobs that apply on the company site first (they came from your own LinkedIn searches; LinkedIn's match is kept as
     // sourceScore because the tablet sees no description there), then the company boards' best matches.
     const fromLinkedIn = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: "linkedin", sourceScore: { $gte: LINKEDIN_MIN_SCORE } }).sort({ sourceScore: -1, discoveredAt: -1 }).limit(room * 3).select("_id match title location workplace source").lean();
-    const fromBoards = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: { $nin: ["linkedin", ...NO_TABLET_FORM] }, matchScore: { $gte: settings.minScore } }).sort({ matchScore: -1, postedAt: -1 }).limit(room * 10).select("_id match title location workplace source").lean();
-    const best = [...fromLinkedIn, ...fromBoards];
+    const fromBoards = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: { $nin: ["linkedin", ...NO_TABLET_FORM] }, matchScore: { $gte: settings.minScore } }).sort({ matchScore: -1, postedAt: -1 }).limit(300).select("_id match title location workplace source").lean();
+    // Your preference, not a rule: Gurgaon and NCR first, then the rest of India, then abroad (each group best first).
+    const best = [...fromLinkedIn, ...fromBoards].sort((a, b) => placeRank(a.location) - placeRank(b.location));
     const profile = require("./profile");
     const resumes = await profile.resumeList(owner);
     let n = 0;
@@ -104,6 +108,10 @@ async function tickAll(now = Date.now()) {
             try {
                 for (const s of accounts) {
                     if (!s.discovery || !s.discovery.enabled) continue;
+                    try {
+                        const found = await require("./companyBot").run(s.owner, { settings: s });
+                        if (found.added) console.log(`[jobs] company finder: ${found.added} new board(s) from ${found.probed} name(s)`);
+                    } catch (e) { console.log("[jobs] company finder:", e.message); }
                     // The line about to run out: the company feeds are read again after an hour instead of six.
                     const waiting = await JobApplication.countDocuments({ owner: s.owner, status: { $in: ["ready_to_apply", "filling"] } });
                     const res = await discovery.runDue(s.owner, { now, staleMin: waiting < LOW_QUEUE ? 60 : null });

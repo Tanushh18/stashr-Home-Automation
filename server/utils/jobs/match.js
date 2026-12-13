@@ -109,6 +109,7 @@ function matchJob(req, candidate, { weights = DEFAULT_WEIGHTS, posting = {}, pre
     if (workplace === "remote" && (!country || okCountries.includes(country))) { locValue = 1; locWhy = "Remote and open to the candidate's country."; }
     else if (!country) { locValue = 0.6; locWhy = `Location "${posting.location || "not given"}" names no country.`; }
     else if (okCountries.includes(country)) { locValue = prefs.workplaces && prefs.workplaces.length && !prefs.workplaces.includes(workplace) && workplace !== "unknown" ? 0.6 : 1; locWhy = `In ${country}${workplace !== "unknown" ? `, ${workplace}` : ""}.`; }
+    else if (okCountries.includes("anywhere")) { locValue = 0.6; locWhy = `In ${country}: abroad is fine; sponsorship will be needed.`; }
     else { locValue = 0; locWhy = `In ${country}: outside the preferred countries; work authorisation there is not verified.`; flags.push({ kind: "work_authorisation", text: `Job is in ${country}; eligibility must be confirmed by you.` }); }
     comps.push({ key: "location", value: locValue, why: locWhy });
 

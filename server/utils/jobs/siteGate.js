@@ -11,7 +11,7 @@
 const JobAutopilotSettings = require("../../models/jobAutopilotSettings");
 
 const LEAVE = { captcha: "a CAPTCHA", access_denied: "bot protection", login_required: "a sign-in", mfa: "two-step verification", email_code: "an emailed code" };
-const SIGN_IN_ATS = { workday: "Workday needs an account and a sign-in" };
+const SIGN_IN_ATS = { workday: "Workday needs an account and a sign-in", amazon: "Amazon needs its own account and a sign-in" };
 
 function siteKey(url) {
     let u; try { u = new URL(String(url || "")); } catch { return ""; }

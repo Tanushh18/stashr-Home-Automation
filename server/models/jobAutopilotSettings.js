@@ -47,6 +47,7 @@ const jobAutopilotSettingsSchema = new mongoose.Schema({
         salaryMinAnnual: { type: Number, default: null },
         internshipCredit: { type: Number, default: 0.5, min: 0, max: 1 }
     },
+    probed: { type: [String], default: [] },                      // company names already looked up on the job boards (utils/jobs/companyBot.js)
     weights: { type: mongoose.Schema.Types.Mixed, default: () => ({ mandatorySkills: 40, preferredSkills: 10, experience: 20, education: 10, title: 15, location: 5 }) },
     resumeCategories: { type: mongoose.Schema.Types.Mixed, default: () => ({ "ai-ml": ["ai", "ml", "machine learning", "genai", "llm", "nlp", "data scientist"], backend: ["backend", "node", "python developer", "software engineer", "api"], data: ["data analyst", "bi", "analytics"] }) },
     worker: {

@@ -8,7 +8,7 @@ const mongoose = require("mongoose");
  */
 const jobPostingSchema = new mongoose.Schema({
     owner: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
-    source: { type: String, enum: ["greenhouse", "lever", "ashby", "smartrecruiters", "workday", "manual", "linkedin"], required: true },
+    source: { type: String, enum: ["greenhouse", "lever", "ashby", "smartrecruiters", "workday", "amazon", "manual", "linkedin"], required: true },
     sourceScore: { type: Number, default: null },              // a LinkedIn job sent to its company site: LinkedIn's own match (0-1, utils/jobs/tablet.js)
     sourceJobId: { type: String, required: true },
     board: { type: String, default: "" },
