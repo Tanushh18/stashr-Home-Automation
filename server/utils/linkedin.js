@@ -410,13 +410,8 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     if (now >= COUNT_FROM) await LiJob.updateMany({ owner, platform: { $ne: "naukri" }, status: "found", lastSeenAt: null, createdAt: { $lt: COUNT_FROM } },
         { $set: { status: "skipped", result: `${PUT_ASIDE}an old search result, cleared; searching fresh` } });
     if (!s.enabled) return { idle: "off" };
-    if (!inWindow(s, local.minutes)) {
-        // Outside your hours nothing is applied to, but new jobs are still looked for, so the line is ready when they begin.
-        const free = await tabletOf(owner, now);
-        if (!free || tabletBusy(free, now) || await whatsappDueSoon(owner, now)) return { idle: "outside the time window" };
-        const r = await searchStep(owner, s, free, now, SEARCH_EVERY_MS);
-        return r.searching ? r : { idle: "outside the time window" };
-    }
+    // Outside your hours the tablet is left alone: no applying and no searching ("Search now" on the website still searches).
+    if (!inWindow(s, local.minutes)) return { idle: "outside the time window" };
     // A new day starts with fresh searches (see refreshLine): the emptier line makes the next search come sooner.
     if (s.lineDay !== local.date) await refreshLine(owner, local, now);
 
