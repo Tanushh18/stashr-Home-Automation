@@ -112,3 +112,23 @@ test("city spellings match, and a form that refused Submit is not counted", asyn
         assert.equal(a.submission.intentAt, null);
     } finally { await mongoose.disconnect(); await mongod.stop(); }
 });
+
+test("a short company name is matched as a whole word, and wrong mail is taken off it", async () => {
+    const { matchJob } = require("../utils/liGmailMonitor");
+    assert.equal(matchJob([{ company: "Ema", title: "Engineer" }], Date.now(), "a@rubrik.com", "Thank you for your email"), null);
+    const { MongoMemoryServer } = require("mongodb-memory-server");
+    const mongoose = require("mongoose");
+    const mongod = await MongoMemoryServer.create();
+    await mongoose.connect(mongod.getUri());
+    try {
+        const A = require("../models/jobApplication"), D = require("../models/jobDone"), done = require("../utils/jobs/done");
+        const owner = new mongoose.Types.ObjectId(), id = new mongoose.Types.ObjectId();
+        await A.collection.insertOne({ _id: id, owner, company: "Ema", status: "assessment_received", submission: { outcome: "confirmed", intentAt: new Date() }, emails: [{ eventType: "assessment", from: "x@hackerrankmail.com", subject: "Welcome to HackerRank" }] });
+        await require("../utils/jobs/applications").repairEmailStatus(owner);
+        assert.equal((await A.findById(id).lean()).status, "submitted");
+        await done.remember(owner, { company: "B", title: "Analyst", ref: "r1", confirmed: false });
+        await done.refuse(["r1"]);
+        assert.equal((await D.findOne({ ref: "r1" }).lean()).via, "refused");
+        assert.equal(await done.isDone(owner, "B", "Analyst"), false);
+    } finally { await mongoose.disconnect(); await mongod.stop(); }
+});

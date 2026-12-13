@@ -17,11 +17,21 @@ async function remember(owner, { company, title, location = "", via = "company",
     } catch (e) { if (e.code !== 11000) console.log("[jobs] could not record an applied role:", e.message); }
 }
 
+/** The company's mail arrived for an application: its entry is a confirmed one. */
+async function confirm(owner, ref) {
+    await JobDone.updateOne({ owner, ref: String(ref), via: { $ne: "refused" } }, { $set: { confirmed: true } }).catch(() => {});
+}
+
+/** The form refused these applications' Submit: nothing was sent, so they are neither counted nor "applied". */
+async function refuse(refs) {
+    if (refs.length) await JobDone.updateMany({ ref: { $in: refs.map(String) }, confirmed: false }, { $set: { via: "refused" } });
+}
+
 /** Has this role at this company been applied to already? `exceptRef`: its own entry does not count (sending one again by hand). */
 async function isDone(owner, company, title, exceptRef = null) {
-    return Boolean(await JobDone.exists({ owner, key: keyFor(company, title), ...(exceptRef ? { ref: { $ne: String(exceptRef) } } : {}) }));
+    return Boolean(await JobDone.exists({ owner, key: keyFor(company, title), via: { $ne: "refused" }, ...(exceptRef ? { ref: { $ne: String(exceptRef) } } : {}) }));
 }
-const doneKeys = async (owner) => new Set((await JobDone.find({ owner }).select("key").lean()).map((d) => d.key));
+const doneKeys = async (owner) => new Set((await JobDone.find({ owner, via: { $ne: "refused" } }).select("key").lean()).map((d) => d.key));
 
 /** What was applied before the register existed, read in once per server start. */
 const filled = new Set();
@@ -36,4 +46,4 @@ async function backfill(owner) {
     filled.add(String(owner));
 }
 
-module.exports = { COUNT_FROM, keyFor, remember, isDone, doneKeys, backfill };
+module.exports = { COUNT_FROM, keyFor, remember, confirm, refuse, isDone, doneKeys, backfill };

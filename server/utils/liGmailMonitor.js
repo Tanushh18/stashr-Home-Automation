@@ -51,7 +51,8 @@ function companyMatch(job, from, text) {
     if (!companyTokens.length) return false;
     const sender = String(from || "").toLowerCase();
     const haystack = String(text || "").toLowerCase();
-    const hits = companyTokens.filter((word) => sender.includes(word) || haystack.includes(word));
+    // Whole words only: a company called "Ema" is not in every "email".
+    const hits = companyTokens.filter((word) => { const whole = new RegExp(`(^|[^a-z0-9])${word}([^a-z0-9]|$)`); return whole.test(sender) || whole.test(haystack); });
     const phrase = String(job.company || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     if (phrase.length >= 5 && haystack.includes(phrase)) return true;
     if (companyTokens.length === 1) return hits.length === 1;
@@ -112,7 +113,7 @@ async function googleGet(fetchFn, token, path, sleep = (ms) => new Promise((r) =
 function gmailQuery() {
     // No after: filter: this is a historical backfill, not only a search from the
     // oldest automated application date. Gmail pages are consumed over successive scans.
-    return '{assessment interview "coding test" "online test" "technical round" "next steps" "action required" offer "take-home assignment" hackerrank codility rejected rejection regret "not selected" "not moving forward" "will not be proceeding" unsuccessful "other candidates" decline shortlisted "application received" "thank you for applying" "thanks for applying" "job application" "application update" recruiter hiring candidate}';
+    return '{assessment interview "coding test" "online test" "technical round" "next steps" "action required" offer "take-home assignment" hackerrank codility rejected rejection regret "not selected" "not moving forward" "will not be proceeding" unsuccessful "other candidates" decline shortlisted "application received" "received your application" "thank you for your application" "successfully submitted" "application was submitted" "thank you for applying" "thanks for applying" "job application" "application update" recruiter hiring candidate}';
 }
 
 function matchJob(jobs, receivedAt, from, searchText) {

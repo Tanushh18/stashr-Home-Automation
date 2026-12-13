@@ -12,6 +12,8 @@ const monitorClassify = () => require("../liGmailMonitor").classify;
 const apps = require("./applications");
 
 const MARKETING = /(job alert|jobs? for you|recommended jobs|new jobs matching|newsletter|webinar|unsubscribe from (these|job alerts)|top picks|people also viewed|career fair|hiring event near you|is hiring\b(?!.*your application))/i;
+// Adverts that sound like news ("Congrats! You're shortlisted for a credit card"), judged on the sender and the subject.
+const PROMO = /@[^>\s]*(offers?|promo|marketing|deals|sampark\.gov)[^>\s]*|credit card|rupay|cashback|pre-?approved|\bloan\b/i;
 const CONFIRM = /(application (has been )?(received|submitted)|thank(s| you) for (applying|your application|your interest in)|we (have )?received your application|your application (to|for) .{0,80} (has been|was) (received|submitted))/i;
 const DOCS = /(upload (your )?(documents|id proof|certificates)|submit (the|your) (documents|form)|background verification form|additional (documents|information) (required|needed))/i;
 
@@ -48,7 +50,7 @@ async function createJobReminder(owner, app, { dueAt, title, text, priority = "n
 }
 
 async function onEmail(owner, app, { messageId, subject = "", from = "", snippet = "", body = "", receivedAt = Date.now() }) {
-    const type = classifyFor(subject, snippet, body);
+    const type = PROMO.test(`${from} ${subject}`) ? "" : classifyFor(subject, snippet, body);
     if (!type) return { type: "", linked: false };
     const fresh = await JobApplication.findOne({ _id: app._id, owner }).select("status emails company title").lean();
     if (!fresh) return { type, linked: false };
@@ -61,6 +63,8 @@ async function onEmail(owner, app, { messageId, subject = "", from = "", snippet
         if (type === "rejected") Object.assign(extra, { nextAction: "" });
         await apps.move(owner, app._id, to, "system", { from: fresh.status, extra, note: `email: ${String(subject).slice(0, 80)}` }).then(() => { moved = true; }).catch(() => {});
     }
+    // The company's own mail proves it arrived: the applied list and the count take it as confirmed.
+    if (type !== "documents") await require("./done").confirm(owner, app._id);
     let reminder = null;
     const label = `${fresh.title} at ${fresh.company}`;
     if (type === "assessment") reminder = await createJobReminder(owner, fresh, { dueAt: Date.now() + 3 * 3600000, title: `Assessment: ${label}`, text: `An assessment arrived for ${label}: "${String(subject).slice(0, 140)}". Check its deadline in Gmail.`, priority: "high", jobKey: `email:${messageId}` }).catch(() => null);
@@ -82,4 +86,4 @@ async function followUps(owner, now = Date.now()) {
     return made;
 }
 
-module.exports = { onEmail, classifyFor, followUps, createJobReminder, whenOf, MARKETING };
+module.exports = { PROMO, onEmail, classifyFor, followUps, createJobReminder, whenOf, MARKETING };

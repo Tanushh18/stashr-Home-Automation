@@ -417,6 +417,7 @@ async function fail(owner, id, worker, { category = "error", message = "", retry
     // The server restarting or the network dropping is not the form's fault: back in line without using up an attempt (six times at most).
     if (app.status === "filling" && category === "crash" && TRANSIENT.test(String(message)) && (app.logs || []).filter((l) => /^released: server unreachable/.test(l.msg || "") || /released: server unreachable/.test(l.msg || "")).length < 6) return release(owner, id, worker, { reason: `server unreachable (${String(message).slice(0, 80)})` });
     // The form refused the Submit (it is still on the screen with its errors): nothing was sent, so it does not count as an application.
+    if (app.status === "submitting" && category === "rejected_on_submit") await require("./done").refuse([id]);
     if (app.status === "submitting" && category === "rejected_on_submit") return move(owner, id, "failed", "worker", { from: "submitting", extra: { error: { category, message: String(message).slice(0, 400), at: new Date() }, "submission.intentAt": null, "submission.outcome": "rejected", nextAction: nextStepFor(category), "lease.worker": "", "lease.until": null }, note: `${category}: ${message}` });
     if (app.status === "submitting") return move(owner, id, "submission_unconfirmed", "worker", { from: "submitting", extra: { error: { category, message: String(message).slice(0, 400), at: new Date() }, "submission.outcome": "error", nextAction: "Check whether it was submitted", "lease.worker": "", "lease.until": null }, note: `error during submit: ${message}` });
     // A CAPTCHA / bot check / sign-in / emailed code: never retried, and the site is left alone from now on.
@@ -440,6 +441,7 @@ async function recover(now = Date.now()) {
     const expired = new Date(now);
     // Refused forms saved earlier as "unconfirmed": they were never sent.
     await JobApplication.updateMany({ status: "submission_unconfirmed", "error.category": "rejected_on_submit" }, { $set: { status: "failed", statusAt: expired, "submission.intentAt": null, "submission.outcome": "rejected", appliedAt: null, nextAction: NEXT_STEP.rejected_on_submit } });
+    await require("./done").refuse((await JobApplication.find({ status: "failed", "error.category": "rejected_on_submit" }).select("_id").lean()).map((a) => a._id));
     const stuckSubmit = await JobApplication.find({ status: "submitting", "lease.until": { $lt: expired } }).select("_id owner").lean();
     for (const a of stuckSubmit) await move(a.owner, a._id, "submission_unconfirmed", "system", { from: "submitting", extra: { "submission.outcome": "interrupted", nextAction: "The worker stopped while submitting: check whether it went through", "lease.worker": "", "lease.until": null }, note: "lease expired during submit" }).catch(() => {});
     const stuck = await JobApplication.find({ status: "filling", "lease.until": { $lt: expired } }).select("_id owner attempts").lean();
@@ -573,6 +575,22 @@ async function repairEmailStatus(owner, now = Date.now()) {
     const ACK = /thank(s| you) for (applying|your application)|application (has been )?(received|submitted)/i;
     const NEWS = /interview|shortlist|assessment|offer|regret|unfortunately|not (moving|selected)|update on/i;
     let n = 0;
+    // Mail that was never about this application: an advert, or (for a short company name once matched inside other words) a
+    // message that does not name the company. A status that rested only on those goes back to what the site itself showed.
+    const { PROMO } = require("./emailLink");
+    for (const a of await JobApplication.find({ owner, status: { $in: ["interview", "assessment_received", "offer_received", "rejected"] }, "emails.0": { $exists: true } }).select("company status emails submission").lean()) {
+        const name = String(a.company || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").trim();
+        const short = name.length > 0 && name.length <= 4;
+        const named = new RegExp(`(^|[^a-z0-9])${name}([^a-z0-9]|$)`, "i");
+        const wrong = a.emails.filter((e) => PROMO.test(`${e.from} ${e.subject}`) || (short && !named.test(`${e.from} ${e.subject}`)));
+        if (!wrong.length) continue;
+        const left = a.emails.filter((e) => !wrong.includes(e));
+        const set = { emails: left };
+        if (left.every((e) => e.eventType === "confirmation")) Object.assign(set, { status: left.length || (a.submission && a.submission.outcome === "confirmed") ? "submitted" : "submission_unconfirmed", statusAt: new Date(now), nextAction: "" });
+        await JobApplication.updateOne({ _id: a._id }, { $set: set, $push: { logs: { $each: [logLine("info", "email", `${wrong.length} mail(s) were not about this application: removed`)], $slice: -MAX_LOGS } } });
+        await require("../../models/reminder").updateMany({ jobApplicationId: a._id, status: { $in: ["draft", "scheduled"] } }, { $set: { status: "cancelled" } });
+        n++;
+    }
     for (const a of await JobApplication.find({ owner, status: { $in: ["interview", "rejected"] }, "emails.0": { $exists: true } }).select("status emails submission").lean()) {
         const sent = a.submission && a.submission.intentAt ? +new Date(a.submission.intentAt) : 0;
         if (!sent || !a.emails.every((e) => ACK.test(e.subject) && !NEWS.test(e.subject) && Math.abs(+new Date(e.receivedAt) - sent) < 2 * 3600000)) continue;
