@@ -187,6 +187,9 @@ router.put("/linkedin/company-settings", authenticate, writeLimiter, async (req,
         const b = req.body || {}, set = {};
         if (typeof b.on === "boolean") set.companyOn = b.on;
         if (b.dailyLimit !== undefined) set.companyDailyLimit = clampNum(b.dailyLimit, 1, 100, 100);
+        for (const [k, to] of [["from", "companyFrom"], ["to", "companyTo"]]) if (/^([01]\d|2[0-3]):[0-5]\d$/.test(b[k] || "")) set[to] = b[k];
+        for (const k of ["ratioCompany", "ratioEasy"]) if (b[k] !== undefined) set[k] = clampNum(b[k], 1, 20, 1);
+        if (typeof b.autoSubmit === "boolean") Object.assign(set, { mode: b.autoSubmit ? "auto" : "assisted", autoSubmitEnabled: b.autoSubmit });
         await require("../models/jobAutopilotSettings").updateOne({ owner: req.rootUser._id }, { $set: set }, { upsert: true });
         res.json({ ok: true });
     } catch (e) { fail(res, e, "Could not save the company settings."); }

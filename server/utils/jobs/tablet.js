@@ -43,17 +43,34 @@ async function importLinkedIn(owner, settings, now = Date.now()) {
 /** -> { sent: applicationId } or { idle: reason } */
 /** The switch and today's room (India's day) for company forms. */
 async function companyState(owner, now = Date.now()) {
-    const s = await require("../../models/jobAutopilotSettings").findOne({ owner }).select("applyOn companyOn companyDailyLimit").lean() || {};
+    const s = await require("../../models/jobAutopilotSettings").findOne({ owner }).select("applyOn companyOn companyDailyLimit companyFrom companyTo ratioCompany ratioEasy mode autoSubmitEnabled").lean() || {};
     const day = new Date(`${new Date(now + 19800000).toISOString().slice(0, 10)}T00:00:00+05:30`);
     const sent = await JobApplication.countDocuments({ owner, "submission.intentAt": { $gte: day } });
     const limit = Math.min(apps.DAILY_SUBMITS, s.companyDailyLimit || apps.DAILY_SUBMITS);
-    return { on: s.companyOn !== false, limit, sent, room: Math.max(0, limit - sent), applyOn: s.applyOn || "tablet" };
+    const from = s.companyFrom || "00:00", to = s.companyTo || "23:59";
+    const at = new Date(now + 19800000).toISOString().slice(11, 16);
+    const open = from <= to ? at >= from && at <= to : at >= from || at <= to;
+    return { on: s.companyOn !== false, limit, sent, room: Math.max(0, limit - sent), applyOn: s.applyOn || "tablet", from, to, open,
+        ratioCompany: s.ratioCompany || 1, ratioEasy: s.ratioEasy || 1, autoSubmit: Boolean(s.autoSubmitEnabled && s.mode === "auto") };
+}
+
+/** Your ratio of company to Easy Apply applications: is it Easy Apply's turn? Never holds company forms more than 10 minutes. */
+async function easyTurn(owner, now = Date.now()) {
+    const c = await companyState(owner, now);
+    const s = await li.settingsOf(owner);
+    if (!s.enabled) return false;
+    const day = new Date(now + 19800000).toISOString().slice(0, 10);
+    const LiJob = require("../../models/liJob");
+    const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day, status: "applied" });
+    if (done >= s.dailyLimit || c.sent * c.ratioEasy <= done * c.ratioCompany) return false;
+    if (!await LiJob.exists({ owner, platform: { $ne: "naukri" }, status: { $in: ["queued", "found"] }, easyApply: true })) return false;
+    return Boolean(await JobApplication.exists({ owner, tabletSentAt: { $gte: new Date(now - 10 * 60000) } }));
 }
 
 /** Company forms in line or being filled: the tablet is kept for them (reminders still go first). */
 async function formsWaiting(owner) {
     const c = await companyState(owner);
-    if (c.applyOn !== "tablet" || !c.on || !c.room) return false;
+    if (c.applyOn !== "tablet" || !c.on || !c.room || !c.open) return false;
     return Boolean(await JobApplication.exists({ owner, $or: [
         { status: { $in: ["filling", "submitting"] } },
         { status: "ready_to_apply", attempts: { $lt: apps.MAX_ATTEMPTS } },
@@ -65,6 +82,8 @@ async function dispatch(owner, settings, now = Date.now()) {
     if ((settings.applyOn || "tablet") !== "tablet") return { idle: "the laptop fills company-site forms" };
     const company = await companyState(owner, now);
     if (!company.on) return { idle: "company applications are switched off" };
+    if (!company.open) return { idle: `outside the company hours ${company.from}–${company.to}` };
+    if (await easyTurn(owner, now)) return { idle: "Easy Apply's turn (your ratio)" };
     if (!company.room) return { idle: `today's limit of ${company.limit} company applications is reached` };
     if (await JobApplication.exists({ owner, status: { $in: ["filling", "submitting"] }, "lease.until": { $gt: new Date(now) } })) return { idle: "an application is being filled" };
     const next = await JobApplication.findOne({
@@ -77,7 +96,7 @@ async function dispatch(owner, settings, now = Date.now()) {
     }).sort({ status: 1, updatedAt: 1 }).select("_id company title attempts status").lean();
     if (!next) return { idle: "nothing to fill" };
 
-    // No hours for company forms (your instruction of 12 Dec 2026: the tablet may work all day); reminders still go first, below.
+    // Company hours default to the whole day; reminders still go first, below.
     const tablet = await li.tabletOf(owner, now);
     if (!tablet) return { idle: "tablet offline" };
     if (li.tabletBusy(tablet, now)) return { idle: "tablet busy" };
@@ -93,4 +112,4 @@ async function dispatch(owner, settings, now = Date.now()) {
     return { sent: String(next._id) };
 }
 
-module.exports = { companyState, formsWaiting, importLinkedIn, dispatch, RESEND_MS };
+module.exports = { easyTurn, companyState, formsWaiting, importLinkedIn, dispatch, RESEND_MS };

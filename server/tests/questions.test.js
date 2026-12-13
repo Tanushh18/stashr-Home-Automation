@@ -166,3 +166,9 @@ test("a story with made-up results is thrown away", async () => {
     const r = await brain.story("Describe an issue you resolved.", { resumeSummary: "Built a recommendation engine." }, async () => ({ text }));
     assert.equal(r, null);
 });
+
+test("Telegram masks what the website keeps whole", () => {
+    const { approvalText } = require("../utils/jobs/telegramApproval");
+    const t = approvalText({ title: "Dev", company: "Acme", url: "https://a.example", progress: { fields: [{ label: "Expected CTC", value: "1200000", category: "compensation", ok: true }] } });
+    assert.ok(t.includes("•••") && !t.includes("1200000"));
+});

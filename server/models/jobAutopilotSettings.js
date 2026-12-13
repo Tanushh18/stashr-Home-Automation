@@ -21,6 +21,10 @@ const jobAutopilotSettingsSchema = new mongoose.Schema({
     minScore: { type: Number, default: 55, min: 0, max: 100 },    // a job below this is not queued automatically
     autoQueue: { type: Boolean, default: true },                  // queue matching jobs without a click (filled, then waiting for your approval in assisted mode)
     sourcesVersion: { type: Number, default: 0 },                 // which default company feeds this account already has
+    companyFrom: { type: String, default: "00:00" },              // India time; company forms are sent only inside these hours
+    companyTo: { type: String, default: "23:59" },
+    ratioCompany: { type: Number, default: 1, min: 1, max: 20 },  // for every N company applications …
+    ratioEasy: { type: Number, default: 1, min: 1, max: 20 },     // … M LinkedIn Easy Apply ones
     applyOn: { type: String, enum: ["tablet", "laptop"], default: "tablet" },   // who fills company-site forms: the Hub tablet, or the laptop worker
     importLinkedIn: { type: Boolean, default: true },             // LinkedIn jobs that apply on the company site join this pipeline
     // Sites that asked for a CAPTCHA / bot check / sign-in / emailed code are left alone from then on (utils/jobs/siteGate.js)

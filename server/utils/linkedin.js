@@ -417,7 +417,8 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     // Reminders are P1 and always drain before another application. Routine sender messages are P3 and do not block LinkedIn.
     if (await WaSend.exists({ owner, status: "queued", kind: "reminder" })) return { idle: "a reminder is being sent" };
 
-    if (await require("./jobs/tablet").formsWaiting(owner)) return { idle: "company application forms are waiting" };
+    const jt = require("./jobs/tablet");
+    if (await jt.formsWaiting(owner) && !await jt.easyTurn(owner, now)) return { idle: "company application forms are waiting" };
     // A due reminder is not interrupted by a new multi-minute form.
     const soon = await whatsappDueSoon(owner, now);
     if (soon) return { idle: soon };

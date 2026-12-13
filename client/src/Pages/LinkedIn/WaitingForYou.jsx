@@ -6,7 +6,7 @@ import { errorMessage } from "../Render/renderUtils";
 import CompanyApplicationDetail from "./CompanyApplicationDetail";
 
 /** One filled form asking to be sent: every answer on it, then Submit, Skip or Edit. */
-function ApprovalCard({ job, onChanged }) {
+export function ApprovalCard({ job, onChanged }) {
   const [data, setData] = useState(null);
   const [edit, setEdit] = useState(false);
   const [busy, setBusy] = useState(false);

@@ -19,7 +19,7 @@ function approvalText(app) {
     const p = app.progress || {};
     const host = (() => { try { return new URL(app.applyUrl || app.url).hostname; } catch { return ""; } })();
     const lines = (p.fields || []).filter((f) => f.ok !== false && f.value && !/^(skip|manual)$/.test(f.action || "")).slice(0, 30)
-        .map((f) => `• ${esc(String(f.label).slice(0, 70))}: <b>${esc(String(f.value).slice(0, 80))}</b>`);
+        .map((f) => `• ${esc(String(f.label).slice(0, 70))}: <b>${esc(apps.maskValue(f).slice(0, 80))}</b>`);
     const more = (p.fields || []).filter((f) => f.ok !== false && f.value).length - lines.length;
     return `📝 <b>Ready to submit</b> (the tablet filled it and stopped before Submit)\n${esc(app.title)} at <b>${esc(app.company)}</b>${host ? `\n🌐 ${esc(host)}` : ""}` +
         `\n\n${lines.join("\n") || "(no answers stored)"}${more > 0 ? `\n…and ${more} more` : ""}` +
@@ -33,7 +33,7 @@ function reportText(app) {
     const s = app.submission || {}, ok = app.status === "submitted";
     const head = `${ok ? "✅ <b>Submitted</b>" : "⚠️ <b>Sent, but not confirmed</b>"}\n${esc(app.title)} at <b>${esc(app.company)}</b>${app.location ? `\n📍 ${esc(app.location)}` : ""}` +
         `\n📎 ${esc(app.resumeFileName || "resume")}\n🔗 ${esc(app.applyUrl || app.url)}` + (ok ? "" : `\n${esc(app.nextAction || "")}`);
-    const rows = ((app.progress && app.progress.fields) || []).filter((f) => f.value && f.ok !== false).map((f) => `• ${esc(String(f.label).replace(/\s+/g, " ").slice(0, 80))}: <b>${esc(String(f.value).slice(0, 160))}</b>`);
+    const rows = ((app.progress && app.progress.fields) || []).filter((f) => f.value && f.ok !== false).map((f) => `• ${esc(String(f.label).replace(/\s+/g, " ").slice(0, 80))}: <b>${esc(apps.maskValue(f).slice(0, 160))}</b>`);
     const said = s.evidence && s.evidence.text ? `\n\n🧾 The site said: ${esc(String(s.evidence.text).replace(/\s+/g, " ").slice(0, 200))}` : "";
     const tail = `${said}\n\n✏️ Something wrong? Edit and send again: ${SITE}?application=${app._id}`;
     let body = "";

@@ -6,7 +6,7 @@ import {
   resolveLinkedInEmailEvent, disconnectLinkedInGmail
 } from "../../api/client";
 import { Section, Skeleton } from "../Render/RenderUi";
-import WaitingForYou from "./WaitingForYou";
+import WaitingForYou, { ApprovalCard } from "./WaitingForYou";
 import { usePolling } from "../Render/renderHooks";
 import { errorMessage } from "../Render/renderUtils";
 import "../Render/RenderDashboard.css";
@@ -41,6 +41,57 @@ function ApplySwitch({ label, on, limit, max, sent, onSave }) {
       <button className="rd-btn" type="button" disabled={busy || value === "" || Number(value) === limit} onClick={() => save({ dailyLimit: Number(value) })}>Save</button>
       <small className="wa-muted">Sent today: {sent} · most allowed: {max}</small>
     </div>
+  );
+}
+
+function Hours({ from, to, onSave }) {
+  const [v, setV] = useState({ from: from || "00:00", to: to || "23:59" });
+  const save = async () => { try { await onSave(v); toast.success("Saved."); } catch (err) { toast.error(errorMessage(err)); } };
+  return (
+    <div className="wa-row job-sub">
+      <label>From <input className="input" type="time" value={v.from} onChange={(e) => setV({ ...v, from: e.target.value })} /></label>
+      <label>To <input className="input" type="time" value={v.to} onChange={(e) => setV({ ...v, to: e.target.value })} /></label>
+      <button className="rd-btn" type="button" disabled={v.from === from && v.to === to} onClick={save}>Save hours</button>
+    </div>
+  );
+}
+
+function Ratio({ company, easy, onSave }) {
+  const [c, setC] = useState(company || 1);
+  const [e, setE] = useState(easy || 1);
+  const save = async () => { try { await onSave({ ratioCompany: Number(c), ratioEasy: Number(e) }); toast.success("Saved."); } catch (err) { toast.error(errorMessage(err)); } };
+  return (
+    <div className="wa-row">
+      <strong>Ratio</strong>
+      <label>Company <input className="input" type="number" min="1" max="20" style={{ width: 70 }} value={c} onChange={(x) => setC(x.target.value)} /></label>
+      <label>: Easy Apply <input className="input" type="number" min="1" max="20" style={{ width: 70 }} value={e} onChange={(x) => setE(x.target.value)} /></label>
+      <button className="rd-btn" type="button" disabled={Number(c) === company && Number(e) === easy} onClick={save}>Save ratio</button>
+    </div>
+  );
+}
+
+const QUEUE_VIEWS = [["approve", "Needs your approval"], ["line", "In line"]];
+
+/** Company jobs: what waits for your Submit (first), or what waits for the tablet. */
+function CompanyQueue({ queue = [], onChanged }) {
+  const [view, setView] = useState("approve");
+  const lists = { approve: queue.filter((j) => j.status === "awaiting_approval" && !j.approved), line: queue.filter((j) => !(j.status === "awaiting_approval" && !j.approved)) };
+  const list = lists[view];
+  return (
+    <Section id="apply-queue" title="Company jobs">
+      <nav className="job-tabs">{QUEUE_VIEWS.map(([k, label]) => <button key={k} type="button" className={view === k ? "is-on" : ""} onClick={() => setView(k)}>{label} ({lists[k].length})</button>)}</nav>
+      {!list.length ? <p className="wa-muted">{view === "approve" ? "Nothing waits for your approval." : "Nothing is in line."}</p> : null}
+      {view === "approve" ? list.map((j) => <ApprovalCard key={j.id} job={j} onChanged={onChanged} />) : (
+        <div className="job-list">
+          {list.map((j) => (
+            <div className="wa-row" key={j.id}>
+              {j.link ? <a className="rd-btn" href={j.link} target="_blank" rel="noopener noreferrer">Open</a> : null}
+              <span><strong>{j.title}</strong> · {j.company}{j.location ? ` · ${j.location}` : ""} <small className="wa-muted">({j.approved ? "Approved: the tablet sends it" : QUEUE_LABEL[j.status] || j.status})</small></span>
+            </div>
+          ))}
+        </div>
+      )}
+    </Section>
   );
 }
 
@@ -243,7 +294,7 @@ function GmailMonitor({ state, error, loading, onRefresh }) {
   );
 }
 
-const TABS = [["home", "Overview"], ["company", "Company jobs"], ["hand", "Apply yourself"], ["numbers", "Numbers"], ["settings", "Settings"]];
+const TABS = [["home", "Overview"], ["company", "Company jobs"], ["hand", "Apply yourself"], ["settings", "Settings"]];
 
 export default function LinkedInApply() {
   // A link from Telegram (?application=…) opens the company tab, where that application is.
@@ -377,7 +428,7 @@ export default function LinkedInApply() {
       </header>
       {error ? <p className="wa-error">{error}</p> : null}
 
-      <WaitingForYou queue={data.companyQueue} questions={data.asking} onChanged={load} />
+      {tab === "company" ? null : <WaitingForYou queue={data.companyQueue} questions={data.asking} onChanged={load} />}
 
       <nav className="job-tabs">{TABS.map(([k, label]) => <button key={k} type="button" className={tab === k ? "is-on" : ""} onClick={() => setTab(k)}>{label}</button>)}</nav>
 
@@ -411,46 +462,25 @@ export default function LinkedInApply() {
         </div>
       </Section>
 
-      <Section id="apply-limits" title="Apply switches and limits" subtitle="Turn each kind of applying on or off and set how many go out in a day. Company forms still wait for your ✅ in Telegram.">
+      <Section id="apply-limits" title="Apply switches and limits" subtitle="Turn each kind of applying on or off and set how many go out in a day. Hours are India time.">
         <ApplySwitch label="Company career sites" on={data.company?.on} limit={data.company?.limit} max={100} sent={number(data.company?.sent)}
+          onSave={async (b) => { await saveCompanyApplySettings(b); await load(); }} />
+        <Hours key={`c${data.company?.from}${data.company?.to}`} from={data.company?.from} to={data.company?.to}
           onSave={async (b) => { await saveCompanyApplySettings(b); await load(); }} />
         <ApplySwitch label="LinkedIn Easy Apply" on={s.enabled} limit={s.dailyLimit} max={50} sent={number(data.today)}
           onSave={async (b) => { await saveLinkedInSettings("on" in b ? { enabled: b.on } : b); await load(); }} />
-      </Section>
-
-      </> : null}
-
-      {tab === "company" ? <>
-      <Section id="apply-queue" title={`Company jobs in line (${(data.companyQueue || []).length})`} subtitle="In the order they go to the tablet.">
-        <div className="job-list">
-        {(data.companyQueue || []).map((j) => (
-          <div className="wa-row" key={j.id}>
-            {j.link ? <a className="rd-btn" href={j.link} target="_blank" rel="noopener noreferrer">Open</a> : null}
-            <span><strong>{j.title}</strong> · {j.company}{j.location ? ` · ${j.location}` : ""} <small className="wa-muted">({QUEUE_LABEL[j.status] || j.status})</small></span>
-          </div>
-        ))}
+        <Hours key={`e${s.from}${s.to}`} from={s.from} to={s.to} onSave={async (b) => { await saveLinkedInSettings(b); await load(); }} />
+        <Ratio key={`r${data.company?.ratioCompany}-${data.company?.ratioEasy}`} company={data.company?.ratioCompany} easy={data.company?.ratioEasy}
+          onSave={async (b) => { await saveCompanyApplySettings(b); await load(); }} />
+        <div className="wa-row">
+          <label className="wa-check"><input type="checkbox" checked={!!data.company?.autoSubmit} onChange={async () => {
+            const on = !data.company?.autoSubmit;
+            if (on && !window.confirm("Send company applications without asking you? Written answers go unread and privacy boxes are accepted. Forms that claim a skill or have other doubts still wait for you.")) return;
+            try { await saveCompanyApplySettings({ autoSubmit: on }); await load(); } catch (err) { toast.error(errorMessage(err)); }
+          }} /> <strong>Auto submit company applications</strong> {data.company?.autoSubmit ? "on" : "off"}</label>
         </div>
       </Section>
 
-      <CompanyApplications />
-
-      </> : null}
-
-      {tab === "hand" ? <>
-      <Section id="apply-by-hand" title={`Apply yourself (${(data.manual || []).length})`} subtitle="Good openings the tablet could not send. Open the link and apply by hand.">
-        <div className="job-list">
-        {(data.manual || []).map((j) => (
-          <div className="wa-row" key={j.id}>
-            <a className="rd-btn" href={j.link} target="_blank" rel="noopener noreferrer">Open</a>
-            <span><strong>{j.title}</strong> · {j.company}{j.location ? ` · ${j.location}` : ""} <small className="wa-muted">({j.why})</small></span>
-          </div>
-        ))}
-        </div>
-      </Section>
-
-      </> : null}
-
-      {tab === "numbers" ? <>
       <Section id="apply-numbers" title="All numbers" subtitle="Questions and applications, company career sites and Easy Apply side by side.">
         <h3 className="wa-muted">Questions</h3>
         <div className="job-count-grid">
@@ -487,6 +517,27 @@ export default function LinkedInApply() {
           <CountTile label="Last 7 days" value={number(data.errors?.week)} />
           <CountTile label="Last 30 days" value={number(data.errors?.month)} />
           {(data.errors?.areas || []).map((a) => <CountTile key={a.area} label={`7 days: ${a.area}`} value={number(a.count)} />)}
+        </div>
+      </Section>
+
+      </> : null}
+
+      {tab === "company" ? <>
+      <CompanyQueue queue={data.companyQueue} onChanged={load} />
+
+      <CompanyApplications />
+
+      </> : null}
+
+      {tab === "hand" ? <>
+      <Section id="apply-by-hand" title={`Apply yourself (${(data.manual || []).length})`} subtitle="Good openings the tablet could not send. Open the link and apply by hand.">
+        <div className="job-list">
+        {(data.manual || []).map((j) => (
+          <div className="wa-row" key={j.id}>
+            <a className="rd-btn" href={j.link} target="_blank" rel="noopener noreferrer">Open</a>
+            <span><strong>{j.title}</strong> · {j.company}{j.location ? ` · ${j.location}` : ""} <small className="wa-muted">({j.why})</small></span>
+          </div>
+        ))}
         </div>
       </Section>
 

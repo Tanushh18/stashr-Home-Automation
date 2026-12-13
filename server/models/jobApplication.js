@@ -20,7 +20,8 @@ const STATUSES = ["discovered", "shortlisted", "matching", "ready_to_apply", "fi
 
 const fieldSchema = new mongoose.Schema({
     key: String, label: String, kind: String, required: Boolean, section: String,
-    value: String,                 // what was filled (sensitive values are masked before they are stored: see applications.maskValue)
+    category: String, sensitive: Boolean,
+    value: String,                 // what was filled, whole (the website shows it); Telegram masks it (applications.maskValue)
     source: String,                // profile | resume | bank | seed | llm | user | default | none
     confidence: Number, verified: Boolean, ok: Boolean, note: String
 }, { _id: false });

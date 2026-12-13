@@ -179,7 +179,8 @@ async function progress(owner, id, worker, report = {}) {
     const app = await leased(owner, id, worker);
     const fields = (report.fields || []).slice(0, 120).map((f) => ({
         key: String(f.key || "").slice(0, 120), label: String(f.label || "").slice(0, 200), kind: String(f.kind || ""), required: Boolean(f.required), section: String(f.section || "").slice(0, 80),
-        value: maskValue(f), source: String(f.source || ""), confidence: Number(f.confidence) || 0, verified: Boolean(f.verified), ok: f.ok !== false, note: String(f.note || f.reason || "").slice(0, 200)
+        // Kept whole for your own website; Telegram masks it when it writes its message (maskValue).
+        value: String(f.value ?? "") === "null" ? "" : String(f.value ?? "").slice(0, 200), category: String(f.category || ""), sensitive: Boolean(f.sensitive), source: String(f.source || ""), confidence: Number(f.confidence) || 0, verified: Boolean(f.verified), ok: f.ok !== false, note: String(f.note || f.reason || "").slice(0, 200)
     }));
     const set = {
         "progress.step": String(report.step || "").slice(0, 80), "progress.stepIndex": Number(report.stepIndex) || 0, "progress.fields": fields,
@@ -243,7 +244,8 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     const fromLinkedIn = Boolean(posting && posting.source === "linkedin");
     // "Save and submit again" on the website is you asking for this one, like your LinkedIn searches: form checks still apply.
     const asked = fromLinkedIn || Boolean(app.userResubmit);
-    const test = !asked && await testRunActive(app.owner, app.company);
+    // Your "Auto submit" switch on the Jobs page: sent without asking, except what testBlockers still holds back for you.
+    const test = !asked && ((settings.mode === "auto" && settings.autoSubmitEnabled) || await testRunActive(app.owner, app.company));
     const coded = await JobApplication.exists({ owner: app.owner, company: app.company, "error.category": "email_code" });
     if (!asked && !test) {
         if (settings.mode !== "auto") b.push("Mode is assisted.");

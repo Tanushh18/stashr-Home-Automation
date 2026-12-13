@@ -671,7 +671,7 @@ describe("applications", () => {
         assert.equal(await apps.claim(owner, "w2"), null, "a second worker waits");
         await apps.progress(owner, id, "w1", { step: "Personal", fields: [{ key: "email", label: "Email", value: "asha.verma@example.com", category: "identity", ok: true }, { key: "sal", label: "Current CTC", value: "1200000", category: "compensation", ok: true }], resumeUploaded: true });
         const stored = (await JobApplication.findById(id).lean()).progress.fields;
-        assert.ok(!stored.some((f) => f.value === "asha.verma@example.com" || f.value === "1200000"), "sensitive values are masked");
+        assert.ok(stored.some((f) => f.value === "asha.verma@example.com") && stored.some((f) => f.value === "1200000"), "kept whole for your own website; Telegram masks them");
         const rev = await apps.reachedReview(owner, id, "w1", { fields, resumeUploaded: true, resumeSha: "abc", settings });
         assert.equal(rev.action, "wait_approval");
         assert.ok(rev.blockers.some((b) => /assisted/i.test(b)));
@@ -719,7 +719,7 @@ describe("applications", () => {
         await apps.claim(owner, "w1");
         const blocked = await apps.reachedReview(owner, application._id, "w1", { fields: [...fields, { key: "q", label: "Why us?", action: "fill", value: "AI text", verified: false }], resumeUploaded: true, settings: auto });
         assert.equal(blocked.action, "wait_approval");
-        assert.ok(blocked.blockers.some((b) => /not grounded/.test(b)));
+        assert.ok(blocked.blockers.some((b) => /AI model/.test(b)));
         const ok = await apps.reachedReview(owner, application._id, "w1", { fields, resumeUploaded: true, settings: auto });
         assert.deepEqual([ok.action, ok.auto], ["submit", true]);
         assert.equal((await apps.submitIntent(owner, application._id, "w1", { hash: ok.hash, auto: true })).ok, true);
