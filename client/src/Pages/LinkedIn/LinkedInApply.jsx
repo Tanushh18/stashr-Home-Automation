@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
+import { Link } from "react-router-dom";
 import {
   getLinkedIn, getAppliedJobs, getLearningData, saveLinkedInSettings, runLinkedInSearchNow, saveCompanyApplySettings,
   getLinkedInGmail, startLinkedInGmail, scanLinkedInGmail, setLinkedInGmailMonitor,
@@ -346,6 +347,7 @@ export default function LinkedInApply() {
       <header className="rd-pagehead">
         <h1>Job Apply</h1>
         {s.lastStatus ? <p>Tablet: {s.lastStatus}</p> : null}
+        <p><Link to="/linkedin/companies">Applied companies (table) →</Link></p>
       </header>
       {error ? <p className="wa-error">{error}</p> : null}
 

@@ -1,0 +1,36 @@
+const { describe, test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const { MongoMemoryServer } = require("mongodb-memory-server");
+const mongoose = require("mongoose");
+const request = require("supertest");
+const jwt = require("jsonwebtoken");
+
+process.env.SECRET_KEY = "test-secret";
+process.env.CRYPTO_SECRET_KEY = "test-crypto-secret";
+process.env.RATE_LIMIT_MAX = "1000";
+process.env.ALLOW_SIGNUP = "true";
+process.env.HOME_ROUTING = "off";
+
+const app = require("../app");
+const User = require("../models/schema");
+const JobDone = require("../models/jobDone");
+
+describe("applied companies", () => {
+    let mongo;
+    before(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
+    after(async () => { await mongoose.disconnect(); await mongo.stop(); });
+
+    test("one row per company with both ways counted, searched and totalled", async () => {
+        const user = await User.create({ name: "T", email: "t@example.com", phone: "9999999999", password: "x".repeat(12), cpassword: "x".repeat(12) });
+        const token = jwt.sign({ _id: user._id }, process.env.SECRET_KEY);
+        user.tokens = [{ token }]; await user.save();
+        const row = (company, via, title, confirmed = true) => ({ owner: user._id, key: `${company}|${title}`, company, title, via, confirmed, at: new Date() });
+        await JobDone.create([row("Acme", "linkedin", "A"), row("acme ", "company", "B"), row("Acme", "company", "C", false), row("Zed (I) Ltd", "naukri", "D"), row("Nope", "refused", "E")]);
+        const get = (q) => request(app).get("/linkedin/companies").query(q).set("Authorization", `Bearer ${token}`);
+        const all = await get({});
+        assert.equal(all.status, 200);
+        assert.deepEqual(all.body.totals, { companies: 2, easy: 2, company: 1, unconfirmed: 1, total: 3 });
+        assert.equal(all.body.companies.find((c) => c.name.trim().toLowerCase() === "acme").total, 2);
+        assert.equal((await get({ q: "(I)" })).body.totals.companies, 1);
+    });
+});

@@ -196,3 +196,5 @@ button.job-count-tile { font: inherit; color: inherit; cursor: pointer; text-ali
 .job-applied li { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.2); }
 .job-applied li > span:first-child { display: flex; flex-direction: column; min-width: 0; }
 .job-applied__meta { display: flex; gap: 10px; align-items: center; }
+.job-table-scroll { overflow-x: auto; }
+.job-roles { display: block; font-weight: 400; max-width: 420px; }

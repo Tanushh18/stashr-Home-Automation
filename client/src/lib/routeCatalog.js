@@ -65,6 +65,7 @@ export const ROUTE_CATALOG = [
   entry("/sms", "SMS sender", "Messaging & work", "Manage linked SMS devices and message sending.", "Sign in", "route", "/sms", "sms text message"),
   entry("/tablet-queue", "Live Tablet Queue (Overview)", "Overview", "Legacy URL that now opens the integrated live tablet queue metrics inside Overview.", "Sign in", "alias", "/dashboard#dashboard-live-tablet-queue", "tablet hub queue tasks live metrics"),
   entry("/linkedin", "Jobs", "Messaging & work", "Manage LinkedIn and Naukri job discovery, applications, questions and logs.", "Sign in", "route", "/linkedin", "linkedin naukri jobs auto apply"),
+  entry("/linkedin/companies", "Applied companies", "Messaging & work", "Every company applied to by Easy Apply or its own portal, with search and counts.", "Sign in", "route", "/linkedin/companies", "applied companies count table job applications"),
   entry("/linkedin/company-sites", "Company-site jobs (legacy redirect)", "Messaging & work", "Legacy URL redirects to Jobs.", "Sign in", "alias", "/linkedin", "company career sites jobs"),
   entry("/job-agent-test", "Visual form lab (legacy redirect)", "Messaging & work", "Legacy URL redirects to Jobs.", "Sign in", "alias", "/linkedin", "job form agent visual test"),
 

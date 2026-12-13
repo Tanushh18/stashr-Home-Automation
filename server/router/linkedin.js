@@ -179,6 +179,31 @@ router.get("/linkedin/applied", authenticate, async (req, res) => {
     } catch (e) { fail(res, e, "Could not load the applied jobs."); }
 });
 
+/** Every company applied to, one row each, a page at a time: GET /linkedin/companies?page=1&q=&since=count */
+router.get("/linkedin/companies", authenticate, async (req, res) => {
+    try {
+        const JobDone = require("../models/jobDone");
+        const match = { owner: req.rootUser._id, via: { $in: ["linkedin", "naukri", "company", "you"] } };
+        if (req.query.since === "count") match.at = { $gte: require("../utils/jobs/done").COUNT_FROM };
+        const q = String(req.query.q || "").trim().slice(0, 80);
+        if (q) match.company = { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
+        const isEasy = { $in: ["$via", ["linkedin", "naukri"]] }, sure = { $ne: ["$confirmed", false] };
+        const n = (test) => ({ $sum: { $cond: [test, 1, 0] } });
+        const counts = { easy: n(isEasy), company: n({ $and: [{ $not: [isEasy] }, sure] }), unconfirmed: n({ $and: [{ $not: [isEasy] }, { $not: [sure] }] }) };
+        const group = { $group: { _id: { $toLower: { $trim: { input: "$company" } } }, name: { $first: "$company" }, ...counts, last: { $max: "$at" }, roles: { $push: "$title" } } };
+        const [sum] = await JobDone.aggregate([{ $match: match }, group, { $group: { _id: null, companies: { $sum: 1 }, easy: { $sum: "$easy" }, company: { $sum: "$company" }, unconfirmed: { $sum: "$unconfirmed" } } }]);
+        const totals = { companies: 0, easy: 0, company: 0, unconfirmed: 0, ...(sum || {}) };
+        delete totals._id;
+        totals.total = totals.easy + totals.company;
+        const w = windowOf(totals.companies, pageParams(req.query, { size: 25, max: 100 }));
+        const rows = await JobDone.aggregate([{ $match: match }, { $sort: { at: -1 } }, group, { $sort: { last: -1, _id: 1 } }, { $skip: w.skip }, { $limit: w.pageSize }]);
+        res.json({
+            companies: rows.map((r) => ({ name: r.name || "(company not named)", easy: r.easy, company: r.company, unconfirmed: r.unconfirmed, total: r.easy + r.company, last: r.last, roles: [...new Set(r.roles.filter(Boolean))].slice(0, 5) })),
+            totals, page: w.page, pages: w.pages
+        });
+    } catch (e) { fail(res, e, "Could not load the companies."); }
+});
+
 const JOB_STATUSES = new Set(["found", "queued", "applying", "acked", "needs_answer", "applied", "ready", "skipped", "external", "failed"]);
 /**
  * The jobs table, one page at a time: GET /linkedin/jobs?page=1&pageSize=25&status=all&platform=all
