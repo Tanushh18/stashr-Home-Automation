@@ -78,12 +78,14 @@ function isNoise(e) {
 
 const ACKNOWLEDGED = /(your application was sent to|application (has been )?(submitted|received)|thank(s| you) for (applying|your application)|we (have )?received your application|you('ve| have) applied)/i;
 /** Which reading of the mail the counts come from: raising it reads the mailbox again. */
-const RULES = 2;
+const RULES = 3;
 
 /** -> the kind of news in this mail about an application: assessment | interview | action | offer | rejected | confirmation | "" */
 function kindOf(subject, snippet, body, from = "") {
     const { PROMO } = require("./jobs/emailLink");
     if (PROMO.test(`${from} ${subject}`)) return "";
+    // A receipt often talks of "next steps": its subject says it is only a receipt.
+    if (/your application was sent to/i.test(subject)) return "confirmation";
     return classify(subject, snippet, body) || (ACKNOWLEDGED.test(`${subject} ${snippet}`) && !/job alert|jobs? for you/i.test(subject) ? "confirmation" : "");
 }
 
@@ -259,7 +261,12 @@ async function runScan(owner, options = {}) {
                 await LiEmailEvent.create({ owner, jobId: job._id, messageId, eventType, company: safeText(job.company, 100), jobTitle: safeText(job.title, 140), receivedAt: new Date(receivedAt),
                     ...(quiet ? {} : { subject: safeText(headers.subject, 180), snippet: safeText(snippet || body, 260), from: safeText(headers.from, 160) }) });
                 return true;
-            } catch (error) { if (error.code !== 11000) throw error; return false; }
+            } catch (error) {
+                if (error.code !== 11000) throw error;
+                // Read again under newer rules: the stored kind follows the newer reading.
+                await LiEmailEvent.updateOne({ owner, messageId }, { $set: { eventType }, ...(quiet ? { $unset: { subject: 1, snippet: 1, from: 1 } } : {}) });
+                return false;
+            }
         };
         if (job.autopilot) {
             const linked = await require("./jobs/emailLink").onEmail(owner, job, { messageId, subject: headers.subject, from: headers.from, snippet, body, receivedAt });

@@ -136,6 +136,7 @@ test("a short company name is matched as a whole word, and wrong mail is taken o
 test("mail is read as its kind, adverts are not", () => {
     const { kindOf, matchJob } = require("../utils/liGmailMonitor");
     assert.equal(kindOf("Thank you for applying to Acme", "We will be in touch about next steps.", "", "no-reply@acme.com"), "confirmation");
+    assert.equal(kindOf("Asha, your application was sent to Acme", "See the next steps.", "", "jobs-noreply@linkedin.com"), "confirmation");
     assert.equal(kindOf("Action required: complete your profile", "Acme needs a few details.", "", "jobs@acme.com"), "action");
     assert.equal(kindOf("Congrats! You're shortlisted for Paytm SBI RuPay card", "", "", "x@paytmoffers.in"), "");
     const at = Date.parse("2026-12-10T00:00:00Z");
