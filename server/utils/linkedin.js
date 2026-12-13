@@ -608,7 +608,7 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         const title = String(raw.title || "").trim().slice(0, 200), company = String(raw.company || "").trim().slice(0, 200);
         if (!title || !company) continue;
         const expMin = expMinOf(raw.experience);
-        let sc = scoreJob({ title, description: raw.description, skills: raw.skills, experience: raw.experience, expMin, easyApply: companySite || raw.easyApply !== false }, s);
+        let sc = scoreJob({ title, description: raw.description, skills: raw.skills, experience: raw.experience, expMin, easyApply: !naukri || companySite || raw.easyApply !== false }, s);
         // Naukri says the experience it wants ("3-6 Yrs"): more than a year above yours is skipped.
         if (naukri && expMin !== null && expMin > years + 1) sc = { score: 0, why: `asks for ${expMin}+ years (you have ${years})` };
         // Naukri: companies in Gurgaon first (your choice). Other cities are not refused, they just wait behind.

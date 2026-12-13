@@ -525,6 +525,9 @@ describe("the dispatcher shares the tablet", () => {
         assert.equal((await LiJob.findOne({ owner, company: "d" }).lean()).status, "found");
         await li.learn(owner, { now: NOW });
         assert.equal((await LiJob.findOne({ owner, company: "c" }).lean()).status, "found");
+        // Any later search that sees it again leaves its score as it is: it is not put out for having no Easy Apply.
+        await li.saveFound(owner, { keywords: "data scientist", jobs: [{ title: "Data Scientist", company: "d", easyApply: false }] });
+        assert.ok((await LiJob.findOne({ owner, company: "d" }).lean()).score >= 0.35);
     });
 
     test("the tablet's answer: applied counts for the day; yield puts it back without using a try", async () => {
