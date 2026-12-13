@@ -59,7 +59,13 @@ function refresh() {
         const s = getSession();
         refreshing = raw("/leads-app/refresh", { method: "POST", body: { refreshToken: s?.refreshToken } })
             .then((d) => { setSession({ accessToken: d.accessToken, refreshToken: d.refreshToken, user: d.user }); return d.accessToken; })
-            .catch((e) => { if (e.status === 401 || e.status === 403) setSession(null); throw e; })
+            .catch((e) => {
+                // The phone app may have renewed it meanwhile: use that one, do not sign out.
+                const now = getSession();
+                if (e.status === 401 && now && now.refreshToken !== s?.refreshToken) return now.accessToken;
+                if (e.status === 401 || e.status === 403) setSession(null);
+                throw e;
+            })
             .finally(() => { refreshing = null; });
     }
     return refreshing;

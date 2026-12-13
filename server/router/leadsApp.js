@@ -16,6 +16,7 @@ const Lead = require("../models/Lead");
 const LeadAppUser = require("../models/LeadAppUser");
 
 const router = express.Router();
+const REUSE_MS = 60 * 60 * 1000;
 const ACCESS_TTL = "30m";
 const REFRESH_DAYS = 60;
 const STATUSES = ["New", "Called — no answer", "Interested", "Site visit planned", "Follow-up", "Quotation sent", "Not interested", "Converted"];
@@ -54,7 +55,11 @@ const leadOut = (l, banners) => ({
 /** A new session: a short access token and a long refresh token kept (hashed) on the user, one per device. */
 async function session(user, device = "") {
     const refresh = crypto.randomBytes(32).toString("base64url");
-    const list = [...(user.refreshTokens || []), { hash: sha(refresh), at: new Date(), device: clean(device, 80) }].slice(-5);
+    // A used token stays good for an hour: the phone app and the page inside it share one, and an update can stop either
+    // before it saved the new one. Without this the second to arrive was signed out.
+    const kept = (user.refreshTokens || []).filter((t) => !t.usedAt || Date.now() - new Date(t.usedAt).getTime() < REUSE_MS);
+    const live = [...kept.filter((t) => !t.usedAt), { hash: sha(refresh), at: new Date(), device: clean(device, 80) }].slice(-5);
+    const list = [...kept.filter((t) => t.usedAt).slice(-10), ...live];
     await LeadAppUser.updateOne({ _id: user._id }, { $set: { refreshTokens: list, lastLoginAt: new Date(), failedLoginAttempts: 0, lockUntil: null } });
     const access = jwt.sign({ sub: String(user._id), kind: "leads-app" }, secret(), { expiresIn: ACCESS_TTL });
     return { accessToken: access, refreshToken: String(user._id) + "." + refresh, user: publicUser(user) };
@@ -111,18 +116,23 @@ router.post("/leads-app/refresh", appLimiter, async (req, res) => {
         if (!mongoose.isValidObjectId(id) || !raw) return res.status(401).json({ error: "Please sign in again.", code: "expired" });
         const u = await LeadAppUser.findById(id);
         const cutoff = Date.now() - REFRESH_DAYS * 86400 * 1000;
-        const hit = u && (u.refreshTokens || []).find((t) => t.hash === sha(raw) && new Date(t.at).getTime() > cutoff);
+        const hit = u && (u.refreshTokens || []).find((t) => t.hash === sha(raw) && new Date(t.at).getTime() > cutoff && (!t.usedAt || Date.now() - new Date(t.usedAt).getTime() < REUSE_MS));
         if (!hit) return res.status(401).json({ error: "Please sign in again.", code: "expired" });
         if (u.blocked || !u.approved) return res.status(403).json({ error: "This account cannot use the Leads app.", code: "blocked" });
-        // The used refresh token is replaced by a new one (rotation).
-        u.refreshTokens = (u.refreshTokens || []).filter((t) => t.hash !== hit.hash);
+        // The used refresh token is replaced by a new one (rotation); it retires after REUSE_MS.
+        if (!hit.usedAt) hit.usedAt = new Date();
         res.json(await session(u, hit.device));
     } catch (e) { fail(res, e, "Could not refresh the session."); }
 });
 
 router.post("/leads-app/logout", appLimiter, async (req, res) => {
     const [id, raw] = String((req.body || {}).refreshToken || "").split(".");
-    if (mongoose.isValidObjectId(id) && raw) await LeadAppUser.updateOne({ _id: id }, { $pull: { refreshTokens: { hash: sha(raw) } } }).catch(() => {});
+    if (mongoose.isValidObjectId(id) && raw) {
+        const u = await LeadAppUser.findById(id).select("refreshTokens").lean().catch(() => null);
+        const mine = u && (u.refreshTokens || []).find((t) => t.hash === sha(raw));
+        // Signing out also ends this device's just-used tokens.
+        if (mine) await LeadAppUser.updateOne({ _id: id }, { $set: { refreshTokens: u.refreshTokens.filter((t) => t.hash !== mine.hash && !(t.usedAt && t.device === mine.device)) } }).catch(() => {});
+    }
     res.json({ ok: true });
 });
 
@@ -244,7 +254,7 @@ const leadWa = require("../utils/leadWhatsApp");
 /* ---------------- Stashr admin ---------------- */
 
 const admin = [authenticate, (req, res, next) => (registry.isAdminUser(req.rootUser) ? next() : res.status(403).json({ error: "Not allowed." }))];
-const adminUser = (u) => ({ ...publicUser(u), origins: u.origins || [], blocked: !!u.blocked, approved: u.approved !== false, devices: (u.refreshTokens || []).length, lastLoginAt: u.lastLoginAt, createdAt: u.createdAt });
+const adminUser = (u) => ({ ...publicUser(u), origins: u.origins || [], blocked: !!u.blocked, approved: u.approved !== false, devices: (u.refreshTokens || []).filter((t) => !t.usedAt).length, lastLoginAt: u.lastLoginAt, createdAt: u.createdAt });
 
 // Sync contacts: the phone contacts saved with "lead" in the name (the app picks them, from the phone or a .vcf file) go into
 // the "My contacts" list. A number Stashr already has is not added again: only an empty name / email and the other numbers are filled in.

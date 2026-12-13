@@ -11,7 +11,7 @@ const schema = new mongoose.Schema({
     blocked: { type: Boolean, default: false },
     approved: { type: Boolean, default: true },                        // false: registered in the app, waiting for you in Stashr
     origins: { type: [String], default: [] },
-    refreshTokens: { type: [{ _id: false, hash: String, at: Date, device: String }], default: [] },   // one per signed-in device
+    refreshTokens: { type: [{ _id: false, hash: String, at: Date, device: String, usedAt: Date }], default: [] },   // one per signed-in device
     failedLoginAttempts: { type: Number, default: 0 },
     lockUntil: { type: Date, default: null },
     lastLoginAt: { type: Date, default: null }

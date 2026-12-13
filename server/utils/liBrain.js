@@ -387,7 +387,7 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
     if (!bestMatch(bank, n, field.kind)) {
         const written = await essay(field, profile, job, complete);
         if (written) return written;
-        if (stories && field.kind === "textarea" && STORY.test(field.label) && !PERSONAL.test(field.label)) {
+        if (stories && ["text", "textarea"].includes(field.kind) && field.label.length > 30 && STORY.test(field.label) && !PERSONAL.test(field.label)) {
             const told = await story(field.label, profile, complete);
             if (told) return told;
         }

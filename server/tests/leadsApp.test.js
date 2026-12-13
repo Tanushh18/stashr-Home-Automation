@@ -84,7 +84,12 @@ describe("Leads app", () => {
         const r1 = await request(app).post("/leads-app/refresh").send({ refreshToken: s.refreshToken });
         assert.equal(r1.status, 200);
         assert.ok(r1.body.accessToken);
-        assert.equal((await request(app).post("/leads-app/refresh").send({ refreshToken: s.refreshToken })).status, 401);   // used once
+        // The app and the page inside it share a token: the second to arrive is not signed out…
+        assert.equal((await request(app).post("/leads-app/refresh").send({ refreshToken: s.refreshToken })).status, 200);
+        // …but an hour after its first use it is dead.
+        const u = await LeadAppUser.findOne({ mobileNumber: "9811000000" }).lean();
+        await LeadAppUser.updateOne({ _id: u._id }, { $set: { refreshTokens: u.refreshTokens.map((t) => (t.usedAt ? { ...t, usedAt: new Date(Date.now() - 2 * 3600000) } : t)) } });
+        assert.equal((await request(app).post("/leads-app/refresh").send({ refreshToken: s.refreshToken })).status, 401);
         assert.equal((await request(app).get("/leads-app/me").set({ Authorization: "Bearer " + r1.body.accessToken })).status, 200);
         assert.equal((await request(app).get("/leads-app/me").set({ Authorization: "Bearer nope" })).body.code, "expired");
     });

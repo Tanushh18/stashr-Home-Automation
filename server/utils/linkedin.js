@@ -945,7 +945,9 @@ async function autoResolvePendingQuestions(owner, { limit = 2, complete } = {}) 
         let result;
         try {
             const bank = await LiQuestion.find({ owner }).lean();
-            result = await brain.answerField(field, { profile, bank, complete });
+            // A company form's question may be written for you (it is checked against the resume, and the form asks your ✅).
+            const form = await require("../models/jobApplication").findOne({ owner, "pendingQuestions.questionId": leased._id }).select("company title").lean();
+            result = await brain.answerField(field, { profile, bank, complete, stories: Boolean(form), job: form || undefined });
         } catch (e) {
             await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, { $unset: { autoResolvingAt: "" } });
             console.log("[linkedin] auto-answer failed for question:", e.message);

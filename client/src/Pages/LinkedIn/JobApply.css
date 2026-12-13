@@ -181,3 +181,4 @@ button.job-count-tile { font: inherit; color: inherit; cursor: pointer; text-ali
 .job-tabs button.is-on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .job-list { max-height: 520px; overflow-y: auto; }
 .job-list .wa-row { flex-wrap: nowrap; align-items: center; padding: 8px 0; margin: 0; border-bottom: 1px solid var(--line); }
+.job-from { font-size: .72rem; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; }

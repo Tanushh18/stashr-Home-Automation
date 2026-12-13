@@ -25,6 +25,7 @@ export function ApprovalCard({ job, onChanged }) {
   return (
     <article className="job-ask">
       <header>
+        <small className="job-from">Company site</small>
         <strong>{job.title}</strong>
         <span className="wa-muted">{job.company}{job.location ? ` · ${job.location}` : ""}{a?.resumeFileName ? ` · ${a.resumeFileName}` : ""}</span>
       </header>
@@ -59,7 +60,7 @@ function QuestionCard({ q, onChanged }) {
   }, [q.id, q.options.length, q.text]);
   return (
     <article className="job-ask">
-      <header><strong>{q.text}</strong></header>
+      <header><small className="job-from">{q.from}</small><strong>{q.text}</strong></header>
       {q.options.length ? (
         <footer>{q.options.map((o) => <button key={o} className="rd-btn" disabled={busy} onClick={() => send(o)}>{o}</button>)}</footer>
       ) : (
