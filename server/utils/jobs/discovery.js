@@ -273,7 +273,7 @@ async function addManual(owner, { url, company = "", title = "", location = "", 
 
 // Where companies take applications themselves: their hiring systems, or their own domain. Job boards, aggregators and form
 // farms that LinkedIn also links to are not applied on (LinkedIn and Naukri's own Apply go through their tablet flows).
-const HIRING_SYSTEMS = /(^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|workdayjobs\.com|smartrecruiters\.com|icims\.com|successfactors\.(com|eu)|oraclecloud\.com|taleo\.net|eightfold\.ai|darwinbox\.(in|com)|keka\.com|freshteam\.com|zohorecruit\.(com|in)|workable\.com|recruitee\.com|teamtailor\.com|bamboohr\.com|phenompeople\.com)$/;
+const HIRING_SYSTEMS = /(^|\.)(greenhouse\.io|grnh\.se|recruit\.zoho\.(com|in|eu)|lever\.co|ashbyhq\.com|myworkdayjobs\.com|workdayjobs\.com|smartrecruiters\.com|icims\.com|successfactors\.(com|eu)|oraclecloud\.com|taleo\.net|eightfold\.ai|darwinbox\.(in|com)|keka\.com|freshteam\.com|zohorecruit\.(com|in)|workable\.com|recruitee\.com|teamtailor\.com|bamboohr\.com|phenompeople\.com)$/;
 const NOT_PORTALS = /(^|\.)(linkedin\.com|naukri\.com|lnkd\.in|indeed\.com|glassdoor\.[a-z.]+|instahyre\.com|hirist\.(com|tech)|foundit\.in|shine\.com|internshala\.com|wellfound\.com|cutshort\.io|google\.com|forms\.gle|bit\.ly)$/;
 function isCareerPortal(host, company) {
     if (NOT_PORTALS.test(host)) return false;

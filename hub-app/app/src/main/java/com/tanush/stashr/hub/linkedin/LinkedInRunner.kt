@@ -458,11 +458,13 @@ object LinkedInRunner {
         if (!waitFor(20_000) { chrome() }) return ""
         delay(5_000)                                   // the employer's redirects settle on the job's own page
         var link = ""
-        val share = nodes().firstOrNull { it.isClickable && LiScreen.desc(it).startsWith("Share", true) }
+        fun shareButton() = nodes().firstOrNull { it.isClickable && LiScreen.desc(it).startsWith("Share", true) }
+        waitFor(10_000) { shareButton() != null }      // a slow page draws its bar late
+        val share = shareButton()
         if (share != null) {
             LiScreen.press(share)
             val url = Regex("https://[^\\s\"<>]+")
-            waitFor(6_000) { link = nodes().firstNotNullOfOrNull { url.matchEntire(LiScreen.txt(it))?.value }.orEmpty(); link.isNotEmpty() }
+            waitFor(10_000) { link = nodes().firstNotNullOfOrNull { url.matchEntire(LiScreen.txt(it))?.value }.orEmpty(); link.isNotEmpty() }
             svc.back(); delay(1_000)
         } else lw("no Share button on the company page")
         svc.back(); delay(1_500)

@@ -86,7 +86,8 @@ async function dispatch(owner, settings, now = Date.now()) {
     if (await easyTurn(owner, now)) return { idle: "Easy Apply's turn (your ratio)" };
     if (!company.room) return { idle: `today's limit of ${company.limit} company applications is reached` };
     if (await JobApplication.exists({ owner, status: { $in: ["filling", "submitting"] }, "lease.until": { $gt: new Date(now) } })) return { idle: "an application is being filled" };
-    const next = await JobApplication.findOne({
+    const first = (extra) => JobApplication.findOne({
+        ...extra,
         owner,
         $or: [
             { status: "ready_to_apply", attempts: { $lt: apps.MAX_ATTEMPTS } },
@@ -94,6 +95,8 @@ async function dispatch(owner, settings, now = Date.now()) {
         ],
         $and: [{ $or: [{ tabletSentAt: null }, { tabletSentAt: { $lt: new Date(now - RESEND_MS) } }] }]
     }).sort({ status: 1, updatedAt: 1 }).select("_id company title attempts status").lean();
+    // A job just read from LinkedIn goes before the company boards' line.
+    const next = await first({ source: "linkedin" }) || await first({});
     if (!next) return { idle: "nothing to fill" };
 
     // Company hours default to the whole day; reminders still go first, below.

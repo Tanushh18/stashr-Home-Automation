@@ -60,7 +60,9 @@ async function autoQueue(owner, settings, now = Date.now()) {
     const fromLinkedIn = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: "linkedin", sourceScore: { $gte: LINKEDIN_MIN_SCORE } }).sort({ sourceScore: -1, discoveredAt: -1 }).limit(room * 3).select("_id match title location workplace source").lean();
     const fromBoards = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: { $nin: ["linkedin", ...NO_TABLET_FORM] }, matchScore: { $gte: settings.minScore } }).sort({ matchScore: -1, postedAt: -1 }).limit(300).select("_id match title location workplace source").lean();
     // Your preference, not a rule: Gurgaon and NCR first, then the rest of India, then abroad (each group best first).
-    const best = [...fromLinkedIn, ...fromBoards].sort((a, b) => placeRank(a.location) - placeRank(b.location));
+    const near = (a, b) => placeRank(a.location) - placeRank(b.location);
+    // LinkedIn's company-site jobs first (the tablet has just opened them), then the boards.
+    const best = [...fromLinkedIn.sort(near), ...fromBoards.sort(near)];
     const profile = require("./profile");
     const resumes = await profile.resumeList(owner);
     let n = 0;
