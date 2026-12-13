@@ -477,7 +477,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
 
     // One server per minute takes it ("Try again" sets attempts back to 0, so attempts alone would match an old claim for ever).
     if (!await automation.claim(`li-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
-    const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: searchToFind(next), location: next.searchLocation || "", url: next.jobUrl || "", submit: s.submit === true && !full, companySite: next.easyApply === false });
+    const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: searchToFind(next), location: next.searchLocation || "India", url: next.jobUrl || "", submit: s.submit === true && !full, companySite: next.easyApply === false });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", s.submit ? "Opening it on the tablet" : "Opening it on the tablet (dry run: it stops before Submit)")], $slice: -MAX_EVENTS } } });
     await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + nextApplicationGapMs(s, random, minutesLeft, applicationsLeft)) } });
