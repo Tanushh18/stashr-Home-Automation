@@ -189,7 +189,9 @@ button.job-count-tile { font: inherit; color: inherit; cursor: pointer; text-ali
 .job-switch input { width: 18px; height: 18px; }
 .job-limits { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
 .job-limits th, .job-limits td { text-align: left; padding: 4px 6px; font-size: 13px; }
-.job-limits input { width: 100%; max-width: 110px; }
+.job-limits input { width: 100%; min-width: 130px; max-width: 160px; }
+#apply-controls .wa-row input { width: 80px; flex: 0 0 80px; }
+#apply-controls { overflow-x: auto; }
 .job-applied { list-style: none; margin: 0; padding: 0; }
 .job-applied li { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.2); }
 .job-applied li > span:first-child { display: flex; flex-direction: column; min-width: 0; }

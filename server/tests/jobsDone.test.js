@@ -45,7 +45,9 @@ describe("the register of applied roles", () => {
         await apps.removeFailed(owner);
         eventLog.record("company-apply", "removed: Removed because it failed", "info");
         eventLog.record("linkedin", "result: not_found: The job was not in LinkedIn's search any more", "warn");
+        eventLog.record("linkedin", "result: failed: could not fill the form", "warn");
         eventLog.record("tablet", "next: could not fill the form", "warn");
+        eventLog.record("server", "POST /linkedin/questions/x/draft -> 503", "error");
         await new Promise((r) => setTimeout(r, 200));
         assert.equal(await eventLog.today(), 1);
     });
