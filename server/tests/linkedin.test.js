@@ -517,6 +517,16 @@ describe("the dispatcher shares the tablet", () => {
         assert.ok((await LiSettings.findOne({ owner }).lean()).titleWeights.scientist > 0);
     });
 
+    test("a company-site card stays in line at night, and a company-site search brings back one scored out before", async () => {
+        await setup();
+        await LiJob.create([{ owner, key: "1", title: "Data Scientist", company: "c", status: "found", easyApply: false, score: 0.5 },
+            { owner, key: li.keyOf("Data Scientist", "d"), title: "Data Scientist", company: "d", status: "skipped", easyApply: false, score: 0, scoreWhy: "not Easy Apply" }]);
+        await li.saveFound(owner, { keywords: "data scientist", companySite: true, jobs: [{ title: "Data Scientist", company: "d", easyApply: false }] });
+        assert.equal((await LiJob.findOne({ owner, company: "d" }).lean()).status, "found");
+        await li.learn(owner, { now: NOW });
+        assert.equal((await LiJob.findOne({ owner, company: "c" }).lean()).status, "found");
+    });
+
     test("the tablet's answer: applied counts for the day; yield puts it back without using a try", async () => {
         await setup();
         const job = await LiJob.create({ owner, key: "a|b", title: "AI Engineer", company: "B", status: "applying", commandId: "c1", attempts: 1 });

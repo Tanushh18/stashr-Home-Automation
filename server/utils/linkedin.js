@@ -634,6 +634,14 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
             });
             if (back.modifiedCount) fresh++;
         }
+        if (r.matchedCount && companySite && sc.score >= minScore) {
+            // A company-site card scored out earlier (not by you, and never tried): this search wants it, so it is back in line.
+            const back = await LiJob.updateOne({ owner, key, status: "skipped", result: { $in: ["", null] }, "events.step": { $ne: "skipped" } }, {
+                $set: { status: "found" },
+                $push: { events: { $each: [event("found", `Found again by the company-site search “${keywords}”: back in line`)], $slice: -MAX_EVENTS } }
+            });
+            if (back.modifiedCount) fresh++;
+        }
         if (raw.easyApply !== false) easy++;
     }
     const total = Array.isArray(jobs) ? jobs.length : 0;
@@ -1054,7 +1062,8 @@ async function learn(owner, { now = now0() } = {}) {
     let rescored = 0;
     for (const j of await LiJob.find({ owner, $or: [{ status: "found" }, { status: "skipped", result: { $in: ["", null] } }] }).lean()) {
         if (j.status === "skipped" && (j.events || []).some((e) => e.step === "skipped")) continue;     // your own skips stay skipped
-        const sc = scoreJob(j, fresh);
+        // A company-site card is in line for its apply link: the Easy Apply rule must not score it out of the line.
+        const sc = scoreJob({ ...j, easyApply: true }, fresh);
         const status = sc.score >= (Number(s.minScore) || 0.25) ? "found" : "skipped";
         if (sc.score !== j.score || status !== j.status) { await LiJob.updateOne({ _id: j._id }, { $set: { score: sc.score, scoreWhy: sc.why, status } }); rescored++; }
     }
