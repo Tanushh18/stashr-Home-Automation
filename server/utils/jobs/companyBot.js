@@ -1,5 +1,5 @@
 /*
- * The company finder: every company name your LinkedIn searches have shown is looked up on the public job boards (Greenhouse,
+ * The company finder: every company name your LinkedIn and Naukri searches have shown is looked up on the public job boards (Greenhouse,
  * Lever, Ashby). A board that has an opening for one of your roles in India becomes a job source, so its new jobs are read from
  * then on like the others. A few names a minute, each name once. No pages are scraped and nothing is signed in to.
  */
@@ -24,7 +24,7 @@ function slugOf(company) {
 async function run(owner, { settings, fetchImpl, perRun = PER_RUN } = {}) {
     const done = new Set((await JobAutopilotSettings.findOne({ owner }).select("probed").lean() || {}).probed || []);
     const have = new Set((await JobSource.find({ owner }).select("board company").lean()).flatMap((s) => [String(s.board).toLowerCase(), slugOf(s.company)]));
-    const names = [...await LiJob.distinct("company", { owner, platform: { $ne: "naukri" } }), ...SEED];
+    const names = [...await LiJob.distinct("company", { owner }), ...SEED];
     const next = [];
     for (const name of names) {
         const slug = slugOf(name);

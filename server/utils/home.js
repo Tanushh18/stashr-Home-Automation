@@ -114,14 +114,14 @@ const COMMANDS = {
             };
         },
         // LinkedIn (utils/linkedin.js): search jobs in the LinkedIn app, or open one job and fill its Easy Apply form.
-        li_search: (a) => (okText(a.keywords, 120) ? { keywords: a.keywords.trim(), location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "", ...(a.window === "day" || a.window === "week" ? { window: a.window } : {}) } : null),
+        li_search: (a) => (okText(a.keywords, 120) ? { keywords: a.keywords.trim(), location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "", ...(a.window === "day" || a.window === "week" ? { window: a.window } : {}), ...(a.companySite === true ? { companySite: true } : {}) } : null),
         li_apply: (a) => {
             if (!/^[a-f0-9]{24}$/.test(String(a.jobId || ""))) return null;
             if (!okText(a.title, 200) || !okText(a.company, 200)) return null;
             const search = typeof a.search === "string" ? a.search.trim().slice(0, 120) : "";
             // The job's own LinkedIn page when the tablet read it (only the clean https://www.linkedin.com/jobs/view/<id>/ form).
             const url = typeof a.url === "string" && /^https:\/\/www\.linkedin\.com\/jobs\/view\/\d{6,15}\/$/.test(a.url) ? a.url : "";
-            return { jobId: a.jobId, title: a.title.trim(), company: a.company.trim(), search, location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "", ...(url ? { url } : {}), submit: a.submit === true };
+            return { jobId: a.jobId, title: a.title.trim(), company: a.company.trim(), search, location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "", ...(url ? { url } : {}), ...(a.companySite === true ? { companySite: true } : {}), submit: a.submit === true };
         },
         // Naukri (utils/naukri.js): the same two steps in the Naukri app; its recruiter questions use the same answer model.
         nk_search: (a) => (okText(a.keywords, 120) ? { keywords: a.keywords.trim(), location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "" } : null),

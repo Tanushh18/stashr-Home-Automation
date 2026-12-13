@@ -66,3 +66,9 @@ test("the company finder's board name, and abroad allowed only when asked for", 
     assert.equal(elsewhere("London, United Kingdom", ["india"]), true);
     assert.equal(elsewhere("London, United Kingdom", ["india", "anywhere"]), false);
 });
+
+test("the tablet is told when a search or a job is for the company's own site", () => {
+    const { cleanCommand } = require("../utils/home");
+    assert.equal(cleanCommand("hub", "li_search", { keywords: "ml engineer", companySite: true }).args.companySite, true);
+    assert.equal(cleanCommand("hub", "li_apply", { jobId: "a".repeat(24), title: "t", company: "c", companySite: true }).args.companySite, true);
+});
