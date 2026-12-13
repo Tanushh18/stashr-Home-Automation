@@ -244,7 +244,7 @@ describe("the dispatcher shares the tablet", () => {
     });
     test("with more than six strong matches in line, the gap is waited out, searching only every 20 minutes", async () => {
         await setup(); await tablet();
-        await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(NOW + 10 * 60000), lastSearchAt: new Date(NOW - 5 * 60000), searchesVersion: 5 } });
+        await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(NOW + 10 * 60000), lastSearchAt: new Date(NOW - 5 * 60000), searchesVersion: 6 } });
         for (let i = 0; i < 7; i++) await LiJob.create({ owner, key: `many|${i}`, title: "Machine Learning Engineer", company: `Many ${i}`, status: "found", score: 1 });
         assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "waiting for the gap" });
         await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW - 25 * 60000) } });
@@ -255,7 +255,7 @@ describe("the dispatcher shares the tablet", () => {
         await setup(); await tablet();
         for (let i = 0; i < 7; i++) await LiJob.create({ owner, key: `full|${i}`, title: "Machine Learning Engineer", company: `Full ${i}`, status: "found", score: 1 });
         const company = await LiJob.create({ owner, key: "own|site", title: "AI Engineer", company: "Own Site Co", status: "found", score: 0.6, easyApply: false });
-        await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW), searchesVersion: 5 } });
+        await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW), searchesVersion: 6 } });
         assert.equal((await li.tickOwner(owner, NOW)).applying, String(company._id));
     });
 
@@ -294,7 +294,7 @@ describe("the dispatcher shares the tablet", () => {
     test("an account saved with combined queries moves to one role per search, once; later combined saves are split too", async () => {
         await LiSettings.create({ owner, searchesVersion: 3, searchIndex: 5, searches: [{ keywords: '"Data Analyst" OR "BI Analyst"', location: "" }, { keywords: "Custom Role", location: "Delhi" }] });
         const s = await li.settingsOf(owner);
-        assert.equal(s.searchesVersion, 5);
+        assert.equal(s.searchesVersion, 6);
         assert.equal(s.searchIndex, 0);
         const words = s.searches.map((x) => x.keywords);
         assert.deepEqual(words.slice(0, 3), ["Data Analyst", "BI Analyst", "Custom Role"]);
@@ -341,7 +341,7 @@ describe("the dispatcher shares the tablet", () => {
         const weak = (kw) => li.saveFound(owner, { keywords: kw, location: "", window: "day", jobs: weakRead });
         for (let i = 0; i < li.QUICK_BUDGET; i++) await weak("AI Engineer");                     // each one writes its own log line
         assert.equal((await LiSettings.findOne({ owner }).lean()).lastSearchAt, null, "still within the budget: the next role goes at once");
-        await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW), searchesVersion: 5 } });
+        await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW), searchesVersion: 6 } });
         await weak("Data Analyst");                                                              // one more than the budget in 30 minutes
         assert.equal(new Date((await LiSettings.findOne({ owner }).lean()).lastSearchAt).getTime(), NOW, "over the budget: the usual pace");
         await LiLog.deleteMany({});
@@ -390,10 +390,10 @@ describe("the dispatcher shares the tablet", () => {
         // Version 4 settings with roles rested by earlier empty reads: reset once.
         await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 4, lastSearchAt: new Date(NOW), searchStats: { "software engineer|": { zero: 2, at: new Date(NOW), last: 0, window: "week" } }, searches: [{ keywords: "Software Engineer" }] });
         const woke = await li.settingsOf(owner);
-        assert.equal(woke.searchesVersion, 5);
+        assert.equal(woke.searchesVersion, 6);
         assert.deepEqual(woke.searchStats, {});
         assert.equal((await LiSettings.findOne({ owner }).lean()).lastSearchAt, null);
-        assert.equal((await li.settingsOf(owner)).searchesVersion, 5, "only once");
+        assert.equal((await li.settingsOf(owner)).searchesVersion, 6, "only once");
     });
 
     test("the tablet's own trouble (LinkedIn would not open, nothing on screen) puts the job back in line instead of failing it", async () => {
@@ -452,7 +452,7 @@ describe("the dispatcher shares the tablet", () => {
         await setup(); await tablet();
         await LiSettings.updateOne({ owner }, { $set: { dailyLimit: 1 } });
         await LiJob.create({ owner, key: "x|y", title: "x", company: "y", status: "applied", day: "2026-11-28" });
-        await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW), searchesVersion: 5 } });
+        await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW), searchesVersion: 6 } });
         assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "daily limit reached" });
         // In the gap with few in line the tablet searches (see the test above); a search just sent means the gap simply holds.
         await LiSettings.updateOne({ owner }, { $set: { dailyLimit: 15, nextAt: new Date(NOW + 60000), lastSearchAt: new Date(NOW) } });

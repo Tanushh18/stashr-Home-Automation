@@ -30,6 +30,7 @@ const DUE_SOON_MS = 5 * 60 * 1000;       // don't start a multi-minute form just
 const SEARCH_TIMEOUT_MS = 6 * 60 * 1000;
 const SEARCH_EVERY_MS = 15 * 60 * 1000;    // a new search at most this often
 const FRESH_SEARCH_MS = 20 * 60 * 1000;    // with a full line too: between applications, new jobs are still looked for
+const DREAM_COMPANIES = ["Google", "Amazon", "Microsoft", "Myntra", "Swiggy", "Flipkart", "Zomato", "PhonePe", "Uber", "Atlassian", "Adobe"];
 const COMPANY_LOW = 8;                       // fewer company forms than this in line: company-site cards are opened first
 const MAX_ATTEMPTS = 3;
 const MAX_EVENTS = 80;
@@ -98,6 +99,13 @@ async function settingsOf(owner) {
     if (s && Number(s.searchesVersion || 0) === 4) {
         await LiSettings.updateOne({ owner }, { $set: { searchesVersion: 5, searchStats: {}, lastSearchAt: null } });
         s.searchesVersion = 5; s.searchStats = {}; s.lastSearchAt = null;
+    }
+    // Once: the big companies you named are searched by name as well (13 Dec 2026).
+    if (s && Number(s.searchesVersion || 0) === 5) {
+        const have = new Set((s.searches || []).map(searchKey));
+        const add = DREAM_COMPANIES.map((c) => ({ keywords: `${c} software engineer`, location: "", on: true })).filter((x) => !have.has(searchKey(x)));
+        await LiSettings.updateOne({ owner }, { $set: { searchesVersion: 6 }, $push: { searches: { $each: add } } });
+        s = await LiSettings.findOne({ owner }).lean();
     }
     return s;
 }

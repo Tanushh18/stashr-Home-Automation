@@ -52,9 +52,11 @@ const MORE_SOURCES = [
     ...[["cloudflare", "Cloudflare"], ["netskope", "Netskope"], ["anthropic", "Anthropic"], ["coursera", "Coursera"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
     ...[["snowflake", "Snowflake"], ["kong", "Kong"], ["tekion", "Tekion"], ["clickhouse", "ClickHouse"]].map(([board, company]) => ({ type: "ashby", board, company })),
     // Amazon's own career site (public search feed). Applying needs an Amazon sign-in, so its matches are listed for you.
-    ...["software engineer", "data", "machine learning"].map((q) => ({ type: "amazon", board: q, company: "Amazon", searchText: q }))
+    ...["software engineer", "data", "machine learning"].map((q) => ({ type: "amazon", board: q, company: "Amazon", searchText: q })),
+    // The tablet cannot open this form yet, so its matches are listed for you.
+    { type: "smartrecruiters", board: "Swiggy", company: "Swiggy" }
 ];
-const SOURCES_VERSION = 7;
+const SOURCES_VERSION = 8;
 const addSources = async (owner, list) => { for (const d of list) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {}); };
 
 async function settingsOf(owner) {
@@ -67,9 +69,8 @@ async function settingsOf(owner) {
         await s.save();
     } else if ((s.sourcesVersion || 0) < SOURCES_VERSION) {
         await addSources(owner, MORE_SOURCES);
-        s.sourcesVersion = SOURCES_VERSION;
         // Once: jobs outside India are wanted too (your instruction of 13 Dec 2026).
-        await JobAutopilotSettings.updateOne({ owner }, { $set: { sourcesVersion: SOURCES_VERSION }, $addToSet: { "preferences.countries": "anywhere" } });
+        await JobAutopilotSettings.updateOne({ owner }, { $set: { sourcesVersion: SOURCES_VERSION }, ...((s.sourcesVersion || 0) < 7 ? { $addToSet: { "preferences.countries": "anywhere" } } : {}) });
         s = await JobAutopilotSettings.findOne({ owner });
     }
     return s;
