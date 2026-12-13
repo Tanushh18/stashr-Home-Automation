@@ -22,6 +22,21 @@ const fail = (res, error, fallback) => {
 const clientUrl = () => (process.env.PHOTO_CLOUD_CLIENT_URL || process.env.CLIENT_ORIGINS || "http://localhost:3000").split(",")[0].replace(/\/$/, "");
 const validId = (id) => /^[a-f0-9]{24}$/i.test(String(id || ""));
 
+/** Your applications and what Gmail said about them: each application counted once under each kind of mail it got. */
+async function tracking(owner) {
+    const LiJob = require("../models/liJob"), JobApplication = require("../models/jobApplication");
+    const sent = [...await LiJob.find({ owner, status: "applied" }).select("appliedAt").lean(), ...(await JobApplication.find({ owner, "submission.intentAt": { $ne: null } }).select("submission.intentAt").lean()).map((x) => ({ _id: x._id, appliedAt: x.submission.intentAt }))];
+    const when = new Map(sent.map((j) => [String(j._id), j.appliedAt ? new Date(j.appliedAt).getTime() : 0]));
+    const seen = new Set();
+    // Mail that arrived before you applied is not news about that application.
+    for (const e of await LiEmailEvent.find({ owner, jobId: { $in: sent.map((j) => j._id) } }).select("jobId eventType receivedAt").lean()) {
+        if (new Date(e.receivedAt).getTime() >= when.get(String(e.jobId)) - 86400000) seen.add(`${e.eventType}:${e.jobId}`);
+    }
+    const out = { applied: sent.length, confirmation: 0, action: 0, assessment: 0, interview: 0, offer: 0, rejected: 0 };
+    for (const k of seen) { const kind = k.split(":")[0]; if (Object.hasOwn(out, kind)) out[kind] += 1; }
+    return out;
+}
+
 async function viewFor(owner) {
     // Status reads must stay lightweight and must not decrypt the OAuth token.
     // Token validity is checked only when a scan actually needs Gmail access.
@@ -29,7 +44,7 @@ async function viewFor(owner) {
     const connected = Boolean(link && link.enc);
 
     const [summary] = await LiEmailEvent.aggregate([
-        { $match: { owner, resolvedAt: null } },
+        { $match: { owner, resolvedAt: null, eventType: { $nin: ["confirmation", "rejected"] } } },
         { $sort: { receivedAt: -1 } },
         { $facet: {
             counts: [{ $group: { _id: "$eventType", count: { $sum: 1 } } }],
@@ -50,6 +65,7 @@ async function viewFor(owner) {
         lastSuccessAt: link?.lastSuccessAt || null,
         lastError: link?.lastError || "",
         rejectedCount: link?.rejectedCount || 0,
+        tracking: await tracking(owner),
         counts: { ...counts, important: counts.assessment + counts.interview + counts.action + counts.offer },
         events: (summary?.events || []).map((event) => ({
             id: String(event._id),

@@ -76,6 +76,17 @@ function isNoise(e) {
     return e.eventType === "interview" && !/interview|shortlist|next round|screening|phone screen|technical round/i.test(e.subject) && !INVITED.test(text);
 }
 
+const ACKNOWLEDGED = /(your application was sent to|application (has been )?(submitted|received)|thank(s| you) for (applying|your application)|we (have )?received your application|you('ve| have) applied)/i;
+/** Which reading of the mail the counts come from: raising it reads the mailbox again. */
+const RULES = 2;
+
+/** -> the kind of news in this mail about an application: assessment | interview | action | offer | rejected | confirmation | "" */
+function kindOf(subject, snippet, body, from = "") {
+    const { PROMO } = require("./jobs/emailLink");
+    if (PROMO.test(`${from} ${subject}`)) return "";
+    return classify(subject, snippet, body) || (ACKNOWLEDGED.test(`${subject} ${snippet}`) && !/job alert|jobs? for you/i.test(subject) ? "confirmation" : "");
+}
+
 function classify(subject, snippet, body) {
     if (NOISE.test(subject) || /you.re now using ai-powered job search/i.test(snippet)) return "";
     const sure = /\b(we regret|regret to inform|unfortunately|not (be )?moving forward|decided not to|not (been )?selected|interview|offer|assessment|shortlisted|next round)\b/i;
@@ -87,7 +98,7 @@ function classify(subject, snippet, body) {
     if (/\b(offer letter|offer of employment|employment offer|congratulations.{0,80}(?:offer|joining)|pleased to offer|compensation package)\b/i.test(text)) return "offer";
     if (/\b(interview|shortlisted|short-listed|selected for (?:the )?next round|moving to the next round|schedule (?:a|your) (?:call|interview)|book (?:a|your) slot|technical round|screening call|phone screen|meet the hiring team|interview availability)\b/i.test(text) && (/interview|shortlist|next round|screening|phone screen|technical round/i.test(subject) || INVITED.test(text))) return "interview";
     if (/\b(assessment|coding test|coding challenge|online test|technical test|hackerrank|codility|take[- ]home assignment|complete the challenge|skills test)\b/i.test(text)) return "assessment";
-    if (/\b(action required|complete your application|next steps?|please complete|submit (?:the|your) (?:form|details|documents)|verify your details|upload (?:your )?(?:documents|resume|id proof))\b/i.test(text)) return "action";
+    if (/\b(action required|complete your (application|profile|registration)|finish (your|the) application|incomplete application|next steps?|please complete|submit (?:the|your) (?:form|details|documents)|verify your details|upload (?:your )?(?:documents|resume|id proof))\b/i.test(text)) return "action";
     return "";
 }
 
@@ -121,6 +132,9 @@ function matchJob(jobs, receivedAt, from, searchText) {
     const eligible = jobs.filter((job) => companyMatch(job, from, text));
     if (!eligible.length) return null;
     eligible.sort((a, b) => {
+        // A job you applied to comes before one that was only found.
+        const applied = Number(Boolean(b.applied)) - Number(Boolean(a.applied));
+        if (applied) return applied;
         const score = (job) => tokens(job.title).filter((t) => text.includes(t)).length;
         const titleDelta = score(b) - score(a);
         if (titleDelta) return titleDelta;
@@ -168,12 +182,20 @@ async function runScan(owner, options = {}) {
         .select("_id title company platform appliedAt createdAt status")
         .sort({ updatedAt: -1 })
         .lean();
+    for (const j of liJobs) j.applied = j.status === "applied";
     // Jobs Autopilot applications (company career sites) are matched too; a match there goes to utils/jobs/emailLink.js.
-    const autopilotApps = await require("../models/jobApplication").find({ owner, company: { $nin: ["", null] }, status: { $in: ["submitted", "submission_unconfirmed", "assessment_received", "interview", "offer_received", "submitting"] } })
+    const autopilotApps = await require("../models/jobApplication").find({ owner, company: { $nin: ["", null] }, status: { $in: ["submitted", "submission_unconfirmed", "assessment_received", "interview", "offer_received", "rejected", "selected", "submitting"] } })
         .select("_id title company appliedAt createdAt status")
         .sort({ updatedAt: -1 })
         .lean();
-    const jobs = [...liJobs, ...autopilotApps.map((a) => ({ ...a, autopilot: true }))];
+    // A better reading of the mail: everything is read again, and counts built on the old reading are started over.
+    if (Number(link.rules || 0) < RULES) {
+        const applied = new Set([...liJobs.filter((j) => j.applied), ...autopilotApps].map((j) => String(j._id)));
+        for (const e of await LiEmailEvent.find({ owner, resolvedAt: null }).select("jobId").lean()) if (!applied.has(String(e.jobId))) await LiEmailEvent.updateOne({ _id: e._id }, { $set: { resolvedAt: new Date(now()) } });
+        await LiGmailLink.updateOne({ _id: link._id }, { $set: { rules: RULES, seenMessageIds: [], historyPageToken: "", rejectedCount: 0, rejectedJobIds: [] } });
+        Object.assign(link, { rules: RULES, seenMessageIds: [], historyPageToken: "", rejectedCount: 0, rejectedJobIds: [] });
+    }
+    const jobs = [...liJobs, ...autopilotApps.map((a) => ({ ...a, autopilot: true, applied: true }))];
     if (!jobs.length) {
         await LiGmailLink.updateOne({ _id: link._id }, { $set: { lastScanAt: new Date(now()), lastSuccessAt: new Date(now()), lastError: "" } });
         return { scanned: 0, importantAdded: 0, rejectedAdded: 0, message: "No jobs with a company name are available to match yet." };
@@ -231,14 +253,24 @@ async function runScan(owner, options = {}) {
         handled.push(messageId);
         if (handled.length % SAVE_EVERY === 0) await remember();
         if (!job) continue;
+        const note = async (eventType) => {
+            const quiet = eventType === "rejected" || eventType === "confirmation";
+            try {
+                await LiEmailEvent.create({ owner, jobId: job._id, messageId, eventType, company: safeText(job.company, 100), jobTitle: safeText(job.title, 140), receivedAt: new Date(receivedAt),
+                    ...(quiet ? {} : { subject: safeText(headers.subject, 180), snippet: safeText(snippet || body, 260), from: safeText(headers.from, 160) }) });
+                return true;
+            } catch (error) { if (error.code !== 11000) throw error; return false; }
+        };
         if (job.autopilot) {
             const linked = await require("./jobs/emailLink").onEmail(owner, job, { messageId, subject: headers.subject, from: headers.from, snippet, body, receivedAt });
             if (linked.linked && linked.type && linked.type !== "rejected" && linked.type !== "confirmation") importantAdded++;
             if (linked.type === "rejected") rejectedAdded++;
+            const kind = linked.type === "documents" ? "action" : linked.type;
+            if (linked.linked && kind) await note(kind);
             continue;
         }
 
-        const eventType = classify(headers.subject, snippet, body);
+        const eventType = kindOf(headers.subject, snippet, body, headers.from);
         if (!eventType) continue;
         if (eventType === "rejected") {
             const rejectedJobId = String(job._id);
@@ -247,29 +279,10 @@ async function runScan(owner, options = {}) {
                 rejectedJobIds.push(job._id);
                 rejectedAdded++;
             }
+            await note(eventType);
             continue;
         }
-
-        const existing = await LiEmailEvent.exists({ owner, messageId });
-        if (!existing) {
-            try {
-                await LiEmailEvent.create({
-                    owner,
-                    jobId: job._id,
-                    messageId,
-                    eventType,
-                    company: safeText(job.company, 100),
-                    jobTitle: safeText(job.title, 140),
-                    subject: safeText(headers.subject, 180),
-                    snippet: safeText(snippet || body, 260),
-                    from: safeText(headers.from, 160),
-                    receivedAt: new Date(receivedAt)
-                });
-                importantAdded++;
-            } catch (error) {
-                if (error.code !== 11000) throw error;
-            }
-        }
+        if (await note(eventType) && eventType !== "confirmation") importantAdded++;
     }
 
     await LiGmailLink.updateOne({ _id: link._id }, {
@@ -288,4 +301,4 @@ async function runScan(owner, options = {}) {
     }
 }
 
-module.exports = { SCAN_EVERY_MS, runScan, classify, matchJob, headersOf, bodyOf, gmailQuery };
+module.exports = { SCAN_EVERY_MS, RULES, runScan, classify, kindOf, matchJob, headersOf, bodyOf, gmailQuery };

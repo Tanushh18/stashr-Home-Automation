@@ -1,11 +1,11 @@
 const mongoose = require("mongoose");
 
-// Only useful next-step emails are stored. Rejection details and full message bodies are never persisted.
+// What Gmail said about an application. A rejection or confirmation is kept as its type only (no subject or text); bodies are never stored.
 const liEmailEventSchema = new mongoose.Schema({
     owner: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
     jobId: { type: mongoose.Schema.Types.ObjectId, ref: "LiJob", required: true, index: true },
     messageId: { type: String, required: true },
-    eventType: { type: String, enum: ["assessment", "interview", "action", "offer"], required: true, index: true },
+    eventType: { type: String, enum: ["assessment", "interview", "action", "offer", "confirmation", "rejected"], required: true, index: true },
     company: { type: String, default: "" },
     jobTitle: { type: String, default: "" },
     subject: { type: String, default: "" },

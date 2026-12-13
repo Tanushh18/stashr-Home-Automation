@@ -168,7 +168,14 @@ router.get("/linkedin/applied", authenticate, async (req, res) => {
         const q = { owner: req.rootUser._id, at: { $gte: require("../utils/jobs/done").COUNT_FROM }, via: { $in: req.query.type === "company" ? ["company", "you"] : ["linkedin", "naukri"] } };
         const w = windowOf(await JobDone.countDocuments(q), pageParams(req.query, { size: 15, max: 100 }));
         const rows = await JobDone.find(q).sort({ at: -1, _id: -1 }).skip(w.skip).limit(w.pageSize).lean();
-        res.json({ jobs: rows.map((d) => ({ id: String(d._id), title: d.title, company: d.company, location: d.location, via: d.via, link: d.url, at: d.at, confirmed: d.confirmed })), total: w.total, page: w.page, pages: w.pages });
+        // What Gmail has said about each, the furthest step first.
+        const ORDER = ["offer", "interview", "assessment", "action", "rejected", "confirmation"];
+        const mail = new Map();
+        for (const e of await require("../models/liEmailEvent").find({ owner: req.rootUser._id, jobId: { $in: rows.map((d) => d.ref).filter((r) => /^[a-f0-9]{24}$/.test(r)) } }).select("jobId eventType").lean()) {
+            const k = String(e.jobId);
+            if (!mail.has(k) || ORDER.indexOf(e.eventType) < ORDER.indexOf(mail.get(k))) mail.set(k, e.eventType);
+        }
+        res.json({ jobs: rows.map((d) => ({ mail: mail.get(d.ref) || "", id: String(d._id), title: d.title, company: d.company, location: d.location, via: d.via, link: d.url, at: d.at, confirmed: d.confirmed })), total: w.total, page: w.page, pages: w.pages });
     } catch (e) { fail(res, e, "Could not load the applied jobs."); }
 });
 

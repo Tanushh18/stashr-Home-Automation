@@ -20,6 +20,7 @@ import JobResumes from "./JobResumes";
 const number = (value) => Math.max(0, Number(value) || 0);
 const fmt = (value) => value ? new Date(value).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
 const EMAIL_LABEL = { assessment: "Assessment", interview: "Interview", action: "Action needed", offer: "Offer" };
+const MAIL_STATUS = { confirmation: "✉️ Mail: received", action: "⚡ Complete your profile", assessment: "🧪 Assessment", interview: "🗓️ Interview", offer: "🎉 Offer", rejected: "Rejected" };
 const EMAIL_ICON = { assessment: "🧪", interview: "🗓️", action: "⚡", offer: "🎉" };
 const QUEUE_LABEL = { submitting: "Submitting", filling: "Filling now", awaiting_approval: "Approved: the tablet sends it", ready_to_apply: "In line" };
 
@@ -94,6 +95,7 @@ function Applied({ type, title }) {
               <span className="job-applied__meta">
                 <time className="wa-muted">{fmt(j.at)}</time>
                 {j.confirmed ? null : <span className="rd-pill">Not confirmed</span>}
+                {MAIL_STATUS[j.mail] ? <span className="rd-pill">{MAIL_STATUS[j.mail]}</span> : null}
                 {j.link ? <a href={j.link} target="_blank" rel="noopener noreferrer">Open ↗</a> : null}
               </span>
             </li>
@@ -237,11 +239,13 @@ function GmailMonitor({ state, error, loading, onRefresh }) {
           </div>
           {state.lastError ? <p className="wa-error">{state.lastError}</p> : null}
           <div className="wa-stats">
-            <span><b>{number(counts.assessment)}</b> assessments</span>
-            <span><b>{number(counts.interview)}</b> interviews</span>
-            <span><b>{number(counts.action)}</b> actions needed</span>
-            <span><b>{number(counts.offer)}</b> offers</span>
-            <span><b>{number(state.rejectedCount)}</b> rejected (count only)</span>
+            <span><b>{number(state.tracking?.applied)}</b> applications tracked</span>
+            <span><b>{number(state.tracking?.confirmation)}</b> received by mail</span>
+            <span><b>{number(state.tracking?.action)}</b> complete your profile</span>
+            <span><b>{number(state.tracking?.assessment)}</b> assessments</span>
+            <span><b>{number(state.tracking?.interview)}</b> interviews</span>
+            <span><b>{number(state.tracking?.offer)}</b> offers</span>
+            <span><b>{number(state.tracking?.rejected)}</b> rejected</span>
           </div>
           <div className="job-email-alerts">
             <h3>Important email alerts</h3>

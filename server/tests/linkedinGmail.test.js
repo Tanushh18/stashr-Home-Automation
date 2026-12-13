@@ -251,11 +251,12 @@ describe("Job Apply Gmail monitor", () => {
         await connect(auth);
         await appliedJob();
         await request(app).post("/linkedin/gmail/scan").set(auth);
-        const event = await LiEmailEvent.findOne({});
+        const alerts = { eventType: { $nin: ["confirmation", "rejected"] } };
+        const event = await LiEmailEvent.findOne(alerts);
         const resolved = await request(app).post("/linkedin/gmail/events/" + event._id + "/resolve").set(auth);
         expect(resolved.status).toBe(200);
         expect(resolved.body.events).toHaveLength(0);
-        expect(await LiEmailEvent.countDocuments({})).toBe(1);
+        expect(await LiEmailEvent.countDocuments(alerts)).toBe(1);
 
         const paused = await request(app).put("/linkedin/gmail/monitor").set(auth).send({ enabled: false });
         expect(paused.status).toBe(200);
