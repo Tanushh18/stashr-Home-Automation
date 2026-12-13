@@ -759,7 +759,7 @@ export const getWaSends = (params) => instance.get("/wa/sends", { params }).then
 export const saveWaSettings = (body) => instance.put("/wa/settings", body).then((r) => r.data);
 /* SMS sender: Shine One's SMS to the We Three sheets, sent by the SMS Service phones and managed here. */
 // The overview carries no jobs (jobs: 0): the jobs table is paged, getLinkedInJobs.
-export const getLinkedIn = () => instance.get("/linkedin", { params: { jobs: 0, questions: 0 }, timeout: 9000, _fastFailover: true }).then((r) => r.data);
+export const getLinkedIn = () => instance.get("/linkedin", { params: { jobs: 0, questions: 0 }, timeout: 30000 }).then((r) => r.data);
 export const getCompanySiteJobs = (show = "") => instance.get("/linkedin/external", { params: show ? { show } : {}, timeout: 30000 }).then((r) => r.data);
 export const companySiteJobAction = (id, action) => instance.post(`/linkedin/external/${encodeURIComponent(id)}`, { action }).then((r) => r.data);
 export const getLearningData = () => instance.get("/linkedin/learning", { timeout: 30000 }).then((r) => r.data);

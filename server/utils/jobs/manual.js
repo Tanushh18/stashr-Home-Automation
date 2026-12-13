@@ -19,7 +19,8 @@ async function manualJobs(owner, minScore = 55) {
         JobApplication.find({ owner, $or: [{ status: "failed" }, { status: "needs_input" }, { status: "submission_unconfirmed" }, { status: "withdrawn", nextAction: COULD_NOT }] })
             .sort({ updatedAt: -1 }).limit(100).select("title company location url status nextAction error pendingQuestions").lean(),
         JobPosting.find({ owner, dupOf: null, closedAt: null, $or: [{ leftAlone: true }, { status: "discovered", source: { $in: NO_TABLET_FORM }, matchScore: { $gte: minScore } }] })
-            .sort({ matchScore: -1 }).limit(100).lean()
+            .sort({ matchScore: -1 }).limit(100)
+            .select("title company location url applyUrl leftAlone").lean()   // not the descriptions: with them this took over 5 seconds
     ]);
     const out = apps.map((a) => ({ id: String(a._id), title: a.title, company: a.company, location: a.location || "", link: linkOf(a.url), why: whyNot(a) }));
     for (const p of postings) out.push({ id: String(p._id), title: p.title, company: p.company, location: p.location || "", link: linkOf(p.applyUrl, p.url),
