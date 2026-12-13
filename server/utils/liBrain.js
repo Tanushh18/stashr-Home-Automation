@@ -415,7 +415,8 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
     if (rule && /\b(summary|describe|elaborate|tell us|explain|what practices|what challenges)\b/i.test(field.label) && /^(\d+(\.\d+)?|yes|no)$/i.test(String(rule.answer ?? "yes"))) rule = null;
 
     // Saved candidate-provided answers win; stale generated seed/profile answers are recalculated from current facts.
-    const hit = bestMatch([...seeded, ...(bank || []).filter((q) => q.source !== "seed" && q.source !== "profile")], n, field.kind);
+    // "Immediately or within 15 days?" is not "immediately?": the notice-period sum answers it, not the look-alike saved question.
+    const hit = bestMatch([...(rule && rule.key === "join_within" ? [] : seeded), ...(bank || []).filter((q) => q.source !== "seed" && q.source !== "profile")], n, field.kind);
     if (hit) {
         const answer = fit(hit.q.answer, field);
         if (answer !== null) {

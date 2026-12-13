@@ -182,3 +182,9 @@ test("relocation picks the option that says so, and 'where have you most recentl
     assert.equal(a.map((x) => pickOption(x, options)).find(Boolean), options[1]);
     assert.equal(seedAnswer("Where have you most recently worked?", { currentCompany: "Acme" }).answer, "Acme");
 });
+
+test("'immediately or within 15 days' is answered from the notice period, not from 'immediately?'", async () => {
+    const brain = require("../utils/liBrain");
+    const r = await brain.answerField({ label: "We must fill this position urgently. Can you start immediately or within 15 days?", kind: "choice", options: ["Yes", "No"] }, { profile: { noticePeriodDays: 15, canJoinImmediately: false }, bank: [], complete: async () => null });
+    assert.equal(r.answer, "Yes");
+});

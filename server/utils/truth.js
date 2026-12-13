@@ -81,7 +81,9 @@ function check(question, answer, p = {}, source = "") {
     if (joinQ) {
         const days = Number(p.noticePeriodDays ?? 15);
         if (/serving/.test(q) && yes && !/if (yes|you are)/.test(q)) return bad("you are not serving a notice period", "No");
-        if (/immediate/.test(q) && yes) return bad(`you need ${days} days' notice`, "No");
+        // "Immediately or within 15 days?": a yes is true when your notice period fits inside the days named.
+        const within = q.match(/\bor\b.{0,20}within (\d+) ?days?/);
+        if (/immediate/.test(q) && yes && !(within && days <= Number(within[1]))) return bad(`you need ${days} days' notice`, "No");
         if (/^immediate/.test(a)) return bad(`you need ${days} days' notice`, days);
         const n = a.match(/^(\d+)( days?)?$/);
         // "30 Days" picked from a list that has nothing shorter is not a false claim; a typed number must be exact.
