@@ -441,7 +441,7 @@ async function recover(now = Date.now()) {
     const expired = new Date(now);
     // Refused forms saved earlier as "unconfirmed": they were never sent.
     await JobApplication.updateMany({ status: "submission_unconfirmed", "error.category": "rejected_on_submit" }, { $set: { status: "failed", statusAt: expired, "submission.intentAt": null, "submission.outcome": "rejected", appliedAt: null, nextAction: NEXT_STEP.rejected_on_submit } });
-    await require("./done").refuse((await JobApplication.find({ status: "failed", "error.category": "rejected_on_submit" }).select("_id").lean()).map((a) => a._id));
+    await require("./done").refuse((await JobApplication.find({ status: { $in: ["failed", "withdrawn"] }, "error.category": "rejected_on_submit" }).select("_id").lean()).map((a) => a._id));
     const stuckSubmit = await JobApplication.find({ status: "submitting", "lease.until": { $lt: expired } }).select("_id owner").lean();
     for (const a of stuckSubmit) await move(a.owner, a._id, "submission_unconfirmed", "system", { from: "submitting", extra: { "submission.outcome": "interrupted", nextAction: "The worker stopped while submitting: check whether it went through", "lease.worker": "", "lease.until": null }, note: "lease expired during submit" }).catch(() => {});
     const stuck = await JobApplication.find({ status: "filling", "lease.until": { $lt: expired } }).select("_id owner attempts").lean();
