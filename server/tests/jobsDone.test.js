@@ -92,3 +92,23 @@ test("a company-site job whose link was not read is listed to apply yourself, no
         assert.equal(await require("../models/jobDone").countDocuments({ owner }), 0);
     } finally { await mongoose.disconnect(); await mongod.stop(); }
 });
+
+test("city spellings match, and a form that refused Submit is not counted", async () => {
+    const vm = require("vm"), fs = require("fs"), path = require("path");
+    const window = {};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "assets", "jobs", "jobfill.js"), "utf8"), { window, document: {}, location: {} });
+    assert.equal(window.__sja.matchOption("Gurugram", ["Gurgaon, Haryana, India", "Delhi, India"], "Location"), "Gurgaon, Haryana, India");
+    const { MongoMemoryServer } = require("mongodb-memory-server");
+    const mongoose = require("mongoose");
+    const mongod = await MongoMemoryServer.create();
+    await mongoose.connect(mongod.getUri());
+    try {
+        const A = require("../models/jobApplication");
+        const id = new mongoose.Types.ObjectId();
+        await A.collection.insertOne({ _id: id, owner: new mongoose.Types.ObjectId(), status: "submission_unconfirmed", error: { category: "rejected_on_submit" }, submission: { intentAt: new Date() } });
+        await require("../utils/jobs/applications").recover();
+        const a = await A.findById(id).lean();
+        assert.equal(a.status, "failed");
+        assert.equal(a.submission.intentAt, null);
+    } finally { await mongoose.disconnect(); await mongod.stop(); }
+});

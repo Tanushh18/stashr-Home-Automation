@@ -45,7 +45,8 @@ async function importLinkedIn(owner, settings, now = Date.now()) {
 async function companyState(owner, now = Date.now()) {
     const s = await require("../../models/jobAutopilotSettings").findOne({ owner }).select("applyOn companyOn companyDailyLimit companyFrom companyTo ratioCompany ratioEasy mode autoSubmitEnabled").lean() || {};
     const day = new Date(`${new Date(now + 19800000).toISOString().slice(0, 10)}T00:00:00+05:30`);
-    const sent = await JobApplication.countDocuments({ owner, "submission.intentAt": { $gte: day } });
+    // Only applications that went through use up your limit; one with no confirmation does not.
+    const sent = await JobApplication.countDocuments({ owner, "submission.intentAt": { $gte: day }, status: { $ne: "submission_unconfirmed" } });
     const limit = Math.min(apps.DAILY_SUBMITS, s.companyDailyLimit || apps.DAILY_SUBMITS);
     const from = s.companyFrom || "00:00", to = s.companyTo || "23:59";
     const at = new Date(now + 19800000).toISOString().slice(11, 16);

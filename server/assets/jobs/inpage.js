@@ -130,6 +130,9 @@
         var g = el.closest("[role=radiogroup],[role=group],fieldset");
         if (g && g.getAttribute("aria-required") === "true") return true;
         if (/[*✱]\s*$|^[*✱]|\(required\)|\brequired\b/i.test(label)) return true;
+        // Ashby marks only the question's title (a class "…required…"), not the control or a box around it.
+        var entry = el.closest("[class*=ashby-application-form-field-entry], [data-field-path]");
+        if (entry && entry.querySelector("label[class*=required], [class*=question-title][class*=required]")) return true;
         var box = el.closest("[class*=required], [data-required=true]");
         return Boolean(box && box !== document.body && box.contains(el) && controlsIn(box).length <= members.length + 1);
     }

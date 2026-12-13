@@ -49,11 +49,13 @@ async function autoQueue(owner, settings, now = Date.now()) {
     const start = new Date(now); start.setHours(0, 0, 0, 0);
     // New jobs keep joining while fewer than 30 are waiting in line or for your approval; ones that failed or need your answer
     // do not block them. The only ceiling on a day is DAILY_SUBMITS (the sites' own limits on repeat applicants).
-    const [sent, inLine] = await Promise.all([
+    // Your limit counts applications that went through; DAILY_SUBMITS caps every press of Submit.
+    const [sent, pressed, inLine] = await Promise.all([
+        JobApplication.countDocuments({ owner, "submission.intentAt": { $gte: start }, status: { $ne: "submission_unconfirmed" } }),
         JobApplication.countDocuments({ owner, "submission.intentAt": { $gte: start } }),
         JobApplication.countDocuments({ owner, status: { $in: ["ready_to_apply", "filling", "awaiting_approval"] } })
     ]);
-    const room = Math.max(0, Math.min((settings.companyDailyLimit || apps.DAILY_SUBMITS) - sent, apps.DAILY_SUBMITS - sent, LINE_MAX - inLine));
+    const room = Math.max(0, Math.min((settings.companyDailyLimit || apps.DAILY_SUBMITS) - sent, apps.DAILY_SUBMITS - pressed, LINE_MAX - inLine));
     if (!room) return 0;
     // LinkedIn jobs that apply on the company site first (they came from your own LinkedIn searches; LinkedIn's match is kept as
     // sourceScore because the tablet sees no description there), then the company boards' best matches.

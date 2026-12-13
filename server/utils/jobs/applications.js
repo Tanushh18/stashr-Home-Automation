@@ -416,6 +416,8 @@ async function fail(owner, id, worker, { category = "error", message = "", retry
     // A failure after the fence can never be retried automatically: the click may have gone through.
     // The server restarting or the network dropping is not the form's fault: back in line without using up an attempt (six times at most).
     if (app.status === "filling" && category === "crash" && TRANSIENT.test(String(message)) && (app.logs || []).filter((l) => /^released: server unreachable/.test(l.msg || "") || /released: server unreachable/.test(l.msg || "")).length < 6) return release(owner, id, worker, { reason: `server unreachable (${String(message).slice(0, 80)})` });
+    // The form refused the Submit (it is still on the screen with its errors): nothing was sent, so it does not count as an application.
+    if (app.status === "submitting" && category === "rejected_on_submit") return move(owner, id, "failed", "worker", { from: "submitting", extra: { error: { category, message: String(message).slice(0, 400), at: new Date() }, "submission.intentAt": null, "submission.outcome": "rejected", nextAction: nextStepFor(category), "lease.worker": "", "lease.until": null }, note: `${category}: ${message}` });
     if (app.status === "submitting") return move(owner, id, "submission_unconfirmed", "worker", { from: "submitting", extra: { error: { category, message: String(message).slice(0, 400), at: new Date() }, "submission.outcome": "error", nextAction: "Check whether it was submitted", "lease.worker": "", "lease.until": null }, note: `error during submit: ${message}` });
     // A CAPTCHA / bot check / sign-in / emailed code: never retried, and the site is left alone from now on.
     await formFailures.record(owner, "company", message);
@@ -436,6 +438,8 @@ async function release(owner, id, worker, { reason = "" } = {}) {
 /** Expired leases go back in line; an interrupted submit is never retried. Questions you answered release their applications. */
 async function recover(now = Date.now()) {
     const expired = new Date(now);
+    // Refused forms saved earlier as "unconfirmed": they were never sent.
+    await JobApplication.updateMany({ status: "submission_unconfirmed", "error.category": "rejected_on_submit" }, { $set: { status: "failed", statusAt: expired, "submission.intentAt": null, "submission.outcome": "rejected", appliedAt: null, nextAction: NEXT_STEP.rejected_on_submit } });
     const stuckSubmit = await JobApplication.find({ status: "submitting", "lease.until": { $lt: expired } }).select("_id owner").lean();
     for (const a of stuckSubmit) await move(a.owner, a._id, "submission_unconfirmed", "system", { from: "submitting", extra: { "submission.outcome": "interrupted", nextAction: "The worker stopped while submitting: check whether it went through", "lease.worker": "", "lease.until": null }, note: "lease expired during submit" }).catch(() => {});
     const stuck = await JobApplication.find({ status: "filling", "lease.until": { $lt: expired } }).select("_id owner attempts").lean();

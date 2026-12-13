@@ -357,7 +357,13 @@
         { re: /^(diploma|polytechnic)/, want: [/diploma/], alt: ["Diploma"] },
         { re: /^(high school|12th|hsc|higher secondary|senior secondary|class xii)/, want: [/high school|secondary/], alt: ["High School"] }
     ];
+    var CITY = { gurugram: "gurgaon", gurgaon: "gurugram", bengaluru: "bangalore", bangalore: "bengaluru" };
+    var cityAlias = function (v) { var head = v.split(",")[0].trim(); return CITY[head] ? CITY[head] + v.slice(head.length) : ""; };
     S.matchOption = function (value, options, label) {
+        var found = matchOne(value, options, label), other = found ? "" : cityAlias(norm(value));
+        return other ? matchOne(other, options, label) : found;
+    };
+    var matchOne = function (value, options, label) {
         var v = norm(value);
         label = label || "";
         if (!v || !options || !options.length) return null;
@@ -393,6 +399,7 @@
         var v = norm(value), out = [];
         var d = DEGREES.find(function (x) { return x.re.test(v); });
         if (d) out = out.concat(d.alt);
+        if (cityAlias(v)) out.push(cityAlias(v).split(",")[0]);
         if (/school|university|college|institut|alma mater/i.test(label || "")) out.push("Other");
         if (/nationality|citizen/i.test(label || "") && v === "indian") out.push("India");
         return out;
@@ -529,6 +536,8 @@
             var score = t === want ? 4 : t.indexOf(want) === 0 && word.test(t) ? 3 : t.indexOf(want) === 0 ? 2 : word.test(t) ? 1.5 : want.length > 3 && t.indexOf(want) >= 0 ? 1 : 0;
             if (score && (!best || score > best.score)) best = { i: i, score: score, text: raw };
         });
+        var other = cityAlias(want);
+        if (!best && other) opts.forEach(function (o, i) { var raw = textOf(o); if (!best && norm(raw).indexOf(other.split(",")[0]) === 0) best = { i: i, score: 2, text: raw }; });
         if (!best && label && opts.length) {
             var texts = opts.map(textOf);
             var m = S.matchOption(value, texts, label);
