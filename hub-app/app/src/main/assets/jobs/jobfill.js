@@ -94,7 +94,8 @@
     };
 
     var APPLY_TEXT = /^\s*(apply( now| for this job)?|i['’]?m interested)\s*$/i;
-    var hasForm = function () { return all("form input, form textarea, form select").some(vis); };
+    // A lone search or subscribe box is not the application form (BambooHR shows the form only after "Apply for This Job").
+    var hasForm = function () { return all("form input:not([type=hidden]):not([type=search]), form textarea, form select").filter(vis).length >= 2 || all("form input[type=file]").length > 0; };
     /**
      * One step from the posting towards its form (the adapters' open()): -> {goto: url} to load, {tap: selector} to tap, or
      * {ready: true}. The Hub calls it again after each move, a few times at most.
