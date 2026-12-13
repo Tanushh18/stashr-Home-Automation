@@ -351,7 +351,7 @@ export default function LinkedInApply() {
         <div className="job-count-grid">
           <CountTile label="Total applications" value={number(n.total)} />
           <CountTile label="Easy Apply submitted" value={number(n.easy)} tone="is-success" />
-          <CountTile label="Company jobs submitted" value={number(n.company)} tone="is-success" note={n.unconfirmed ? `${n.unconfirmed} not confirmed by the site` : ""} />
+          <CountTile label="Company jobs submitted" value={number(n.company)} tone="is-success" note={n.unconfirmed ? `${n.unconfirmed} more not confirmed (see Apply yourself)` : ""} />
           <CountTile label="Easy Apply in queue" value={number(n.easyQueue)} />
           <CountTile label="Company jobs in queue" value={number(n.companyQueue)} />
           <CountTile label="Errors today" value={number(n.errors)} tone={n.errors ? "is-active" : ""} />

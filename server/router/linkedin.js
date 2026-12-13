@@ -101,8 +101,8 @@ router.get("/linkedin", authenticate, async (req, res) => {
         const since = { owner, at: { $gte: jobsDone.COUNT_FROM } };
         const [easyDone, companyDone, unconfirmed, easyQueue, errorsToday] = await Promise.all([
             JobDone.countDocuments({ ...since, via: { $in: ["linkedin", "naukri"] } }),
-            JobDone.countDocuments({ ...since, via: { $in: ["company", "you"] } }),
-            JobDone.countDocuments({ ...since, confirmed: false }),
+            JobDone.countDocuments({ ...since, via: { $in: ["company", "you"] }, confirmed: { $ne: false } }),   // only what the site confirmed
+            JobDone.countDocuments({ ...since, via: { $in: ["company", "you"] }, confirmed: false }),
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] }, easyApply: { $ne: false }, score: { $gte: Math.max(0.35, Number(s.minScore) || 0.35) } }),
             eventLog.today()
         ]);

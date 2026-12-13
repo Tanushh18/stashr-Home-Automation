@@ -78,3 +78,17 @@ test("a job that needs a security clearance is never in line", async () => {
     assert.equal(await notWanted({ title: "Backend Software Engineer - TS/SCI", location: "Remote" }, { preferences: { countries: ["anywhere"] } }), "Needs a US security clearance");
     assert.equal(await notWanted({ title: "AI Sales Specialist", location: "India" }, { preferences: { targetRoles: ["AI Engineer"] } }), "A sales job");
 });
+
+test("a company-site job whose link was not read is listed to apply yourself, not counted as applied", async () => {
+    const { MongoMemoryServer } = require("mongodb-memory-server");
+    const mongoose = require("mongoose");
+    const mongod = await MongoMemoryServer.create();
+    await mongoose.connect(mongod.getUri());
+    try {
+        const owner = new mongoose.Types.ObjectId();
+        await require("../models/liJob").create({ owner, key: "a|b", title: "Analyst", company: "B", status: "external" });
+        const list = await require("../utils/jobs/manual").manualJobs(owner);
+        assert.deepEqual(list.map((j) => [j.company, j.why]), [["B", "The company's link could not be read from LinkedIn"]]);
+        assert.equal(await require("../models/jobDone").countDocuments({ owner }), 0);
+    } finally { await mongoose.disconnect(); await mongod.stop(); }
+});

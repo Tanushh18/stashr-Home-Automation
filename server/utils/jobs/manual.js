@@ -25,6 +25,12 @@ async function manualJobs(owner, minScore = 55) {
     const out = apps.map((a) => ({ id: String(a._id), title: a.title, company: a.company, location: a.location || "", link: linkOf(a.url), why: whyNot(a) }));
     for (const p of postings) out.push({ id: String(p._id), title: p.title, company: p.company, location: p.location || "", link: linkOf(p.applyUrl, p.url),
         why: p.leftAlone ? "CAPTCHA or sign-in site" : "The tablet cannot open this kind of form yet" });
+    // LinkedIn's company-site jobs whose link could not be read or used: nothing was sent for them, so they are yours to apply.
+    const lost = await require("../../models/liJob").find({ owner, status: "external", updatedAt: { $gte: require("./done").COUNT_FROM }, $or: [{ applyUrl: { $in: ["", null] } }, { $expr: { $eq: ["$posting", "$_id"] } }] })
+        .sort({ updatedAt: -1 }).limit(100).select("title company location applyUrl jobUrl").lean();
+    for (const j of lost) out.push({ id: String(j._id), title: j.title, company: j.company, location: j.location || "",
+        link: linkOf(j.applyUrl, j.jobUrl) || `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(`${j.title} ${j.company}`)}`,
+        why: j.applyUrl ? "The tablet cannot apply on this kind of site" : "The company's link could not be read from LinkedIn" });
     return out.filter((j) => j.link);
 }
 module.exports = { manualJobs };
