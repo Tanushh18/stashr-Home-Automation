@@ -206,10 +206,10 @@ export default function SmartHome() {
       </header>
       {error ? <p className="sh-bad" role="alert">{error}</p> : null}
       <CardBoundary>
-        {devices === null ? <Skeleton lines={5} /> : tvDevices.length === 0 ? (
-          <Empty icon="📺" title="No TVs connected yet">Open Stashr TV on your television and link it with the home-device code below.</Empty>
-        ) : tvDevices.map((d) => <TvCard key={d.id} device={d} send={send} onChanged={load} />)}
         <PairCard />
+        {devices === null ? <Skeleton lines={5} /> : tvDevices.length === 0 ? (
+          <Empty icon="📺" title="No TVs connected yet">Open Stashr TV on your television and link it with the Stashr TV code above.</Empty>
+        ) : tvDevices.map((d) => <TvCard key={d.id} device={d} send={send} onChanged={load} />)}
         <AppCostCard />
       </CardBoundary>
     </main>

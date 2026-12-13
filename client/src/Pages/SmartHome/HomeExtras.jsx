@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import {
-  getHomeSettings, saveHomeSettings, saveHomeSchedules, saveHomePlaces, testHomePlace, getHomePlaceTest, getHomeDashboard, getHomeInsights, saveHomeHistory, deleteHomeHistory, saveHomeSpots, getHubCode, getHomeAppCost, getHomeEtaAccuracy, downloadHomeTrainingData, saveHomeScenes, runHomeScene,
+  getHomeSettings, saveHomeSettings, saveHomeSchedules, saveHomePlaces, testHomePlace, getHomePlaceTest, getHomeDashboard, getHomeInsights, saveHomeHistory, deleteHomeHistory, saveHomeSpots, getHubCode, getLocationCode, getHomeAppCost, getHomeEtaAccuracy, downloadHomeTrainingData, saveHomeScenes, runHomeScene,
   getHomePlaceTrail, getHomeUsage, getHomeSpeed, getHomeMedia, getHomeMediaBlob, deleteHomeMedia, getHomeLiveFrame, testHomeBrief, saveJarvisEnabled
 } from "../../api/client";
 import { Section, useConfirm } from "../Render/RenderUi";
@@ -55,19 +55,28 @@ export function useHomeSettings() {
 
 /* ───────── home-device pairing code ───────── */
 
-export function PairCard() {
+/** A fixed code an app types to join this home. */
+function CodeRow({ label, load }) {
   const [code, setCode] = useState("");
-  useEffect(() => { getHubCode().then((r) => setCode(r.code)).catch(() => {}); }, []);
+  useEffect(() => { load().then((r) => setCode(r.code)).catch(() => {}); }, [load]);
   const copy = async () => {
     try { await navigator.clipboard.writeText(code); toast.success("Code copied."); }
     catch { toast.error("Could not copy. Select the code and copy it."); }
   };
   return (
-    <Section id="sh-link-home-device" title="Home-device code" subtitle="Use this code to link Stashr Hub or Stashr TV.">
-      <div className="sh-row">
-        <code className="sh-code" aria-label="Home-device code">{code || "…"}</code>
-        <button className="rd-btn rd-btn--quiet" onClick={copy} disabled={!code}>Copy</button>
-      </div>
+    <div className="sh-row">
+      <span>{label}</span>
+      <code className="sh-code" aria-label={label + " code"}>{code || "…"}</code>
+      <button className="rd-btn rd-btn--quiet" onClick={copy} disabled={!code}>Copy</button>
+    </div>
+  );
+}
+
+export function PairCard() {
+  return (
+    <Section id="sh-link-home-device" title="App codes" subtitle="Type the code in the app to link it.">
+      <CodeRow label="Stashr TV / Stashr Hub" load={getHubCode} />
+      <CodeRow label="Stashr Where (family phones)" load={getLocationCode} />
     </Section>
   );
 }

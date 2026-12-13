@@ -6,6 +6,7 @@ import { errorMessage } from "../Render/renderUtils";
 import { getPlacesByPhone, renameLearnedPlace } from "../../api/client";
 import { ago } from "../../lib/smartHome";
 import ModelSwitch from "./ModelSwitch";
+import { PairCard } from "./HomeExtras";
 import { LiveMapCard } from "./HomeMap";
 import { TrailCard } from "./TrailMap";
 import "../Render/RenderDashboard.css";
@@ -92,6 +93,7 @@ export default function PlacesPage() {
         </div>
       </header>
       {error ? <p className="sh-bad" role="alert">{error}</p> : null}
+      <PairCard />
       <LiveMapCard />
       <TrailCard />
       {!data && !error ? <p className="sh-dim">Loading…</p> : null}
