@@ -72,3 +72,8 @@ test("the tablet is told when a search or a job is for the company's own site", 
     assert.equal(cleanCommand("hub", "li_search", { keywords: "ml engineer", companySite: true }).args.companySite, true);
     assert.equal(cleanCommand("hub", "li_apply", { jobId: "a".repeat(24), title: "t", company: "c", companySite: true }).args.companySite, true);
 });
+
+test("a job that needs a security clearance is never in line", async () => {
+    const { notWanted } = require("../utils/jobs/applications");
+    assert.equal(await notWanted({ title: "Backend Software Engineer - TS/SCI", location: "Remote" }, { preferences: { countries: ["anywhere"] } }), "Needs a US security clearance");
+});

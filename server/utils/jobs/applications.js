@@ -538,6 +538,8 @@ async function notWanted(app, settings, source = "") {
     if (app.userResubmit || source === "manual" || app.source === "manual") return "";
     const { elsewhere, roleFits } = require("./discovery");
     const prefs = settings.preferences || {};
+    // A US security clearance is for US citizens only.
+    if (/ts\/sci|security clearance|clearance required|polygraph/i.test(app.title || "")) return "Needs a US security clearance";
     if (elsewhere(app.location, (prefs.countries || []).length ? [...prefs.countries] : ["india"], app.title)) return `Outside your countries: ${app.location}`;
     // LinkedIn's company jobs came from your own searches: only the place is checked.
     if (app.source === "linkedin") return "";
