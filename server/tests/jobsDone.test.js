@@ -76,4 +76,5 @@ test("the tablet is told when a search or a job is for the company's own site", 
 test("a job that needs a security clearance is never in line", async () => {
     const { notWanted } = require("../utils/jobs/applications");
     assert.equal(await notWanted({ title: "Backend Software Engineer - TS/SCI", location: "Remote" }, { preferences: { countries: ["anywhere"] } }), "Needs a US security clearance");
+    assert.equal(await notWanted({ title: "AI Sales Specialist", location: "India" }, { preferences: { targetRoles: ["AI Engineer"] } }), "A sales job");
 });
