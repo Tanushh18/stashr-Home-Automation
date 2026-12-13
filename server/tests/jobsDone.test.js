@@ -142,3 +142,11 @@ test("mail is read as its kind, adverts are not", () => {
     const jobs = [{ company: "Acme", title: "Engineer", applied: true, appliedAt: new Date(at) }];
     assert.equal(matchJob(jobs, at + 3600000, "a@acme.com", "Acme"), jobs[0]);
 });
+
+test("the model may only press an allowed button that the tablet listed", async () => {
+    const { pickButton, allowed } = require("../utils/jobs/nav");
+    const buttons = [{ text: "Sign in with Google" }, { text: "Share" }, { text: "Apply for This Job" }, { text: "Submit Application" }];
+    assert.deepEqual(allowed(buttons, "open").map((b) => b.i), [2, 3]);
+    assert.deepEqual(allowed([{ text: "Next" }, { text: "Submit" }], "submit").map((b) => b.i), [1]);
+    assert.deepEqual(await pickButton({ buttons: [{ text: "Log in" }] }), { i: -1 });
+});

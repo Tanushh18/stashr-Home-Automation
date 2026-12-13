@@ -572,6 +572,11 @@ wroute("answers", async (req, owner, id, worker, b) => {
     if (r.pending.length) (async () => { for (const q of r.pending) { try { await li.askInTelegram(owner, { _id: q.questionId }, { title: a.title, company: a.company }, "A job application needs your answer"); } catch { /* optional */ } } })();
     return r;
 });
+// The page's buttons, for the model to choose from when the tablet's own rules cannot (utils/jobs/nav.js).
+wroute("navigate", async (req, owner, id, worker, b) => {
+    await apps.leased(owner, id, worker);
+    return require("../utils/jobs/nav").pickButton({ kind: b.kind === "submit" ? "submit" : "open", title: String(b.title || ""), buttons: b.buttons });
+});
 wroute("progress", async (req, owner, id, worker, b) => apps.progress(owner, id, worker, b));
 wroute("review", async (req, owner, id, worker, b) => {
     const s = await discovery.settingsOf(owner);

@@ -34,6 +34,7 @@ const TASKS = {
     validate_answer: { chain: ["local"], maxTokens: 150, timeoutMs: 30000, retries: 1, localOnly: true },
     screening_answer: { chain: ["groq", "local"], maxTokens: 400, timeoutMs: 45000, retries: 1, localOnly: false },
     cover_letter: { chain: ["groq", "local"], maxTokens: 900, timeoutMs: 90000, retries: 1, localOnly: false },
+    pick_button: { chain: ["groq", "local"], maxTokens: 120, timeoutMs: 12000, retries: 0, localOnly: false },
     health: { chain: ["local", "groq"], maxTokens: 20, timeoutMs: 30000, retries: 0, localOnly: false }
 };
 

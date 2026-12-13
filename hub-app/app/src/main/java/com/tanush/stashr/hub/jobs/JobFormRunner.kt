@@ -425,6 +425,18 @@ object JobFormRunner {
                 if (go != null) navigate(go) else { tap(p.strOrNull("tap")); waitLoad(12_000) }
                 ats = str("ats").ifEmpty { ats }
             }
+            /** Reads the page top to bottom, as a person scrolls before looking for the button. */
+            suspend fun scrollThrough() { for (part in listOf(0.34, 0.67, 1.0, 0.0)) { bool("scrollPage", part); delay(350) } }
+            /** The model chooses among the page's buttons ("open" the form, or "submit" it). -> the button, or null */
+            suspend fun askModel(kind: String): JSONObject? {
+                scrollThrough()
+                val buttons = call("candidates") as? JSONArray ?: return null
+                val r = try { post("navigate", JSONObject().put("kind", kind).put("title", str("stepName", ats)).put("buttons", buttons)) } catch (e: Exception) { return null }
+                val b = buttons.optJSONObject(r.optInt("i", -1)) ?: return null
+                log("tablet", "the model chose \"${b.optString("text")}\" to $kind the form")
+                return b
+            }
+            scrollThrough()
             log("tablet", "form opened ($ats)")
 
             val all = ArrayList<JSONObject>()
@@ -441,6 +453,14 @@ object JobFormRunner {
                 var wait = 0
                 while (fields.isEmpty() && step == 0 && wait < 5) {
                     delay(3000); blockers(); root = str("root", ats); fields = detectWithOptions(root); wait++
+                }
+                // No form to be seen: the model presses what a person would (two tries).
+                var asked = 0
+                while (fields.isEmpty() && step == 0 && asked < 2) {
+                    asked++
+                    val b = askModel("open") ?: break
+                    tap(b.optString("sel")); waitLoad(12_000); delay(1_500); blockers()
+                    ats = str("ats").ifEmpty { ats }; root = str("root", ats); fields = detectWithOptions(root)
                 }
                 val stepName = str("stepName", ats)
                 if (fields.isEmpty()) {
@@ -497,7 +517,9 @@ object JobFormRunner {
             }
 
             // The last page: review on the server.
-            val submit = obj("buttons", ats, root)?.optJSONObject("submit")
+            var submit = obj("buttons", ats, root)?.optJSONObject("submit")
+            var modelSubmit: JSONObject? = null
+            if (submit == null && lastMissing.isEmpty() && pending.length() == 0) { modelSubmit = askModel("submit"); submit = modelSubmit }
             val reviewFields = JSONArray()
             for (r in all) if (r.optString("action") == "fill" || r.optString("action") == "upload_resume")
                 reviewFields.put(JSONObject().put("key", r.optString("key")).put("label", r.optString("label")).put("action", r.optString("action")).put("value", if (r.optString("action") == "upload_resume") resume.sha else r.optString("value")).put("verified", r.optBoolean("verified")))
@@ -515,7 +537,7 @@ object JobFormRunner {
             val changed = all.filter { it.optBoolean("ok") && it.optString("action") == "fill" && it.optString("kind") in setOf("text", "textarea", "number", "select") }
                 .filter { r -> now.firstOrNull { it.key == r.optString("key") }?.let { it.value.trim() != r.optString("shownAs").trim() } == true }
             if (changed.isNotEmpty()) failNow("form_changed", "Values changed before submit: " + changed.joinToString(", ") { it.optString("label") }.take(300), true)
-            val button = obj("buttons", ats, root)?.optJSONObject("submit") ?: failNow("no_submit_button", "The submit button disappeared before submitting.", true)
+            val button = obj("buttons", ats, root)?.optJSONObject("submit") ?: modelSubmit ?: failNow("no_submit_button", "The submit button disappeared before submitting.", true)
             // A tap on a covered button goes to whatever covers it and nothing is sent: found out before the one attempt is used.
             val aim = obj("at", button.optString("sel"))
             if (aim != null && !aim.optBoolean("hit", true)) failNow("submit_covered", "Something covers the Submit button on the tablet (${aim.optString("cover")}).", true)

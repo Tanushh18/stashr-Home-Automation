@@ -61,6 +61,19 @@
         return '[data-sja-tap="' + name + '"]';
     };
 
+    /** Every button and link a person could press, top to bottom, for the model to choose from. -> [{sel, text}] */
+    S.candidates = function () {
+        all("[data-sja-nav]").forEach(function (x) { x.removeAttribute("data-sja-nav"); });
+        return all("button, input[type=submit], input[type=button], [role=button], a").filter(vis).map(function (b) {
+            return { el: b, text: clean(textOf(b) || b.value || b.getAttribute("aria-label") || "") };
+        }).filter(function (b) { return b.text && b.text.length <= 80; }).slice(0, 60).map(function (b, i) {
+            b.el.setAttribute("data-sja-nav", String(i));
+            return { sel: '[data-sja-nav="' + i + '"]', text: b.text };
+        });
+    };
+    /** Scrolls to a part of the page (0 top, 1 bottom), so what loads only when seen is there. */
+    S.scrollPage = function (part) { window.scrollTo(0, Math.round((document.body ? document.body.scrollHeight : 0) * part)); return true; };
+
     /* ───────── reading the form ───────── */
     S.detect = function (root) { return window.__sjaDetect({ root: root || null }); };
 
