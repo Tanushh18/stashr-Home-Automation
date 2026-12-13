@@ -508,7 +508,9 @@ async function searchStep(owner, s, tablet, now, every) {
     if (!await automation.claim(`li-search:${owner}:${lastMs}:${Math.floor(now / 60000)}`)) return { idle: "another server searches" };
     const window = windowFor(s, pick);
     // Every other search is without the Easy Apply filter, so jobs that apply on the company's own site are found too.
-    const companySite = (Number(s.searchIndex) || 0) % 2 === 1;
+    // With few company forms in line every search is one: its cards are both kinds, so Easy Apply is still fed.
+    const forms = await require("../models/jobApplication").countDocuments({ owner, status: "ready_to_apply" });
+    const companySite = forms < COMPANY_LOW || (Number(s.searchIndex) || 0) % 2 === 1;
     const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "", window, companySite });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, lastSearchAt: new Date(now) } });
@@ -606,7 +608,7 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
     let added = 0, easy = 0, fresh = 0;
     for (const raw of (Array.isArray(jobs) ? jobs : []).slice(0, 60)) {
         const title = String(raw.title || "").trim().slice(0, 200), company = String(raw.company || "").trim().slice(0, 200);
-        if (!title || !company) continue;
+        if (!title || !company || /AI-powered job search/i.test(company)) continue;   // the page's banner, not a company
         const expMin = expMinOf(raw.experience);
         let sc = scoreJob({ title, description: raw.description, skills: raw.skills, experience: raw.experience, expMin, easyApply: !naukri || companySite || raw.easyApply !== false }, s);
         // Naukri says the experience it wants ("3-6 Yrs"): more than a year above yours is skipped.

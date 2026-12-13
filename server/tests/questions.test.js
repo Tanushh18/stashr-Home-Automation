@@ -173,3 +173,12 @@ test("Telegram masks what the website keeps whole", () => {
     const t = approvalText({ title: "Dev", company: "Acme", url: "https://a.example", progress: { fields: [{ label: "Expected CTC", value: "1200000", category: "compensation", ok: true }] } });
     assert.ok(t.includes("•••") && !t.includes("1200000"));
 });
+
+test("relocation picks the option that says so, and 'where have you most recently worked' is your current company", () => {
+    const { seedAnswer } = require("../utils/liSeed");
+    const { pickOption } = require("../utils/liBrain");
+    const options = ["I currently live in this job's location.", "I am willing to relocate to this job's location.", "I do not live and not willing to relocate to this job's location."];
+    const a = seedAnswer("Do you currently live or are you willing to relocate to the job’s location?", { willingToRelocate: true }).answer;
+    assert.equal(a.map((x) => pickOption(x, options)).find(Boolean), options[1]);
+    assert.equal(seedAnswer("Where have you most recently worked?", { currentCompany: "Acme" }).answer, "Acme");
+});

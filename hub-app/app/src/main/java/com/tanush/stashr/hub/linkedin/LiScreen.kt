@@ -53,7 +53,8 @@ object LiScreen {
             val (title, top) = s
             val end = starts.getOrNull(k + 1)?.second ?: Int.MAX_VALUE
             val inside = nodes.filter { val b = bounds(it); b.top >= top - 8 && b.top < end - 8 && b.height() < 400 }.sortedWith(compareBy({ bounds(it).top }, { bounds(it).left }))
-            val texts = inside.map { txt(it) }.filter { it.isNotEmpty() && it != " · " && it != "·" }
+            // LinkedIn's "You're now using AI-powered job search" banner can sit over the list: never a card's company.
+            val texts = inside.map { txt(it) }.filter { it.isNotEmpty() && it != " · " && it != "·" && !it.contains("AI-powered job search") }
             val ti = texts.indexOfFirst { it == title }
             val titleNode = inside.firstOrNull { txt(it) == title } ?: inside.firstOrNull { desc(it).startsWith(title) && !desc(it).startsWith("Dismiss") } ?: continue
             val after = if (ti >= 0) texts.drop(ti + 1) else texts
