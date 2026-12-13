@@ -56,7 +56,7 @@ const MORE_SOURCES = [
     // The tablet cannot open this form yet, so its matches are listed for you.
     { type: "smartrecruiters", board: "Swiggy", company: "Swiggy" }
 ];
-const SOURCES_VERSION = 8;
+const SOURCES_VERSION = 9;
 const addSources = async (owner, list) => { for (const d of list) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {}); };
 
 async function settingsOf(owner) {
@@ -71,6 +71,8 @@ async function settingsOf(owner) {
         await addSources(owner, MORE_SOURCES);
         // Once: jobs outside India are wanted too (your instruction of 13 Dec 2026).
         await JobAutopilotSettings.updateOne({ owner }, { $set: { sourcesVersion: SOURCES_VERSION }, ...((s.sourcesVersion || 0) < 7 ? { $addToSet: { "preferences.countries": "anywhere" } } : {}) });
+        // Once: more openings are queued, from a match of 45 instead of 55 (13 Dec 2026: "apply to as many as show up").
+        if ((s.sourcesVersion || 0) < 9) await JobAutopilotSettings.updateOne({ owner, minScore: 55 }, { $set: { minScore: 45 } });
         s = await JobAutopilotSettings.findOne({ owner });
     }
     return s;
