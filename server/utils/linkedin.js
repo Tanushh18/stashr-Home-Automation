@@ -49,7 +49,8 @@ const COOL_MS = 24 * 3600 * 1000;            // ... rests for a day, so another 
 const now0 = () => Date.now();
 const keyOf = (title, company) => `${String(title).toLowerCase().replace(/\s+/g, " ").trim()}|${String(company).toLowerCase().replace(/\s+/g, " ").trim()}`.slice(0, 300);
 /** A stable key for one saved search (safe as a Mongo field name). */
-const searchKey = (x) => Buffer.from(`${String(x.keywords || "").toLowerCase()}|${String(x.location || "").toLowerCase()}`).toString("base64url");
+// "India" is where a search with no place of its own looks, so both are the same search.
+const searchKey = (x) => Buffer.from(`${String(x.keywords || "").toLowerCase()}|${String(x.location || "").toLowerCase().replace(/^india$/, "")}`).toString("base64url");
 
 /**
  * LinkedIn's app returns nothing for `"A" OR "B" OR "C" OR "D"`, so a saved search is ONE job role. A combined query is split into
@@ -106,6 +107,15 @@ async function settingsOf(owner) {
         const add = DREAM_COMPANIES.map((c) => ({ keywords: `${c} software engineer`, location: "", on: true })).filter((x) => !have.has(searchKey(x)));
         await LiSettings.updateOne({ owner }, { $set: { searchesVersion: 6 }, $push: { searches: { $each: add } } });
         s = await LiSettings.findOne({ owner }).lean();
+    }
+    // Version 7: LinkedIn is searched in India (13 Dec 2026). Jobs abroad already waiting are set aside.
+    if (s && Number(s.searchesVersion || 0) === 6) {
+        await LiSettings.updateOne({ owner }, { $set: { searchesVersion: 7 } });
+        s.searchesVersion = 7;
+        const { elsewhere } = require("./jobs/discovery");
+        const waiting = await LiJob.find({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } }).select("title location").lean();
+        const abroad = waiting.filter((j) => elsewhere(j.location, ["india"], j.title)).map((j) => j._id);
+        if (abroad.length) await LiJob.updateMany({ _id: { $in: abroad } }, { $set: { status: "skipped", result: "Outside India" } });
     }
     return s;
 }
@@ -519,7 +529,7 @@ async function searchStep(owner, s, tablet, now, every) {
     // With few company forms in line every search is one: its cards are both kinds, so Easy Apply is still fed.
     const forms = await require("../models/jobApplication").countDocuments({ owner, status: "ready_to_apply" });
     const companySite = forms < COMPANY_LOW || (Number(s.searchIndex) || 0) % 2 === 1;
-    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "", window, companySite });
+    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "India", window, companySite });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, lastSearchAt: new Date(now) } });
     return { searching: pick.keywords, window };
@@ -536,7 +546,7 @@ async function searchNow(owner, now = now0()) {
     if (tabletBusy(tablet, now)) throw refuse(409, "The tablet is busy with another job or a WhatsApp message. Try again in a few minutes.");
     const pick = pickSearch(s, searches, now);
     const window = windowFor(s, pick);
-    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "", window });
+    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "India", window });
     if (!entry) throw refuse(409, "The tablet has too much queued already.");
     await LiSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, lastSearchAt: new Date(now) } });
     await runLog(owner, null, "dispatch", `Search now (asked on the website): “${pick.keywords}” in ${pick.location || "any place"}, posted in the last ${window === "week" ? "week" : "24 hours"}`);

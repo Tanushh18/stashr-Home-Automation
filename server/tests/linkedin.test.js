@@ -294,7 +294,7 @@ describe("the dispatcher shares the tablet", () => {
     test("an account saved with combined queries moves to one role per search, once; later combined saves are split too", async () => {
         await LiSettings.create({ owner, searchesVersion: 3, searchIndex: 5, searches: [{ keywords: '"Data Analyst" OR "BI Analyst"', location: "" }, { keywords: "Custom Role", location: "Delhi" }] });
         const s = await li.settingsOf(owner);
-        assert.equal(s.searchesVersion, 6);
+        assert.equal(s.searchesVersion, 7);
         assert.equal(s.searchIndex, 0);
         const words = s.searches.map((x) => x.keywords);
         assert.deepEqual(words.slice(0, 3), ["Data Analyst", "BI Analyst", "Custom Role"]);
@@ -390,10 +390,10 @@ describe("the dispatcher shares the tablet", () => {
         // Version 4 settings with roles rested by earlier empty reads: reset once.
         await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 4, lastSearchAt: new Date(NOW), searchStats: { "software engineer|": { zero: 2, at: new Date(NOW), last: 0, window: "week" } }, searches: [{ keywords: "Software Engineer" }] });
         const woke = await li.settingsOf(owner);
-        assert.equal(woke.searchesVersion, 6);
+        assert.equal(woke.searchesVersion, 7);
         assert.deepEqual(woke.searchStats, {});
         assert.equal((await LiSettings.findOne({ owner }).lean()).lastSearchAt, null);
-        assert.equal((await li.settingsOf(owner)).searchesVersion, 6, "only once");
+        assert.equal((await li.settingsOf(owner)).searchesVersion, 7, "only once");
     });
 
     test("the tablet's own trouble (LinkedIn would not open, nothing on screen) puts the job back in line instead of failing it", async () => {
