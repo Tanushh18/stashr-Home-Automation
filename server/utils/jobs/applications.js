@@ -19,6 +19,7 @@ const LiJob = require("../../models/liJob");
 const LiQuestion = require("../../models/liQuestion");
 const { canonicalUrl, sha, fingerprint, normTitle, normCompany } = require("./text");
 const { resumeForJob, resumeList, pickResume } = require("./profile");
+const done = require("./done");
 
 const LEASE_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
@@ -88,8 +89,10 @@ async function move(owner, id, to, actor, { extra = {}, note = "", from = null }
 
 /** Already applied (or applying) to the same opening, here or through the LinkedIn / Naukri appliers? -> the reason, or "". */
 async function duplicateOf(owner, { company, title, location, applyUrl }, exceptId = null) {
-    const dedupeKey = fingerprint({ company, title, location });
-    const same = await JobApplication.findOne({ owner, dedupeKey, status: { $in: [...ACTIVE, ...DONE] }, ...(exceptId ? { _id: { $ne: exceptId } } : {}) }).select("_id status company title").lean();
+    // The same role at the same company is one application, whatever city it is listed in.
+    if (await done.isDone(owner, company, title, exceptId)) return `Already applied: ${title} at ${company}.`;
+    const tracked = await JobApplication.find({ owner, status: { $in: [...ACTIVE, ...DONE] }, ...(exceptId ? { _id: { $ne: exceptId } } : {}) }).select("_id status company title").limit(2000).lean();
+    const same = tracked.find((a) => done.keyFor(a.company, a.title) === done.keyFor(company, title));
     if (same) return `Already tracked (${same.status}): ${same.title} at ${same.company}.`;
     const key = canonicalUrl(applyUrl);
     if (key) {
@@ -369,6 +372,8 @@ async function submitIntent(owner, id, worker, { hash, auto = false } = {}) {
             : "the approved review does not match this form";
         return { ok: false, reason: why };
     }
+    // Recorded as soon as Submit may be pressed: whatever happens next, this role is never applied to a second time.
+    await done.remember(owner, { company: app.company, title: app.title, location: app.location, url: app.url, ref: app._id, confirmed: false });
     return { ok: true };
 }
 
@@ -379,6 +384,7 @@ async function submitted(owner, id, worker, { evidence = {}, confirmed = true } 
     const to = confirmed && (ev.text || ev.applicationId || ev.kind === "url") ? "submitted" : "submission_unconfirmed";
     const coded = to !== "submitted" && /(verification|security) code/i.test(ev.text);
     const res = await move(owner, id, to, "worker", { from: "submitting", extra: { ...(coded ? { error: { category: "email_code", message: ev.text, at: new Date() } } : {}), "submission.clickedAt": new Date(), "submission.confirmedAt": to === "submitted" ? new Date() : null, "submission.evidence": ev, "submission.outcome": to === "submitted" ? "confirmed" : "unconfirmed", appliedAt: new Date(), followUpAt: new Date(Date.now() + 7 * 86400000), nextAction: to === "submitted" ? "Wait for a reply (follow up in 7 days)" : coded ? "Not submitted: the site emailed a code to check you are human. Apply from the link yourself." : "Check the company site or your email: confirmation was not seen", "lease.worker": "", "lease.until": null }, note: to === "submitted" ? `confirmed by ${ev.kind}` : "no confirmation evidence" });
+    if (to === "submitted") await done.remember(owner, { company: app.company, title: app.title, location: app.location, url: app.url, ref: app._id });
     return res;
 }
 
@@ -457,7 +463,12 @@ async function setStatus(owner, id, to, { note = "" } = {}) {
     if (to === "ready_to_apply") Object.assign(extra, { attempts: 0, error: null, "approval.approvedAt": null, "approval.approvedHash": "", nextAction: "Waiting for its turn" });
     if (to === "submitted") Object.assign(extra, { "submission.outcome": "confirmed_by_you", "submission.confirmedAt": new Date() });
     if (to === "withdrawn") Object.assign(extra, { "lease.worker": "", "lease.until": null });
-    return move(owner, id, to, "user", { extra, note: note || "changed on the website" });
+    const moved = await move(owner, id, to, "user", { extra, note: note || "changed on the website" });
+    if (to === "submitted") {
+        const app = await JobApplication.findOne({ _id: id, owner }).select("company title location url").lean();
+        if (app) await done.remember(owner, { company: app.company, title: app.title, location: app.location, url: app.url, ref: app._id });
+    }
+    return moved;
 }
 
 /** After a change to your resumes: jobs still waiting in line get the resume that now fits; those no resume wants leave the line. */
@@ -514,7 +525,8 @@ async function editAnswers(owner, id, { answers = [], remember = false, resubmit
 
 /** Applications that failed leave the list (kept as withdrawn, so the same job is not queued again). LinkedIn's failed ones too. */
 async function removeFailed(owner, now = Date.now()) {
-    const r = await JobApplication.updateMany({ owner, status: "failed", "submission.intentAt": null }, { $set: { status: "withdrawn", statusAt: new Date(now), nextAction: "Removed: it could not be filled" }, $push: { logs: { $each: [logLine("info", "removed", "Removed because it failed")], $slice: -MAX_LOGS } } });
+    // Only when there is something to remove: building the log line records it, and every minute's empty run counted as an error.
+    const r = !await JobApplication.exists({ owner, status: "failed", "submission.intentAt": null }) ? {} : await JobApplication.updateMany({ owner, status: "failed", "submission.intentAt": null }, { $set: { status: "withdrawn", statusAt: new Date(now), nextAction: "Removed: it could not be filled" }, $push: { logs: { $each: [logLine("info", "removed", "Removed because it failed")], $slice: -MAX_LOGS } } });
     const li = await require("../../models/liJob").updateMany({ owner, status: "failed" }, { $set: { status: "skipped" } });
     return { company: r.modifiedCount || 0, linkedin: li.modifiedCount || 0 };
 }

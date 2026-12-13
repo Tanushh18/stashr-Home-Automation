@@ -29,6 +29,8 @@ const APPLY_TIMEOUT_MS = 12 * 60 * 1000;
 const DUE_SOON_MS = 5 * 60 * 1000;       // don't start a multi-minute form just before a due reminder
 const SEARCH_TIMEOUT_MS = 6 * 60 * 1000;
 const SEARCH_EVERY_MS = 15 * 60 * 1000;    // a new search at most this often
+const FRESH_SEARCH_MS = 20 * 60 * 1000;    // with a full line too: between applications, new jobs are still looked for
+const COMPANY_LOW = 8;                       // fewer company forms than this in line: company-site cards are opened first
 const MAX_ATTEMPTS = 3;
 const MAX_EVENTS = 80;
 const TARGET = ["machine", "learning", "ml", "ai", "artificial", "intelligence", "data", "analyst", "analytics", "scientist", "science", "backend", "back-end", "developer", "engineer", "python", "node", "node.js", "genai", "llm", "nlp", "software", "associate", "junior", "intern", "graduate", "trainee", "fresher", "entry", "cloud", "azure", "administrator", "support", "bi", "sql", "api", "mlops", "rag"];
@@ -385,6 +387,10 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
         s.nextAt = null;
     }
     await releaseAnswered(owner);
+    // Jobs found before 13 Dec 2026 and not seen by a search since leave the line; one a search finds again comes back.
+    const { COUNT_FROM } = require("./jobs/done");
+    if (now >= COUNT_FROM) await LiJob.updateMany({ owner, platform: { $ne: "naukri" }, status: "found", lastSeenAt: null, createdAt: { $lt: COUNT_FROM } },
+        { $set: { status: "skipped", result: `${PUT_ASIDE}an old search result, cleared; searching fresh` } });
     if (!s.enabled) return { idle: "off" };
     if (!inWindow(s, local.minutes)) {
         // Outside your hours nothing is applied to, but new jobs are still looked for, so the line is ready when they begin.
@@ -399,8 +405,8 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     // Real sending counts only applications really sent today; a dry run counts its filled forms (so it never runs all day).
     const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
     const dailyLimit = Math.max(1, Number(s.dailyLimit) || 15);
-    if (done >= dailyLimit) return { idle: "daily limit reached" };
-    const applicationsLeft = dailyLimit - done;
+    const full = done >= dailyLimit;
+    const applicationsLeft = Math.max(1, dailyLimit - done);
     const minutesLeft = windowRemainingMinutes(s, local.minutes);
     const inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
     // Refill proactively: a low total queue OR too few genuinely strong matches is considered unproductive.
@@ -409,7 +415,6 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const inLine = await LiJob.countDocuments(inLineQuery);
     const goodInLine = await LiJob.countDocuments({ ...inLineQuery, score: { $gte: Math.max(minScore, GOOD_MATCH_SCORE) } });
     const low = inLine <= LOW_LINE || goodInLine < MIN_GOOD_QUEUE;
-    if (inGap && !low) return { idle: "waiting for the gap" };
 
     const tablet = await tabletOf(owner, now);
     if (!tablet) return { idle: "tablet offline" };
@@ -428,17 +433,33 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
         owner, ...LI,
         $or: [{ status: "queued" }, { status: "found", score: { $gte: minScore } }]
     }).sort({ postedAt: -1, score: -1, createdAt: -1 }).limit(300).lean();
-    const next = rankJobsForApply(candidates, now)[0] || null;
-    // A gap with few jobs in line: search (every few minutes) instead of idling. Nothing to apply to: search, every 25 minutes.
+    // A role already applied to (any city, either side) leaves the line.
+    const jobsDone = require("./jobs/done");
+    const applied = await jobsDone.doneKeys(owner);
+    const twice = candidates.filter((j) => applied.has(jobsDone.keyFor(j.company, j.title)));
+    if (twice.length) await LiJob.updateMany({ _id: { $in: twice.map((j) => j._id) } }, { $set: { status: "skipped", result: "Already applied to this role at this company" } });
+    let open = candidates.filter((j) => !twice.includes(j));
+    // Company-site cards are opened for their apply link; with few company forms in line they go first, and they still are after
+    // today's Easy Apply limit (then nothing is sent from them).
+    const forms = await require("../models/jobApplication").countDocuments({ owner, status: "ready_to_apply" });
+    const companyCards = open.filter((j) => j.easyApply === false);
+    if (full) open = companyCards;
+    else if (forms < COMPANY_LOW && companyCards.length) open = companyCards;
+    const next = rankJobsForApply(open, now)[0] || null;
+    // Between applications the tablet looks for new jobs: often with a thin line, every 20 minutes with a full one.
     if (inGap) {
-        const r = await searchStep(owner, s, tablet, now, LOW_LINE_SEARCH_MS);
+        const r = await searchStep(owner, s, tablet, now, low ? LOW_LINE_SEARCH_MS : FRESH_SEARCH_MS);
         return r.searching ? r : { idle: "waiting for the gap" };
+    }
+    if (full) {
+        const r = await searchStep(owner, s, tablet, now, FRESH_SEARCH_MS);
+        if (r.searching || !next) return r.searching ? r : { idle: "daily limit reached" };
     }
     if (!next) return searchStep(owner, s, tablet, now, low ? LOW_LINE_SEARCH_MS : SEARCH_EVERY_MS);
 
     // One server per minute takes it ("Try again" sets attempts back to 0, so attempts alone would match an old claim for ever).
     if (!await automation.claim(`li-apply:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server took it" };
-    const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: searchToFind(next), location: next.searchLocation || "", url: next.jobUrl || "", submit: s.submit === true, companySite: next.easyApply === false });
+    const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: searchToFind(next), location: next.searchLocation || "", url: next.jobUrl || "", submit: s.submit === true && !full, companySite: next.easyApply === false });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", s.submit ? "Opening it on the tablet" : "Opening it on the tablet (dry run: it stops before Submit)")], $slice: -MAX_EVENTS } } });
     await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + nextApplicationGapMs(s, random, minutesLeft, applicationsLeft)) } });
@@ -457,7 +478,8 @@ const PUT_ASIDE = "Put aside: ";
 async function refreshLine(owner, local, now) {
     if (!await automation.claim(`li-line:${owner}:${local.date}`)) return null;
     const dayStart = new Date(now - local.minutes * 60000 - (now % 60000));
-    const r = await LiJob.updateMany({ owner, platform: { $ne: "naukri" }, status: "found", updatedAt: { $lt: dayStart } }, {
+    // By when a search last saw it, not by when anything last touched it (the nightly learning touches every job).
+    const r = await LiJob.updateMany({ owner, platform: { $ne: "naukri" }, status: "found", $or: [{ lastSeenAt: { $lt: dayStart } }, { lastSeenAt: null, createdAt: { $lt: dayStart } }] }, {
         $set: { status: "skipped", result: `${PUT_ASIDE}found before ${local.date} and not applied that day; today starts with fresh searches` },
         $push: { events: { $each: [event("put_aside", "A new day: put aside for today's fresh searches (it comes back if a search finds it again)")], $slice: -MAX_EVENTS } }
     });
@@ -600,7 +622,7 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         const jobUrl = naukri ? "" : cleanJobUrl(raw.url);
         const r = await LiJob.updateOne({ owner, key }, {
             $setOnInsert: { owner, key, platform, title, company, location: placeOf(raw.location), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), status: sc.score >= minScore ? "found" : "skipped", events: [event("found", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] },
-            $set: { score: sc.score, scoreWhy: sc.why, easyApply: raw.easyApply !== false, expMin, posted, ...(postedAt ? { postedAt: new Date(postedAt) } : {}), ...(jobUrl ? { jobUrl } : {}) }
+            $set: { score: sc.score, scoreWhy: sc.why, lastSeenAt: new Date(), easyApply: raw.easyApply !== false, expMin, posted, ...(postedAt ? { postedAt: new Date(postedAt) } : {}), ...(jobUrl ? { jobUrl } : {}) }
         }, { upsert: true });
         if (r.upsertedCount) { added++; if (sc.score >= minScore) fresh++; }
         else if (sc.score >= minScore && !naukri) {
@@ -768,6 +790,7 @@ async function onAck(device, ack, now = now0()) {
     const local = automation.localParts(now, s.timezone);
     const kind = ack.ok ? (/^(\w+):/.exec(msg) || [])[1] || "applied" : (/^(\w+):/.exec(msg) || [])[1] || "failed";
     const note = msg.replace(/^\w+:\s*/, "");
+    if (kind === "applied" || kind === "applied_before") await require("./jobs/done").remember(device.owner, { company: job.company, title: job.title, location: job.location, via: job.platform || "linkedin", url: job.jobUrl, ref: job._id, at: new Date(now) });
     if (kind === "applied") {
         await addEvent(job._id, "applied", note || "Application sent", { status: "applied", day: local.date, appliedAt: new Date(now), result: note });
         // The answers that went out count for the nightly learning.

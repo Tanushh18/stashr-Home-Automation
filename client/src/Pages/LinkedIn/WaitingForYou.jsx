@@ -56,7 +56,7 @@ function QuestionCard({ q, onChanged }) {
   };
   // A written question gets its suggestion by itself; whatever you typed is left alone.
   useEffect(() => {
-    if (!q.options.length && q.text.length > 60) draftLinkedInAnswer(q.id).then((r) => setValue((v) => v || r.draft)).catch(() => {});
+    if (!q.options.length && q.text.length > 60) draftLinkedInAnswer(q.id).then((r) => setValue((v) => v || r.draft || "")).catch(() => {});
   }, [q.id, q.options.length, q.text]);
   return (
     <article className="job-ask">

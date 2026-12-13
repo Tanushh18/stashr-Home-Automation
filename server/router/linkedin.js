@@ -96,7 +96,18 @@ router.get("/linkedin", authenticate, async (req, res) => {
         questionStats.inTelegram = waitingIds.filter((q) => q.askedAt).length;
         const eventLog = require("../utils/eventLog");
         const [errors, manual] = await Promise.all([eventLog.summary(), require("../utils/jobs/manual").manualJobs(owner).catch(() => [])]);
+        // The overview's five numbers, from the register of applied roles (from COUNT_FROM on) and what is in line now.
+        const jobsDone = require("../utils/jobs/done"), JobDone = require("../models/jobDone");
+        const since = { owner, at: { $gte: jobsDone.COUNT_FROM } };
+        const [easyDone, companyDone, unconfirmed, easyQueue, errorsToday] = await Promise.all([
+            JobDone.countDocuments({ ...since, via: { $in: ["linkedin", "naukri"] } }),
+            JobDone.countDocuments({ ...since, via: { $in: ["company", "you"] } }),
+            JobDone.countDocuments({ ...since, confirmed: false }),
+            LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] }, easyApply: { $ne: false }, score: { $gte: Math.max(0.35, Number(s.minScore) || 0.35) } }),
+            eventLog.today()
+        ]);
         res.json({
+            numbers: { total: easyDone + companyDone, easy: easyDone, company: companyDone, unconfirmed, easyQueue, companyQueue: forms.filter((a) => QUEUE_ORDER.includes(a.status)).length, errors: errorsToday },
             errors, manual,
             asking: (await LiQuestion.find({ owner, status: "pending" }).sort({ updatedAt: -1 }).limit(30).lean()).map((q) => ({ ...qOut(q), from: askedBy.has(String(q._id)) ? `Company site: ${askedBy.get(String(q._id))}` : "LinkedIn Easy Apply" })),
             // Company forms in line, in the order they go to the tablet (what is being filled or waits for your ✅ first).
@@ -113,6 +124,17 @@ router.get("/linkedin", authenticate, async (req, res) => {
             jobs: jobs.map(jobOut), questions: questions.map(qOut)
         });
     } catch (e) { fail(res, e, "Could not load LinkedIn."); }
+});
+
+/** Jobs applied to, newest first, a page at a time: GET /linkedin/applied?type=easy|company&page=1 */
+router.get("/linkedin/applied", authenticate, async (req, res) => {
+    try {
+        const JobDone = require("../models/jobDone");
+        const q = { owner: req.rootUser._id, at: { $gte: require("../utils/jobs/done").COUNT_FROM }, via: { $in: req.query.type === "company" ? ["company", "you"] : ["linkedin", "naukri"] } };
+        const w = windowOf(await JobDone.countDocuments(q), pageParams(req.query, { size: 15, max: 100 }));
+        const rows = await JobDone.find(q).sort({ at: -1, _id: -1 }).skip(w.skip).limit(w.pageSize).lean();
+        res.json({ jobs: rows.map((d) => ({ id: String(d._id), title: d.title, company: d.company, location: d.location, via: d.via, link: d.url, at: d.at, confirmed: d.confirmed })), total: w.total, page: w.page, pages: w.pages });
+    } catch (e) { fail(res, e, "Could not load the applied jobs."); }
 });
 
 const JOB_STATUSES = new Set(["found", "queued", "applying", "acked", "needs_answer", "applied", "ready", "skipped", "external", "failed"]);
@@ -236,8 +258,7 @@ router.post("/linkedin/questions/:id/draft", authenticate, writeLimiter, async (
         if (!q) return res.status(404).json({ error: "Unknown question." });
         const told = await require("../utils/liBrain").story(q.text, li.profileOf(await li.settingsOf(owner)));
         const text = told && told.answer;
-        if (!text) return res.status(503).json({ error: "The model gave no draft. Try again." });
-        res.json({ draft: text });
+        res.json({ draft: text || "" });   // no grounded draft: the box stays empty, which is not a failure
     } catch (e) { fail(res, e, "Could not write a draft."); }
 });
 
@@ -328,6 +349,7 @@ router.post("/linkedin/external/:id", authenticate, writeLimiter, async (req, re
         const set = action === "applied" ? { status: "applied", result: "applied: by you on the company site", appliedAt: new Date() } : action === "hide" ? { status: "skipped", result: "hidden by you" } : { status: "external", result: "" };
         const j = await LiJob.findOneAndUpdate({ _id: req.params.id, owner: req.rootUser._id }, { $set: set, $push: { events: { $each: [{ at: new Date(), step: "company_site", note: set.result || "back in the list" }], $slice: -80 } } }, { returnDocument: "after" });
         if (!j) return res.status(404).json({ error: "Job not found." });
+        if (action === "applied") await require("../utils/jobs/done").remember(req.rootUser._id, { company: j.company, title: j.title, location: j.location, via: "you", url: j.applyUrl || j.jobUrl, ref: j._id });
         res.json({ ok: true, status: j.status });
     } catch (e) { fail(res, e, "Could not update the job."); }
 });

@@ -93,6 +93,7 @@ async function tickAll(now = Date.now()) {
             li.schedulePendingQuestionSweep(s.owner, now);   // the models keep trying, one question at a time, LinkedIn on or off
             await li.askNext(s.owner);
         } catch (e) { console.log("[jobs] waiting questions:", e.message); }
+        try { await require("./done").backfill(s.owner); } catch (e) { console.log("[jobs] applied register:", e.message); }
         try { await apps.removeFailed(s.owner, now); } catch (e) { console.log("[jobs] removing failed ones:", e.message); }
         await require("./telegramApproval").reportDue(s.owner);
         try { const r = await tablet.dispatch(s.owner, s, now); if (r.sent) out.sentToTablet = (out.sentToTablet || 0) + 1; } catch (e) { console.log("[jobs] tablet dispatch failed:", e.message); }

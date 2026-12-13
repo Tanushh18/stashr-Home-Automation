@@ -44,9 +44,12 @@ const MORE_SOURCES = [
     ...[["hevodata", "Hevo Data"], ["nium", "Nium"]].map(([board, company]) => ({ type: "lever", board, company })),
     ...[["NielsenIQ", "NielsenIQ"], ["LinkedIn3", "LinkedIn"], ["Sutherland", "Sutherland"], ["Experian", "Experian"], ["BoschGroup", "Bosch"], ["WesternDigital", "Western Digital"]].map(([board, company]) => ({ type: "smartrecruiters", board, company })),
     ...[["contentstack", "Contentstack"], ["smartsheet", "Smartsheet"], ["sambanovasystems", "SambaNova"], ["yext", "Yext"], ["coupang", "Coupang"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
-    ...[["bolna", "Bolna"], ["plane", "Plane"]].map(([board, company]) => ({ type: "ashby", board, company }))
+    ...[["bolna", "Bolna"], ["plane", "Plane"], ["ema", "Ema"], ["signoz", "SigNoz"]].map(([board, company]) => ({ type: "ashby", board, company })),
+    // Added 13 Dec 2026, each with an early-career India opening that day.
+    ...[["sigmoid", "Sigmoid"], ["purestorage", "Pure Storage"], ["starburst", "Starburst"], ["fivetran", "Fivetran"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
+    { type: "lever", board: "mindtickle", company: "Mindtickle" }
 ];
-const SOURCES_VERSION = 4;
+const SOURCES_VERSION = 5;
 const addSources = async (owner, list) => { for (const d of list) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {}); };
 
 async function settingsOf(owner) {

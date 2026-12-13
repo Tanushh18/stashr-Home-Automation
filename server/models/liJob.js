@@ -26,6 +26,7 @@ const liJobSchema = new mongoose.Schema({
     waitingFor: { type: [mongoose.Schema.Types.ObjectId], default: [] },   // questions it needs answered before it is opened again
     answers: { type: [{ q: String, a: String, source: String, _id: false }], default: [] },
     events: { type: [{ at: Date, step: String, note: String, _id: false }], default: [] },
+    lastSeenAt: { type: Date, default: null },           // when a search last found it
     day: { type: String, default: "", index: true },      // local date it was applied (or the dry run finished)
     appliedAt: Date
 }, { timestamps: true });
