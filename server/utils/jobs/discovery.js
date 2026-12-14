@@ -62,9 +62,13 @@ const MORE_SOURCES = [
 const FRESHER_SOURCES = [
     ...["anaplan", "zenoti", "nice", "five9", "6sense", "zuora", "flexport", "mixpanel", "braze", "fastly", "scaleai", "salesloft"].map((board) => ({ type: "greenhouse", board, company: board === "6sense" ? "6sense" : board.charAt(0).toUpperCase() + board.slice(1) })),
     ...[["harvey", "Harvey"], ["temporal", "Temporal"], ["zapier", "Zapier"]].map(([board, company]) => ({ type: "ashby", board, company })),
-    { type: "workday", url: "https://accenture.wd103.myworkdayjobs.com/AccentureCareers", company: "Accenture", searchText: "India" }
+    { type: "workday", url: "https://accenture.wd103.myworkdayjobs.com/AccentureCareers", company: "Accenture", searchText: "India" },
+    // Added later on 14 Dec 2026: more tech / product boards that list India jobs (checked live).
+    ...[["bitwarden", "Bitwarden"], ["singlestore", "SingleStore"], ["yugabyte", "Yugabyte"], ["neo4j", "Neo4j"], ["launchdarkly", "LaunchDarkly"], ["yubico", "Yubico"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
+    ...[["bureau", "Bureau"], ["anyscale", "Anyscale"], ["redis", "Redis"]].map(([board, company]) => ({ type: "ashby", board, company })),
+    ...[["saviynt", "Saviynt"], ["pocketfm", "Pocket FM"]].map(([board, company]) => ({ type: "lever", board, company }))
 ];
-const SOURCES_VERSION = 11;
+const SOURCES_VERSION = 12;
 const addSources = async (owner, list) => { for (const d of list) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {}); };
 
 async function settingsOf(owner) {

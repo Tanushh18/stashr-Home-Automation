@@ -175,7 +175,11 @@ router.get("/linkedin/applied", authenticate, async (req, res) => {
             const k = String(e.jobId);
             if (!mail.has(k) || ORDER.indexOf(e.eventType) < ORDER.indexOf(mail.get(k))) mail.set(k, e.eventType);
         }
-        res.json({ jobs: rows.map((d) => ({ mail: mail.get(d.ref) || "", id: String(d._id), title: d.title, company: d.company, location: d.location, via: d.via, link: d.url, at: d.at, confirmed: d.confirmed })), total: w.total, page: w.page, pages: w.pages });
+        // How many forms each of these companies has had in all (the whole register, not just this page).
+        const { normCompany } = require("../utils/jobs/text");
+        const all = new Map();
+        for (const d of await JobDone.find({ ...q }).select("company").lean()) all.set(normCompany(d.company), (all.get(normCompany(d.company)) || 0) + 1);
+        res.json({ jobs: rows.map((d) => ({ forms: all.get(normCompany(d.company)) || 1, mail: mail.get(d.ref) || "", id: String(d._id), title: d.title, company: d.company, location: d.location, via: d.via, link: d.url, at: d.at, confirmed: d.confirmed })), total: w.total, page: w.page, pages: w.pages });
     } catch (e) { fail(res, e, "Could not load the applied jobs."); }
 });
 
