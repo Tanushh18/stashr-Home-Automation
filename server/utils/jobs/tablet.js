@@ -64,6 +64,10 @@ async function easyTurn(owner, now = Date.now()) {
     const LiJob = require("../../models/liJob");
     const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day, status: "applied" });
     if (done >= s.dailyLimit || c.sent * c.ratioEasy <= done * c.ratioCompany) return false;
+    // Easy Apply keeps its turn only when it can really run soon. Its own gap / window can be many minutes away: holding the tablet idle for
+    // that (up to 10 minutes after every company form) cut the company forms to about one per 10 minutes.
+    if (s.nextAt && new Date(s.nextAt).getTime() > now + 2 * 60000) return false;
+    if (!li.inWindow(s, new Date(now + 19800000).getUTCHours() * 60 + new Date(now + 19800000).getUTCMinutes())) return false;
     if (!await LiJob.exists({ owner, platform: { $ne: "naukri" }, status: { $in: ["queued", "found"] }, easyApply: true })) return false;
     return Boolean(await JobApplication.exists({ owner, tabletSentAt: { $gte: new Date(now - 10 * 60000) } }));
 }
