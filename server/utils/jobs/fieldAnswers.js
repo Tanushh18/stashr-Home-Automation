@@ -6,8 +6,9 @@
  *   - honeypot / prompt-injection fields are never filled ("if you are an AI…", hidden bot traps such as Workday's "beecatcher");
  *   - file fields: the resume is uploaded by the worker itself; other documents are left to you;
  *   - voluntary self-identification (gender, race, veteran, disability…) is declined when the form allows it, never guessed;
- *   - eligibility answers depend on the JOB's country: "authorised to work" / "need sponsorship" are only answered for India (your
- *     saved facts) unless you saved facts for that country (profile.workAuthorization = { "<country>": { authorised, sponsorship } });
+ *   - eligibility answers depend on the country (the job's, or the one the question names): India comes from your saved facts; any other
+ *     country uses profile.workAuthorization = { "<country>": { authorised, sponsorship } } when saved, else the honest default for an
+ *     Indian citizen: not authorised, needs sponsorship;
  *   - legal declarations (criminal record, non-compete, government official, age…) are answered only from your own saved answers;
  *   - consent / attestation boxes are ticked only when you allowed it (settings.autoAcceptPrivacyConsent), otherwise they are filled
  *     for your review but block automatic submission.
@@ -100,14 +101,17 @@ function factAnswer(f, p) {
 }
 
 /** "Yes"/"No" for a country-dependent eligibility question, or null (= ask you). */
-function eligibility(category, jobCountry, p) {
-    const country = jobCountry || "";
+function eligibility(category, jobCountry, p, label = "") {
+    // A question that names a country ("... in the United States") is about that country, whatever the job's location says.
+    const named = countryOf(label);
+    const country = named && named !== "india" ? named : jobCountry || "";
     if (!country || country === "india") {
         if (category === "work_authorisation") return p.authorisedToWorkInIndia === true ? "Yes" : p.authorisedToWorkInIndia === false ? "No" : null;
         if (category === "sponsorship") return p.needsSponsorship === false ? "No" : p.needsSponsorship === true ? "Yes" : null;
     }
-    const saved = (p.workAuthorization || {})[country];
-    if (!saved) return null;
+    // Abroad with no facts saved for that country: you are an Indian citizen with no right to work there, so the honest answer is
+    // "not authorised, needs sponsorship" (never a made-up "Yes"). Facts saved for the country always win.
+    const saved = (p.workAuthorization || {})[country] || { authorised: false, sponsorship: true };
     if (category === "work_authorisation" && typeof saved.authorised === "boolean") return saved.authorised ? "Yes" : "No";
     if (category === "sponsorship" && typeof saved.sponsorship === "boolean") return saved.sponsorship ? "Yes" : "No";
     return null;
@@ -217,7 +221,7 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
             continue;
         }
         if (category === "work_authorisation" || category === "sponsorship") {
-            const yn = eligibility(category, jobCountry, profile);
+            const yn = eligibility(category, jobCountry, profile, f.label);
             const fitYn = yn ? fitOptions(yn, f) : null;
             const value = fitYn && fitYn.ok ? fitYn.value : null;
             if (value) answers.push(out(f, { value, source: "profile", confidence: 1, verified: true, sensitive: true, category, reason: `From your saved ${jobCountry || "India"} eligibility facts.` }));

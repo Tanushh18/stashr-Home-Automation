@@ -350,13 +350,14 @@ describe("field answers", () => {
         assert.equal(fieldAnswers.categoryOf({ label: "Gender", kind: "select", section: "Voluntary Disclosures" }), "eeo");
         assert.equal(fieldAnswers.categoryOf({ label: "I agree to disclose my disability status", kind: "checkbox", section: "Voluntary Disclosures" }), "eeo");
     });
-    test("work authorisation: answered for India from your facts; for another country only from facts saved for it", async () => {
+    test("work authorisation: India from your facts; another country from facts saved for it, else honestly 'not authorised, needs sponsorship'", async () => {
         const q = { label: "Are you legally authorized to work in this country?", kind: "radio", options: ["Yes", "No"], required: true };
         assert.equal((await one(q, { country: "india" })).value, P.authorisedToWorkInIndia ? "Yes" : "No");
         const us = text.countryOf("Austin, TX, United States");
         const abroad = await fieldAnswers.answerFields(owner, { fields: [{ key: "a", ...q }], job: { location: "Austin, TX, United States" }, settings, complete: noModel, remember: false });
-        assert.equal(abroad.answers[0].action, "manual");
-        assert.equal(abroad.pending.length, 1);
+        assert.equal(abroad.answers[0].value, "No");                      // no saved US facts: the honest default for an Indian citizen
+        assert.equal((await one({ label: "Will you now or in the future require sponsorship for employment visa status in the United States?", kind: "radio", options: ["Yes", "No"], required: true }, { location: "Remote" })).value, "Yes");   // the question names the country
+        assert.equal((await one({ label: "Are you authorized to work in the United States?", kind: "radio", options: ["Yes", "No"], required: true }, { location: "Remote" })).value, "No");
         await LiSettings.updateOne({ owner }, { $set: { [`profile.workAuthorization.${us}`]: { authorised: false, sponsorship: true } } });
         assert.equal((await one(q, { location: "Austin, TX, United States" })).value, "No");
         assert.equal((await one({ label: "Will you now or in the future require visa sponsorship?", kind: "radio", options: ["Yes", "No"], required: true }, { location: "Austin, TX, United States" })).value, "Yes");
