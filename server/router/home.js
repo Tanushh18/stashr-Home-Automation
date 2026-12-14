@@ -331,6 +331,27 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
                 naukri: Boolean(nkSettings && nkSettings.enabled)
             }
         };
+        // Company-site forms (the Jobs Autopilot) are not LiJob records: they count here too.
+        const JobApplicationM = require("../models/jobApplication");
+        const [companyToday, unconfirmedToday] = await Promise.all([
+            JobApplicationM.countDocuments({ owner, "submission.intentAt": { $gte: day.start, $lt: day.end }, status: { $nin: ["submission_unconfirmed", "failed", "withdrawn"] } }),
+            JobApplicationM.countDocuments({ owner, "submission.intentAt": { $gte: day.start, $lt: day.end }, status: "submission_unconfirmed" })
+        ]);
+        jobPipeline.companyToday = companyToday;
+        jobPipeline.unconfirmedToday = unconfirmedToday;
+        jobPipeline.appliedTodayAll = jobsDoneToday + companyToday;
+        // What the tablet is doing right now: its running command (and what waits behind it).
+        const NOW_LABEL = { job_apply: "Filling a company application", li_apply: "LinkedIn Easy Apply", li_search: "LinkedIn search", nk_apply: "Naukri apply", nk_search: "Naukri search", send_wa: "WhatsApp message", send_whatsapp: "WhatsApp message" };
+        const hub = devices.find((d) => d.kind === "hub" && d.online && home.isOnline(d, now)) || devices.find((d) => d.online && home.isOnline(d, now)) || null;
+        const cmds = hub ? (hub.commands || []) : [];
+        const running = cmds.filter((c) => c.status === "sent").sort((a, b) => new Date(b.sentAt || 0) - new Date(a.sentAt || 0))[0] || null;
+        const waiting = cmds.filter((c) => c.status === "pending").length;
+        const tabletNow = {
+            online: Boolean(hub), device: hub ? hub.name : "",
+            task: running ? (NOW_LABEL[running.type] || String(running.type || "").replace(/_/g, " ")) : (hub ? "Idle" : "Offline"),
+            detail: running && running.args ? [running.args.company, running.args.title].filter(Boolean).join(" · ") : "",
+            since: running ? (running.sentAt || running.createdAt || null) : null, waiting
+        };
         const priorityQueue = { tasks: 0, linkedin: 0, whatsapp: 0 };
         for (const row of priorityRows) {
             const p = Number(row._id);
@@ -339,7 +360,7 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
             else if (p === 2) priorityQueue.whatsapp = row.count;
         }
         return res.json({
-            generatedAt: new Date(now).toISOString(), today: day.date, timeZone: tz,
+            generatedAt: new Date(now).toISOString(), today: day.date, timeZone: tz, tabletNow,
             devices: devices.map((d) => ({
                 id: String(d._id), name: d.name, kind: d.kind,
                 online: Boolean(d.online) && home.isOnline(d, now), standby: Boolean(d.standby),

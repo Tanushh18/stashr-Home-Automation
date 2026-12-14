@@ -49,6 +49,7 @@ export default function LiveTabletQueueOverview() {
   }, [load]);
 
   const pipeline = snapshot?.summary?.jobPipeline || {};
+  const tablet = snapshot?.tabletNow || {};
   const nextAt = pipeline.nextAt ? new Date(pipeline.nextAt) : null;
   const validNextAt = nextAt && Number.isFinite(nextAt.getTime());
   const nextValue = !pipeline.enabled ? "Paused" : validNextAt
@@ -68,6 +69,8 @@ export default function LiveTabletQueueOverview() {
       {error ? <p className="ov-queue-error" role="alert">{error}</p> : null}
       {!snapshot ? <p className="ov-queue-loading">Loading live queue counts…</p> : (
         <div className="ov-queue-grid" aria-live="polite">
+          <Metric label="Tablet right now" value={tablet.task || "—"} detail={[tablet.detail, tablet.since ? "since " + formatTime(tablet.since) : "", tablet.waiting ? tablet.waiting + " waiting" : ""].filter(Boolean).join(" · ") || (tablet.online ? "Ready for the next task" : "Tablet is not connected")} tone={tablet.online ? "is-success" : "is-failed"} />
+          <Metric label="Applied today (all)" value={pipeline.appliedTodayAll ?? 0} detail={String(pipeline.companyToday ?? 0) + " company forms · " + String(pipeline.todayDone ?? 0) + " LinkedIn/Naukri" + (pipeline.unconfirmedToday ? " · " + pipeline.unconfirmedToday + " unconfirmed" : "")} tone="is-today" />
           <Metric label="Total jobs" value={pipeline.total ?? 0} detail="All saved job records" tone="is-total" />
           <Metric label="Incoming" value={pipeline.incoming ?? 0} detail="Found and queued" tone="is-incoming" />
           <Metric label="Outgoing" value={pipeline.outgoing ?? 0} detail="Applying or sent to tablet" tone="is-outgoing" />
