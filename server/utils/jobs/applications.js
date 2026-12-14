@@ -644,6 +644,13 @@ async function clearWaiting(owner, now = Date.now()) {
     return { forms: forms.modifiedCount || 0, questions: open.length };
 }
 
+/** Once, on your word (14 Dec 2026): failed and withdrawn forms from before are deleted for good. The applied register, and any form
+ *  an email came for, stay. -> how many */
+async function purgeOld(owner, before = Date.now()) {
+    const r = await JobApplication.deleteMany({ owner, status: { $in: ["failed", "withdrawn"] }, statusAt: { $lt: new Date(before) }, "emails.0": { $exists: false } });
+    return r.deletedCount || 0;
+}
+
 async function reviveQuestions(owner) {
     const LiQuestion = require("../../models/liQuestion");
     const ids = (await JobApplication.find({ owner, status: "needs_input" }).select("pendingQuestions").lean()).flatMap((a) => (a.pendingQuestions || []).map((p) => p.questionId)).filter(Boolean);
@@ -651,4 +658,4 @@ async function reviveQuestions(owner) {
     return (await LiQuestion.updateMany({ _id: { $in: ids }, owner, status: "ignored" }, { $set: { status: "pending", ignoredReason: "", source: "telegram", autoResolvingAt: null, askedAt: null, tgMessageId: null }, $unset: { answer: "" } })).modifiedCount;
 }
 
-module.exports = { clearWaiting, refreshLine, reviveFailed, reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+module.exports = { purgeOld, clearWaiting, refreshLine, reviveFailed, reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

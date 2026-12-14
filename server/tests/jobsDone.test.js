@@ -172,3 +172,15 @@ test("only the chosen countries are wanted, and only English postings", async ()
     for (const loc of ["Seoul, South Korea", "Taipei, Taiwan", "Dublin, Ireland", "Sydney, Australia", "Warsaw, Poland"]) assert.match(await apps.notWanted({ title: "Data Analyst", location: loc }, { preferences: prefs }), /Outside your countries/, loc);
     assert.equal(await apps.notWanted({ title: "Softwareentwickler Python", location: "Berlin" }, { preferences: prefs }), "Posted in a language you do not read");
 });
+
+test("the one-time delete only asks for old failed or withdrawn forms without email", async () => {
+    const apps = require("../utils/jobs/applications"), JobApplication = require("../models/jobApplication");
+    const real = JobApplication.deleteMany;
+    let q = null;
+    JobApplication.deleteMany = async (x) => { q = x; return { deletedCount: 2 }; };
+    try { assert.equal(await apps.purgeOld("o", 1000), 2); } finally { JobApplication.deleteMany = real; }
+    assert.deepEqual(q.status, { $in: ["failed", "withdrawn"] });
+    assert.equal(q.owner, "o");
+    assert.deepEqual(q["emails.0"], { $exists: false });
+    assert.equal(q.statusAt.$lt.getTime(), 1000);
+});
