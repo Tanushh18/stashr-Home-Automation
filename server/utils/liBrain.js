@@ -452,6 +452,8 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
 
     // Unknown sensitive/profile facts are never outsourced to an AI model or invented.
     if (rule && rule.fact) return { skip: true, discard: true, reason: "This personal/profile fact is not present in the saved resume or answer bank." };
+    // How good you are at something is yours to say: a model once rated it "8" and "7".
+    if (/how (would|do) you rate|rate (your|yourself)|on a scale (of|from)|self[- ]?(rating|assessment)/i.test(field.label)) return { skip: true, discard: true, reason: "A rating of yourself is yours to give." };
     if (PERSONAL.test(field.label)) return { skip: true, discard: true, reason: "Personal or demographic information is not required to represent the resume and was not answered from saved facts." };
 
     // A specific skill-duration question must use that skill's own resume fact. The candidate's total experience is not substituted.

@@ -299,6 +299,10 @@ async function reachedReview(owner, id, worker, { fields = [], answerBlockers = 
         await log(id, "warn", "approval", `The form differs from the one you approved: ${changed.join("; ").slice(0, 300) || "fields removed"}`);
     }
     await JobApplication.updateOne({ _id: id }, { $set: { "progress.reviewParts": parts } });
+    // What the tablet reported as left empty though required (Yes / No buttons read as filled once, so Submit was pressed and the
+    // site refused: 13-14 Dec 2026). The form is not sent with any of these, approved or not.
+    const empty = ((app.progress && app.progress.fields) || []).filter((f) => f.required && f.ok === false && !f.value).map((f) => f.label || f.key);
+    missingRequired = [...new Set([...missingRequired, ...empty])];
     if (pendingQuestions.length || missingRequired.length) {
         await move(owner, id, "needs_input", "worker", { from: app.status, extra: { pendingQuestions, "progress.reviewHash": hash, nextAction: pendingQuestions.length ? `Answer ${pendingQuestions.length} question(s)` : `Fill it yourself: ${missingRequired.join("; ")}`.slice(0, 300), "lease.until": null, "lease.worker": "" }, note: `${pendingQuestions.length} question(s) need you` });
         return { action: "needs_input", hash, blockers: missingRequired.map((m) => `Missing: ${m}`) };
@@ -546,6 +550,7 @@ async function notWanted(app, settings, source = "") {
     const prefs = settings.preferences || {};
     // A US security clearance is for US citizens only.
     if (/ts\/sci|security clearance|clearance required|polygraph/i.test(app.title || "")) return "Needs a US security clearance";
+    if (/\b(korean|japanese|mandarin|chinese|german|french|spanish|portuguese|arabic|thai|vietnamese|italian|dutch|turkish|polish|hebrew)[- ](speaking|speaker)\b/i.test(app.title || "")) return "Needs a language you do not speak";
     // Sales jobs are not your work, whatever else the title says ("AI Sales Specialist").
     if (/\bsales\b/i.test(app.title || "") && !(prefs.targetRoles || []).some((r) => /sales/i.test(r))) return "A sales job";
     if (elsewhere(app.location, (prefs.countries || []).length ? [...prefs.countries] : ["india"], app.title)) return `Outside your countries: ${app.location}`;
@@ -602,6 +607,14 @@ async function repairEmailStatus(owner, now = Date.now()) {
 }
 
 /** Questions a waiting application needs that were set aside without ever reaching you: open again, to be answered or asked. */
+/** Once, after a fix: forms that could not be filled or sent (nothing was ever submitted) are tried again. -> how many */
+async function reviveFailed(owner, now = Date.now()) {
+    const r = await JobApplication.updateMany(
+        { owner, status: "withdrawn", "submission.intentAt": null, "error.category": { $in: ["fill_failed", "no_submit_button", "submit_covered", "unsupported"] }, statusAt: { $gte: new Date(now - 3 * 86400000) } },
+        { $set: { status: "ready_to_apply", statusAt: new Date(now), attempts: 0, error: null, tabletSentAt: null, "lease.worker": "", "lease.until": null, "approval.approvedAt": null, nextAction: "Waiting for its turn" }, $push: { logs: { $each: [logLine("info", "status", "Tried again after a fix")], $slice: -MAX_LOGS } } });
+    return r.modifiedCount || 0;
+}
+
 async function reviveQuestions(owner) {
     const LiQuestion = require("../../models/liQuestion");
     const ids = (await JobApplication.find({ owner, status: "needs_input" }).select("pendingQuestions").lean()).flatMap((a) => (a.pendingQuestions || []).map((p) => p.questionId)).filter(Boolean);
@@ -609,4 +622,4 @@ async function reviveQuestions(owner) {
     return (await LiQuestion.updateMany({ _id: { $in: ids }, owner, status: "ignored" }, { $set: { status: "pending", ignoredReason: "", source: "telegram", autoResolvingAt: null, askedAt: null, tgMessageId: null }, $unset: { answer: "" } })).modifiedCount;
 }
 
-module.exports = { reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+module.exports = { reviveFailed, reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

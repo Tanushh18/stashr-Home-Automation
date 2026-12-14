@@ -98,6 +98,7 @@ async function tickAll(now = Date.now()) {
         try {
             const li = require("../linkedin");
             await apps.reviveQuestions(s.owner);
+            if (await require("../homeAutomation").claim(`jobs-revive-14dec:${s.owner}`)) console.log("[jobs] tried again:", await apps.reviveFailed(s.owner, now));
             li.schedulePendingQuestionSweep(s.owner, now);   // the models keep trying, one question at a time, LinkedIn on or off
             await li.askNext(s.owner);
         } catch (e) { console.log("[jobs] waiting questions:", e.message); }
