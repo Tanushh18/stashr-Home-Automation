@@ -134,6 +134,10 @@
         }
         if (ats === "greenhouse" && document.querySelector("#application-form, #application_form")) return { ready: true };
         if (hasForm()) return { ready: true };
+        var framed = all("iframe").find(function (f) {
+            return vis(f) && /^https:/.test(f.src || "") && /apply|application|career|job|recruit/i.test(f.src) && !/captcha|recaptcha|turnstile|youtube|vimeo|google\.com\/maps/i.test(f.src) && f.getBoundingClientRect().height > 300 && f.src !== href;
+        });
+        if (framed) return { goto: framed.src };
         var apply = all("a, button").find(function (b) { return vis(b) && APPLY_TEXT.test(textOf(b)); });
         if (apply) {
             if (apply.tagName === "A" && /^https?:/.test(apply.href) && apply.href.split("#")[0] !== href.split("#")[0]) return { goto: apply.href };
@@ -174,13 +178,15 @@
 
     /* ───────── buttons: next step vs FINAL submit ───────── */
     var FINAL_TEXT = /^\s*(submit( (my |your )?application)?|apply( now)?|send( (my )?application)?|finish|complete( application)?|confirm( and submit)?)\s*$/i;
+    var LOOSE_FINAL = /^\s*(submit|apply|send|finish)\b[\w\s'&-]{0,30}$/i;
+    var NOT_SUBMIT = /search|subscribe|sign ?in|sign ?up|log ?in|register|upload|attach|with (linkedin|indeed|google|seek|xing)|later|code|otp|verif|save|share|refer|alert|filter|cookie|chat|message/i;
     var NEXT_TEXT = /^\s*(next|continue|save (and|&) continue|next step|proceed|review( application)?)\s*(›|>|→)?\s*$/i;
     var SUCCESS_TEXT = /(thank(s| you) for (applying|your application|your interest)|application (has been |was )?(submitted|received|sent|complete)|we('ve| have) received your application|your application (is|has been) (in|submitted)|successfully (applied|submitted))/i;
     var btnText = function (b) { return clean(textOf(b) || b.value || b.getAttribute("aria-label") || ""); };
     var buttonsIn = function (root) {
         var scope = root ? document.querySelector(root) : document.body;
         if (!scope) return [];
-        return all("button, input[type=submit], [role=button], a.button, a[class*=btn]", scope).filter(vis).slice(0, 60).map(function (b) { return { el: b, text: btnText(b) }; });
+        return all("button, input[type=submit], input[type=button], [role=button], a.button, a[class*=btn]", scope).filter(vis).slice(0, 60).map(function (b) { return { el: b, text: btnText(b) }; });
     };
     /** -> { next: {sel, text} | null, submit: {sel, text} | null }. A button whose text means submit is never "next". */
     S.buttons = function (ats, root) {
@@ -208,6 +214,13 @@
         }
         var nx = btns.find(function (b) { return NEXT_TEXT.test(b.text); });
         var sb = btns.find(function (b) { return FINAL_TEXT.test(b.text); });
+        // No exact wording and no next step: a button that starts "Submit / Apply / Send / Finish", or the form's own type=submit.
+        if (!sb && !nx) {
+            var pool = btns.length ? btns : buttonsIn("").filter(function (b) { return b.text; });
+            var usable = pool.filter(function (b) { return !NOT_SUBMIT.test(b.text); });
+            sb = usable.find(function (b) { return LOOSE_FINAL.test(b.text); }) ||
+                usable.find(function (b) { return root && b.el.type === "submit" && b.el.closest("form") && b.el.closest("form").querySelector("input[type=file], input[type=email], textarea"); });
+        }
         out.next = pick(nx && nx.el, "next");
         out.submit = pick(sb && sb.el, "submit");
         return out;

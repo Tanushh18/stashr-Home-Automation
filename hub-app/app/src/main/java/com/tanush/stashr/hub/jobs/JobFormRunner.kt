@@ -17,6 +17,9 @@ import com.tanush.stashr.hub.linkedin.LiScreen
 import com.tanush.stashr.hub.whatsapp.WaLeadSender
 import com.tanush.stashr.hub.whatsapp.WhatsAppSender
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -52,6 +55,9 @@ import kotlin.coroutines.resume
 object JobFormRunner {
     private const val TAG = "StashrJobs"
     private const val RUN_MS = 8 * 60_000L
+    /** Nothing moving for this long (no field, step, page or server answer): the form is given up and the next one gets the tablet. */
+    private const val STALL_MS = 90_000L
+    private class Stalled : Exception("stalled")
     private const val PREFS = "stashr_jobs"
     private val ID = Regex("^[a-f0-9]{24}$")
     internal class Yield : Exception("yield")
@@ -92,13 +98,27 @@ object JobFormRunner {
                 while (isActive) { delay(60_000); try { api.post("/jobs/worker/applications/$id/heartbeat", JSONObject()) } catch (e: Exception) { } }
             }
             val run = Run(ctx, api, id, app, Resume(bytes, res.optString("fileName").ifEmpty { "Resume.pdf" }, mime, sha), act, prefs)
-            return withTimeout(RUN_MS) { run.go() }
+            // The full time only while the form keeps moving.
+            return withTimeout(RUN_MS) {
+                coroutineScope {
+                    run.moved()
+                    val work = async { run.go() }
+                    while (!work.isCompleted) {
+                        withTimeoutOrNull(2_000) { work.join() }
+                        if (!work.isCompleted && SystemClock.elapsedRealtime() - run.movedAt > STALL_MS) { work.cancel(); throw Stalled() }
+                    }
+                    work.await()
+                }
+            }
         } catch (e: Yield) {
             if (claimed && !clicked()) try { withContext(Dispatchers.IO) { api.post("/jobs/worker/applications/$id/release", JSONObject().put("reason", "a WhatsApp reminder needed the tablet")) } } catch (x: Exception) { }
             return "yield: WhatsApp needed the tablet; the application goes back in line"
         } catch (e: Stop) {
             if (e.report && claimed) fail(api, id, "window_closed", e.result.removePrefix("failed: "), !clicked())
             return e.result
+        } catch (e: Stalled) {
+            if (claimed) fail(api, id, "timeout", "Nothing moved on this form for ${STALL_MS / 1000} seconds.", !clicked())
+            return "failed: The form stopped moving"
         } catch (e: TimeoutCancellationException) {
             if (claimed) fail(api, id, "timeout", "The tablet took more than 8 minutes on this form.", !clicked())
             return "failed: Took too long"
@@ -169,6 +189,8 @@ object JobFormRunner {
         var jobfill: String = ctx.assets.open("jobs/jobfill.js").bufferedReader().use { it.readText() }
         val web get() = act.web
         val notes = ArrayList<String>()
+        @Volatile var movedAt = SystemClock.elapsedRealtime()
+        fun moved() { movedAt = SystemClock.elapsedRealtime() }
 
         /* ───────── the page ───────── */
         suspend fun js(expr: String): String = withContext(Dispatchers.Main) {
@@ -204,6 +226,7 @@ object JobFormRunner {
         /** A real touch at the middle of the element (it is scrolled into view first and measured again). */
         suspend fun tap(sel: String?): Boolean {
             if (sel.isNullOrEmpty()) return false
+            moved()
             obj("at", sel) ?: return false
             delay(150)
             val at = obj("at", sel) ?: return false
@@ -221,6 +244,7 @@ object JobFormRunner {
             withContext(Dispatchers.Main) { web.requestFocus() }
             val map = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
             for (ch in text) {
+                moved()
                 val evs = map.getEvents(charArrayOf(ch))
                 if (evs == null) js("document.execCommand('insertText', false, ${JSONObject.quote(ch.toString())})")
                 else withContext(Dispatchers.Main) { for (e in evs) web.dispatchKeyEvent(e) }
@@ -251,12 +275,28 @@ object JobFormRunner {
                 if (!act.loading && js("document.readyState") == "\"complete\"") break
                 delay(300)
             }
-            delay(1500)                               // the page's scripts draw the form
+            settle()                                  // the page's scripts draw the form
+            moved()
+        }
+        /** Waits until the number of controls on the page stops changing (0.5 to 2 s), instead of a fixed pause. */
+        suspend fun settle() {
+            var last = ""; var same = 0; var t = 0
+            while (t < 8 && same < 2) {
+                delay(250); t++
+                val n = js("document.querySelectorAll('input,textarea,select,button,a').length")
+                same = if (n == last && n != "0") same + 1 else 0; last = n
+            }
         }
         suspend fun url(): String = withContext(Dispatchers.Main) { web.url ?: "" }
 
         /* ───────── the server ───────── */
-        suspend fun post(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) { api.post("/jobs/worker/applications/$id/$path", body, timeoutMs = if (path == "answers") 180_000 else 30_000) }
+        suspend fun post(path: String, body: JSONObject): JSONObject {
+            moved()
+            // The server answers /answers within 40 s (slow questions are parked there), so a minute means it is not coming.
+            val r = withContext(Dispatchers.IO) { api.post("/jobs/worker/applications/$id/$path", body, timeoutMs = if (path == "answers") 60_000 else 30_000) }
+            moved()
+            return r
+        }
         suspend fun log(step: String, msg: String, level: String = "info") { try { post("log", JSONObject().put("level", level).put("step", step).put("msg", msg.take(500))) } catch (e: Exception) { } }
         suspend fun failNow(category: String, message: String, retry: Boolean): Nothing {
             try { post("fail", JSONObject().put("category", category).put("message", message.take(400)).put("retry", retry)) } catch (e: Exception) { }
@@ -271,8 +311,9 @@ object JobFormRunner {
                 if (f.kind == "combobox" && f.options.isEmpty() && !f.honeypot && !f.disabled && f.widget in setOf("react-select", "workday-listbox", "aria-combobox")) {
                     checkYield()
                     tap(str("control", f.key, f.widget))
-                    delay(600)
-                    f.options = list("options").distinct().take(80)
+                    var seen = emptyList<String>(); var t = 0
+                    while (t++ < 8 && seen.isEmpty()) { delay(200); seen = list("options") }
+                    f.options = seen.distinct().take(80)
                     key(KeyEvent.KEYCODE_ESCAPE); key(KeyEvent.KEYCODE_ESCAPE)
                 }
             }
@@ -324,7 +365,13 @@ object JobFormRunner {
                     val ok = shown.isNotEmpty() && (digits(shown) == digits(typed) || norm(shown) == norm(typed))
                     return R(ok, shown, if (ok) "" else "the page shows \"$shown\" for $typed")
                 }
-                "select" -> { val r = obj("setSelect", f.key, value, f.label) ?: return R(false, "", "the dropdown is gone"); return R(r.optBoolean("ok"), r.optString("shown"), r.optString("note")) }
+                "select" -> {
+                    var r = obj("setSelect", f.key, value, f.label) ?: return R(false, "", "the dropdown is gone")
+                    // A list that depends on an earlier answer (state after country) is filled by the site a moment later.
+                    var t = 0
+                    while (!r.optBoolean("ok") && t++ < 6) { delay(700); r = obj("setSelect", f.key, value, f.label) ?: r }
+                    return R(r.optBoolean("ok"), r.optString("shown"), r.optString("note"))
+                }
                 "radio", "checkboxes" -> {
                     val r = obj("setChoice", f.key, f.kind, value, f.options) ?: return R(false, "", "the choices are gone")
                     if (r.optBoolean("ok")) return R(true, r.optString("shown"), "")
@@ -393,6 +440,10 @@ object JobFormRunner {
                 bool("clearCombo", f.key); type(alt); delay(800)
                 picked = await(if (alt == "Other") "Other" else value)
                 if (picked != null) break
+            }
+            // Last: the whole list, opened without typing (typing filters some lists down to nothing).
+            if (picked == null && f.widget != "workday-listbox") {
+                bool("clearCombo", f.key); key(KeyEvent.KEYCODE_ESCAPE); tap(control); picked = await(value)
             }
             if (picked == null) {
                 val seen = "typed \"${str("value", f.key).take(30)}\", list: ${list("options").take(3).joinToString("/").take(90).ifEmpty { "empty" }}"
@@ -481,7 +532,7 @@ object JobFormRunner {
                 set.optJSONArray("answers")?.let { for (k in 0 until it.length()) it.getJSONObject(k).let { a -> byKey[a.optString("key")] = a } }
                 val results = ArrayList<JSONObject>()
                 for (f in fields) {
-                    checkYield()
+                    checkYield(); moved()
                     val a = byKey[f.key]
                     val action = a?.optString("action") ?: if (f.honeypot) "skip" else if (f.required) "manual" else "skip"
                     val base = JSONObject().put("key", f.key).put("label", f.label).put("kind", f.kind).put("required", f.required).put("action", action)
@@ -557,17 +608,22 @@ object JobFormRunner {
             log("tablet", "after the tap: " + (try { str("afterTap", button.optString("sel")) } catch (e: Exception) { "" }).take(200))
             var evidence: JSONObject? = null
             var blockedAfter: JSONObject? = null
-            for (t in 0 until 40) {
-                delay(750)
-                evidence = try { obj("confirmation", ats, beforeUrl, beforeSuccess) } catch (e: Stop) { throw e } catch (e: Exception) { null }
-                if (evidence != null) break
-                val bl = (try { call("blockers") } catch (e: Stop) { throw e } catch (e: Exception) { null } as? JSONArray)
-                val hit = bl?.let { b -> (0 until b.length()).map { b.getJSONObject(it) }.firstOrNull { it.optBoolean("fatal") && it.optString("kind") in setOf("captcha", "email_code", "mfa", "login_required", "already_applied", "application_cap") } }
-                if (hit != null && t > 3) { blockedAfter = hit; break }
+            // 35 seconds in all, however long one look takes; the page scripts go in again after a navigation (call() checks).
+            withTimeoutOrNull(35_000) {
+                var t = 0
+                while (evidence == null && blockedAfter == null) {
+                    delay(750); t++; moved()
+                    evidence = try { obj("confirmation", ats, beforeUrl, beforeSuccess) } catch (e: Stop) { throw e } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+                    if (evidence != null) break
+                    val bl = (try { call("blockers") } catch (e: Stop) { throw e } catch (e: CancellationException) { throw e } catch (e: Exception) { null } as? JSONArray)
+                    val hit = bl?.let { b -> (0 until b.length()).map { b.getJSONObject(it) }.firstOrNull { it.optBoolean("fatal") && it.optString("kind") in setOf("captcha", "email_code", "mfa", "login_required", "already_applied", "application_cap") } }
+                    if (hit != null && t > 3) blockedAfter = hit
+                }
             }
-            if (evidence != null) {
-                post("submitted", JSONObject().put("evidence", evidence.put("screenshot", "")).put("confirmed", true))
-                return "submitted: ${app.optString("company")} confirmed it (${evidence.optString("kind")})"
+            val proof = evidence
+            if (proof != null) {
+                post("submitted", JSONObject().put("evidence", proof.put("screenshot", "")).put("confirmed", true))
+                return "submitted: ${app.optString("company")} confirmed it (${proof.optString("kind")})"
             }
             val errs = list("errors")
             val formStill = (call("formStill") as? Number)?.toInt() ?: 0
@@ -577,7 +633,7 @@ object JobFormRunner {
             }
             val says = (try { str("pageSays") } catch (e: Exception) { "" }).take(600)
             log("tablet", "no confirmation; the page says: ${says.ifEmpty { "nothing" }}")
-            post("submitted", JSONObject().put("evidence", JSONObject().put("kind", "none").put("url", url()).put("text", blockedAfter?.optString("text") ?: says.ifEmpty { "No confirmation was seen." }).put("applicationId", "").put("screenshot", "")).put("confirmed", false))
+            post("submitted", JSONObject().put("evidence", JSONObject().put("kind", "none").put("url", url()).put("text", (blockedAfter as JSONObject?)?.optString("text") ?: says.ifEmpty { "No confirmation was seen." }).put("applicationId", "").put("screenshot", "")).put("confirmed", false))
             return "submitted but unconfirmed: no confirmation was seen"
         }
 

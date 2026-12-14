@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -320,6 +321,11 @@ class HubService : LifecycleService() {
 
     private fun ack(id: String, ok: Boolean, message: String) = synchronized(acks) { acks.put(JSONObject().put("id", id).put("ok", ok).put("message", message.take(200))) }
 
+    /** A company form just ended: report now, and again while the server picks the next one, instead of waiting for the next tick. */
+    private fun askForNext() {
+        lifecycleScope.launch { for (wait in listOf(0L, 4_000L, 8_000L, 16_000L)) { delay(wait); wake.trySend(Unit) } }
+    }
+
     /** One command from the server. Each answers with an ack on the next report. */
     /**
      * A LinkedIn run on its own thread with a hard limit: whatever it gets stuck on (a blocking call no timeout reaches), after
@@ -408,6 +414,7 @@ class HubService : LifecycleService() {
                     com.tanush.stashr.hub.ui.AnnounceActivity.show(this@HubService, "$label: ${msg.removePrefix("failed:").trim().take(130)}", false, true)
                 }
                 ack(id, true, msg)
+                if (type0 == "job_apply") askForNext()
             } catch (e: Exception) {
                 val reason = (e.message ?: "Failed").take(130)
                 if (type0 in setOf("send_wa", "send_whatsapp", "li_apply", "nk_apply", "job_apply")) {
@@ -415,6 +422,7 @@ class HubService : LifecycleService() {
                     com.tanush.stashr.hub.ui.AnnounceActivity.show(this@HubService, "$label: $reason", false, true)
                 }
                 ack(id, false, e.message ?: "Failed")
+                if (type0 == "job_apply") askForNext()
             }
         }
     }
