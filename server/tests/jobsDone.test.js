@@ -215,3 +215,12 @@ test("a lone \"Acknowledged\" choice is a consent", () => {
     assert.equal(categoryOf({ label: "[Document Policy]", kind: "select", options: ["Acknowledged"] }), "consent");
     assert.equal(categoryOf({ label: "Preferred team", kind: "select", options: ["Platform"] }), "general");
 });
+
+test("what you do on the tablet picture is checked before it is passed on", () => {
+    const { action } = require("../utils/jobs/assist");
+    assert.deepEqual(action({ type: "tap", x: 4, y: -1 }), { type: "tap", x: 1, y: 0 });
+    assert.deepEqual(action({ type: "type", text: "123456" }), { type: "type", text: "123456" });
+    assert.equal(action({ type: "type", text: "" }), null);
+    assert.equal(action({ type: "key", key: "F5" }), null);
+    assert.equal(action({ type: "navigate", url: "https://x" }), null);
+});

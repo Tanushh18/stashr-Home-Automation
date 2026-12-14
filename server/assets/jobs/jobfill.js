@@ -339,6 +339,12 @@
         if (visibleText(/^(404|page not found|something went wrong|an error (has )?occurred)\b/i)) add("error_page", "The site shows an error page.", true);
         return out;
     };
+    /** Brings the code box or the CAPTCHA into view, for the picture you are shown. */
+    S.showHelp = function () {
+        var el = all("input[autocomplete=one-time-code], iframe[src*='recaptcha'][src*='bframe'], iframe[title='reCAPTCHA'], iframe[src*='hcaptcha.com'], iframe[src*='challenges.cloudflare.com'], .cf-turnstile, #px-captcha, input[name*=code i], input[id*=code i], input[id*=otp i]").filter(vis)[0];
+        if (el) try { el.scrollIntoView({ block: "center" }); } catch (e) { el.scrollIntoView(); }
+        return Boolean(el);
+    };
     S.errors = function () {
         var out = [];
         var push = function (t) { if (t && t.length < 300 && out.indexOf(t) < 0) out.push(t); };

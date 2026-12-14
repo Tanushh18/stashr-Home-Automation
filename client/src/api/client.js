@@ -762,6 +762,8 @@ export const saveWaSettings = (body) => instance.put("/wa/settings", body).then(
 export const getLinkedIn = () => instance.get("/linkedin", { params: { jobs: 0, questions: 0 }, timeout: 30000 }).then((r) => r.data);
 export const getCompanySiteJobs = (show = "") => instance.get("/linkedin/external", { params: show ? { show } : {}, timeout: 30000 }).then((r) => r.data);
 export const companySiteJobAction = (id, action) => instance.post(`/linkedin/external/${encodeURIComponent(id)}`, { action }).then((r) => r.data);
+export const getJobAssist = () => instance.get("/jobs/assist").then((r) => r.data.assist);
+export const sendJobAssist = (id, action) => instance.post(`/jobs/assist/${id}`, action).then((r) => r.data);
 export const resetJobCounts = () => instance.post("/linkedin/counts/reset").then((r) => r.data);
 export const getLearningData = () => instance.get("/linkedin/learning", { timeout: 30000 }).then((r) => r.data);
 export const getAppliedCompanies = (params) => instance.get("/linkedin/companies", { params, timeout: 30000 }).then((r) => r.data);

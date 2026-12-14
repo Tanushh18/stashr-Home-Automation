@@ -54,7 +54,7 @@ import kotlin.coroutines.resume
  */
 object JobFormRunner {
     private const val TAG = "StashrJobs"
-    private const val RUN_MS = 8 * 60_000L
+    private const val RUN_MS = 13 * 60_000L
     /** Nothing moving for this long (no field, step, page or server answer): the form is given up and the next one gets the tablet. */
     private const val STALL_MS = 90_000L
     private class Stalled : Exception("stalled")
@@ -183,6 +183,9 @@ object JobFormRunner {
         if (shown.isEmpty()) return Pair(false, "the page did not keep the value")
         return Pair(false, "the page shows \"${shown.take(60)}\" instead")
     }
+
+    /** The checks you may clear yourself from the Jobs page. A sign-in is not one: a password is never passed along. */
+    private val ASSIST_KINDS = setOf("captcha", "email_code", "mfa")
 
     private class Run(val ctx: Context, val api: Api, val id: String, val app: JSONObject, val resume: Resume, val act: JobFormActivity, val prefs: android.content.SharedPreferences) {
         var inpage: String = ctx.assets.open("jobs/inpage.js").bufferedReader().use { it.readText() }.trim()
@@ -641,6 +644,16 @@ object JobFormRunner {
                     if (hit != null && t > 3) blockedAfter = hit
                 }
             }
+            // A code or a CAPTCHA after Submit: you finish it from the Jobs page, then the confirmation is looked for again.
+            val help = blockedAfter as JSONObject?
+            if (evidence == null && help != null && help.optString("kind") in ASSIST_KINDS && askYou(help.optString("kind"), help.optString("text"))) {
+                blockedAfter = null
+                var t = 0
+                while (evidence == null && t++ < 20) {
+                    delay(1_000); moved()
+                    evidence = try { obj("confirmation", ats, beforeUrl, beforeSuccess) } catch (e: Stop) { throw e } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+                }
+            }
             val proof = evidence
             if (proof != null) {
                 post("submitted", JSONObject().put("evidence", proof.put("screenshot", "")).put("confirmed", true))
@@ -658,12 +671,77 @@ object JobFormRunner {
             return "submitted but unconfirmed: no confirmation was seen"
         }
 
-        /** A CAPTCHA / sign-in / emailed code / closed posting stops the run for you; nothing is bypassed. */
+        /** A CAPTCHA / sign-in / emailed code / closed posting stops the run for you; nothing is bypassed.
+         *  A code or a CAPTCHA you can clear yourself from the Jobs page first. */
         suspend fun blockers() {
             val b = call("blockers") as? JSONArray ?: return
             for (k in 0 until b.length()) {
                 val x = b.getJSONObject(k)
-                if (x.optBoolean("fatal")) failNow(x.optString("kind"), x.optString("text"), false)
+                if (!x.optBoolean("fatal")) continue
+                if (x.optString("kind") in ASSIST_KINDS && askYou(x.optString("kind"), x.optString("text"))) return blockers()
+                failNow(x.optString("kind"), x.optString("text"), false)
+            }
+        }
+
+        private suspend fun picture(): Triple<String, Int, Int> = withContext(Dispatchers.Main) {
+            val w = web.width; val h = web.height
+            if (w <= 0 || h <= 0) return@withContext Triple("", 0, 0)
+            val scale = minOf(1f, 720f / w)
+            val bmp = android.graphics.Bitmap.createBitmap((w * scale).toInt(), (h * scale).toInt(), android.graphics.Bitmap.Config.RGB_565)
+            val canvas = android.graphics.Canvas(bmp)
+            canvas.scale(scale, scale); canvas.translate(-web.scrollX.toFloat(), -web.scrollY.toFloat())
+            web.draw(canvas)
+            val out = java.io.ByteArrayOutputStream()
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 60, out)
+            val sent = Triple(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), bmp.width, bmp.height)
+            bmp.recycle()
+            sent
+        }
+        private suspend fun tapAt(fx: Double, fy: Double) {
+            val x = (fx * web.width).toFloat(); val y = (fy * web.height).toFloat()
+            val t = SystemClock.uptimeMillis()
+            withContext(Dispatchers.Main) { web.dispatchTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }) }
+            delay(70)
+            withContext(Dispatchers.Main) { web.dispatchTouchEvent(MotionEvent.obtain(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }) }
+        }
+
+        /** Shows you the form on the Jobs page and does what you do there, until the check is gone (true) or you do not come (false):
+         *  three minutes without a touch, eight in all. */
+        suspend fun askYou(kind: String, text: String): Boolean {
+            return try {
+                log("assist", "asking you: $kind")
+                try { call("showHelp") } catch (e: Stop) { throw e } catch (e: CancellationException) { throw e } catch (e: Exception) { }
+                val began = SystemClock.uptimeMillis()
+                var last = began
+                while (SystemClock.uptimeMillis() - last < 180_000 && SystemClock.uptimeMillis() - began < 480_000) {
+                    moved()
+                    val (image, w, h) = picture()
+                    val r = post("assist", JSONObject().put("kind", kind).put("text", text).put("image", image).put("w", w).put("h", h))
+                    val actions = r.optJSONArray("actions") ?: JSONArray()
+                    var finished = false
+                    for (i in 0 until actions.length()) {
+                        val a = actions.getJSONObject(i)
+                        last = SystemClock.uptimeMillis()
+                        when (a.optString("type")) {
+                            "tap" -> tapAt(a.optDouble("x"), a.optDouble("y"))
+                            "type" -> type(a.optString("text"))
+                            "key" -> key(if (a.optString("key") == "enter") KeyEvent.KEYCODE_ENTER else KeyEvent.KEYCODE_DEL)
+                            "scroll" -> js("window.scrollBy(0, innerHeight * ${if (a.optDouble("y") < 0) -0.6 else 0.6})")
+                            "done" -> finished = true
+                            "skip" -> return false
+                        }
+                        delay(300)
+                    }
+                    delay(2_000)
+                    val still = (call("blockers") as? JSONArray)?.let { b -> (0 until b.length()).any { b.getJSONObject(it).let { x -> x.optBoolean("fatal") && x.optString("kind") in ASSIST_KINDS } } } ?: false
+                    if (!still) { log("assist", "you cleared it"); return true }
+                    if (finished) return false
+                }
+                false
+            } catch (e: Stop) { throw e } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                log("assist", "could not ask you: ${e.message}", "warn"); false
+            } finally {
+                try { post("assist", JSONObject().put("end", true)) } catch (e: Exception) { }
             }
         }
     }

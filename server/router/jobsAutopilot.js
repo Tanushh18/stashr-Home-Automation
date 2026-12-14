@@ -668,12 +668,34 @@ wroute("match", async (req, owner, id, worker, b) => {
     await apps.leased(owner, id, worker);
     return require("../utils/jobs/optionMatch").pickOption({ label: String(b.label || ""), value: String(b.value || ""), options: b.options });
 });
+// A code or a CAPTCHA on the form: its picture goes to the Jobs page and your taps and typing come back (utils/jobs/assist.js).
+wroute("assist", async (req, owner, id, worker, b) => {
+    const a = await apps.leased(owner, id, worker);
+    const assist = require("../utils/jobs/assist");
+    if (b.end === true) { await assist.end(owner, a._id); return { ok: true }; }
+    const r = await assist.fromTablet(owner, a, b);
+    if (r.fresh) {
+        await apps.log(a._id, "info", "assist", `Waiting for you: ${String(b.kind || "a check").slice(0, 40)} (open the Jobs page)`);
+        require("../utils/jobs/telegramApproval").needHelp(owner, a).catch(() => {});
+    }
+    return { actions: r.actions };
+});
 wroute("progress", async (req, owner, id, worker, b) => apps.progress(owner, id, worker, b));
 wroute("review", async (req, owner, id, worker, b) => {
     const s = await discovery.settingsOf(owner);
     const done = await apps.reachedReview(owner, id, worker, { fields: Array.isArray(b.fields) ? b.fields.slice(0, 150) : [], answerBlockers: Array.isArray(b.answerBlockers) ? b.answerBlockers.slice(0, 40).map(String) : [], missingRequired: Array.isArray(b.missingRequired) ? b.missingRequired.slice(0, 40).map(String) : [], validationErrors: Array.isArray(b.validationErrors) ? b.validationErrors.slice(0, 40).map(String) : [], resumeUploaded: Boolean(b.resumeUploaded), resumeSha: String(b.resumeSha || ""), pendingQuestions: Array.isArray(b.pendingQuestions) ? b.pendingQuestions.slice(0, 40).filter((q) => validId(q.questionId)).map((q) => ({ questionId: new mongoose.Types.ObjectId(q.questionId), text: String(q.text || "").slice(0, 300), kind: String(q.kind || ""), options: (q.options || []).slice(0, 30).map(String), reason: String(q.reason || "").slice(0, 120) })) : [], settings: s });
     tablet.kick(owner);   // a parked form frees the tablet: the next one goes out now
     return done;
+});
+router.get("/jobs/assist", authenticate, async (req, res) => {
+    try { res.set("Cache-Control", "no-store").json({ assist: await require("../utils/jobs/assist").current(req.rootUser._id) }); }
+    catch (e) { fail(res, e, "Could not load the tablet screen."); }
+});
+router.post("/jobs/assist/:id", authenticate, idCheck, workerLimiter, async (req, res) => {
+    try {
+        const ok = await require("../utils/jobs/assist").fromYou(req.rootUser._id, req.params.id, req.body || {});
+        res.status(ok ? 200 : 409).json(ok ? { ok: true } : { error: "The tablet is no longer waiting." });
+    } catch (e) { fail(res, e, "Could not send that to the tablet."); }
 });
 router.get("/jobs/worker/applications/:id/approval", workerLimiter, workerAuth, idCheck, async (req, res) => {
     try {

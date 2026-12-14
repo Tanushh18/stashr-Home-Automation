@@ -61,6 +61,17 @@ async function reportDue(owner, limit = 3) {
     return sent;
 }
 
+/** The tablet is stopped at a code or a CAPTCHA and shows its screen on the Jobs page. Never throws. */
+async function needHelp(owner, app) {
+    try {
+        const User = require("../../models/schema");
+        const tb = require("../telegramBot");
+        const user = await User.findById(owner).select("telegram telegramHookId dataKey name");
+        const state = user && await tb.readState(user);
+        if (state && state.chatId && state.botToken) await tb.send(state.botToken, state.chatId, `${app.company}: the tablet needs you (a code or a CAPTCHA). Open the Jobs page on Stashr within 3 minutes.`);
+    } catch (e) { console.log("[jobs] Telegram help message failed:", e.message); }
+}
+
 /** Sends the approval message for an application waiting for approval. Never throws; -> whether it was sent. */
 async function ask(owner, id) {
     try {
@@ -95,4 +106,4 @@ async function answer(owner, { id, hash, choice }) {
     return `✅ Approved: ${what}. The tablet fills it again and submits it at its next free moment; you get the result here.`;
 }
 
-module.exports = { reportText, reportDue, ask, answer, approvalText, HASH_LEN };
+module.exports = { needHelp, reportText, reportDue, ask, answer, approvalText, HASH_LEN };

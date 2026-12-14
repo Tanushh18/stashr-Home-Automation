@@ -15,6 +15,7 @@ import "../Render/RenderDashboard.css";
 import "../WhatsApp/WhatsAppSender.css";
 import "./JobApply.css";
 import JobFacts from "./JobFacts";
+import TabletHelp from "./TabletHelp";
 import Paged from "./Paged";
 import JobResumes from "./JobResumes";
 
@@ -354,6 +355,7 @@ export default function LinkedInApply() {
       </header>
       {error ? <p className="wa-error">{error}</p> : null}
 
+      <TabletHelp />
       <nav className="job-tabs">{TABS.map(([k, label]) => <button key={k} type="button" className={tab === k ? "is-on" : ""} onClick={() => setTab(k)}>{label}</button>)}</nav>
 
       {tab === "home" ? <>
