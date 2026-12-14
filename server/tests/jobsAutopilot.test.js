@@ -1240,3 +1240,19 @@ describe("tablet.kick: the next application goes out right after one finishes", 
         assert.equal(seen.length, 1);
     });
 });
+
+describe("tablet.pickBest: the tablet's time goes to the form most likely to go through", () => {
+    const tabletMod = require("../utils/jobs/tablet");
+    const o = new (require("mongoose").Types.ObjectId)();
+    test("an approved one first, then fewer earlier tries, then the oldest", async () => {
+        const t = (n) => new Date(Date.parse("2026-12-14T00:00:00Z") + n * 1000);
+        const rows = [
+            { _id: 1, company: "A", attempts: 1, status: "ready_to_apply", ats: "greenhouse", updatedAt: t(1) },
+            { _id: 2, company: "B", attempts: 0, status: "ready_to_apply", ats: "greenhouse", updatedAt: t(3) },
+            { _id: 3, company: "C", attempts: 0, status: "ready_to_apply", ats: "greenhouse", updatedAt: t(2) }
+        ];
+        assert.equal((await tabletMod.pickBest(o, rows, Date.parse("2026-12-14T06:00:00Z")))._id, 3);
+        rows.push({ _id: 4, company: "D", attempts: 2, status: "awaiting_approval", ats: "custom", updatedAt: t(9) });
+        assert.equal((await tabletMod.pickBest(o, rows, Date.parse("2026-12-14T06:00:00Z")))._id, 4);
+    });
+});
