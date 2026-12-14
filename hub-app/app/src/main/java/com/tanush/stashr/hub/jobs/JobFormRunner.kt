@@ -315,6 +315,9 @@ object JobFormRunner {
                     while (t++ < 8 && seen.isEmpty()) { delay(200); seen = list("options") }
                     f.options = seen.distinct().take(80)
                     key(KeyEvent.KEYCODE_ESCAPE); key(KeyEvent.KEYCODE_ESCAPE)
+                    // A list left open lies over the next box: the tap meant for that box would pick one of these options.
+                    var c = 0
+                    while (c++ < 3 && list("options").isNotEmpty()) { js("document.activeElement && document.activeElement.blur()"); delay(250) }
                 }
             }
             return fields
@@ -550,6 +553,11 @@ object JobFormRunner {
                 val after = (call("detect", root) as? JSONArray)?.let { x -> (0 until x.length()).map { Field(x.getJSONObject(it)) } } ?: emptyList()
                 lastMissing = after.filter { it.required && !it.honeypot && !it.disabled && it.value.isBlank() }.map { it.label.ifEmpty { it.key } }
                 lastErrors = list("errors")
+                // A dropdown we did not mean to answer but that now holds a value was set by a stray tap: never send that.
+                val left = results.filter { it.optString("action") in setOf("skip", "manual") }.map { it.optString("key") }.toSet()
+                val wasEmpty = fields.filter { it.kind == "combobox" && it.value.isBlank() }.map { it.key }.toSet()
+                val stray = after.filter { it.key in wasEmpty && it.key in left && it.value.isNotBlank() }.map { it.label.ifEmpty { it.key } }
+                if (stray.isNotEmpty()) failNow("form_changed", "A dropdown was set by accident: " + stray.joinToString(", ").take(300), true)
                 val stepBlockers = (call("blockers") as? JSONArray) ?: JSONArray()
                 try {
                     post("progress", JSONObject().put("step", stepName).put("stepIndex", step).put("fields", JSONArray(results)).put("missingRequired", JSONArray(lastMissing))
