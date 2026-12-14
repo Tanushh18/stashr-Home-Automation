@@ -29,12 +29,12 @@ const GROQ_CONTEXT_TOKENS = 32000;
 
 /** Task policy. localOnly: the input may hold personal details, so it never goes to a third party. */
 const TASKS = {
-    extract_jd: { chain: ["local", "groq"], maxTokens: 500, timeoutMs: 60000, retries: 1, localOnly: false },
-    classify_field: { chain: ["local", "groq"], maxTokens: 200, timeoutMs: 30000, retries: 1, localOnly: false },
-    validate_answer: { chain: ["local"], maxTokens: 150, timeoutMs: 30000, retries: 1, localOnly: true },
-    screening_answer: { chain: ["groq", "local"], maxTokens: 400, timeoutMs: 45000, retries: 1, localOnly: false },
-    cover_letter: { chain: ["groq", "local"], maxTokens: 900, timeoutMs: 90000, retries: 1, localOnly: false },
-    pick_button: { chain: ["groq", "local"], maxTokens: 120, timeoutMs: 12000, retries: 0, localOnly: false },
+    extract_jd: { chain: ["local", "groq"], maxTokens: 500, timeoutMs: 240000, retries: 2, localOnly: false },
+    classify_field: { chain: ["local", "groq"], maxTokens: 200, timeoutMs: 240000, retries: 2, localOnly: false },
+    validate_answer: { chain: ["local"], maxTokens: 150, timeoutMs: 240000, retries: 2, localOnly: true },
+    screening_answer: { chain: ["local", "groq"], maxTokens: 400, timeoutMs: 240000, retries: 2, localOnly: false },
+    cover_letter: { chain: ["local", "groq"], maxTokens: 900, timeoutMs: 300000, retries: 2, localOnly: false },
+    pick_button: { chain: ["local", "groq"], maxTokens: 120, timeoutMs: 25000, retries: 1, localOnly: false },
     health: { chain: ["local", "groq"], maxTokens: 20, timeoutMs: 30000, retries: 0, localOnly: false }
 };
 
@@ -101,18 +101,31 @@ async function callGroq({ system, prompt, maxTokens, timeoutMs, fetchImpl, keysF
     const keys = keysFor("jobs");
     if (!keys.length) throw Object.assign(new Error("No Groq key is assigned to the jobs service (or it is over its limit)"), { code: "unavailable" });
     let last;
+    // A 400 is usually the model or the JSON mode being refused: try the plain request, then a second model, before giving up.
+    const variants = [
+        { model: GROQ_MODEL(), json: true },
+        { model: GROQ_MODEL(), json: false },
+        { model: process.env.JOBS_GROQ_FALLBACK_MODEL || "llama-3.3-70b-versatile", json: false }
+    ];
     for (const key of keys) {
-        const r = await fetchImpl("https://api.groq.com/openai/v1/chat/completions", {
-            method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(timeoutMs),
-            body: JSON.stringify({ model: GROQ_MODEL(), max_tokens: maxTokens, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] })
-        });
-        const j = await r.json().catch(() => ({}));
-        if (r.ok) {
-            try { require("../groqPool").record("jobs", { requests: 1, tokens: (j.usage && j.usage.total_tokens) || 0 }); } catch { /* counting is best effort */ }
-            return { text: j?.choices?.[0]?.message?.content || "", tokensIn: j?.usage?.prompt_tokens || estTokens(prompt), tokensOut: j?.usage?.completion_tokens || 0, model: GROQ_MODEL() };
+        let stop = false;
+        for (const v of variants) {
+            const body = { model: v.model, max_tokens: maxTokens, temperature: 0, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] };
+            if (v.json) body.response_format = { type: "json_object" };
+            const r = await fetchImpl("https://api.groq.com/openai/v1/chat/completions", {
+                method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(timeoutMs),
+                body: JSON.stringify(body)
+            });
+            const j = await r.json().catch(() => ({}));
+            if (r.ok) {
+                try { require("../groqPool").record("jobs", { requests: 1, tokens: (j.usage && j.usage.total_tokens) || 0 }); } catch { /* counting is best effort */ }
+                return { text: j?.choices?.[0]?.message?.content || "", tokensIn: j?.usage?.prompt_tokens || estTokens(prompt), tokensOut: j?.usage?.completion_tokens || 0, model: v.model };
+            }
+            const why = String((j && j.error && j.error.message) || "").replace(/\s+/g, " ").slice(0, 120);
+            last = Object.assign(new Error(`Groq answered ${r.status}${why ? `: ${why}` : ""}`), { code: r.status === 429 ? "rate_limited" : "http_error" });
+            if (r.status !== 400 && r.status !== 404) { stop = r.status !== 429 && r.status < 500; break; }
         }
-        last = Object.assign(new Error(`Groq answered ${r.status}`), { code: r.status === 429 ? "rate_limited" : "http_error" });
-        if (r.status !== 429 && r.status < 500) break;     // a bad request fails the same with every key
+        if (stop) break;
     }
     throw last;
 }

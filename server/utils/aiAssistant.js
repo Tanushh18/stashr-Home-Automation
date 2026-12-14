@@ -16,7 +16,7 @@ const PROVIDERS = [
     // prefer it (the LinkedIn form answers use a Qwen model fine-tuned on them); last for the general assistant.
     { id: "local", label: "Local (Ollama)", key: "OLLAMA_URL", model: () => process.env.OLLAMA_MODEL || "stashr-qwen" }
 ];
-const LOCAL_TIMEOUT = 45000;      // a small model on the server's CPU is slower than the cloud ones
+const LOCAL_TIMEOUT = 240000;      // a small model on the server's CPU is slower than the cloud ones
 
 let localTagsCache = { at: 0, base: "", models: [] };
 /** Installed Ollama model names, ordered with the configured answer model first. Cached briefly to avoid repeated tag lookups. */
