@@ -557,6 +557,7 @@ async function notWanted(app, settings, source = "") {
     if (/\b(korean|japanese|mandarin|chinese|german|french|spanish|portuguese|arabic|thai|vietnamese|italian|dutch|turkish|polish|hebrew)[- ](speaking|speaker)\b/i.test(app.title || "")) return "Needs a language you do not speak";
     // A title written in Korean, Japanese, Chinese, Thai, Arabic or Cyrillic means the form is in that language too.
     if (/[\u0400-\u04ff\u0600-\u06ff\u0e00-\u0e7f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(app.title || "")) return "Posted in a language you do not read";
+    if (/\b(werkstudent\w*|praktik(um|ant)\w*|\w*entwickler\w*|sachbearbeiter\w*|mitarbeiter\w*|d[ée]veloppeur\w*|ing[ée]nieur\w*|stagiaire)\b/i.test(app.title || "")) return "Posted in a language you do not read";
     // Sales jobs are not your work, whatever else the title says ("AI Sales Specialist").
     if (/\bsales\b/i.test(app.title || "") && !(prefs.targetRoles || []).some((r) => /sales/i.test(r))) return "A sales job";
     if (elsewhere(app.location, (prefs.countries || []).length ? [...prefs.countries] : ["india"], app.title)) return `Outside your countries: ${app.location}`;
@@ -622,6 +623,16 @@ async function reviveFailed(owner, now = Date.now()) {
     return r.modifiedCount || 0;
 }
 
+/** Once: the line is emptied of forms never tried, so it is filled again under today's rules. Nothing sent is touched. -> how many */
+async function refreshLine(owner) {
+    const q = { owner, status: "ready_to_apply", "submission.intentAt": null, attempts: 0, userResubmit: { $ne: true } };
+    const rows = await JobApplication.find(q).select("posting").lean();
+    if (!rows.length) return 0;
+    const r = await JobApplication.deleteMany({ ...q, _id: { $in: rows.map((a) => a._id) } });
+    await JobPosting.updateMany({ owner, _id: { $in: rows.map((a) => a.posting).filter(Boolean) }, status: "applying" }, { $set: { status: "discovered" } });
+    return r.deletedCount || 0;
+}
+
 async function reviveQuestions(owner) {
     const LiQuestion = require("../../models/liQuestion");
     const ids = (await JobApplication.find({ owner, status: "needs_input" }).select("pendingQuestions").lean()).flatMap((a) => (a.pendingQuestions || []).map((p) => p.questionId)).filter(Boolean);
@@ -629,4 +640,4 @@ async function reviveQuestions(owner) {
     return (await LiQuestion.updateMany({ _id: { $in: ids }, owner, status: "ignored" }, { $set: { status: "pending", ignoredReason: "", source: "telegram", autoResolvingAt: null, askedAt: null, tgMessageId: null }, $unset: { answer: "" } })).modifiedCount;
 }
 
-module.exports = { reviveFailed, reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+module.exports = { refreshLine, reviveFailed, reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

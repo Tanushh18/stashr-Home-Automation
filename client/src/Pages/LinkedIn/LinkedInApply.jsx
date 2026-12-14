@@ -364,6 +364,22 @@ export default function LinkedInApply() {
           <CountTile label={n.countsSince ? "Errors since reset" : "Errors today"} value={number(n.errors)} tone={n.errors ? "is-active" : ""} />
           <CountTile label={n.countsSince ? "Company forms failed since reset" : "Company forms failed today"} value={number(n.failedForms)} tone={n.failedForms ? "is-active" : ""} />
         </div>
+        {data.coverage ? (
+          <Section title="Companies applied to" subtitle="Confirmed applications only. A company counts once however many roles you applied to there.">
+            <div className="wa-table-wrap"><table className="wa-table">
+              <thead><tr><th /><th>Different companies</th><th>Applications</th></tr></thead>
+              <tbody>
+                {[["Since " + new Date(data.coverage.from).toLocaleDateString(), data.coverage.recent], ["All time", data.coverage.all]].map(([name, c]) => (
+                  <React.Fragment key={name}>
+                    <tr><td><strong>{name}: total</strong></td><td><strong>{number(c.companies).toLocaleString()}</strong></td><td><strong>{number(c.applications).toLocaleString()}</strong></td></tr>
+                    <tr><td>Easy Apply</td><td>{number(c.easyCompanies).toLocaleString()}</td><td>{number(c.easyApplications).toLocaleString()}</td></tr>
+                    <tr><td>Company sites</td><td>{number(c.portalCompanies).toLocaleString()}</td><td>{number(c.portalApplications).toLocaleString()}</td></tr>
+                  </React.Fragment>
+                ))}
+              </tbody>
+            </table></div>
+          </Section>
+        ) : null}
         <p className="wa-muted">
           {n.countsSince ? `Counted since ${new Date(n.countsSince).toLocaleString()}. ` : ""}
           <button className="rd-btn" onClick={() => resetJobCounts().then(load).catch((e) => toast.error(errorMessage(e, "Could not reset the counts.")))}>Reset counts</button>

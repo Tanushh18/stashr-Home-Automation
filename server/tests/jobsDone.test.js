@@ -164,3 +164,11 @@ test("a posting titled in Korean is not applied to", async () => {
     const apps = require("../utils/jobs/applications");
     assert.equal(await apps.notWanted({ title: "[쿠팡] Data Protection (주니어)", location: "Seoul, South Korea" }, { preferences: {} }), "Posted in a language you do not read");
 });
+
+test("only the chosen countries are wanted, and only English postings", async () => {
+    const apps = require("../utils/jobs/applications");
+    const prefs = { countries: ["india", "united states", "united kingdom", "united arab emirates", "canada", "germany"] };
+    for (const loc of ["Bengaluru", "London, UK", "Dubai", "Toronto, Canada", "Berlin", "New York, NY", "Remote"]) assert.equal(await apps.notWanted({ title: "Data Analyst", location: loc }, { preferences: prefs }), "", loc);
+    for (const loc of ["Seoul, South Korea", "Taipei, Taiwan", "Dublin, Ireland", "Sydney, Australia", "Warsaw, Poland"]) assert.match(await apps.notWanted({ title: "Data Analyst", location: loc }, { preferences: prefs }), /Outside your countries/, loc);
+    assert.equal(await apps.notWanted({ title: "Softwareentwickler Python", location: "Berlin" }, { preferences: prefs }), "Posted in a language you do not read");
+});

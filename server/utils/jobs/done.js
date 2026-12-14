@@ -46,4 +46,7 @@ async function backfill(owner) {
     filled.add(String(owner));
 }
 
-module.exports = { COUNT_FROM, keyFor, remember, confirm, refuse, isDone, doneKeys, backfill };
+/** Applications to one company in a day, at most: the rest of the day goes to other companies. */
+const PER_COMPANY_DAY = 3;
+
+module.exports = { PER_COMPANY_DAY, COUNT_FROM, keyFor, remember, confirm, refuse, isDone, doneKeys, backfill };

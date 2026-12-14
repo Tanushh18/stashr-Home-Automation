@@ -102,6 +102,15 @@ router.get("/linkedin", authenticate, async (req, res) => {
         const countsSince = (await require("../models/jobAutopilotSettings").findOne({ owner }).select("countsSince").lean())?.countsSince || null;
         const failedFrom = countsSince || new Date(`${new Date(Date.now() + 19800000).toISOString().slice(0, 10)}T00:00:00+05:30`);
         const failedForms = await JobApplication.countDocuments({ owner, "error.at": { $gte: failedFrom } });
+        // How many different companies, and how many applications, on each side (confirmed ones).
+        const { normCompany } = require("../utils/jobs/text");
+        const reg = await JobDone.find({ owner, confirmed: { $ne: false }, via: { $ne: "refused" } }).select("company via at").lean();
+        const spreadOf = (rows) => {
+            const easy = rows.filter((r) => ["linkedin", "naukri"].includes(r.via)), portal = rows.filter((r) => !["linkedin", "naukri"].includes(r.via));
+            const names = (list) => new Set(list.map((r) => normCompany(r.company)).filter(Boolean)).size;
+            return { applications: rows.length, companies: names(rows), easyApplications: easy.length, easyCompanies: names(easy), portalApplications: portal.length, portalCompanies: names(portal) };
+        };
+        const coverage = { all: spreadOf(reg), recent: spreadOf(reg.filter((r) => r.at >= jobsDone.COUNT_FROM)), from: jobsDone.COUNT_FROM };
         const [easyDone, companyDone, unconfirmed, easyQueue, errorsToday] = await Promise.all([
             JobDone.countDocuments({ ...since, via: { $in: ["linkedin", "naukri"] } }),
             JobDone.countDocuments({ ...since, via: { $in: ["company", "you"] }, confirmed: { $ne: false } }),   // only what the site confirmed
@@ -110,7 +119,7 @@ router.get("/linkedin", authenticate, async (req, res) => {
             eventLog.today(Date.now(), countsSince)
         ]);
         res.json({
-            numbers: { total: easyDone + companyDone, easy: easyDone, company: companyDone, unconfirmed, easyQueue, companyQueue: forms.filter((a) => QUEUE_ORDER.includes(a.status)).length, errors: errorsToday, failedForms, countsSince },
+            numbers: { total: easyDone + companyDone, easy: easyDone, company: companyDone, unconfirmed, easyQueue, companyQueue: forms.filter((a) => QUEUE_ORDER.includes(a.status)).length, errors: errorsToday, failedForms, countsSince }, coverage,
             errors, manual,
             asking: (await LiQuestion.find({ owner, status: "pending" }).sort({ updatedAt: -1 }).limit(30).lean()).map((q) => ({ ...qOut(q), from: askedBy.has(String(q._id)) ? `Company site: ${askedBy.get(String(q._id))}` : "LinkedIn Easy Apply" })),
             // Company forms in line, in the order they go to the tablet (what is being filled or waits for your ✅ first).

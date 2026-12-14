@@ -76,15 +76,20 @@ async function autoQueue(owner, settings, now = Date.now()) {
     const best = [...spread(fromLinkedIn.sort(near)), ...spread(fromBoards.sort(near))];
     const profile = require("./profile");
     const resumes = await profile.resumeList(owner);
+    // At most a few forms per company per day, counting those already in line.
+    const { PER_COMPANY_DAY } = require("./done");
+    const today = new Map();
+    for (const a of await JobApplication.find({ owner, $or: [{ "submission.intentAt": { $gte: start } }, { status: { $in: ["ready_to_apply", "filling", "awaiting_approval"] } }] }).select("company").lean()) today.set(key(a.company), (today.get(key(a.company)) || 0) + 1);
     let n = 0;
     for (const p of best) {
         if (n >= room) break;
+        if ((today.get(key(p.company)) || 0) >= PER_COMPANY_DAY) continue;
         // Only places one of your resumes is sent to.
         if (resumes.length && !profile.pickResume(resumes, p, settings.resumeCategories)) continue;
         // Never a place outside your countries or a title that is none of your roles, however it was found.
         if (await apps.notWanted({ owner, title: p.title, location: p.location, source: p.source }, settings)) { await JobPosting.updateOne({ _id: p._id }, { $set: { status: "dismissed" } }); continue; }
         if ((p.match && p.match.flags || []).some((f) => ["work_authorisation", "seniority", "avoided_title", "prompt_injection"].includes(f.kind))) continue;
-        try { const r = await apps.create(owner, p._id, { mode: settings.mode === "auto" && settings.autoSubmitEnabled ? "auto" : "assisted", categories: settings.resumeCategories }); if (r.created) n++; }
+        try { const r = await apps.create(owner, p._id, { mode: settings.mode === "auto" && settings.autoSubmitEnabled ? "auto" : "assisted", categories: settings.resumeCategories }); if (r.created) { n++; today.set(key(p.company), (today.get(key(p.company)) || 0) + 1); } }
         catch (e) {
             if (e.code === "duplicate") await JobPosting.updateOne({ _id: p._id }, { $set: { status: "applied" } });
             else if (e.code === "site_left_alone") await JobPosting.updateOne({ _id: p._id }, { $set: { status: "dismissed", leftAlone: true } });   // CAPTCHA / sign-in site: left for you
@@ -115,6 +120,8 @@ async function tickOnce(now) {
         try {
             const li = require("../linkedin");
             await apps.reviveQuestions(s.owner);
+            // Once, after the change of countries (14 Dec 2026): the waiting line is built again.
+            if ((s.sourcesVersion || 0) >= 14 && await require("../homeAutomation").claim(`jobs-refresh-14dec:${s.owner}`)) console.log("[jobs] line emptied to fill again:", await apps.refreshLine(s.owner));
             if (await require("../homeAutomation").claim(`jobs-revive-14dec:${s.owner}`)) console.log("[jobs] tried again:", await apps.reviveFailed(s.owner, now));
             li.schedulePendingQuestionSweep(s.owner, now);   // the models keep trying, one question at a time, LinkedIn on or off
             await li.askNext(s.owner);

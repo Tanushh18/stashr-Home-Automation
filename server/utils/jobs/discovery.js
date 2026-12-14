@@ -72,7 +72,9 @@ const FRESHER_SOURCES = [
     ...[["togetherai", "Together AI"], ["turing", "Turing"], ["truefoundry", "TrueFoundry"], ["devrev", "DevRev"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
     ...[["spotdraft", "SpotDraft"], ["mindbody", "Mindbody"]].map(([board, company]) => ({ type: "ashby", board, company }))
 ];
-const SOURCES_VERSION = 13;
+const SOURCES_VERSION = 14;
+/** Where you want to work (your instruction of 14 Dec 2026): India and these abroad, nowhere else. */
+const MY_COUNTRIES = ["india", "united states", "united kingdom", "united arab emirates", "canada", "germany"];
 const addSources = async (owner, list) => { for (const d of list) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {}); };
 
 async function settingsOf(owner) {
@@ -89,6 +91,8 @@ async function settingsOf(owner) {
         await JobAutopilotSettings.updateOne({ owner }, { $set: { sourcesVersion: SOURCES_VERSION }, ...((s.sourcesVersion || 0) < 7 ? { $addToSet: { "preferences.countries": "anywhere" } } : {}) });
         // Once: more openings are queued, from a match of 45 instead of 55 (13 Dec 2026: "apply to as many as show up").
         if ((s.sourcesVersion || 0) < 9) await JobAutopilotSettings.updateOne({ owner, minScore: 55 }, { $set: { minScore: 45 } });
+        // Once: only the chosen countries, no longer "anywhere" (14 Dec 2026).
+        if ((s.sourcesVersion || 0) < 14) await JobAutopilotSettings.updateOne({ owner }, { $set: { "preferences.countries": MY_COUNTRIES } });
         s = await JobAutopilotSettings.findOne({ owner });
     }
     return s;

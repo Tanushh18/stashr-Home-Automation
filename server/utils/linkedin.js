@@ -467,7 +467,12 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const companyCards = open.filter((j) => j.easyApply === false);
     if (full) open = companyCards;
     else if (forms < COMPANY_LOW && companyCards.length) open = companyCards;
-    const next = rankJobsForApply(open, now)[0] || null;
+    // At most a few per company per day, and a company not yet applied to goes first (many companies, not one again and again).
+    const sentBy = new Map();
+    for (const r of await LiJob.find({ owner, platform: { $ne: "naukri" }, status: "applied", day: local.date }).select("company").lean()) sentBy.set(String(r.company || "").toLowerCase(), (sentBy.get(String(r.company || "").toLowerCase()) || 0) + 1);
+    const times = (j) => sentBy.get(String(j.company || "").toLowerCase()) || 0;
+    const ranked = rankJobsForApply(open.filter((j) => j.easyApply === false || times(j) < jobsDone.PER_COMPANY_DAY), now);
+    const next = ranked.sort((a, b) => times(a) - times(b))[0] || null;
     // Between applications the tablet looks for new jobs: often with a thin line, every 20 minutes with a full one.
     if (inGap) {
         const r = await searchStep(owner, s, tablet, now, low ? LOW_LINE_SEARCH_MS : FRESH_SEARCH_MS);
