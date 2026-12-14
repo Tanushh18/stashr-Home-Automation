@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { getJobResumes, uploadJobResume, updateJobResume, deleteJobResume } from "../../api/client";
+import { getJobResumes, uploadJobResume, updateJobResume, deleteJobResume, downloadRoleResume } from "../../api/client";
 import { Section, Skeleton, Empty } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
 
@@ -39,6 +39,38 @@ function Tags({ label, hint, values, onChange, suggestions = [], placeholder }) 
   );
 }
 
+/** Type a job role (and, if you like, the company and the job text): a resume written for it is downloaded as PDF or LaTeX. */
+function RoleResume() {
+  const [title, setTitle] = useState("");
+  const [company, setCompany] = useState("");
+  const [description, setDescription] = useState("");
+  const [busy, setBusy] = useState("");
+  const make = async (format) => {
+    if (!title.trim()) { toast.error("Type the job role first."); return; }
+    setBusy(format);
+    try {
+      const r = await downloadRoleResume({ title: title.trim(), company: company.trim(), description }, format);
+      toast.success(`Resume written for "${title.trim()}"${r.category ? ` (${r.category} version${r.matched ? `, matched: ${r.matched}` : ""})` : ""}.`);
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not write the resume. Save your resume data first."));
+    } finally { setBusy(""); }
+  };
+  return (
+    <article className="job-resume" id="role-resume">
+      <header><strong>Write a resume for a job role</strong><span className="wa-muted">Type the role; the resume is written for it from your saved resume data and downloaded.</span></header>
+      <div className="job-tags__add">
+        <input className="wa-input" value={title} placeholder="Job role, e.g. Python Backend Developer" aria-label="Job role" maxLength={200} onChange={(e) => setTitle(e.target.value)} />
+        <input className="wa-input" value={company} placeholder="Company (optional)" aria-label="Company" maxLength={120} onChange={(e) => setCompany(e.target.value)} />
+      </div>
+      <textarea className="wa-input" rows={4} value={description} placeholder="Paste the job description (optional: the skills it asks for come first in the resume)" aria-label="Job description" maxLength={20000} onChange={(e) => setDescription(e.target.value)} />
+      <footer>
+        <button type="button" className="rd-btn rd-btn--primary" disabled={Boolean(busy)} onClick={() => make("pdf")}>{busy === "pdf" ? "Writing…" : "Download PDF"}</button>
+        <button type="button" className="rd-btn" disabled={Boolean(busy)} onClick={() => make("tex")}>{busy === "tex" ? "Writing…" : "Download LaTeX"}</button>
+      </footer>
+    </article>
+  );
+}
+
 /** Your resumes: which jobs and which cities each one is sent to. */
 export default function JobResumes() {
   const [list, setList] = useState(null);
@@ -69,6 +101,7 @@ export default function JobResumes() {
     <Section id="job-resumes" title="Resumes" subtitle="One per kind of role. Each job gets the resume whose job titles and city fit it; new jobs are also searched for with these titles and cities."
       actions={<label className={"rd-btn rd-btn--primary" + (busy ? " is-busy" : "")}>Upload resume<input type="file" accept=".pdf,.docx" multiple hidden disabled={busy} onChange={upload} /></label>}>
       {error ? <p className="wa-error">{error}</p> : null}
+      <RoleResume />
       {!list ? <Skeleton lines={4} /> : !list.length ? <Empty icon="📄" title="No resume yet">Upload a PDF or DOCX.</Empty> : (
         <div className="job-resume-list">{list.map((r) => (
           <article key={r.id} className={"job-resume" + (r.enabled ? "" : " is-off")}>
