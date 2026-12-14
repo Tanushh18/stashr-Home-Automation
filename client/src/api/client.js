@@ -762,6 +762,7 @@ export const saveWaSettings = (body) => instance.put("/wa/settings", body).then(
 export const getLinkedIn = () => instance.get("/linkedin", { params: { jobs: 0, questions: 0 }, timeout: 30000 }).then((r) => r.data);
 export const getCompanySiteJobs = (show = "") => instance.get("/linkedin/external", { params: show ? { show } : {}, timeout: 30000 }).then((r) => r.data);
 export const companySiteJobAction = (id, action) => instance.post(`/linkedin/external/${encodeURIComponent(id)}`, { action }).then((r) => r.data);
+export const resetJobCounts = () => instance.post("/linkedin/counts/reset").then((r) => r.data);
 export const getLearningData = () => instance.get("/linkedin/learning", { timeout: 30000 }).then((r) => r.data);
 export const getAppliedCompanies = (params) => instance.get("/linkedin/companies", { params, timeout: 30000 }).then((r) => r.data);
 /** The resume that went with one company-portal application, opened in a new tab (format "tex" gives the LaTeX source). */

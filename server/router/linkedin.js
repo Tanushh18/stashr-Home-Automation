@@ -99,15 +99,18 @@ router.get("/linkedin", authenticate, async (req, res) => {
         // The overview's five numbers, from the register of applied roles (from COUNT_FROM on) and what is in line now.
         const jobsDone = require("../utils/jobs/done"), JobDone = require("../models/jobDone");
         const since = { owner, at: { $gte: jobsDone.COUNT_FROM } };
+        const countsSince = (await require("../models/jobAutopilotSettings").findOne({ owner }).select("countsSince").lean())?.countsSince || null;
+        const failedFrom = countsSince || new Date(`${new Date(Date.now() + 19800000).toISOString().slice(0, 10)}T00:00:00+05:30`);
+        const failedForms = await JobApplication.countDocuments({ owner, "error.at": { $gte: failedFrom } });
         const [easyDone, companyDone, unconfirmed, easyQueue, errorsToday] = await Promise.all([
             JobDone.countDocuments({ ...since, via: { $in: ["linkedin", "naukri"] } }),
             JobDone.countDocuments({ ...since, via: { $in: ["company", "you"] }, confirmed: { $ne: false } }),   // only what the site confirmed
             JobDone.countDocuments({ ...since, via: { $in: ["company", "you"] }, confirmed: false }),
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] }, easyApply: { $ne: false }, score: { $gte: Math.max(0.35, Number(s.minScore) || 0.35) } }),
-            eventLog.today()
+            eventLog.today(Date.now(), countsSince)
         ]);
         res.json({
-            numbers: { total: easyDone + companyDone, easy: easyDone, company: companyDone, unconfirmed, easyQueue, companyQueue: forms.filter((a) => QUEUE_ORDER.includes(a.status)).length, errors: errorsToday },
+            numbers: { total: easyDone + companyDone, easy: easyDone, company: companyDone, unconfirmed, easyQueue, companyQueue: forms.filter((a) => QUEUE_ORDER.includes(a.status)).length, errors: errorsToday, failedForms, countsSince },
             errors, manual,
             asking: (await LiQuestion.find({ owner, status: "pending" }).sort({ updatedAt: -1 }).limit(30).lean()).map((q) => ({ ...qOut(q), from: askedBy.has(String(q._id)) ? `Company site: ${askedBy.get(String(q._id))}` : "LinkedIn Easy Apply" })),
             // Company forms in line, in the order they go to the tablet (what is being filled or waits for your ✅ first).
@@ -129,6 +132,15 @@ router.get("/linkedin", authenticate, async (req, res) => {
     } catch (e) { fail(res, e, "Could not load LinkedIn."); }
 });
 
+/** Errors and failed forms are counted from now on. Nothing is deleted. */
+router.post("/linkedin/counts/reset", authenticate, async (req, res) => {
+    try {
+        const at = new Date();
+        await require("../models/jobAutopilotSettings").updateOne({ owner: req.rootUser._id }, { $set: { countsSince: at } }, { upsert: true });
+        res.json({ ok: true, countsSince: at });
+    } catch (e) { fail(res, e, "Could not reset the counts."); }
+});
+
 /** What is kept so the system gets better, and how much of it. */
 router.get("/linkedin/learning", authenticate, async (req, res) => {
     try {
@@ -143,7 +155,7 @@ router.get("/linkedin/learning", authenticate, async (req, res) => {
         const [answered, pending, ignored, register, jobs, lines, failures, chat, places, location] = await Promise.all([
             LiQuestion.countDocuments({ owner, status: "answered" }), LiQuestion.countDocuments({ owner, status: "pending" }), LiQuestion.countDocuments({ owner, status: "ignored" }),
             require("../models/jobDone").countDocuments({ owner }), LiJob.countDocuments({ owner }), require("../models/liLog").countDocuments({ owner }),
-            FormFailure.find({ owner }).sort({ count: -1 }).limit(8).lean(),
+            FormFailure.find({ owner, at: { $gte: (await require("../models/jobAutopilotSettings").findOne({ owner }).select("countsSince").lean())?.countsSince || new Date(0) } }).sort({ count: -1 }).limit(8).lean(),
             require("../models/aiLearningExample").countDocuments({ submittedBy: owner, status: "pending" }),
             require("../models/placeSample").countDocuments({ owner }), require("../models/homeTrainLog").countDocuments({ owner })
         ]);

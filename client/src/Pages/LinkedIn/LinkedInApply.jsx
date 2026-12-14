@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import { Link } from "react-router-dom";
 import {
-  getLinkedIn, getAppliedJobs, getLearningData, saveLinkedInSettings, runLinkedInSearchNow, saveCompanyApplySettings,
+  getLinkedIn, getAppliedJobs, getLearningData, resetJobCounts, saveLinkedInSettings, runLinkedInSearchNow, saveCompanyApplySettings,
   getLinkedInGmail, startLinkedInGmail, scanLinkedInGmail, setLinkedInGmailMonitor,
   resolveLinkedInEmailEvent, disconnectLinkedInGmail
 } from "../../api/client";
@@ -361,8 +361,13 @@ export default function LinkedInApply() {
           <CountTile label="Company jobs submitted" value={number(n.company)} tone="is-success" note={n.unconfirmed ? `${n.unconfirmed} more not confirmed (see Apply yourself)` : ""} />
           <CountTile label="Easy Apply in queue" value={number(n.easyQueue)} />
           <CountTile label="Company jobs in queue" value={number(n.companyQueue)} />
-          <CountTile label="Errors today" value={number(n.errors)} tone={n.errors ? "is-active" : ""} />
+          <CountTile label={n.countsSince ? "Errors since reset" : "Errors today"} value={number(n.errors)} tone={n.errors ? "is-active" : ""} />
+          <CountTile label={n.countsSince ? "Company forms failed since reset" : "Company forms failed today"} value={number(n.failedForms)} tone={n.failedForms ? "is-active" : ""} />
         </div>
+        <p className="wa-muted">
+          {n.countsSince ? `Counted since ${new Date(n.countsSince).toLocaleString()}. ` : ""}
+          <button className="rd-btn" onClick={() => resetJobCounts().then(load).catch((e) => toast.error(errorMessage(e, "Could not reset the counts.")))}>Reset counts</button>
+        </p>
         <Controls s={s} company={data.company} today={data.today} onChanged={load} />
         <WaitingForYou queue={data.companyQueue} questions={data.asking} needsInput={data.needsInput || []} onChanged={load} />
       </> : null}

@@ -19,6 +19,7 @@ const jobAutopilotSettingsSchema = new mongoose.Schema({
     companyOn: { type: Boolean, default: true },                  // your switch on the Jobs page: company career-site forms at all
     companyDailyLimit: { type: Number, default: 100, min: 1, max: 100 },   // company applications sent in one day, at most
     minScore: { type: Number, default: 55, min: 0, max: 100 },    // a job below this is not queued automatically
+    countsSince: { type: Date, default: null },   // "Reset counts" on the Jobs page: errors and failed forms are counted from here
     lastDispatch: { at: Date, sent: String, idle: String },   // the last decision of the tablet dispatcher (shown on the dashboard: why the tablet is idle)
     resumeSource: { type: mongoose.Schema.Types.Mixed, default: null },   // your structured resume data: a tailored PDF is written from it for every job (utils/jobs/resumeBuilder.js)
     autoQueue: { type: Boolean, default: true },                  // queue matching jobs without a click (filled, then waiting for your approval in assisted mode)

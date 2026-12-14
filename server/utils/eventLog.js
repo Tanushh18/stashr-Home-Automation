@@ -23,8 +23,9 @@ async function summary(now = Date.now()) {
     return { day, week, month, areas: areas.map((a) => ({ area: a._id, count: a.n })) };
 }
 /** Real errors and warnings since India's midnight. The tablet's own lines repeat a job's result, so one failure counts once. */
-async function today(now = Date.now()) {
-    const since = new Date(`${new Date(now + 19800000).toISOString().slice(0, 10)}T00:00:00+05:30`);
+async function today(now = Date.now(), from = null) {
+    // After "Reset counts", everything since then is counted (not only today's).
+    const since = from ? new Date(from) : new Date(`${new Date(now + 19800000).toISOString().slice(0, 10)}T00:00:00+05:30`);
     return EventLog.countDocuments({ level: { $in: ["error", "warn"] }, at: { $gte: since }, area: { $ne: "tablet" }, msg: { $not: QUIET } });
 }
 module.exports = { record, summary, today, clean };
