@@ -159,3 +159,8 @@ test("an employer asked 'current (or most recent)' is answered, and a self-ratin
     const r = await brain.answerField({ label: "How would you rate yourself in Java?", kind: "select", options: ["1", "8"], required: true }, { profile, bank: [], complete: async () => ({ text: "{\"sure\":true,\"answer\":\"8\"}" }) });
     assert.equal(r.skip, true);
 });
+
+test("a posting titled in Korean is not applied to", async () => {
+    const apps = require("../utils/jobs/applications");
+    assert.equal(await apps.notWanted({ title: "[쿠팡] Data Protection (주니어)", location: "Seoul, South Korea" }, { preferences: {} }), "Posted in a language you do not read");
+});
