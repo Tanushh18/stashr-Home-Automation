@@ -105,6 +105,17 @@ async function pickBest(owner, rows, now = Date.now()) {
 }
 
 async function dispatch(owner, settings, now = Date.now()) {
+    const r = await dispatchInner(owner, settings, now);
+    // Remember the decision (only when it changed or is older than a minute) so the dashboard can say why the tablet is idle.
+    try {
+        const last = (settings && settings.lastDispatch) || {};
+        const same = (last.idle || "") === (r.idle || "") && Boolean(last.sent) === Boolean(r.sent) && last.at && now - new Date(last.at).getTime() < 60000;
+        if (!same) await require("../../models/jobAutopilotSettings").updateOne({ owner }, { $set: { lastDispatch: { at: new Date(now), sent: r.sent || "", idle: r.idle || "" } } });
+    } catch { /* a status note must never stop the tablet */ }
+    return r;
+}
+
+async function dispatchInner(owner, settings, now) {
     if ((settings.applyOn || "tablet") !== "tablet") return { idle: "the laptop fills company-site forms" };
     const company = await companyState(owner, now);
     if (!company.on) return { idle: "company applications are switched off" };
