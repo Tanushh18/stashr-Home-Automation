@@ -239,3 +239,11 @@ test("a job that needs a code waits for you instead of holding the tablet", asyn
     Settings.findOne = () => ({ select: () => ({ lean: async () => ({ assistUntil: null }) }) });
     try { assert.deepEqual((await assist.fromTablet("o", { _id: "a" }, {})).actions, [{ type: "skip" }]); } finally { Settings.findOne = real; }
 });
+
+test("the tablet's own wording for an emailed code is kept in the side queue", () => {
+    const fs = require("fs"), path = require("path");
+    const said = fs.readFileSync(path.join(__dirname, "../assets/jobs/jobfill.js"), "utf8").match(/add\("email_code", "([^"]+)"/)[1];
+    const src = fs.readFileSync(path.join(__dirname, "../utils/jobs/applications.js"), "utf8");
+    const re = new RegExp(src.match(/const CODE_TEXT = \/(.+)\/i;/)[1], "i");
+    assert.ok(re.test(said));
+});

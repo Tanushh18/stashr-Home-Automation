@@ -386,7 +386,7 @@ async function submitted(owner, id, worker, { evidence = {}, confirmed = true } 
     if (app.status !== "submitting") throw err(409, `Not submitting (it is ${app.status}).`);
     const ev = { kind: String(evidence.kind || ""), url: String(evidence.url || "").slice(0, 500), text: String(evidence.text || "").slice(0, 400), applicationId: String(evidence.applicationId || "").slice(0, 80), screenshot: String(evidence.screenshot || "").slice(0, 300) };
     const to = confirmed && (ev.text || ev.applicationId || ev.kind === "url") ? "submitted" : "submission_unconfirmed";
-    const coded = to !== "submitted" && /(verification|security) code/i.test(ev.text);
+    const coded = to !== "submitted" && CODE_TEXT.test(ev.text);
     // Never confirmed and stopped at a check only you can pass: it waits to be filled again while you are there.
     const held = coded ? "email_code" : to !== "submitted" && /captcha|human check/i.test(ev.text) ? "captcha" : "";
     const res = await move(owner, id, to, "worker", { from: "submitting", extra: { waitsForYou: held, ...(coded ? { error: { category: "email_code", message: ev.text, at: new Date() } } : {}), "submission.clickedAt": new Date(), "submission.confirmedAt": to === "submitted" ? new Date() : null, "submission.evidence": ev, "submission.outcome": to === "submitted" ? "confirmed" : "unconfirmed", appliedAt: new Date(), followUpAt: new Date(Date.now() + 7 * 86400000), nextAction: to === "submitted" ? "Wait for a reply (follow up in 7 days)" : held ? "Not submitted: waits for you. Press the button on the Jobs page to type the code." : "Check the company site or your email: confirmation was not seen", "lease.worker": "", "lease.until": null }, note: to === "submitted" ? `confirmed by ${ev.kind}` : "no confirmation evidence" });
@@ -417,19 +417,25 @@ const NEXT_STEP = {
 };
 const nextStepFor = (category) => NEXT_STEP[category] || `Needs your attention (${category}).`;
 
+/** The site's own wording for an emailed code, and the tablet's (jobfill.js blockers), which it sends when you are not there. */
+const CODE_TEXT = /(verification|security) code|code or link sent to your (email|phone)/i;
+
 /** Checks you can pass yourself from the Jobs page. A sign-in is not one: a password is never passed along. */
 const HOLD = ["captcha", "email_code", "mfa"];
+
+/** Stopped at an emailed code but never marked as waiting. */
+const UNMARKED = { status: "submission_unconfirmed", waitsForYou: { $in: ["", null] }, $or: [{ "error.category": "email_code" }, { "submission.evidence.text": CODE_TEXT }] };
 
 /** You are here: every job waiting for a code or CAPTCHA goes back in line, one after another. -> how many are waiting */
 async function startAssist(owner, now = Date.now()) {
     await JobAutopilotSettings.updateOne({ owner }, { $set: { assistUntil: new Date(now + 30 * 60000) } });
     // Ones stopped at an emailed code before this flag existed wait too.
-    await JobApplication.updateMany({ owner, status: "submission_unconfirmed", "error.category": "email_code", waitsForYou: { $in: ["", null] } }, { $set: { waitsForYou: "email_code" } });
+    await JobApplication.updateMany({ owner, ...UNMARKED }, { $set: { waitsForYou: "email_code" } });
     const q = { owner, waitsForYou: { $in: HOLD }, status: { $in: ["needs_input", "submission_unconfirmed"] }, "emails.0": { $exists: false } };
     const r = await JobApplication.updateMany(q, { $set: { status: "ready_to_apply", statusAt: new Date(now), attempts: 0, tabletSentAt: null, "submission.intentAt": null, "submission.outcome": "", appliedAt: null, nextAction: "Waiting for its turn (you asked)", "lease.worker": "", "lease.until": null } });
     return r.modifiedCount || 0;
 }
-const waitingForYou = (owner) => JobApplication.countDocuments({ owner, $or: [{ waitsForYou: { $in: HOLD }, status: { $in: ["needs_input", "submission_unconfirmed", "ready_to_apply"] } }, { status: "submission_unconfirmed", "error.category": "email_code" }] });
+const waitingForYou = (owner) => JobApplication.countDocuments({ owner, $or: [{ waitsForYou: { $in: HOLD }, status: { $in: ["needs_input", "submission_unconfirmed", "ready_to_apply"] } }, UNMARKED] });
 
 const TRANSIENT = /HTTP 5\d\d|timed? ?out|unable to resolve|failed to connect|connection (reset|refused|abort)|unexpected end of stream/i;
 
