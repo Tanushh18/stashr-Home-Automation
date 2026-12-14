@@ -59,12 +59,21 @@ async function autoQueue(owner, settings, now = Date.now()) {
     if (!room) return 0;
     // LinkedIn jobs that apply on the company site first (they came from your own LinkedIn searches; LinkedIn's match is kept as
     // sourceScore because the tablet sees no description there), then the company boards' best matches.
-    const fromLinkedIn = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: "linkedin", sourceScore: { $gte: LINKEDIN_MIN_SCORE } }).sort({ sourceScore: -1, discoveredAt: -1 }).limit(room * 3).select("_id match title location workplace source").lean();
-    const fromBoards = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: { $nin: ["linkedin", ...NO_TABLET_FORM] }, matchScore: { $gte: settings.minScore } }).sort({ matchScore: -1, postedAt: -1 }).limit(300).select("_id match title location workplace source").lean();
+    const fromLinkedIn = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: "linkedin", sourceScore: { $gte: LINKEDIN_MIN_SCORE } }).sort({ sourceScore: -1, discoveredAt: -1 }).limit(room * 3).select("_id match title company location workplace source").lean();
+    const fromBoards = await JobPosting.find({ owner, dupOf: null, closedAt: null, status: "discovered", source: { $nin: ["linkedin", ...NO_TABLET_FORM] }, matchScore: { $gte: settings.minScore } }).sort({ matchScore: -1, postedAt: -1 }).limit(2000).select("_id match title company location workplace source").lean();
     // Your preference, not a rule: Gurgaon and NCR first, then the rest of India, then abroad (each group best first).
     const near = (a, b) => placeRank(a.location) - placeRank(b.location);
     // LinkedIn's company-site jobs first (the tablet has just opened them), then the boards.
-    const best = [...fromLinkedIn.sort(near), ...fromBoards.sort(near)];
+    // As many companies as possible: a company's next job waits until those you have applied to less have had theirs.
+    const key = (c) => String(c || "").trim().toLowerCase();
+    const had = new Map();
+    for (const r of await JobApplication.aggregate([{ $match: { owner, status: { $ne: "withdrawn" } } }, { $group: { _id: "$company", n: { $sum: 1 } } }])) had.set(key(r._id), (had.get(key(r._id)) || 0) + r.n);
+    const spread = (list) => {
+        const seen = new Map();
+        return list.map((p, i) => { const c = key(p.company), turn = (had.get(c) || 0) + (seen.get(c) || 0); seen.set(c, (seen.get(c) || 0) + 1); return { p, turn, i }; })
+            .sort((a, b) => a.turn - b.turn || a.i - b.i).map((x) => x.p);
+    };
+    const best = [...spread(fromLinkedIn.sort(near)), ...spread(fromBoards.sort(near))];
     const profile = require("./profile");
     const resumes = await profile.resumeList(owner);
     let n = 0;

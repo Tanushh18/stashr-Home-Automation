@@ -67,8 +67,12 @@ const FRESHER_SOURCES = [
     ...[["bitwarden", "Bitwarden"], ["singlestore", "SingleStore"], ["yugabyte", "Yugabyte"], ["neo4j", "Neo4j"], ["launchdarkly", "LaunchDarkly"], ["yubico", "Yubico"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
     ...[["bureau", "Bureau"], ["anyscale", "Anyscale"], ["redis", "Redis"]].map(([board, company]) => ({ type: "ashby", board, company })),
     ...[["saviynt", "Saviynt"], ["pocketfm", "Pocket FM"]].map(([board, company]) => ({ type: "lever", board, company }))
+    ,
+    // 14 Dec 2026, third check: a few more boards with India openings.
+    ...[["togetherai", "Together AI"], ["turing", "Turing"], ["truefoundry", "TrueFoundry"], ["devrev", "DevRev"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
+    ...[["spotdraft", "SpotDraft"], ["mindbody", "Mindbody"]].map(([board, company]) => ({ type: "ashby", board, company }))
 ];
-const SOURCES_VERSION = 12;
+const SOURCES_VERSION = 13;
 const addSources = async (owner, list) => { for (const d of list) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {}); };
 
 async function settingsOf(owner) {

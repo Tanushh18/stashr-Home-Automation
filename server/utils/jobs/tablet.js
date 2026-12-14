@@ -95,12 +95,14 @@ async function pickBest(owner, rows, now = Date.now()) {
         { $group: { _id: { ats: "$ats", ok: { $in: ["$status", OK] } }, n: { $sum: 1 } } }]);
     const stat = {};
     for (const r of byAts) { const k = r._id.ats || "custom"; (stat[k] = stat[k] || { ok: 0, bad: 0 })[r._id.ok ? "ok" : "bad"] += r.n; }
+    // A company you have applied to lately goes after one you have not (more companies, not the same one again and again).
+    const already = new Map((await JobApplication.aggregate([{ $match: { owner, "submission.intentAt": { $gte: since } } }, { $group: { _id: "$company", n: { $sum: 1 } } }])).map((r) => [r._id, r.n]));
     const score = (a) => {
         if (a.status === "awaiting_approval") return 10;
         const st = stat[a.ats || "custom"] || { ok: 0, bad: 0 };
         const rate = (st.ok + 1) / (st.ok + st.bad + 2);
         // A form that already came back with questions after their answers arrived goes after the others (never forever: it is released again).
-        return rate * Math.pow(0.5, (a.attempts || 0)) * Math.pow(0.4, a.inputLoops || 0);
+        return rate * Math.pow(0.5, (a.attempts || 0)) * Math.pow(0.4, a.inputLoops || 0) / (1 + (already.get(a.company) || 0));
     };
     return rows.map((a) => ({ a, v: score(a) })).sort((x, y) => y.v - x.v || new Date(x.a.updatedAt || 0) - new Date(y.a.updatedAt || 0))[0].a;
 }
