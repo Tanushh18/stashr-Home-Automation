@@ -224,3 +224,11 @@ test("what you do on the tablet picture is checked before it is passed on", () =
     assert.equal(action({ type: "key", key: "F5" }), null);
     assert.equal(action({ type: "navigate", url: "https://x" }), null);
 });
+
+test("Greenhouse's wording for an emailed code is recognised", () => {
+    const fs = require("fs"), path = require("path");
+    const src = fs.readFileSync(path.join(__dirname, "..", "assets", "jobs", "jobfill.js"), "utf8");
+    const re = eval(src.match(/visibleText\((\/\(enter \(the \)\?.*?\/i)\)\) add\("email_code"/)[1]);
+    assert.equal(re.test("A verification code was sent to you"), true);
+    assert.equal(re.test("Your application was sent"), false);
+});
