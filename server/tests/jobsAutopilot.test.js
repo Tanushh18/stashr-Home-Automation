@@ -232,7 +232,7 @@ describe("discovery", () => {
     test("a new account gets the default feeds", async () => {
         const o2 = oid();
         await discovery.settingsOf(o2);
-        assert.equal(await JobSource.countDocuments({ owner: o2 }), discovery.DEFAULT_SOURCES.length + discovery.MORE_SOURCES.length);
+        assert.equal(await JobSource.countDocuments({ owner: o2 }), discovery.DEFAULT_SOURCES.length + discovery.MORE_SOURCES.length + discovery.FRESHER_SOURCES.length);
     });
     test("first run: keeps only matching roles in preferred countries; the same opening on another board is a duplicate", async () => {
         const res = await discovery.runDue(owner, { force: true, fetchImpl: fakeFetch });
@@ -350,13 +350,34 @@ describe("field answers", () => {
         assert.equal(fieldAnswers.categoryOf({ label: "Gender", kind: "select", section: "Voluntary Disclosures" }), "eeo");
         assert.equal(fieldAnswers.categoryOf({ label: "I agree to disclose my disability status", kind: "checkbox", section: "Voluntary Disclosures" }), "eeo");
     });
-    test("work authorisation: answered for India from your facts; for another country only from facts saved for it", async () => {
+    test("'do you live in Gurgaon / Bengaluru?' is Yes for both (home town and where you stay), No elsewhere", async () => {
+        const yn = (label) => one({ label, kind: "radio", options: ["Yes", "No"], required: true }, { country: "india" }).then((a) => a.value);
+        assert.equal(await yn("Do you live in Bengaluru?"), "Yes");
+        assert.equal(await yn("Do you currently reside in Gurgaon?"), "Yes");
+        assert.equal(await yn("Are you currently based in Bangalore?"), "Yes");
+        assert.equal(await yn("Do you live here?"), "Yes");
+        assert.equal(await yn("Do you live in Pune?"), "No");
+    });
+    test("a fresher opening is let in whatever its title; senior, non-technical and experienced ones are not", () => {
+        const d = require("../utils/jobs/discovery");
+        const prefs = { countries: ["india"], targetRoles: ["AI Engineer"], workplaces: [], employmentTypes: [], excludedCompanies: [] };
+        const pre = (title, description = "") => d.prefilter({ title, description, company: "X", location: "Pune, India", workplace: "unknown" }, prefs, 30);
+        assert.equal(pre("Graduate Engineer Trainee"), "");
+        assert.equal(pre("Software Development Engineer I", "Entry level role, 0-1 years."), "");
+        assert.equal(pre("Quality Engineer", "We welcome freshers from the 2026 batch."), "");
+        assert.equal(pre("Quality Engineer", "5+ years of experience in testing."), "title is not a target role");
+        assert.equal(pre("Senior Software Engineer", "freshers welcome"), "title is not a target role");
+        assert.equal(pre("Sales Trainee"), "title is not a target role");
+        assert.equal(pre("Warehouse Associate", "entry level"), "title is not a target role");
+    });
+    test("work authorisation: India from your facts; another country from facts saved for it, else honestly 'not authorised, needs sponsorship'", async () => {
         const q = { label: "Are you legally authorized to work in this country?", kind: "radio", options: ["Yes", "No"], required: true };
         assert.equal((await one(q, { country: "india" })).value, P.authorisedToWorkInIndia ? "Yes" : "No");
         const us = text.countryOf("Austin, TX, United States");
         const abroad = await fieldAnswers.answerFields(owner, { fields: [{ key: "a", ...q }], job: { location: "Austin, TX, United States" }, settings, complete: noModel, remember: false });
-        assert.equal(abroad.answers[0].action, "manual");
-        assert.equal(abroad.pending.length, 1);
+        assert.equal(abroad.answers[0].value, "No");                      // no saved US facts: the honest default for an Indian citizen
+        assert.equal((await one({ label: "Will you now or in the future require sponsorship for employment visa status in the United States?", kind: "radio", options: ["Yes", "No"], required: true }, { location: "Remote" })).value, "Yes");   // the question names the country
+        assert.equal((await one({ label: "Are you authorized to work in the United States?", kind: "radio", options: ["Yes", "No"], required: true }, { location: "Remote" })).value, "No");
         await LiSettings.updateOne({ owner }, { $set: { [`profile.workAuthorization.${us}`]: { authorised: false, sponsorship: true } } });
         assert.equal((await one(q, { location: "Austin, TX, United States" })).value, "No");
         assert.equal((await one({ label: "Will you now or in the future require visa sponsorship?", kind: "radio", options: ["Yes", "No"], required: true }, { location: "Austin, TX, United States" })).value, "Yes");
@@ -1145,6 +1166,29 @@ describe("routes", () => {
         const detail = await request(app).get(`/jobs/applications/${appId}`).set(auth());
         assert.equal(detail.body.application.status, "submitted");
         assert.ok(detail.body.application.logs.some((l) => /fence/.test(l.step)));
+    });
+    test("a resume is written for each job from your saved resume data, kept, and can be opened later", async () => {
+        const src = { name: "Asha Verma", tagline: "Engineer", location: "Pune, India", phone: "+91-9000000000", email: "asha@example.com", summaries: { "ai-ml": "ML practitioner.", default: "Engineer." },
+            experience: [{ title: "Developer", org: "Acme", date: "2026", bullets: ["Built APIs in Node.js."] }], projects: [],
+            skills: [{ label: "Languages", items: ["Python", "SQL"] }, { label: "ML / AI", items: ["LangChain", "LLMs"] }] };
+        assert.equal((await request(app).put("/jobs/resume-source").set(auth()).send({ name: "x" })).status, 400);
+        assert.equal((await request(app).put("/jobs/resume-source").set(auth()).send(src)).status, 200);
+        const m = await request(app).post("/jobs/postings/manual").set(auth()).send({ url: "https://boards.greenhouse.io/zeta/jobs/7", company: "Zeta", title: "Generative AI Engineer", location: "Bengaluru, India", description: "Python, LangChain and LLMs for fresh graduates." });
+        const c = await request(app).post("/jobs/applications").set(auth()).send({ postingId: m.body.posting.id });
+        assert.equal(c.status, 201);
+        const claim = await request(app).post("/jobs/worker/claim").set(worker()).send({ id: c.body.application.id });
+        assert.equal(claim.body.application.id, c.body.application.id);
+        assert.match(claim.body.resume.fileName, /^Asha_Verma_Zeta/);
+        const bin = (res, cb) => { const ch = []; res.on("data", (d) => ch.push(d)); res.on("end", () => cb(null, Buffer.concat(ch))); };
+        const file = await request(app).get(`/jobs/worker/applications/${c.body.application.id}/resume`).set(worker()).buffer(true).parse(bin);
+        assert.equal(file.body.subarray(0, 5).toString(), "%PDF-");
+        assert.equal(file.headers["x-resume-sha256"], claim.body.resume.sha256);
+        const view = await request(app).get(`/jobs/applications/${c.body.application.id}/resume`).set(auth()).buffer(true).parse(bin);
+        assert.equal(view.headers["content-type"], "application/pdf");
+        assert.equal(require("crypto").createHash("sha256").update(view.body).digest("hex"), claim.body.resume.sha256, "you can open exactly what was uploaded");
+        const tex = await request(app).get(`/jobs/applications/${c.body.application.id}/resume?format=tex`).set(auth());
+        assert.match(tex.text, /\\begin\{document\}[\s\S]*ML practitioner\./);
+        assert.equal((await request(app).get(`/jobs/applications/${c.body.application.id}`).set(auth())).body.application.resumeGenerated, true);
     });
     test("status changes, notes and reminders from the website", async () => {
         assert.equal((await request(app).patch(`/jobs/applications/${appId}`).set(auth()).send({ status: "filling" })).status, 409);

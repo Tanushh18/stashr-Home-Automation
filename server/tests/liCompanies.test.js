@@ -25,12 +25,15 @@ describe("applied companies", () => {
         const token = jwt.sign({ _id: user._id }, process.env.SECRET_KEY);
         user.tokens = [{ token }]; await user.save();
         const row = (company, via, title, confirmed = true) => ({ owner: user._id, key: `${company}|${title}`, company, title, via, confirmed, at: new Date() });
-        await JobDone.create([row("Acme", "linkedin", "A"), row("acme ", "company", "B"), row("Acme", "company", "C", false), row("Zed (I) Ltd", "naukri", "D"), row("Nope", "refused", "E")]);
+        await JobDone.create([row("Acme", "linkedin", "A"), row("acme ", "company", "B"), row("Acme", "company", "C", false), row("Zed (I) Ltd", "naukri", "D"), row("Nope", "refused", "E"), row("Acme Pvt. Ltd.", "company", "G")]);
         const get = (q) => request(app).get("/linkedin/companies").query(q).set("Authorization", `Bearer ${token}`);
         const all = await get({});
         assert.equal(all.status, 200);
-        assert.deepEqual(all.body.totals, { companies: 2, easy: 2, company: 1, unconfirmed: 1, total: 3 });
-        assert.equal(all.body.companies.find((c) => c.name.trim().toLowerCase() === "acme").total, 2);
+        assert.deepEqual(all.body.totals, { companies: 2, easy: 2, company: 2, unconfirmed: 1, total: 4 });
+        assert.equal(all.body.companies.find((c) => c.name.trim().toLowerCase() === "acme").total, 3);
+        const acme = all.body.companies.find((c) => c.name.trim().toLowerCase().startsWith("acme"));
+        assert.equal(acme.forms.length, 4, "'Acme Pvt. Ltd.' and 'Acme' are one company; every form sent to it is listed");
+        assert.deepEqual(acme.forms.map((f) => f.title).sort(), ["A", "B", "C", "G"]);
         assert.equal((await get({ q: "(I)" })).body.totals.companies, 1);
     });
 });

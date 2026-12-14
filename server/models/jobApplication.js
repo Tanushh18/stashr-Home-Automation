@@ -47,6 +47,7 @@ const jobApplicationSchema = new mongoose.Schema({
     matchWhy: { type: String, default: "" },
     resume: { type: mongoose.Schema.Types.ObjectId, ref: "CandidateResume", default: null },
     resumeFileName: { type: String, default: "" },
+    generatedResume: { type: mongoose.Schema.Types.ObjectId, ref: "GeneratedResume", default: null },   // the resume written for this job (what was sent)
     lease: { worker: { type: String, default: "" }, until: { type: Date, default: null } },
     attempts: { type: Number, default: 0 },
     progress: {

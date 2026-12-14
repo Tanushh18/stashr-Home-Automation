@@ -183,7 +183,9 @@ async function setFacts(owner, facts) {
 const profileOf = (s) => {
     const saved = Object.fromEntries(Object.entries(s.profile || {}).filter(([k, v]) => k === "skillYears" || v === null || typeof v === "object" || factValue(k, v) !== undefined));
     if (saved.portfolio && /ggnhome/i.test(saved.portfolio)) delete saved.portfolio;
-    return { ...seed.DEFAULT_PROFILE, ...saved, skillYears: { ...seed.DEFAULT_PROFILE.skillYears, ...(saved.skillYears || {}) } };
+    // Home town and where you stay now: a "do you live here?" question is Yes for both, even when an older saved list lacks one.
+    const homeArea = [...new Set([...(saved.homeArea || seed.DEFAULT_PROFILE.homeArea), ...seed.DEFAULT_PROFILE.homeArea])];
+    return { ...seed.DEFAULT_PROFILE, ...saved, homeArea, skillYears: { ...seed.DEFAULT_PROFILE.skillYears, ...(saved.skillYears || {}) } };
 };
 
 /** Parse posting times such as "3 hours ago", "2 days ago", "1 week ago", or an absolute date. Pure. */

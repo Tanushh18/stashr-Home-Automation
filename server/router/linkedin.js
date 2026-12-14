@@ -179,26 +179,45 @@ router.get("/linkedin/applied", authenticate, async (req, res) => {
     } catch (e) { fail(res, e, "Could not load the applied jobs."); }
 });
 
-/** Every company applied to, one row each, a page at a time: GET /linkedin/companies?page=1&q=&since=count */
+/**
+ * Every company applied to, one row each, a page at a time: GET /linkedin/companies?page=1&q=&since=count
+ * Companies are grouped by name without legal suffixes ("Acme Pvt. Ltd." and "Acme" are one), and each row lists every form sent to it
+ * (role, Easy Apply or company portal, date, confirmed or not, and for a portal form the resume that went with it).
+ */
 router.get("/linkedin/companies", authenticate, async (req, res) => {
     try {
-        const JobDone = require("../models/jobDone");
-        const match = { owner: req.rootUser._id, via: { $in: ["linkedin", "naukri", "company", "you"] } };
+        const JobDone = require("../models/jobDone"), JobApplication = require("../models/jobApplication");
+        const { normCompany } = require("../utils/jobs/text");
+        const owner = req.rootUser._id;
+        const match = { owner, via: { $in: ["linkedin", "naukri", "company", "you"] } };
         if (req.query.since === "count") match.at = { $gte: require("../utils/jobs/done").COUNT_FROM };
-        const q = String(req.query.q || "").trim().slice(0, 80);
-        if (q) match.company = { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
-        const isEasy = { $in: ["$via", ["linkedin", "naukri"]] }, sure = { $ne: ["$confirmed", false] };
-        const n = (test) => ({ $sum: { $cond: [test, 1, 0] } });
-        const counts = { easy: n(isEasy), company: n({ $and: [{ $not: [isEasy] }, sure] }), unconfirmed: n({ $and: [{ $not: [isEasy] }, { $not: [sure] }] }) };
-        const group = { $group: { _id: { $toLower: { $trim: { input: "$company" } } }, name: { $first: "$company" }, ...counts, last: { $max: "$at" }, roles: { $push: "$title" } } };
-        const [sum] = await JobDone.aggregate([{ $match: match }, group, { $group: { _id: null, companies: { $sum: 1 }, easy: { $sum: "$easy" }, company: { $sum: "$company" }, unconfirmed: { $sum: "$unconfirmed" } } }]);
-        const totals = { companies: 0, easy: 0, company: 0, unconfirmed: 0, ...(sum || {}) };
-        delete totals._id;
+        const q = String(req.query.q || "").trim().slice(0, 80).toLowerCase();
+        const all = (await JobDone.find(match).select("company title location via url ref confirmed at").sort({ at: -1 }).lean()).filter((d) => !q || String(d.company || "").toLowerCase().includes(q));
+        const groups = new Map();
+        for (const d of all) {
+            const key = normCompany(d.company) || "(none)";
+            if (!groups.has(key)) groups.set(key, { name: String(d.company || "").trim() || "(company not named)", rows: [] });
+            groups.get(key).rows.push(d);
+        }
+        const isEasy = (d) => d.via === "linkedin" || d.via === "naukri", sure = (d) => d.confirmed !== false;
+        const list = [...groups.values()].map((g) => ({ name: g.name, rows: g.rows, easy: g.rows.filter(isEasy).length, company: g.rows.filter((d) => !isEasy(d) && sure(d)).length, unconfirmed: g.rows.filter((d) => !isEasy(d) && !sure(d)).length, last: g.rows[0].at }))
+            .sort((a, b) => new Date(b.last) - new Date(a.last) || a.name.localeCompare(b.name));
+        const totals = { companies: list.length, easy: list.reduce((n, g) => n + g.easy, 0), company: list.reduce((n, g) => n + g.company, 0), unconfirmed: list.reduce((n, g) => n + g.unconfirmed, 0) };
         totals.total = totals.easy + totals.company;
         const w = windowOf(totals.companies, pageParams(req.query, { size: 25, max: 100 }));
-        const rows = await JobDone.aggregate([{ $match: match }, { $sort: { at: -1 } }, group, { $sort: { last: -1, _id: 1 } }, { $skip: w.skip }, { $limit: w.pageSize }]);
+        const shown = list.slice(w.skip, w.skip + w.pageSize);
+        const ids = shown.flatMap((g) => g.rows).filter((d) => d.via === "company" && /^[a-f0-9]{24}$/.test(d.ref)).map((d) => d.ref);
+        const apps = new Map((await JobApplication.find({ owner, _id: { $in: ids } }).select("resumeFileName generatedResume resume status").lean()).map((a) => [String(a._id), a]));
         res.json({
-            companies: rows.map((r) => ({ name: r.name || "(company not named)", easy: r.easy, company: r.company, unconfirmed: r.unconfirmed, total: r.easy + r.company, last: r.last, roles: [...new Set(r.roles.filter(Boolean))].slice(0, 5) })),
+            companies: shown.map((g) => ({
+                name: g.name, easy: g.easy, company: g.company, unconfirmed: g.unconfirmed, total: g.easy + g.company, last: g.last,
+                roles: [...new Set(g.rows.map((d) => d.title).filter(Boolean))].slice(0, 5),
+                forms: g.rows.map((d) => {
+                    const a = d.via === "company" ? apps.get(d.ref) : null;
+                    return { id: String(d._id), title: d.title, location: d.location, via: d.via, at: d.at, confirmed: d.confirmed !== false, link: d.url,
+                        applicationId: a ? String(a._id) : "", resumeFileName: a ? a.resumeFileName || "" : "", resumeTailored: Boolean(a && a.generatedResume), hasResume: Boolean(a && (a.generatedResume || a.resume)) };
+                })
+            })),
             totals, page: w.page, pages: w.pages
         });
     } catch (e) { fail(res, e, "Could not load the companies."); }

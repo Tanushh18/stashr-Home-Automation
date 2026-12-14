@@ -51,7 +51,7 @@ const DEFAULT_PROFILE = {
     currentlyEmployed: true,
     headline: "Backend Developer @ CashKaro | AI/ML & Data Analytics | B.Tech CSE (AI & ML), VIT Bhopal | Microsoft AI-102 certified",
     // Cities you are in or can commute to every day (a "based in X?" question is Yes for these).
-    homeArea: ["gurugram", "gurgaon", "delhi ncr", "ncr", "delhi", "new delhi", "haryana", "india", "noida", "faridabad"],
+    homeArea: ["gurugram", "gurgaon", "delhi ncr", "ncr", "delhi", "new delhi", "haryana", "india", "noida", "faridabad", "bengaluru", "bangalore", "karnataka"],
     // Years of hands-on use per skill. A skill on the resume counts as 1 year (the resume's work and projects); one that is not is 0.
     skillYears: {
         python: 2, sql: 1, "machine learning": 2, ml: 2, ai: 1, "artificial intelligence": 1, "data analysis": 1, "data analytics": 1, eda: 1,

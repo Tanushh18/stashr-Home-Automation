@@ -764,6 +764,13 @@ export const getCompanySiteJobs = (show = "") => instance.get("/linkedin/externa
 export const companySiteJobAction = (id, action) => instance.post(`/linkedin/external/${encodeURIComponent(id)}`, { action }).then((r) => r.data);
 export const getLearningData = () => instance.get("/linkedin/learning", { timeout: 30000 }).then((r) => r.data);
 export const getAppliedCompanies = (params) => instance.get("/linkedin/companies", { params, timeout: 30000 }).then((r) => r.data);
+/** The resume that went with one company-portal application, opened in a new tab (format "tex" gives the LaTeX source). */
+export const openApplicationResume = async (applicationId, format = "pdf") => {
+  const r = await instance.get(`/jobs/applications/${applicationId}/resume`, { params: format === "tex" ? { format: "tex", inline: 1 } : { inline: 1 }, responseType: "blob", timeout: 30000 });
+  const url = URL.createObjectURL(r.data);
+  window.open(url, "_blank", "noopener");
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
+};
 export const getAppliedJobs = (params) => instance.get("/linkedin/applied", { params, timeout: 30000 }).then((r) => r.data);
 export const getLinkedInJobs = (params) => instance.get("/linkedin/jobs", { params, timeout: 30000 }).then((r) => r.data);
 export const saveCompanyApplySettings = (body) => instance.put("/linkedin/company-settings", body).then((r) => r.data);

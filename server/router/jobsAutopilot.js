@@ -36,6 +36,8 @@ const JobApplication = require("../models/jobApplication");
 const JobSource = require("../models/jobSource");
 const JobAutopilotSettings = require("../models/jobAutopilotSettings");
 const CandidateResume = require("../models/candidateResume");
+const GeneratedResume = require("../models/generatedResume");
+const resumeBuilder = require("../utils/jobs/resumeBuilder");
 const Reminder = require("../models/reminder");
 const LiQuestion = require("../models/liQuestion");
 const HomeDevice = require("../models/homeDevice");
@@ -58,6 +60,28 @@ async function workerResume(owner, id) {
     const data = bytesOf(r.data), real = fileSha(data);
     if (r.sha256 !== real) await CandidateResume.updateOne({ _id: r._id }, { $set: { sha256: real } });
     return { ...r, data, sha256: real };
+}
+/**
+ * The resume sent with ONE application: written for that job from your saved resume data (utils/jobs/resumeBuilder.js) the first
+ * time it is needed, then kept, so the file approved on the review page is the file uploaded and the one you can open later.
+ * No saved resume data, or any failure: the uploaded resume the matcher picked.
+ */
+async function resumeForApp(owner, a) {
+    try {
+        const have = await GeneratedResume.findOne({ owner, application: a._id }).select("+data fileName mime sha256 size kind").lean();
+        if (have) return { ...have, data: bytesOf(have.data) };
+        const s = await discovery.settingsOf(owner);
+        if (!s.resumeSource || !s.resumeSource.name) throw Object.assign(new Error("no source"), { quiet: true });
+        const p = a.posting ? await JobPosting.findById(a.posting).select("description").lean() : null;
+        const built = resumeBuilder.buildFor(s.resumeSource, { title: a.title, company: a.company, description: (p && p.description) || "" });
+        const data = await resumeBuilder.renderPdf(built.resume);
+        const doc = await GeneratedResume.findOneAndUpdate({ owner, application: a._id }, { $setOnInsert: { owner, application: a._id, company: a.company, title: a.title, category: built.category, matched: built.matched, fileName: resumeBuilder.fileNameFor(built.resume, { company: a.company }), mime: "application/pdf", kind: "pdf", size: data.length, sha256: fileSha(data), data, latex: resumeBuilder.renderLatex(built.resume) } }, { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }).select("+data fileName mime sha256 size kind").lean();
+        await JobApplication.updateOne({ _id: a._id, owner }, { $set: { generatedResume: doc._id, resumeFileName: doc.fileName } });
+        return { ...doc, data: bytesOf(doc.data) };
+    } catch (e) {
+        if (!e.quiet) console.warn(`[jobs] tailored resume failed for ${a._id}: ${e.message}`);
+        return a.resume ? workerResume(owner, a.resume) : null;
+    }
 }
 const li = require("../utils/linkedin");
 const brain = require("../utils/liBrain");
@@ -99,7 +123,7 @@ const workerAuth = async (req, res, next) => {
 const settingsOut = (s) => ({ mode: s.mode, autoSubmitEnabled: s.autoSubmitEnabled, autoAcceptPrivacyConsent: s.autoAcceptPrivacyConsent, dailyLimit: s.dailyLimit, minScore: s.minScore, autoQueue: s.autoQueue, leaveBlockedSites: s.leaveBlockedSites !== false, blockedSites: s.blockedSites || [], applyOn: s.applyOn || "tablet", importLinkedIn: s.importLinkedIn !== false, discovery: s.discovery, preferences: s.preferences, weights: s.weights, resumeCategories: s.resumeCategories, worker: s.worker });
 const appOut = (a, full = false) => ({
     id: String(a._id), posting: a.posting ? String(a.posting) : null, company: a.company, title: a.title, location: a.location, country: a.country, url: a.url, applyUrl: a.applyUrl, ats: a.ats, source: a.source,
-    status: a.status, statusAt: a.statusAt, mode: a.mode, matchScore: a.matchScore, matchWhy: a.matchWhy, resumeFileName: a.resumeFileName, attempts: a.attempts,
+    status: a.status, statusAt: a.statusAt, mode: a.mode, matchScore: a.matchScore, matchWhy: a.matchWhy, resumeFileName: a.resumeFileName, resumeGenerated: Boolean(a.generatedResume), attempts: a.attempts,
     appliedAt: a.appliedAt, followUpAt: a.followUpAt, nextAction: a.nextAction, error: a.error || null, createdAt: a.createdAt, updatedAt: a.updatedAt,
     progress: full ? a.progress : { step: a.progress && a.progress.step, filled: a.progress && a.progress.filled, required: a.progress && a.progress.required, missingRequired: (a.progress && a.progress.missingRequired || []).length },
     ...(full ? { pendingQuestions: a.pendingQuestions, approval: a.approval, submission: a.submission, emails: a.emails, logs: a.logs, notes: a.notes, lease: a.lease } : {})
@@ -275,6 +299,66 @@ router.get("/jobs/resumes/:id/file", authenticate, idCheck, async (req, res) => 
         if (!r) return res.status(404).json({ error: "Unknown resume." });
         res.set("Content-Type", r.mime).set("Content-Disposition", `attachment; filename="${r.fileName.replace(/"/g, "")}"`).send(Buffer.from(r.data.buffer || r.data));
     } catch (e) { fail(res, e, "Could not send the file."); }
+});
+
+/* ───────── your resume data, and the resume written for each application ───────── */
+const clip = (v, n) => String(v == null ? "" : v).slice(0, n);
+const arr = (v, n = 30) => (Array.isArray(v) ? v.slice(0, n) : []);
+/** Only the known fields, bounded: what the builder reads. */
+function cleanSource(b) {
+    const o = {
+        name: clip(b.name, 80), tagline: clip(b.tagline, 200), location: clip(b.location, 250), phone: clip(b.phone, 30), email: clip(b.email, 120),
+        links: arr(b.links, 8).map((l) => ({ label: clip(l.label, 30), url: clip(l.url, 300) })),
+        summary: clip(b.summary, 1200), summaries: Object.fromEntries(Object.entries(b.summaries || {}).slice(0, 8).map(([k, v]) => [clip(k, 20), clip(v, 1200)])),
+        taglines: Object.fromEntries(Object.entries(b.taglines || {}).slice(0, 8).map(([k, v]) => [clip(k, 20), clip(v, 200)])),
+        experience: arr(b.experience, 12).map((e) => ({ title: clip(e.title, 120), org: clip(e.org, 120), date: clip(e.date, 60), note: clip(e.note, 120), bullets: arr(e.bullets, 8).map((x) => clip(x, 400)) })),
+        projects: arr(b.projects, 12).map((p) => ({ title: clip(p.title, 160), stack: clip(p.stack, 200), link: p.link && p.link.url ? { label: clip(p.link.label, 30), url: clip(p.link.url, 300) } : null, bullets: arr(p.bullets, 8).map((x) => clip(x, 400)) })),
+        education: b.education ? { title: clip(b.education.title, 200), score: clip(b.education.score, 60), place: clip(b.education.place, 160), coursework: clip(b.education.coursework, 400), school: arr(b.education.school, 4).map((x) => ({ level: clip(x.level, 60), place: clip(x.place, 160), score: clip(x.score, 30) })) } : null,
+        skills: arr(b.skills, 12).map((r) => ({ label: clip(r.label, 40), items: arr(r.items, 40).map((x) => clip(x, 40)) })),
+        certifications: arr(b.certifications, 12).map((c) => ({ name: clip(c.name, 200), date: clip(c.date, 40), url: clip(c.url, 300) }))
+    };
+    return o;
+}
+router.get("/jobs/resume-source", authenticate, async (req, res) => {
+    try { const s = await discovery.settingsOf(req.rootUser._id); res.json({ source: s.resumeSource || null }); } catch (e) { fail(res, e, "Could not load the resume data."); }
+});
+router.put("/jobs/resume-source", authenticate, writeLimiter, uploadJson, async (req, res) => {
+    try {
+        const src = cleanSource(req.body || {});
+        if (!src.name || !src.experience.length || !src.skills.length) return res.status(400).json({ error: "The resume data needs a name, experience and skills." });
+        await discovery.settingsOf(req.rootUser._id);
+        await JobAutopilotSettings.updateOne({ owner: req.rootUser._id }, { $set: { resumeSource: src } });
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, "Could not save the resume data."); }
+});
+/** A preview for a pasted job (title, company, description): the resume that would be sent, as PDF (default) or LaTeX (?format=tex). */
+router.post("/jobs/resume-source/preview", authenticate, writeLimiter, uploadJson, async (req, res) => {
+    try {
+        const s = await discovery.settingsOf(req.rootUser._id), b = req.body || {};
+        if (!s.resumeSource) return res.status(404).json({ error: "Save your resume data first." });
+        const built = resumeBuilder.buildFor(s.resumeSource, { title: clip(b.title, 200), company: clip(b.company, 120), description: clip(b.description, 20000) });
+        if (req.query.format === "tex") return res.set("Content-Type", "text/plain; charset=utf-8").send(resumeBuilder.renderLatex(built.resume));
+        res.set("Content-Type", "application/pdf").set("X-Resume-Category", built.category).set("X-Resume-Matched", encodeURIComponent(built.matched.join(", "))).send(await resumeBuilder.renderPdf(built.resume));
+    } catch (e) { fail(res, e, "Could not write the resume."); }
+});
+/** The resume that went with this application: the one written for it, else the uploaded one. ?format=tex gives the LaTeX; ?inline=1 opens it. */
+router.get("/jobs/applications/:id/resume", authenticate, idCheck, async (req, res) => {
+    try {
+        const owner = req.rootUser._id;
+        const a = await JobApplication.findOne({ _id: req.params.id, owner }).select("resume generatedResume").lean();
+        if (!a) return res.status(404).json({ error: "Unknown application." });
+        const disp = req.query.inline ? "inline" : "attachment";
+        if (a.generatedResume) {
+            const g = await GeneratedResume.findOne({ _id: a.generatedResume, owner }).select("+data +latex fileName mime").lean();
+            if (g) {
+                if (req.query.format === "tex") return res.set("Content-Type", "text/plain; charset=utf-8").set("Content-Disposition", `${disp}; filename="${g.fileName.replace(/\.pdf$/, ".tex")}"`).send(g.latex || "");
+                return res.set("Content-Type", g.mime).set("Content-Disposition", `${disp}; filename="${g.fileName}"`).send(bytesOf(g.data));
+            }
+        }
+        const r = a.resume ? await CandidateResume.findOne({ _id: a.resume, owner }).select("+data fileName mime").lean() : null;
+        if (!r) return res.status(404).json({ error: "No resume was attached to this application yet." });
+        res.set("Content-Type", r.mime).set("Content-Disposition", `${disp}; filename="${r.fileName.replace(/"/g, "")}"`).send(bytesOf(r.data));
+    } catch (e) { fail(res, e, "Could not send the resume."); }
 });
 
 /* ───────── sources & discovery ───────── */
@@ -545,7 +629,7 @@ router.post("/jobs/worker/claim", workerLimiter, workerAuth, async (req, res) =>
         const a = await apps.claim(wOwner(req), req.worker.id, { ats: Array.isArray((req.body || {}).ats) ? req.body.ats : null, id });
         if (!a) return res.json({ application: null });
         const p = a.posting ? await JobPosting.findById(a.posting).select("title company location country description workplace").lean() : null;
-        const r = a.resume ? await workerResume(wOwner(req), a.resume) : null;
+        const r = await resumeForApp(wOwner(req), a);
         res.json({ application: { id: String(a._id), status: a.status, applyUrl: a.applyUrl, url: a.url, ats: a.ats, company: a.company, title: a.title, location: a.location, country: a.country || (p && p.country) || "", mode: a.mode, attempts: a.attempts, approval: a.approval || null, reviewHash: a.progress && a.progress.reviewHash },
             resume: r ? { id: String(r._id), fileName: r.fileName, sha256: r.sha256, size: r.size, kind: r.kind } : null });
     } catch (e) { fail(res, e, "Claim failed."); }
@@ -553,8 +637,8 @@ router.post("/jobs/worker/claim", workerLimiter, workerAuth, async (req, res) =>
 router.get("/jobs/worker/applications/:id/resume", workerLimiter, workerAuth, idCheck, async (req, res) => {
     try {
         const a = await apps.leased(wOwner(req), req.params.id, req.worker.id);
-        if (!a.resume) return res.status(404).json({ error: "No resume uploaded on the website." });
-        const r = await workerResume(wOwner(req), a.resume);
+        const r = await resumeForApp(wOwner(req), a);
+        if (!r) return res.status(404).json({ error: "No resume uploaded on the website." });
         if (!r) return res.status(404).json({ error: "The resume was deleted." });
         res.set("Content-Type", r.mime).set("X-Resume-Sha256", r.sha256).set("X-Resume-Name", encodeURIComponent(r.fileName)).send(r.data);
     } catch (e) { fail(res, e, "Could not send the resume."); }
