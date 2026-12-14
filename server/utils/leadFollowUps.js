@@ -43,7 +43,7 @@ async function ensureDigest(owner, key, now = Date.now()) {
     return Reminder.create({
         owner, status: "scheduled", step: "ready", contact: c.key, name: c.name, phone: c.phone, kind: "reminder",
         title: `Lead follow-ups: ${monthName(key)}`, text: "The list of this month's lead follow-ups (made when it is sent).",
-        dueAt: new Date(nine > now ? nine : now + 2 * 60000), digestMonth: key, createdBy: "Leads app", via: "leads-app"
+        dueAt: new Date(nine > now ? nine : now + 2 * 60000), digestMonth: key, purpose: "lead-follow-up", createdBy: "Leads app", via: "leads-app"
     });
 }
 
@@ -62,7 +62,7 @@ async function setFollowUp(owner, lead, at, note, by, now = Date.now()) {
     if (due.error) return { error: due.error };
     const name = lead.name || lead.phone;
     const r = await reminders.createScheduled(owner, {
-        contact: "shineone", leadIds: [String(lead._id)], withLead: true, kind: "task",
+        contact: "shineone", leadIds: [String(lead._id)], withLead: true, kind: "task", purpose: "lead-follow-up",
         title: `Follow up: ${name}`.slice(0, 120), text: text || `Call ${name} back today.`, when: asText(due.dueAt)
     }, `${by} (Leads app)`, "leads-app", now);
     if (r.error) return { error: r.error };

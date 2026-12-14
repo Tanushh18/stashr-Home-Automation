@@ -46,7 +46,7 @@ const leadOut = (l, banners) => ({
     banner: (l.banner && banners && banners.get(l.banner)) || "",
     id: String(l._id), name: l.name || "", phone: l.phone || "", alternatePhones: l.alternatePhones || [], category: l.category || "",
     status: l.status || "", requirement: l.requirement || "", address: l.address || "", budget: l.budget || "", notes: l.notes || "",
-    origin: l.origin || "", plot: l.plotInFarukhNagar || "", email: l.email || "", info: l.info || "",
+    origin: l.origin || "", sourceType: require("../utils/leadSourceType").leadSourceType(l.origin), plot: l.plotInFarukhNagar || "", email: l.email || "", info: l.info || "",
     followUpAt: l.followUpAt || null, followUpNote: l.followUpNote || "",
     updatedByName: l.updatedByName || "", statusUpdatedAt: l.statusUpdatedAt || null, whatsappSentAt: l.whatsappSentAt || null,
     createdAt: l.createdAt, updatedAt: l.updatedAt
@@ -309,8 +309,11 @@ router.post("/api/shine/leads/follow-up", adminLimiter, ...admin, async (req, re
         const by = req.rootUser.name || req.rootUser.email || "Stashr";
         const leads = await Lead.find({ _id: { $in: ids } });
         const done = [], failed = [];
+        const notesByLead = b.notesByLead && typeof b.notesByLead === "object" && !Array.isArray(b.notesByLead) ? b.notesByLead : {};
         for (const lead of leads) {
-            const r = await fu.setFollowUp(owner, lead, clean(b.at, 40), clean(b.note, 300), by);
+            const id = String(lead._id);
+            const note = Object.prototype.hasOwnProperty.call(notesByLead, id) ? clean(notesByLead[id], 300) : clean(b.note, 300);
+            const r = await fu.setFollowUp(owner, lead, clean(b.at, 40), note, by);
             if (r.error) { failed.push({ id: String(lead._id), error: r.error }); if (failed.length === 1 && leads.length === 1) break; continue; }
             lead.editedAt = new Date();
             await lead.save();
