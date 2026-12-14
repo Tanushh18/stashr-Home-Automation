@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { getCompanyApplication, editCompanyApplication, approveCompanyApplication } from "../../api/client";
+import { getCompanyApplication, editCompanyApplication, approveCompanyApplication, openApplicationResume } from "../../api/client";
 import { Skeleton } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
 
@@ -51,7 +51,7 @@ export default function CompanyApplicationDetail({ id, onChanged }) {
       <dl className="job-facts">
         <div><dt>Company</dt><dd>{a.company}</dd></div>
         <div><dt>Location</dt><dd>{a.location || "—"}</dd></div>
-        <div><dt>Resume used</dt><dd>{a.resumeFileName || "—"}{progress.resumeUploaded ? " ✓ attached" : ""}</dd></div>
+        <div><dt>Resume used</dt><dd>{a.resumeFileName || "—"}{progress.resumeUploaded ? " ✓ attached" : ""}{a.resumeFileName ? (<>{" "}<button type="button" className="rd-btn" onClick={() => openApplicationResume(a.id, "pdf").catch((e) => toast.error(errorMessage(e, "Could not open the resume.")))}>View PDF</button>{a.resumeGenerated ? (<>{" "}<button type="button" className="rd-btn" onClick={() => openApplicationResume(a.id, "tex").catch((e) => toast.error(errorMessage(e, "Could not open the LaTeX.")))}>LaTeX</button></>) : null}</>) : null}</dd></div>
         <div><dt>Match score</dt><dd>{a.matchScore ?? "—"}</dd></div>
         <div><dt>Site</dt><dd>{a.ats} · found on {a.source}</dd></div>
         <div><dt>Submitted</dt><dd>{when(submission.intentAt)}</dd></div>

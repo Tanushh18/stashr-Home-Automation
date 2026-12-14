@@ -92,7 +92,8 @@ function factAnswer(f, p) {
     const has = (list, name) => (list || []).some((x) => lower(x).includes(name) || name.includes(lower(x)));
     let m;
     if (/country (of (your )?(current )?residence|where you (currently )?(reside|live))|current country|where do you (currently )?reside|countr(y|ies)( or countries)? you anticipate working/.test(l)) return p.country;
-    if ((m = l.match(/^are you (currently )?(living|located|based|residing) in (the )?(.+?)\?/))) return (p.homeArea || []).some((c) => m[4].includes(c)) ? "Yes" : "No";
+    if ((m = l.match(/^(?:are you (?:currently )?(?:living|located|based|residing|staying)|do you (?:currently )?(?:live|reside|stay)) in (the )?(.+?)\?/))) return (p.homeArea || []).some((c) => m[2].includes(c)) ? "Yes" : "No";
+    if (/^do you (currently )?(live|reside|stay) (here|nearby|locally|in (this|the same) (city|area|location))\b/.test(l)) return "Yes";
     if ((m = l.match(/^have you (ever )?(been employed|worked|previously worked)( (by|at|for)) (.+?)( before| previously| in the past)?( or (an? |any of its )?[a-z ]*affiliates?)?\?/)) && p.employers) return has(p.employers, m[5].trim()) ? "Yes" : "No";
     if (/opt[- ]?in.*(whatsapp|sms|text message|marketing)/.test(l)) return "No";
     if (/^(school|university|college)( name)?$/.test(l)) return p.university;

@@ -56,7 +56,13 @@ const MORE_SOURCES = [
     // The tablet cannot open this form yet, so its matches are listed for you.
     { type: "smartrecruiters", board: "Swiggy", company: "Swiggy" }
 ];
-const SOURCES_VERSION = 9;
+// 14 Dec 2026: boards checked live that list jobs in India (the first number is how many), added to every account.
+const FRESHER_SOURCES = [
+    ...["anaplan", "zenoti", "nice", "five9", "roblox", "6sense", "zuora", "flexport", "mixpanel", "braze", "duolingo", "fastly", "scaleai", "salesloft"].map((board) => ({ type: "greenhouse", board, company: board === "6sense" ? "6sense" : board.charAt(0).toUpperCase() + board.slice(1) })),
+    ...[["harvey", "Harvey"], ["temporal", "Temporal"], ["zapier", "Zapier"]].map(([board, company]) => ({ type: "ashby", board, company })),
+    { type: "workday", url: "https://accenture.wd103.myworkdayjobs.com/AccentureCareers", company: "Accenture", searchText: "India" }
+];
+const SOURCES_VERSION = 10;
 const addSources = async (owner, list) => { for (const d of list) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {}); };
 
 async function settingsOf(owner) {
@@ -64,11 +70,11 @@ async function settingsOf(owner) {
     if (!s) {
         s = await JobAutopilotSettings.findOneAndUpdate({ owner }, { $setOnInsert: { owner } }, { upsert: true, returnDocument: "after" });
         // A new account starts with the default feeds (they can be switched off or removed on the website).
-        await addSources(owner, [...DEFAULT_SOURCES, ...MORE_SOURCES]);
+        await addSources(owner, [...DEFAULT_SOURCES, ...MORE_SOURCES, ...FRESHER_SOURCES]);
         s.sourcesVersion = SOURCES_VERSION;
         await s.save();
     } else if ((s.sourcesVersion || 0) < SOURCES_VERSION) {
-        await addSources(owner, MORE_SOURCES);
+        await addSources(owner, [...MORE_SOURCES, ...FRESHER_SOURCES]);
         // Once: jobs outside India are wanted too (your instruction of 13 Dec 2026).
         await JobAutopilotSettings.updateOne({ owner }, { $set: { sourcesVersion: SOURCES_VERSION }, ...((s.sourcesVersion || 0) < 7 ? { $addToSet: { "preferences.countries": "anywhere" } } : {}) });
         // Once: more openings are queued, from a match of 45 instead of 55 (13 Dec 2026: "apply to as many as show up").
@@ -106,6 +112,22 @@ function roleFits(title, roles) {
     });
 }
 
+/**
+ * An opening for a fresher, whatever its title: the title or the first lines of the description say so (fresher, entry level, new grad,
+ * graduate / campus / trainee, "0-1 years", 2025 / 2026 batch), it is a technical role, and it asks for at most one year. Pure.
+ */
+const FRESHER_SIGNAL = /\b(freshers?|entry[- ]level|new[- ]?grads?|recent graduates?|graduate (engineer|program|trainee|role)|campus|trainee|apprentice|early career|early talent|junior|associate (software|engineer|developer|analyst|data)|(software|engineer|developer) i\b|sde[- ]?(1|i)\b|0\s*(-|to|–)\s*[12]\s*(years?|yrs?)|(2025|2026|2027) (batch|graduates?|passouts?)|no (prior )?experience (is )?(required|needed))\b/i;
+const TECH_ROLE = /\b(engineer|developer|programmer|analyst|scientist|sde|software|data|machine learning|ml|ai|python|backend|full[- ]?stack|devops|cloud|qa|test|automation|research|technology|technical|support engineer|trainee)\b/i;
+const NOT_TECH = /\b(sales|account executive|business development|recruiter|talent acquisition|marketing|customer success|hr\b|human resources|finance|accountant|legal|counsel|content writer|designer)\b/i;
+function fresherOpening(p) {
+    const title = String(p.title || ""), head = String(p.description || "").slice(0, 1500);
+    if (NOT_TECH.test(title) || !TECH_ROLE.test(title)) return false;
+    if (/\b(senior|sr\.?|lead|principal|staff|manager|director|architect|head of|vp)\b/i.test(title)) return false;
+    const yrs = [...`${title} ${head}`.matchAll(/(\d{1,2})\s*\+?\s*(?:-|to|–)?\s*(\d{1,2})?\s*(?:years?|yrs?)\b/gi)].map((m) => Number(m[1]));
+    if (yrs.length && Math.min(...yrs) > 1) return false;
+    return FRESHER_SIGNAL.test(title) || FRESHER_SIGNAL.test(head);
+}
+
 /** Does a posting fit the preferences at all (before scoring)? -> "" or the reason it was left out. */
 function prefilter(p, prefs, maxAgeDays, now = Date.now()) {
     const title = lower(p.title);
@@ -113,7 +135,7 @@ function prefilter(p, prefs, maxAgeDays, now = Date.now()) {
     if ((prefs.excludedCompanies || []).some((c) => c && normCompany(c) === normCompany(p.company))) return "excluded company";
     if (p.postedAt && now - new Date(p.postedAt).getTime() > maxAgeDays * 86400000) return "too old";
     if ((prefs.countries || []).length && elsewhere(p.location, prefs.countries, p.title)) return `outside your countries (${p.location})`;
-    if (!roleFits(p.title, prefs.targetRoles)) return "title is not a target role";
+    if (!roleFits(p.title, prefs.targetRoles) && !fresherOpening(p)) return "title is not a target role";
     if ((prefs.workplaces || []).length && p.workplace !== "unknown" && !prefs.workplaces.includes(p.workplace)) return `${p.workplace} not wanted`;
     if ((prefs.employmentTypes || []).length && p.employmentType && !prefs.employmentTypes.some((t) => lower(p.employmentType).includes(lower(t)))) return "employment type";
     return "";
@@ -307,4 +329,4 @@ async function addFromLinkedIn(owner, j, { candidate, settings } = {}) {
           $setOnInsert: { owner, source: "linkedin", sourceJobId: p.sourceJobId, discoveredAt: new Date() } }, { upsert: true, returnDocument: "after" });
 }
 
-module.exports = { elsewhere, roleFits, DEFAULT_SOURCES, MORE_SOURCES, settingsOf, prefilter, scorePosting, runSource, runDue, rescore, search, addManual, addFromLinkedIn, isCareerPortal };
+module.exports = { elsewhere, roleFits, fresherOpening, FRESHER_SOURCES, DEFAULT_SOURCES, MORE_SOURCES, settingsOf, prefilter, scorePosting, runSource, runDue, rescore, search, addManual, addFromLinkedIn, isCareerPortal };
