@@ -102,7 +102,8 @@ async function pickBest(owner, rows, now = Date.now()) {
         const st = stat[a.ats || "custom"] || { ok: 0, bad: 0 };
         const rate = (st.ok + 1) / (st.ok + st.bad + 2);
         // A form that already came back with questions after their answers arrived goes after the others (never forever: it is released again).
-        return rate * Math.pow(0.5, (a.attempts || 0)) * Math.pow(0.4, a.inputLoops || 0) / (1 + (already.get(a.company) || 0));
+        const home = require("./text").countryOf(a.location || "") === "india" ? 3 : 1;   // India first
+        return home * rate * Math.pow(0.5, (a.attempts || 0)) * Math.pow(0.4, a.inputLoops || 0) / (1 + (already.get(a.company) || 0));
     };
     return rows.map((a) => ({ a, v: score(a) })).sort((x, y) => y.v - x.v || new Date(x.a.updatedAt || 0) - new Date(y.a.updatedAt || 0))[0].a;
 }
@@ -135,7 +136,7 @@ async function dispatchInner(owner, settings, now) {
                 { status: "awaiting_approval", "approval.approvedAt": { $ne: null }, "submission.intentAt": null }
             ],
             $and: [{ $or: [{ tabletSentAt: null }, { tabletSentAt: { $lt: new Date(now - RESEND_MS) } }] }]
-        }).sort({ status: 1, updatedAt: 1 }).limit(40).select("_id company title attempts status ats updatedAt inputLoops").lean();
+        }).sort({ status: 1, updatedAt: 1 }).limit(40).select("_id company title attempts status ats updatedAt inputLoops location").lean();
         return rows.length ? (await pickBest(owner, rows, now)) : null;
     };
     // A job just read from LinkedIn goes before the company boards' line.

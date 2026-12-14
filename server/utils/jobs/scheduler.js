@@ -73,7 +73,9 @@ async function autoQueue(owner, settings, now = Date.now()) {
         return list.map((p, i) => { const c = key(p.company), turn = (had.get(c) || 0) + (seen.get(c) || 0); seen.set(c, (seen.get(c) || 0) + 1); return { p, turn, i }; })
             .sort((a, b) => a.turn - b.turn || a.i - b.i).map((x) => x.p);
     };
-    const best = [...spread(fromLinkedIn.sort(near)), ...spread(fromBoards.sort(near))];
+    // India first (your instruction of 14 Dec 2026): every India job, from either side, before any abroad.
+    const inIndia = (p) => countryOf(p.location || "") === "india";
+    const best = [true, false].flatMap((home) => [fromLinkedIn, fromBoards].flatMap((list) => spread(list.filter((p) => inIndia(p) === home).sort(near))));
     const profile = require("./profile");
     const resumes = await profile.resumeList(owner);
     // At most a few forms per company per day, counting those already in line.
@@ -122,6 +124,8 @@ async function tickOnce(now) {
             if (await require("../homeAutomation").claim(`jobs-clear-waiting-14dec:${s.owner}`)) console.log("[jobs] waiting cleared:", JSON.stringify(await apps.clearWaiting(s.owner, now)));
             if (await require("../homeAutomation").claim(`jobs-purge-14dec:${s.owner}`)) console.log("[jobs] old forms deleted:", await apps.purgeOld(s.owner, now));
             await apps.reviveQuestions(s.owner);
+            // Once: the waiting line is built again with India first (14 Dec 2026).
+            if (await require("../homeAutomation").claim(`jobs-india-first-14dec:${s.owner}`)) console.log("[jobs] line emptied to put India first:", await apps.refreshLine(s.owner));
             // Once, after the change of countries (14 Dec 2026): the waiting line is built again.
             if ((s.sourcesVersion || 0) >= 14 && await require("../homeAutomation").claim(`jobs-refresh-14dec:${s.owner}`)) console.log("[jobs] line emptied to fill again:", await apps.refreshLine(s.owner));
             if (await require("../homeAutomation").claim(`jobs-revive-14dec:${s.owner}`)) console.log("[jobs] tried again:", await apps.reviveFailed(s.owner, now));

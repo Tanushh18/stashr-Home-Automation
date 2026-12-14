@@ -931,8 +931,10 @@ async function askNext(owner) {
     const formOf = (q) => forms.find((a) => (a.pendingQuestions || []).some((p) => String(p.questionId) === String(q._id)));
     waiting.sort((a, b) => Boolean(formOf(b)) - Boolean(formOf(a)) || (b.jobs || []).length - (a.jobs || []).length || new Date(a.createdAt) - new Date(b.createdAt));
     for (const q of waiting) {
-        // The models get their turn first: a new question goes to you only once they have tried it (or after ten minutes).
-        if (!q.autoResolvingAt && Date.now() - new Date(q.createdAt).getTime() < 10 * 60000 && !formOf(q)) continue;
+        // The models get their turn first: a question goes to you only once they have failed it (the sweep then sets its next try
+        // hours ahead), or after ten minutes without them.
+        const failed = q.autoResolvingAt && new Date(q.autoResolvingAt).getTime() > Date.now() + 60000;
+        if (!failed && Date.now() - new Date(q.createdAt).getTime() < 10 * 60000) continue;
         const form = formOf(q);
         if (form) { if (await askInTelegram(owner, q, form, "A company application needs your answer", { blocking: true })) return true; continue; }
         const job = await LiJob.findOne({ _id: { $in: q.jobs || [] } }).select("title company").lean()

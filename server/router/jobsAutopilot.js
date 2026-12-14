@@ -653,10 +653,9 @@ wroute("answers", async (req, owner, id, worker, b) => {
     const s = await discovery.settingsOf(owner);
     const r = await fieldAnswers.answerFields(owner, { fields: Array.isArray(b.fields) ? b.fields : [], job: { title: a.title, company: a.company, country: a.country, location: a.location, description: a.posting ? ((await JobPosting.findById(a.posting).select("description").lean()) || {}).description : "" }, overrides: a.overrides, settings: s });
     await apps.keepAnswers(a, r.answers);
-    // Questions only you can answer go to Telegram (the same flow as LinkedIn's), without holding the worker up.
+    // The models try first, in the background; only what they cannot answer is put to you (askNext, at the end of the sweep).
     // The slow ones are parked: the local models answer them in the background while the tablet goes on to the next form.
     if (r.pending.length) { try { li.schedulePendingQuestionSweep(owner); } catch { /* the minute tick retries */ } }
-    if (r.pending.length) (async () => { for (const q of r.pending) { try { await li.askInTelegram(owner, { _id: q.questionId }, { title: a.title, company: a.company }, "A job application needs your answer"); } catch { /* optional */ } } })();
     return r;
 });
 // The page's buttons, for the model to choose from when the tablet's own rules cannot (utils/jobs/nav.js).
