@@ -654,6 +654,8 @@ wroute("answers", async (req, owner, id, worker, b) => {
     const r = await fieldAnswers.answerFields(owner, { fields: Array.isArray(b.fields) ? b.fields : [], job: { title: a.title, company: a.company, country: a.country, location: a.location, description: a.posting ? ((await JobPosting.findById(a.posting).select("description").lean()) || {}).description : "" }, overrides: a.overrides, settings: s });
     await apps.keepAnswers(a, r.answers);
     // Questions only you can answer go to Telegram (the same flow as LinkedIn's), without holding the worker up.
+    // The slow ones are parked: the local models answer them in the background while the tablet goes on to the next form.
+    if (r.pending.length) { try { li.schedulePendingQuestionSweep(owner); } catch { /* the minute tick retries */ } }
     if (r.pending.length) (async () => { for (const q of r.pending) { try { await li.askInTelegram(owner, { _id: q.questionId }, { title: a.title, company: a.company }, "A job application needs your answer"); } catch { /* optional */ } } })();
     return r;
 });
@@ -665,7 +667,9 @@ wroute("navigate", async (req, owner, id, worker, b) => {
 wroute("progress", async (req, owner, id, worker, b) => apps.progress(owner, id, worker, b));
 wroute("review", async (req, owner, id, worker, b) => {
     const s = await discovery.settingsOf(owner);
-    return apps.reachedReview(owner, id, worker, { fields: Array.isArray(b.fields) ? b.fields.slice(0, 150) : [], answerBlockers: Array.isArray(b.answerBlockers) ? b.answerBlockers.slice(0, 40).map(String) : [], missingRequired: Array.isArray(b.missingRequired) ? b.missingRequired.slice(0, 40).map(String) : [], validationErrors: Array.isArray(b.validationErrors) ? b.validationErrors.slice(0, 40).map(String) : [], resumeUploaded: Boolean(b.resumeUploaded), resumeSha: String(b.resumeSha || ""), pendingQuestions: Array.isArray(b.pendingQuestions) ? b.pendingQuestions.slice(0, 40).filter((q) => validId(q.questionId)).map((q) => ({ questionId: new mongoose.Types.ObjectId(q.questionId), text: String(q.text || "").slice(0, 300), kind: String(q.kind || ""), options: (q.options || []).slice(0, 30).map(String), reason: String(q.reason || "").slice(0, 120) })) : [], settings: s });
+    const done = await apps.reachedReview(owner, id, worker, { fields: Array.isArray(b.fields) ? b.fields.slice(0, 150) : [], answerBlockers: Array.isArray(b.answerBlockers) ? b.answerBlockers.slice(0, 40).map(String) : [], missingRequired: Array.isArray(b.missingRequired) ? b.missingRequired.slice(0, 40).map(String) : [], validationErrors: Array.isArray(b.validationErrors) ? b.validationErrors.slice(0, 40).map(String) : [], resumeUploaded: Boolean(b.resumeUploaded), resumeSha: String(b.resumeSha || ""), pendingQuestions: Array.isArray(b.pendingQuestions) ? b.pendingQuestions.slice(0, 40).filter((q) => validId(q.questionId)).map((q) => ({ questionId: new mongoose.Types.ObjectId(q.questionId), text: String(q.text || "").slice(0, 300), kind: String(q.kind || ""), options: (q.options || []).slice(0, 30).map(String), reason: String(q.reason || "").slice(0, 120) })) : [], settings: s });
+    tablet.kick(owner);   // a parked form frees the tablet: the next one goes out now
+    return done;
 });
 router.get("/jobs/worker/applications/:id/approval", workerLimiter, workerAuth, idCheck, async (req, res) => {
     try {
