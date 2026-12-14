@@ -774,8 +774,7 @@ export const openApplicationResume = async (applicationId, format = "pdf") => {
 /** A resume written for a job role you type (title, optional company and job text), downloaded as PDF or LaTeX. -> { category, matched } */
 export const downloadRoleResume = async ({ title, company = "", description = "" }, format = "pdf") => {
   const r = await instance.post("/jobs/resume-source/preview", { title, company, description }, { params: format === "tex" ? { format: "tex" } : {}, responseType: "blob", timeout: 60000 });
-  const safe = (x) => String(x || "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
-  const name = `Resume_${safe(title) || "role"}${company ? "_" + safe(company) : ""}.${format === "tex" ? "tex" : "pdf"}`;
+  const name = r.headers["x-resume-file"] || (format === "tex" ? "Resume.tex" : "Resume.pdf");   // your name only, e.g. Tanush_Chawla.pdf
   const url = URL.createObjectURL(r.data);
   const a = document.createElement("a");
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();

@@ -1236,7 +1236,7 @@ describe("routes", () => {
         assert.equal(c.status, 201);
         const claim = await request(app).post("/jobs/worker/claim").set(worker()).send({ id: c.body.application.id });
         assert.equal(claim.body.application.id, c.body.application.id);
-        assert.match(claim.body.resume.fileName, /^Asha_Verma_Zeta/);
+        assert.equal(claim.body.resume.fileName, "Asha_Verma.pdf");   // the name only, never the company
         const bin = (res, cb) => { const ch = []; res.on("data", (d) => ch.push(d)); res.on("end", () => cb(null, Buffer.concat(ch))); };
         const file = await request(app).get(`/jobs/worker/applications/${c.body.application.id}/resume`).set(worker()).buffer(true).parse(bin);
         assert.equal(file.body.subarray(0, 5).toString(), "%PDF-");

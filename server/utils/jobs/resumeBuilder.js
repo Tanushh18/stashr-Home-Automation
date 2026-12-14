@@ -192,6 +192,7 @@ function renderLatex(r) {
     return L.join("\n\n") + "\n";
 }
 
-const fileNameFor = (resume, job = {}) => `${String(resume.name || "Resume").replace(/[^A-Za-z0-9]+/g, "_")}_${String(job.company || "Resume").replace(/[^A-Za-z0-9]+/g, "_").slice(0, 30)}.pdf`.replace(/_+/g, "_");
+/** The file name every portal sees: just your name (Tanush_Chawla.pdf), never the company. Which resume went to which company is kept per application. */
+const fileNameFor = (resume) => `${String(resume.name || "Resume").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "Resume"}.pdf`;
 
 module.exports = { buildFor, renderPdf, renderLatex, familyOf, fileNameFor, inText };
