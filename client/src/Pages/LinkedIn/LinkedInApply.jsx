@@ -94,6 +94,7 @@ function Applied({ type, title }) {
             <li key={j.id}>
               <span><strong>{j.title}</strong><span className="wa-muted">{j.company}{j.location ? ` · ${j.location}` : ""}</span></span>
               <span className="job-applied__meta">
+                {j.forms ? <span className="rd-pill" title="Forms sent to this company in all">{j.forms} form{j.forms === 1 ? "" : "s"} to {j.company}</span> : null}
                 <time className="wa-muted">{fmt(j.at)}</time>
                 {j.confirmed ? null : <span className="rd-pill">Not confirmed</span>}
                 {MAIL_STATUS[j.mail] ? <span className="rd-pill">{MAIL_STATUS[j.mail]}</span> : null}
@@ -374,6 +375,7 @@ export default function LinkedInApply() {
       {tab === "company" ? <>
         {linked ? <Section id="linked-application" title="From Telegram"><CompanyApplicationDetail id={linked} onChanged={load} /></Section> : null}
         <CompanyQueue queue={data.companyQueue} onChanged={load} />
+        <p className="wa-muted"><Link to="/linkedin/companies">Forms sent per company, with the resume that went with each →</Link></p>
         <Applied type="company" title="Company jobs: applied" />
       </> : null}
 

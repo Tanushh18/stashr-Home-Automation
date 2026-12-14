@@ -34,6 +34,8 @@ describe("applied companies", () => {
         const acme = all.body.companies.find((c) => c.name.trim().toLowerCase().startsWith("acme"));
         assert.equal(acme.forms.length, 4, "'Acme Pvt. Ltd.' and 'Acme' are one company; every form sent to it is listed");
         assert.deepEqual(acme.forms.map((f) => f.title).sort(), ["A", "B", "C", "G"]);
+        const applied = await request(app).get("/linkedin/applied").query({ type: "company" }).set("Authorization", `Bearer ${token}`);
+        assert.ok(applied.body.jobs.length >= 3 && applied.body.jobs.every((j) => j.forms === 3), "every row says how many forms its company has had (B, C and G are company forms)");
         assert.equal((await get({ q: "(I)" })).body.totals.companies, 1);
     });
 });
