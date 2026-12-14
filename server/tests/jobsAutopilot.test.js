@@ -985,6 +985,24 @@ describe("the tablet fills company-site forms", () => {
         await LiJobM.deleteMany({ owner });
     });
 
+    test("a form whose answers arrived 3 times and that still asks again is left with you (the tablet never loops on one form)", async () => {
+        await JobApplication.deleteMany({ owner }); await LiQuestion.deleteMany({ owner });
+        const q = await LiQuestion.create({ owner, norm: "loop q", text: "Loop question?", kind: "choice", options: ["Yes", "No"], status: "answered", answer: "Yes", source: "seed" });
+        const a = await ready();
+        await JobApplication.updateOne({ _id: a._id }, { $set: { status: "needs_input", pendingQuestions: [{ questionId: q._id, label: "Loop question?" }], inputLoops: 1 } });
+        await apps.recover(NOW);
+        let now = await JobApplication.findById(a._id).lean();
+        assert.equal(now.status, "ready_to_apply", "the first answers release it");
+        assert.equal(now.inputLoops, 2);
+        await JobApplication.updateOne({ _id: a._id }, { $set: { status: "needs_input", pendingQuestions: [{ questionId: q._id, label: "Loop question?" }], inputLoops: 3 } });
+        await apps.recover(NOW);
+        now = await JobApplication.findById(a._id).lean();
+        assert.equal(now.status, "needs_input", "after 3 loops it stays with you");
+        assert.match(now.nextAction, /3 times/);
+        const rows = [{ _id: 1, company: "A", attempts: 0, status: "ready_to_apply", ats: "x", updatedAt: new Date(1), inputLoops: 2 }, { _id: 2, company: "B", attempts: 0, status: "ready_to_apply", ats: "x", updatedAt: new Date(2), inputLoops: 0 }];
+        assert.equal((await tablet.pickBest(owner, rows, NOW))._id, 2, "one that came back with questions goes after the others");
+    });
+
     test("the next application goes to a free tablet once; busy, offline or outside the hours it waits", async () => {
         await HomeDevice.deleteMany({ owner }); await JobApplication.deleteMany({ owner });
         const a = await ready();

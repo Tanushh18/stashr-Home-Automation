@@ -441,6 +441,8 @@ async function release(owner, id, worker, { reason = "" } = {}) {
 }
 
 /** Expired leases go back in line; an interrupted submit is never retried. Questions you answered release their applications. */
+const MAX_INPUT_LOOPS = 3;
+const LOOP_NOTE = "Its answers arrived 3 times and the form still asked again: check the answers or fill it yourself";
 async function recover(now = Date.now()) {
     const expired = new Date(now);
     // Refused forms saved earlier as "unconfirmed": they were never sent.
@@ -458,21 +460,23 @@ async function recover(now = Date.now()) {
         await JobApplication.updateMany({ status: "failed", statusAt: { $lt: before }, "submission.intentAt": null, "error.category": { $in: ["fill_failed", "crash", "worker_lost"] } }, { $set: { ...again, status: "ready_to_apply", statusAt: new Date(now), attempts: 0, error: null } });
     }
     // Applications waiting for answers you have now given.
-    const waiting = await JobApplication.find({ status: "needs_input" }).select("_id owner pendingQuestions").lean();
+    const waiting = await JobApplication.find({ status: "needs_input" }).select("_id owner pendingQuestions inputLoops").lean();
     let released = 0;
     for (const a of waiting) {
         const ids = (a.pendingQuestions || []).map((q) => q.questionId).filter(Boolean);
         if (!ids.length) continue;   // a required field nothing can answer: it stays with you (refilling it would loop for ever)
         // Only real answers release it: a question that was dismissed would be asked again by the next fill, for ever.
         const answered = await LiQuestion.countDocuments({ _id: { $in: ids }, status: "answered" });
-        if (answered >= ids.length) { await move(a.owner, a._id, "ready_to_apply", "system", { from: "needs_input", extra: { pendingQuestions: [], attempts: 0, nextAction: "Waiting for its turn" }, note: "your answers arrived" }).catch(() => {}); released++; }
+        // The same form came back with questions after their answers arrived three times: it stays with you instead of looping on the tablet.
+        if (answered >= ids.length && (a.inputLoops || 0) >= MAX_INPUT_LOOPS) { await JobApplication.updateOne({ _id: a._id, nextAction: { $ne: LOOP_NOTE } }, { $set: { nextAction: LOOP_NOTE } }); continue; }
+        if (answered >= ids.length) { await move(a.owner, a._id, "ready_to_apply", "system", { from: "needs_input", extra: { pendingQuestions: [], attempts: 0, inputLoops: (a.inputLoops || 0) + 1, nextAction: "Waiting for its turn" }, note: "your answers arrived" }).catch(() => {}); released++; }
     }
     return { submitInterrupted: stuckSubmit.length, requeued: stuck.length, released };
 }
 
 async function setStatus(owner, id, to, { note = "" } = {}) {
     const extra = {};
-    if (to === "ready_to_apply") Object.assign(extra, { attempts: 0, error: null, "approval.approvedAt": null, "approval.approvedHash": "", nextAction: "Waiting for its turn" });
+    if (to === "ready_to_apply") Object.assign(extra, { attempts: 0, inputLoops: 0, error: null, "approval.approvedAt": null, "approval.approvedHash": "", nextAction: "Waiting for its turn" });
     if (to === "submitted") Object.assign(extra, { "submission.outcome": "confirmed_by_you", "submission.confirmedAt": new Date() });
     if (to === "withdrawn") Object.assign(extra, { "lease.worker": "", "lease.until": null });
     const moved = await move(owner, id, to, "user", { extra, note: note || "changed on the website" });
