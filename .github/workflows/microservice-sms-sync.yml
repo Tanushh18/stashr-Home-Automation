@@ -38,7 +38,7 @@ jobs:
 
       - name: Restore persistent fallback signing key
         if: ${{ env.ANDROID_KEYSTORE_BASE64 == '' }}
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.android/debug.keystore
           key: stashr-incoming-sms-debug-keystore-v1
