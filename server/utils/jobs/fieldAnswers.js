@@ -320,6 +320,14 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         }
     }
 
+    // A searched nationality list usually names countries: typing "Indian" leaves it empty, while "India" finds "India" and "Indian" alike.
+    for (let i = 0; i < answers.length; i++) {
+        const a = answers[i];
+        if (a.action !== "fill" || a.kind !== "combobox" || !/nationality|citizen/i.test(a.label) || !/^indian$/i.test(String(a.value))) continue;
+        const f = fields.find((x) => String(x.key || "") === a.key) || {};
+        if (!(f.options || []).some((o) => /^indian$/i.test(String(o).trim()))) answers[i] = { ...a, value: "India" };
+    }
+
     // Questions only you can answer go into the shared answer bank (and to Telegram, by the caller).
     const saved = [];
     if (remember) {
