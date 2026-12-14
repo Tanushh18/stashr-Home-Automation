@@ -29,6 +29,7 @@ const AUTH = /(legally )?(authori[sz]ed|eligible|permitted|entitled) to work|wor
 const SPONSOR = /sponsor|visa\b|immigration/i;
 const LEGAL = /(criminal|convict|felony|misdemeano|\barrest|offen[cs]e|non[- ]?compete|restrictive covenant|non[- ]?solicit|garden leave|government (official|employee)|public official|politically exposed|debarred|security clearance|\b18 years|at least 18|over the age|date of birth|\bage\b|employment agreements?|post[- ]employment|contractual (obligation|restriction)|sanction|export control|embargo|\bofac\b|\bitar\b|\bcitizen(ship)?\b|permanent resident|green card|asylum|refugee)/i;
 const CONSENT = /(consent|i agree|agree to|i accept|accept the|acknowledge|privacy (notice|policy|statement)|data (processing|protection|retention)|terms (and|&) conditions|i certify|i confirm|i declare|attest|true and (accurate|correct)|to the best of my knowledge|gdpr|i have read)/i;
+const ACCEPTS = /^(yes,? )?(i )?(agree|accept|acknowledged?|consent)\b/i;
 const MONEY = /(salary|ctc|compensation|pay\b|remuneration|stipend|package)/i;
 const COVER = /cover ?letter/i;
 const RESUME = /\b(resume|résumé|cv|curriculum vitae)\b/i;
@@ -64,6 +65,8 @@ function categoryOf(f) {
     // A privacy / terms question answered from a list ("I Agree"): the same answer every time, never the AI model's.
     if (CONSENT.test(l) && (f.options || []).some((o) => /^(yes,? )?(i )?(agree|accept|consent|acknowledge)\b/i.test(String(o).trim()))) return "consent";
     if (COVER.test(l)) return "cover_letter_text";
+    // A box whose only choice is "Acknowledged" / "I agree" is a consent, whatever its heading says.
+    if ((f.options || []).length === 1 && ACCEPTS.test(String(f.options[0]).trim())) return "consent";
     if (MONEY.test(l)) return "compensation";
     return "general";
 }
@@ -112,7 +115,8 @@ function locationChoice(f, p) {
     const options = (f.options || []).map(String);
     if (!options.length) return null;
     const pick = (cands) => { for (const c of cands.filter(Boolean)) { const r = fitOptions(String(c), { ...f, options }); if (r && r.ok) return String(r.value); } return null; };
-    if (/\bu\.?s\.? person\b/.test(l)) return options.find((o) => /\bnot\b|\bnon[- ]/i.test(o) && /u\.?s\.?|united states/i.test(o)) || null;
+    // (Some forms give such a question a code for a label: the choices say what it is.)
+    if (/\bu\.?s\.? person\b/.test(l) || options.some((o) => /\bu\.?s\.? person\b/i.test(o))) return options.find((o) => /\bnot\b|\bnon[- ]/i.test(o) && /u\.?s\.?|united states/i.test(o)) || null;
     if (/\bstate\b.*(located|reside|live|based|province)|^state\b|which state/.test(l)) return pick([p.state, "Karnataka", "Delhi"]);
     if (/^(current |present )?(location|city)\b|where (are you|do you) (currently )?(located|live|based)|which city|current location/.test(l)) {
         return pick([p.city, "Bengaluru", "Bangalore", "Gurgaon", "Gurugram", "Haryana", "Karnataka", p.country, "India"]);
@@ -231,7 +235,7 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         const idRaw = category === "general" ? identityAnswer(f, profile) : null;
         const idFit = idRaw ? fitOptions(String(idRaw), f) : null;
         if (idFit && idFit.ok) { answers.push(out(f, { value: String(idFit.value), source: "profile", confidence: 1, verified: true, category: "identity" })); continue; }
-        const locFit = category === "general" || /\bu\.?s\.? person\b/i.test(f.label || "") ? locationChoice(f, profile) : null;
+        const locFit = category === "general" || /\bu\.?s\.? person\b/i.test(`${f.label || ""} ${(f.options || []).join(" ")}`) ? locationChoice(f, profile) : null;
         if (locFit) { answers.push(out(f, { value: locFit, source: "profile", confidence: 1, verified: true, category })); continue; }
         const fact = category === "general" ? factAnswer(f, profile) : null;
         const factFit = fact ? fitOptions(String(fact), f) : null;
@@ -257,7 +261,7 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
             continue;
         }
         if (category === "consent") {
-            const value = f.kind === "checkbox" ? "Yes" : (brain.pickOption("Yes", f.options) || brain.pickOption("I agree", f.options) || null);
+            const value = f.kind === "checkbox" ? "Yes" : (brain.pickOption("Yes", f.options) || brain.pickOption("I agree", f.options) || f.options.find((o) => ACCEPTS.test(String(o).trim())) || null);
             if (!value) { answers.push(out(f, { action: "manual", category, sensitive: true, reason: "Consent wording without a clear accept option." })); autoBlockers.push(`Consent "${f.label}"`); continue; }
             const allowed = Boolean(settings.autoAcceptPrivacyConsent);
             answers.push(out(f, { value, source: "policy", confidence: allowed ? 1 : 0.7, verified: allowed, sensitive: true, category, reason: allowed ? "You allowed privacy / consent boxes to be accepted." : "Filled for your review: automatic submission waits for your OK on consents." }));

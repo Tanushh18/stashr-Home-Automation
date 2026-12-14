@@ -209,3 +209,9 @@ test("the model only ever picks one of the page's options, never flips a yes, an
         assert.equal(asked, 2);
     } finally { ai.run = real; }
 });
+
+test("a lone \"Acknowledged\" choice is a consent", () => {
+    const { categoryOf } = require("../utils/jobs/fieldAnswers");
+    assert.equal(categoryOf({ label: "[Document Policy]", kind: "select", options: ["Acknowledged"] }), "consent");
+    assert.equal(categoryOf({ label: "Preferred team", kind: "select", options: ["Platform"] }), "general");
+});
