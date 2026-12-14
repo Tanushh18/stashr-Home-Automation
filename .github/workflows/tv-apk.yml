@@ -5,11 +5,6 @@ name: Stashr TV Android Release
 # installed on the TV updates itself from there. These releases are never marked "latest":
 # the main Stashr app's update check reads releases/latest.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "tv-app/**"
-      - ".github/workflows/tv-apk.yml"
   workflow_dispatch:
     inputs:
       releaseNotes:

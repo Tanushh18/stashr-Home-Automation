@@ -1,12 +1,5 @@
 name: ShineOne Leads Android APK
 on:
-  push:
-    branches: [main]
-    paths:
-      - "leads-mobile/**"
-      - "client/src/Pages/LeadsApp/**"
-      - "client/public/icons/leads/**"
-      - ".github/workflows/shineone-leads-apk.yml"
   workflow_dispatch:
 permissions:
   contents: write

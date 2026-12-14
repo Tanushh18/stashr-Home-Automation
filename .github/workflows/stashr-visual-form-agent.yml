@@ -1,14 +1,6 @@
 name: Stashr Hub Visual Form Agent
 
 on:
-  create:
-  push:
-    branches: [feat/visual-form-agent]
-    paths:
-      - "hub-app/**"
-      - "server/**"
-      - "client/**"
-      - ".github/workflows/stashr-visual-form-agent.yml"
   workflow_dispatch:
 
 permissions:
