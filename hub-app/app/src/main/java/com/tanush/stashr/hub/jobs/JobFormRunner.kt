@@ -297,6 +297,14 @@ object JobFormRunner {
             moved()
             return r
         }
+        /** No option matched by the written rules: the model reads the list like a person and picks the one that means the answer, or none. */
+        suspend fun modelPick(label: String, value: String, options: List<String>): String? {
+            if (value.isBlank() || options.isEmpty()) return null
+            return try {
+                val r = post("match", JSONObject().put("label", label).put("value", value).put("options", JSONArray(options.take(260))))
+                r.optString("option").takeIf { it.isNotEmpty() }?.also { log("match", "the model read \"$value\" as \"$it\" for ${label.take(80)}") }
+            } catch (e: Exception) { null }
+        }
         suspend fun log(step: String, msg: String, level: String = "info") { try { post("log", JSONObject().put("level", level).put("step", step).put("msg", msg.take(500))) } catch (e: Exception) { } }
         suspend fun failNow(category: String, message: String, retry: Boolean): Nothing {
             try { post("fail", JSONObject().put("category", category).put("message", message.take(400)).put("retry", retry)) } catch (e: Exception) { }
@@ -373,6 +381,7 @@ object JobFormRunner {
                     // A list that depends on an earlier answer (state after country) is filled by the site a moment later.
                     var t = 0
                     while (!r.optBoolean("ok") && t++ < 6) { delay(700); r = obj("setSelect", f.key, value, f.label) ?: r }
+                    if (!r.optBoolean("ok")) modelPick(f.label, value, f.options)?.let { r = obj("setSelect", f.key, it, f.label) ?: r }
                     return R(r.optBoolean("ok"), r.optString("shown"), r.optString("note"))
                 }
                 "radio", "checkboxes" -> {
@@ -448,19 +457,23 @@ object JobFormRunner {
             if (picked == null && f.widget != "workday-listbox") {
                 bool("clearCombo", f.key); key(KeyEvent.KEYCODE_ESCAPE); tap(control); picked = await(value)
             }
+            // The list is open in front of us: the model picks the option that means the answer.
+            var byModel: String? = null
+            if (picked == null) modelPick(f.label, value, list("options"))?.let { byModel = it; picked = await(it) }
             if (picked == null) {
                 val seen = "typed \"${str("value", f.key).take(30)}\", list: ${list("options").take(3).joinToString("/").take(90).ifEmpty { "empty" }}"
                 key(KeyEvent.KEYCODE_ESCAPE); return R(false, "", "no option \"$value\"; $seen")
             }
-            val pickedText = picked.optString("text")
-            tap(picked.optString("sel"))
+            val chosen = picked ?: return R(false, "", "no option \"$value\"")
+            val pickedText = chosen.optString("text")
+            tap(chosen.optString("sel"))
             var shown = str("shown", f.key, f.kind)
             var t = 0
             while (shown.isEmpty() && t < 8) { delay(250); shown = str("shown", f.key, f.kind); t++ }
             val want0 = norm(value.split(",")[0])
             val partOfPicked = norm(shown).isNotEmpty() && (norm(pickedText).startsWith(norm(value)) || norm(pickedText).startsWith(want0)) && norm(pickedText).contains(norm(shown))
             val meant = norm(shown) == norm(pickedText) && (call("matchOption", value, listOf(pickedText), f.label) as? String) == pickedText
-            val ok = norm(shown) == norm(value) || (norm(shown).contains(norm(value)) && norm(value).length > 2) || partOfPicked || meant
+            val ok = norm(shown) == norm(value) || (norm(shown).contains(norm(value)) && norm(value).length > 2) || partOfPicked || meant || (byModel != null && norm(shown) == norm(pickedText) && norm(pickedText) == norm(byModel!!))
             return R(ok, shown, if (ok) "" else "the dropdown shows \"$shown\"")
         }
 

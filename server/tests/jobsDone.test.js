@@ -196,3 +196,16 @@ test("jobs that demand US citizenship or clearance are skipped, and Indian picks
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "assets", "jobs", "jobfill.js"), "utf8"), { window, document: {}, location: {} });
     assert.equal(window.__sja.matchOption("Indian", ["British Indian Ocean Territory", "India", "Indonesia"], "What is your nationality?"), "India");
 });
+
+test("the model only ever picks one of the page's options, never flips a yes, and is not asked about self-identification", async () => {
+    const ai = require("../utils/jobs/aiOrchestrator"), { pickOption } = require("../utils/jobs/optionMatch");
+    const real = ai.run;
+    let asked = 0;
+    ai.run = async (task, o) => { asked++; const d = { choice: 0 }; return o.validate(d) === true ? { ok: true, data: d } : { ok: false }; };
+    try {
+        assert.deepEqual(await pickOption({ label: "Nationality", value: "Indian", options: ["India", "Indonesia"] }), { option: "India" });
+        assert.deepEqual(await pickOption({ label: "Need a visa?", value: "Yes", options: ["No", "Yes"] }), { option: "" });
+        assert.deepEqual(await pickOption({ label: "Gender", value: "Male", options: ["Man"] }), { option: "" });
+        assert.equal(asked, 2);
+    } finally { ai.run = real; }
+});

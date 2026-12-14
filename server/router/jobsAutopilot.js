@@ -664,6 +664,11 @@ wroute("navigate", async (req, owner, id, worker, b) => {
     await apps.leased(owner, id, worker);
     return require("../utils/jobs/nav").pickButton({ kind: b.kind === "submit" ? "submit" : "open", title: String(b.title || ""), buttons: b.buttons });
 });
+// A dropdown with no option the tablet's rules can match: the model says which one means the answer (utils/jobs/optionMatch.js).
+wroute("match", async (req, owner, id, worker, b) => {
+    await apps.leased(owner, id, worker);
+    return require("../utils/jobs/optionMatch").pickOption({ label: String(b.label || ""), value: String(b.value || ""), options: b.options });
+});
 wroute("progress", async (req, owner, id, worker, b) => apps.progress(owner, id, worker, b));
 wroute("review", async (req, owner, id, worker, b) => {
     const s = await discovery.settingsOf(owner);
