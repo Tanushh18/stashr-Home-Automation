@@ -73,15 +73,31 @@ function QuestionCard({ q, onChanged }) {
   );
 }
 
+/** A form the tablet could not finish: what it needs, and the job page to do it yourself. */
+function NeedsInputCard({ j }) {
+  return (
+    <article className="job-ask">
+      <header>
+        <small className="job-from">Company site · needs your input</small>
+        <strong>{j.title}</strong>
+        <span className="wa-muted">{j.company}{j.location ? ` · ${j.location}` : ""}{j.resume ? ` · ${j.resume}` : ""}</span>
+      </header>
+      {j.note ? <p className="wa-muted">{j.note}</p> : null}
+      <footer>{j.link ? <a href={j.link} target="_blank" rel="noopener noreferrer">Job page ↗</a> : null}</footer>
+    </article>
+  );
+}
+
 /** Everything Telegram is asking you, answerable here too. */
-export default function WaitingForYou({ queue = [], questions = [], onChanged }) {
+export default function WaitingForYou({ queue = [], questions = [], needsInput = [], onChanged }) {
   const approvals = queue.filter((j) => j.status === "awaiting_approval" && !j.approved);
   const pending = questions.filter((q) => q.status === "pending");
-  const count = approvals.length + pending.length;
+  const count = approvals.length + pending.length + needsInput.length;
   return (
     <Section id="waiting-for-you" title={`Waiting for you (${count})`} subtitle={count ? "The same requests Telegram sends. Check the answers before you press Submit." : "Nothing needs you right now."}>
       {approvals.map((j) => <ApprovalCard key={j.id} job={j} onChanged={onChanged} />)}
       {pending.map((q) => <QuestionCard key={q.id} q={q} onChanged={onChanged} />)}
+      {needsInput.map((j) => <NeedsInputCard key={j.id} j={j} />)}
     </Section>
   );
 }

@@ -364,7 +364,7 @@ export default function LinkedInApply() {
           <CountTile label="Errors today" value={number(n.errors)} tone={n.errors ? "is-active" : ""} />
         </div>
         <Controls s={s} company={data.company} today={data.today} onChanged={load} />
-        <WaitingForYou queue={data.companyQueue} questions={data.asking} onChanged={load} />
+        <WaitingForYou queue={data.companyQueue} questions={data.asking} needsInput={data.needsInput || []} onChanged={load} />
       </> : null}
 
       {tab === "easy" ? <>
