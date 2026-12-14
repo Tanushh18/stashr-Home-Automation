@@ -84,12 +84,20 @@ async function autoQueue(owner, settings, now = Date.now()) {
     return n;
 }
 
+let ticking = false;
 async function tickAll(now = Date.now()) {
     if (mongoose.connection.readyState !== 1) return { skipped: "database" };
+    if (ticking) return { skipped: "previous tick still running" };   // a slow tick must not pile up behind itself
+    ticking = true;
+    try { return await tickOnce(now); } finally { ticking = false; }
+}
+
+async function tickOnce(now) {
     const out = { recovered: await apps.recover(now) };
     if (!(await lease(now))) return { ...out, skipped: "lease" };
     const accounts = await JobAutopilotSettings.find({}).lean();
     for (const s of accounts) {
+        try { const r = await tablet.dispatch(s.owner, s, now); if (r.sent) out.sentToTablet = (out.sentToTablet || 0) + 1; } catch (e) { console.log("[jobs] tablet dispatch failed:", e.message); }
         try { out.followUps = (out.followUps || 0) + await emailLink.followUps(s.owner, now); } catch (e) { console.log("[jobs] follow-ups failed:", e.message); }
         // LinkedIn's company-site jobs join the line; then the next application goes to the tablet (utils/jobs/tablet.js).
         try { await tablet.importLinkedIn(s.owner, s, now); await autoQueue(s.owner, s, now); } catch (e) { console.log("[jobs] LinkedIn import failed:", e.message); }
@@ -105,7 +113,6 @@ async function tickAll(now = Date.now()) {
         try { await require("./done").backfill(s.owner); } catch (e) { console.log("[jobs] applied register:", e.message); }
         try { await apps.removeFailed(s.owner, now); } catch (e) { console.log("[jobs] removing failed ones:", e.message); }
         await require("./telegramApproval").reportDue(s.owner);
-        try { const r = await tablet.dispatch(s.owner, s, now); if (r.sent) out.sentToTablet = (out.sentToTablet || 0) + 1; } catch (e) { console.log("[jobs] tablet dispatch failed:", e.message); }
     }
     if (!discovering) {
         discovering = true;

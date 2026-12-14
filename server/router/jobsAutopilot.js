@@ -37,6 +37,7 @@ const JobSource = require("../models/jobSource");
 const JobAutopilotSettings = require("../models/jobAutopilotSettings");
 const CandidateResume = require("../models/candidateResume");
 const GeneratedResume = require("../models/generatedResume");
+const tablet = require("../utils/jobs/tablet");
 const resumeBuilder = require("../utils/jobs/resumeBuilder");
 const Reminder = require("../models/reminder");
 const LiQuestion = require("../models/liQuestion");
@@ -675,9 +676,9 @@ router.get("/jobs/worker/applications/:id/approval", workerLimiter, workerAuth, 
     } catch (e) { fail(res, e, "Approval check failed."); }
 });
 wroute("submit-intent", async (req, owner, id, worker, b) => apps.submitIntent(owner, id, worker, { hash: String(b.hash || ""), auto: b.auto === true }));
-wroute("submitted", async (req, owner, id, worker, b) => { const a = await apps.submitted(owner, id, worker, { evidence: b.evidence || {}, confirmed: b.confirmed !== false }); return { status: a.status }; });
-wroute("fail", async (req, owner, id, worker, b) => { const a = await apps.fail(owner, id, worker, { category: String(b.category || "error").slice(0, 40), message: String(b.message || "").slice(0, 400), retry: b.retry === true }); return { status: a.status }; });
-wroute("release", async (req, owner, id, worker, b) => { const a = await apps.release(owner, id, worker, { reason: String(b.reason || "") }); return { status: a.status }; });
+wroute("submitted", async (req, owner, id, worker, b) => { const a = await apps.submitted(owner, id, worker, { evidence: b.evidence || {}, confirmed: b.confirmed !== false }); tablet.kick(owner); return { status: a.status }; });
+wroute("fail", async (req, owner, id, worker, b) => { const a = await apps.fail(owner, id, worker, { category: String(b.category || "error").slice(0, 40), message: String(b.message || "").slice(0, 400), retry: b.retry === true }); tablet.kick(owner); return { status: a.status }; });
+wroute("release", async (req, owner, id, worker, b) => { const a = await apps.release(owner, id, worker, { reason: String(b.reason || "") }); tablet.kick(owner); return { status: a.status }; });
 wroute("log", async (req, owner, id, worker, b) => { await apps.leased(owner, id, worker); await apps.log(id, ["info", "warn", "error"].includes(b.level) ? b.level : "info", String(b.step || "worker"), String(b.msg || "")); return { ok: true }; });
 router.post("/jobs/worker/preview-answers", workerLimiter, workerAuth, async (req, res) => {
     try {
