@@ -18,7 +18,7 @@ const automation = require("../homeAutomation");
 const li = require("../linkedin");
 const apps = require("./applications");
 
-const RESEND_MS = 15 * 60 * 1000;
+const RESEND_MS = 5 * 60 * 1000;     // an application the tablet never took (an old Hub, a crash) is sent again after 5 minutes
 const IMPORT_DAYS = 7;
 
 /** -> how many LinkedIn jobs became postings. */
@@ -116,4 +116,28 @@ async function dispatch(owner, settings, now = Date.now()) {
     return { sent: String(next._id) };
 }
 
-module.exports = { easyTurn, companyState, formsWaiting, importLinkedIn, dispatch, RESEND_MS };
+const kicking = new Set();
+/**
+ * Sends the next application to the tablet right after one finished, instead of waiting for the next minute's tick. The tablet's
+ * command is still marked "sent" for a few seconds after the Hub reports the application, so this tries again a few times (3 s,
+ * 10 s, 25 s, 50 s) while the only thing in the way is "tablet busy" / "an application is being filled". Never throws.
+ */
+function kick(owner, settings = null, { delays = [3000, 10000, 25000, 50000], dispatchFn = dispatch } = {}) {
+    const key = String(owner);
+    if (kicking.has(key)) return;
+    kicking.add(key);
+    (async () => {
+        try {
+            const cfg = settings || await require("../../models/jobAutopilotSettings").findOne({ owner }).lean() || {};
+            for (const wait of delays) {
+                await new Promise((r) => setTimeout(r, wait));
+                const r = await dispatchFn(owner, cfg, Date.now());
+                if (r.sent) return;
+                if (!/busy|being filled|another server/.test(r.idle || "")) return;   // nothing to wait for: the next tick decides
+            }
+        } catch (e) { console.log("[jobs] kick failed:", e.message); }
+        finally { kicking.delete(key); }
+    })();
+}
+
+module.exports = { kick, easyTurn, companyState, formsWaiting, importLinkedIn, dispatch, RESEND_MS };

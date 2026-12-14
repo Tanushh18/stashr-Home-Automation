@@ -1207,3 +1207,22 @@ describe("routes", () => {
         assert.equal((await request(app).get(`/jobs/applications/${appId}`).set({ Authorization: `Bearer ${t2}` })).status, 404);
     });
 });
+
+describe("tablet.kick: the next application goes out right after one finishes", () => {
+    const tabletMod = require("../utils/jobs/tablet");
+    test("it retries while the tablet is still busy, and stops once it sent one", async () => {
+        const seen = [];
+        const replies = [{ idle: "tablet busy" }, { idle: "an application is being filled" }, { sent: "abc" }, { sent: "never" }];
+        await new Promise((resolve) => {
+            tabletMod.kick("kick-owner-1", {}, { delays: [1, 1, 1, 1], dispatchFn: async () => { const r = replies[seen.length]; seen.push(r); if (r.sent) setTimeout(resolve, 20); return r; } });
+        });
+        assert.equal(seen.length, 3, "two waits, then sent, then it stops");
+    });
+    test("it stops at once when there is nothing to wait for", async () => {
+        const seen = [];
+        await new Promise((resolve) => {
+            tabletMod.kick("kick-owner-2", {}, { delays: [1, 1, 1], dispatchFn: async () => { seen.push(1); setTimeout(resolve, 20); return { idle: "nothing to fill" }; } });
+        });
+        assert.equal(seen.length, 1);
+    });
+});
