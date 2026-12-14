@@ -350,8 +350,13 @@ router.get("/home/tablet-queue", authenticate, async (req, res) => {
             online: Boolean(hub), device: hub ? hub.name : "",
             task: running ? (NOW_LABEL[running.type] || String(running.type || "").replace(/_/g, " ")) : (hub ? "Idle" : "Offline"),
             detail: running && running.args ? [running.args.company, running.args.title].filter(Boolean).join(" · ") : "",
-            since: running ? (running.sentAt || running.createdAt || null) : null, waiting
+            since: running ? (running.sentAt || running.createdAt || null) : null, waiting, why: "", whyAt: null
         };
+        if (!running && hub) {
+            const st = await require("../models/jobAutopilotSettings").findOne({ owner }).select("lastDispatch").lean();
+            const d = st && st.lastDispatch;
+            if (d && d.at) { tabletNow.why = d.idle ? `Company forms: ${d.idle}` : (d.sent ? "Just sent a company form" : ""); tabletNow.whyAt = d.at; }
+        }
         const priorityQueue = { tasks: 0, linkedin: 0, whatsapp: 0 };
         for (const row of priorityRows) {
             const p = Number(row._id);
