@@ -82,6 +82,8 @@ object JobFormRunner {
             val app = claim.optJSONObject("application")
                 ?: return "Nothing to fill: ${claim.optString("reason").ifEmpty { "the application is not waiting any more" }}"
             claimed = true
+            // Filled again because the site never accepted it without a code or a CAPTCHA you now pass: the old tap does not count.
+            if (app.optBoolean("again")) prefs.edit().putStringSet("clicked", prefs.getStringSet("clicked", emptySet())!! - id).commit()
             if (clicked()) {
                 fail(api, id, "already_clicked", "Submit was tapped for this application before (the tablet restarted): check the outcome yourself.", false)
                 return "failed: Submit was already tapped once for this application"

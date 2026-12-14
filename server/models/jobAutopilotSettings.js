@@ -14,6 +14,7 @@ const jobAutopilotSettingsSchema = new mongoose.Schema({
     owner: { type: mongoose.Schema.Types.ObjectId, required: true, unique: true },
     mode: { type: String, enum: ["assisted", "auto"], default: "assisted" },
     autoSubmitEnabled: { type: Boolean, default: false },        // the explicit switch auto mode needs (mode alone is not enough)
+    assistUntil: { type: Date, default: null },   // you are at the Jobs page to type codes until then
     autoAcceptPrivacyConsent: { type: Boolean, default: false },  // may an application's privacy / data-processing box be ticked without review
     dailyLimit: { type: Number, default: 10, min: 0, max: 60 },
     companyOn: { type: Boolean, default: true },                  // your switch on the Jobs page: company career-site forms at all

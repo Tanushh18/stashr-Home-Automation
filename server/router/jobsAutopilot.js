@@ -631,7 +631,7 @@ router.post("/jobs/worker/claim", workerLimiter, workerAuth, async (req, res) =>
         if (!a) return res.json({ application: null });
         const p = a.posting ? await JobPosting.findById(a.posting).select("title company location country description workplace").lean() : null;
         const r = await resumeForApp(wOwner(req), a);
-        res.json({ application: { id: String(a._id), status: a.status, applyUrl: a.applyUrl, url: a.url, ats: a.ats, company: a.company, title: a.title, location: a.location, country: a.country || (p && p.country) || "", mode: a.mode, attempts: a.attempts, approval: a.approval || null, reviewHash: a.progress && a.progress.reviewHash },
+        res.json({ application: { id: String(a._id), again: Boolean(a.waitsForYou), status: a.status, applyUrl: a.applyUrl, url: a.url, ats: a.ats, company: a.company, title: a.title, location: a.location, country: a.country || (p && p.country) || "", mode: a.mode, attempts: a.attempts, approval: a.approval || null, reviewHash: a.progress && a.progress.reviewHash },
             resume: r ? { id: String(r._id), fileName: r.fileName, sha256: r.sha256, size: r.size, kind: r.kind } : null });
     } catch (e) { fail(res, e, "Claim failed."); }
 });
@@ -688,8 +688,15 @@ wroute("review", async (req, owner, id, worker, b) => {
     return done;
 });
 router.get("/jobs/assist", authenticate, async (req, res) => {
-    try { res.set("Cache-Control", "no-store").json({ assist: await require("../utils/jobs/assist").current(req.rootUser._id) }); }
+    try { res.set("Cache-Control", "no-store").json({ assist: await require("../utils/jobs/assist").current(req.rootUser._id), waiting: await apps.waitingForYou(req.rootUser._id) }); }
     catch (e) { fail(res, e, "Could not load the tablet screen."); }
+});
+router.post("/jobs/assist/start", authenticate, writeLimiter, async (req, res) => {
+    try {
+        const started = await apps.startAssist(req.rootUser._id);
+        tablet.kick(req.rootUser._id);
+        res.json({ ok: true, started });
+    } catch (e) { fail(res, e, "Could not start."); }
 });
 router.post("/jobs/assist/:id", authenticate, idCheck, workerLimiter, async (req, res) => {
     try {

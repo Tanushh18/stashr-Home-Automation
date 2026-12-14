@@ -4,6 +4,7 @@
  * type is handed to the tablet once and not kept or logged.
  */
 const JobAssist = require("../../models/jobAssist");
+const JobAutopilotSettings = require("../../models/jobAutopilotSettings");
 
 const TYPES = ["tap", "type", "key", "scroll", "done", "skip"];
 const KEYS = ["enter", "delete"];
@@ -22,6 +23,9 @@ function action(a) {
 
 /** The tablet's latest picture. -> what you have done since the last one (each handed over once), and whether this is a new request. */
 async function fromTablet(owner, app, { kind = "", text = "", image = "", w = 0, h = 0 } = {}) {
+    // You are not there: the tablet goes on to the next job at once, and this one waits for the button on the Jobs page.
+    const s = await JobAutopilotSettings.findOne({ owner }).select("assistUntil").lean();
+    if (!(s && s.assistUntil && new Date(s.assistUntil).getTime() > Date.now())) return { actions: [{ type: "skip" }], fresh: false };
     const set = { application: app._id, company: app.company || "", title: app.title || "", kind: String(kind).slice(0, 40), text: String(text).slice(0, 400), image: String(image).length <= 900000 ? String(image) : "", w: Number(w) || 0, h: Number(h) || 0, updatedAt: new Date() };
     const before = await JobAssist.findOneAndUpdate({ owner }, { $set: { ...set, actions: [] } }, { upsert: true, returnDocument: "before" }).lean();
     const same = before && String(before.application) === String(app._id);
@@ -38,6 +42,7 @@ async function fromYou(owner, application, raw) {
     const a = action(raw);
     if (!a) return false;
     const r = await JobAssist.updateOne({ owner, application }, { $push: { actions: { $each: [a], $slice: -40 } } });
+    if (r.matchedCount) await JobAutopilotSettings.updateOne({ owner }, { $set: { assistUntil: new Date(Date.now() + 30 * 60000) } });
     return Boolean(r.matchedCount);
 }
 

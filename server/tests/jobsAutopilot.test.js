@@ -682,14 +682,25 @@ describe("applications", () => {
         const c1 = await posting({ source: "lever", ats: "lever", company: "Capco", title: "Engineer C1", url: "https://jobs.lever.co/capco/1", applyUrl: "https://jobs.lever.co/capco/1/apply" });
         const { application } = await apps.create(owner, c1._id);
         await apps.claim(owner, "w1");
-        const failed = await apps.fail(owner, application._id, "w1", { category: "captcha", message: "hCaptcha on the form", retry: true });
+        const failed = await apps.fail(owner, application._id, "w1", { category: "access_denied", message: "bot protection on the form", retry: true });
         assert.equal(failed.status, "failed");
         assert.match(failed.nextAction, /leaves this site/);
         const c2 = await posting({ source: "lever", ats: "lever", company: "Capco", title: "Engineer C2", url: "https://jobs.lever.co/capco/2", applyUrl: "https://jobs.lever.co/capco/2/apply" });
-        await assert.rejects(apps.create(owner, c2._id), (e) => e.code === "site_left_alone" && /CAPTCHA/.test(e.message));
+        await assert.rejects(apps.create(owner, c2._id), (e) => e.code === "site_left_alone" && /bot protection/.test(e.message));
         // …but another company on Lever is not affected
         const other = await posting({ source: "lever", ats: "lever", company: "Otherco", title: "Engineer O1", url: "https://jobs.lever.co/otherco/1", applyUrl: "https://jobs.lever.co/otherco/1/apply" });
         assert.equal((await apps.create(owner, other._id)).created, true);
+        // a CAPTCHA is yours to pass: the job waits for you and the company is not left
+        await JobApplication.deleteMany({ owner });
+        const h1 = await posting({ source: "lever", ats: "lever", company: "Holdco", title: "Engineer H1", url: "https://jobs.lever.co/holdco/1", applyUrl: "https://jobs.lever.co/holdco/1/apply" });
+        const ha = (await apps.create(owner, h1._id)).application;
+        await apps.claim(owner, "w1");
+        const held = await apps.fail(owner, ha._id, "w1", { category: "captcha", message: "hCaptcha on the form" });
+        assert.equal(held.status, "needs_input");
+        assert.equal(held.waitsForYou, "captcha");
+        assert.equal(await gate.blockedReason(owner, { applyUrl: "https://jobs.lever.co/holdco/2/apply", ats: "lever" }), null);
+        assert.equal(await apps.startAssist(owner), 1);
+        assert.equal((await JobApplication.findById(ha._id).lean()).status, "ready_to_apply");
         // an ordinary error is still retried, and leaves nothing behind
         await JobApplication.deleteMany({ owner });
         const e1 = await posting({ source: "lever", ats: "lever", company: "Errco", title: "Engineer E1", url: "https://jobs.lever.co/errco/1", applyUrl: "https://jobs.lever.co/errco/1/apply" });

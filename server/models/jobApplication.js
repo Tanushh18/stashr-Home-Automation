@@ -79,6 +79,7 @@ const jobApplicationSchema = new mongoose.Schema({
     nextAction: { type: String, default: "" },
     emails: { type: [{ messageId: String, eventType: String, subject: String, from: String, receivedAt: Date, _id: false }], default: [] },
     error: { category: String, message: String, at: Date },
+    waitsForYou: { type: String, default: "" },   // a code or CAPTCHA only you can finish: filled again when you press the button
     logs: { type: [{ at: Date, level: String, step: String, msg: String, _id: false }], default: [] },
     notes: { type: String, default: "", maxlength: 4000 }
 }, { timestamps: true, minimize: false });

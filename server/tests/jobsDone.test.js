@@ -232,3 +232,10 @@ test("Greenhouse's wording for an emailed code is recognised", () => {
     assert.equal(re.test("A verification code was sent to you"), true);
     assert.equal(re.test("Your application was sent"), false);
 });
+
+test("a job that needs a code waits for you instead of holding the tablet", async () => {
+    const assist = require("../utils/jobs/assist"), Settings = require("../models/jobAutopilotSettings");
+    const real = Settings.findOne;
+    Settings.findOne = () => ({ select: () => ({ lean: async () => ({ assistUntil: null }) }) });
+    try { assert.deepEqual((await assist.fromTablet("o", { _id: "a" }, {})).actions, [{ type: "skip" }]); } finally { Settings.findOne = real; }
+});

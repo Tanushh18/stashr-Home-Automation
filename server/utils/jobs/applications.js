@@ -15,6 +15,7 @@
 const mongoose = require("mongoose");
 const JobApplication = require("../../models/jobApplication");
 const JobPosting = require("../../models/jobPosting");
+const JobAutopilotSettings = require("../../models/jobAutopilotSettings");
 const LiJob = require("../../models/liJob");
 const LiQuestion = require("../../models/liQuestion");
 const { canonicalUrl, sha, fingerprint, normTitle, normCompany } = require("./text");
@@ -250,7 +251,6 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     const asked = fromLinkedIn || Boolean(app.userResubmit);
     // Your "Auto submit" switch on the Jobs page: sent without asking, except what testBlockers still holds back for you.
     const test = !asked && ((settings.mode === "auto" && settings.autoSubmitEnabled) || await testRunActive(app.owner, app.company));
-    const coded = await JobApplication.exists({ owner: app.owner, company: app.company, "error.category": "email_code" });
     if (!asked && !test) {
         if (settings.mode !== "auto") b.push("Mode is assisted.");
         if (!settings.autoSubmitEnabled) b.push("Automatic submission is switched off.");
@@ -269,7 +269,6 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     if (fields.some((f) => f.action === "manual")) b.push("Some fields need you.");
     const off = await notWanted(fromLinkedIn ? { owner: app.owner, location: app.location, source: "linkedin", userResubmit: app.userResubmit } : app, settings);
     if (off) b.push(off);
-    if (coded) b.push("This company emails a code to check a person is applying: submit this one yourself.");
     // In the test run the review-only notes (consent boxes, AI wording) are replaced by testBlockers; anything else still stops it.
     for (const x of answerBlockers) if (!test || !/needs your review\)?$/.test(x)) b.push(x);
     if (test) b.push(...testBlockers(fields));
@@ -388,8 +387,13 @@ async function submitted(owner, id, worker, { evidence = {}, confirmed = true } 
     const ev = { kind: String(evidence.kind || ""), url: String(evidence.url || "").slice(0, 500), text: String(evidence.text || "").slice(0, 400), applicationId: String(evidence.applicationId || "").slice(0, 80), screenshot: String(evidence.screenshot || "").slice(0, 300) };
     const to = confirmed && (ev.text || ev.applicationId || ev.kind === "url") ? "submitted" : "submission_unconfirmed";
     const coded = to !== "submitted" && /(verification|security) code/i.test(ev.text);
-    const res = await move(owner, id, to, "worker", { from: "submitting", extra: { ...(coded ? { error: { category: "email_code", message: ev.text, at: new Date() } } : {}), "submission.clickedAt": new Date(), "submission.confirmedAt": to === "submitted" ? new Date() : null, "submission.evidence": ev, "submission.outcome": to === "submitted" ? "confirmed" : "unconfirmed", appliedAt: new Date(), followUpAt: new Date(Date.now() + 7 * 86400000), nextAction: to === "submitted" ? "Wait for a reply (follow up in 7 days)" : coded ? "Not submitted: the site emailed a code to check you are human. Apply from the link yourself." : "Check the company site or your email: confirmation was not seen", "lease.worker": "", "lease.until": null }, note: to === "submitted" ? `confirmed by ${ev.kind}` : "no confirmation evidence" });
-    if (to === "submitted") await done.remember(owner, { company: app.company, title: app.title, location: app.location, url: app.url, ref: app._id });
+    // Never confirmed and stopped at a check only you can pass: it waits to be filled again while you are there.
+    const held = coded ? "email_code" : to !== "submitted" && /captcha|human check/i.test(ev.text) ? "captcha" : "";
+    const res = await move(owner, id, to, "worker", { from: "submitting", extra: { waitsForYou: held, ...(coded ? { error: { category: "email_code", message: ev.text, at: new Date() } } : {}), "submission.clickedAt": new Date(), "submission.confirmedAt": to === "submitted" ? new Date() : null, "submission.evidence": ev, "submission.outcome": to === "submitted" ? "confirmed" : "unconfirmed", appliedAt: new Date(), followUpAt: new Date(Date.now() + 7 * 86400000), nextAction: to === "submitted" ? "Wait for a reply (follow up in 7 days)" : held ? "Not submitted: waits for you. Press the button on the Jobs page to type the code." : "Check the company site or your email: confirmation was not seen", "lease.worker": "", "lease.until": null }, note: to === "submitted" ? `confirmed by ${ev.kind}` : "no confirmation evidence" });
+    if (to === "submitted") {
+        await done.remember(owner, { company: app.company, title: app.title, location: app.location, url: app.url, ref: app._id });
+        await JobApplication.updateOne({ _id: app._id }, { $set: { waitsForYou: "" } });
+    }
     return res;
 }
 
@@ -413,6 +417,20 @@ const NEXT_STEP = {
 };
 const nextStepFor = (category) => NEXT_STEP[category] || `Needs your attention (${category}).`;
 
+/** Checks you can pass yourself from the Jobs page. A sign-in is not one: a password is never passed along. */
+const HOLD = ["captcha", "email_code", "mfa"];
+
+/** You are here: every job waiting for a code or CAPTCHA goes back in line, one after another. -> how many are waiting */
+async function startAssist(owner, now = Date.now()) {
+    await JobAutopilotSettings.updateOne({ owner }, { $set: { assistUntil: new Date(now + 30 * 60000) } });
+    // Ones stopped at an emailed code before this flag existed wait too.
+    await JobApplication.updateMany({ owner, status: "submission_unconfirmed", "error.category": "email_code", waitsForYou: { $in: ["", null] } }, { $set: { waitsForYou: "email_code" } });
+    const q = { owner, waitsForYou: { $in: HOLD }, status: { $in: ["needs_input", "submission_unconfirmed"] }, "emails.0": { $exists: false } };
+    const r = await JobApplication.updateMany(q, { $set: { status: "ready_to_apply", statusAt: new Date(now), attempts: 0, tabletSentAt: null, "submission.intentAt": null, "submission.outcome": "", appliedAt: null, nextAction: "Waiting for its turn (you asked)", "lease.worker": "", "lease.until": null } });
+    return r.modifiedCount || 0;
+}
+const waitingForYou = (owner) => JobApplication.countDocuments({ owner, $or: [{ waitsForYou: { $in: HOLD }, status: { $in: ["needs_input", "submission_unconfirmed", "ready_to_apply"] } }, { status: "submission_unconfirmed", "error.category": "email_code" }] });
+
 const TRANSIENT = /HTTP 5\d\d|timed? ?out|unable to resolve|failed to connect|connection (reset|refused|abort)|unexpected end of stream/i;
 
 async function fail(owner, id, worker, { category = "error", message = "", retry = false } = {}) {
@@ -426,6 +444,7 @@ async function fail(owner, id, worker, { category = "error", message = "", retry
     if (app.status === "submitting") return move(owner, id, "submission_unconfirmed", "worker", { from: "submitting", extra: { error: { category, message: String(message).slice(0, 400), at: new Date() }, "submission.outcome": "error", nextAction: "Check whether it was submitted", "lease.worker": "", "lease.until": null }, note: `error during submit: ${message}` });
     // A CAPTCHA / bot check / sign-in / emailed code: never retried, and the site is left alone from now on.
     await formFailures.record(owner, "company", message);
+    if (app.status === "filling" && HOLD.includes(category)) return move(owner, id, "needs_input", "worker", { from: "filling", extra: { waitsForYou: category, pendingQuestions: [], attempts: 0, error: { category, message: String(message).slice(0, 400), at: new Date() }, nextAction: "Waits for you: press the button on the Jobs page", "lease.worker": "", "lease.until": null }, note: `waits for you: ${category}` });
     const gate = require("./siteGate");
     const leave = Boolean(gate.LEAVE[category]);
     if (leave) await gate.remember(owner, app.applyUrl || app.url, category);
@@ -660,4 +679,4 @@ async function reviveQuestions(owner) {
     return (await LiQuestion.updateMany({ _id: { $in: ids }, owner, status: "ignored" }, { $set: { status: "pending", ignoredReason: "", source: "telegram", autoResolvingAt: null, askedAt: null, tgMessageId: null }, $unset: { answer: "" } })).modifiedCount;
 }
 
-module.exports = { purgeOld, clearWaiting, refreshLine, reviveFailed, reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+module.exports = { startAssist, waitingForYou, purgeOld, clearWaiting, refreshLine, reviveFailed, reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

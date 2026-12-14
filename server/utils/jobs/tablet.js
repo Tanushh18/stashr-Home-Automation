@@ -98,6 +98,7 @@ async function pickBest(owner, rows, now = Date.now()) {
     // A company you have applied to lately goes after one you have not (more companies, not the same one again and again).
     const already = new Map((await JobApplication.aggregate([{ $match: { owner, "submission.intentAt": { $gte: since } } }, { $group: { _id: "$company", n: { $sum: 1 } } }])).map((r) => [r._id, r.n]));
     const score = (a) => {
+        if (a.waitsForYou) return 1000;   // you are waiting at the Jobs page for this one
         if (a.status === "awaiting_approval") return 10;
         const st = stat[a.ats || "custom"] || { ok: 0, bad: 0 };
         const rate = (st.ok + 1) / (st.ok + st.bad + 2);
@@ -124,7 +125,9 @@ async function dispatchInner(owner, settings, now) {
     const company = await companyState(owner, now);
     if (!company.on) return { idle: "company applications are switched off" };
     if (!company.open) return { idle: `outside the company hours ${company.from}–${company.to}` };
-    if (await easyTurn(owner, now)) return { idle: "Easy Apply's turn (your ratio)" };
+    // While you are there to type codes, those jobs go ahead of Easy Apply's turn.
+    const helping = settings.assistUntil && new Date(settings.assistUntil).getTime() > now && await JobApplication.exists({ owner, status: "ready_to_apply", waitsForYou: { $ne: "" }, attempts: { $lt: apps.MAX_ATTEMPTS } });
+    if (!helping && await easyTurn(owner, now)) return { idle: "Easy Apply's turn (your ratio)" };
     if (!company.room) return { idle: `today's limit of ${company.limit} company applications is reached` };
     if (await JobApplication.exists({ owner, status: { $in: ["filling", "submitting"] }, "lease.until": { $gt: new Date(now) } })) return { idle: "an application is being filled" };
     const first = async (extra) => {
@@ -136,7 +139,7 @@ async function dispatchInner(owner, settings, now) {
                 { status: "awaiting_approval", "approval.approvedAt": { $ne: null }, "submission.intentAt": null }
             ],
             $and: [{ $or: [{ tabletSentAt: null }, { tabletSentAt: { $lt: new Date(now - RESEND_MS) } }] }]
-        }).sort({ status: 1, updatedAt: 1 }).limit(40).select("_id company title attempts status ats updatedAt inputLoops location").lean();
+        }).sort({ status: 1, updatedAt: 1 }).limit(40).select("_id company title attempts status ats updatedAt inputLoops location waitsForYou").lean();
         return rows.length ? (await pickBest(owner, rows, now)) : null;
     };
     // A job just read from LinkedIn goes before the company boards' line.
