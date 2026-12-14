@@ -78,7 +78,7 @@ router.get("/linkedin", authenticate, async (req, res) => {
         }
         // Everything in one place for the page: who answered the questions, what still waits and for which side, and company forms.
         const JobApplication = require("../models/jobApplication");
-        const forms = await JobApplication.find({ owner }).select("status pendingQuestions.questionId title company location url updatedAt approval.approvedAt").lean();
+        const forms = await JobApplication.find({ owner }).select("status pendingQuestions.questionId title company location url updatedAt approval.approvedAt nextAction resumeFileName").lean();
         const askedBy = new Map(forms.flatMap((a) => (a.pendingQuestions || []).map((p) => [String(p.questionId), a.company])));
         const companyCounts = {};
         for (const a of forms) companyCounts[a.status] = (companyCounts[a.status] || 0) + 1;
@@ -113,6 +113,9 @@ router.get("/linkedin", authenticate, async (req, res) => {
             // Company forms in line, in the order they go to the tablet (what is being filled or waits for your ✅ first).
             companyQueue: forms.filter((a) => QUEUE_ORDER.includes(a.status)).sort((a, b) => QUEUE_ORDER.indexOf(a.status) - QUEUE_ORDER.indexOf(b.status) || new Date(a.updatedAt) - new Date(b.updatedAt))
                 .map((a) => ({ id: String(a._id), title: a.title, company: a.company, location: a.location || "", status: a.status, approved: Boolean(a.approval && a.approval.approvedAt), link: /^https:\/\//i.test(a.url || "") ? a.url : "" })),
+            // Forms stuck on something only you can do (a field it could not fill): shown in "Waiting for you" with the job link.
+            needsInput: forms.filter((a) => a.status === "needs_input").sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+                .map((a) => ({ id: String(a._id), title: a.title, company: a.company, location: a.location || "", note: a.nextAction || "", resume: a.resumeFileName || "", link: /^https:\/\//i.test(a.url || "") ? a.url : "" })),
             company: await require("../utils/jobs/tablet").companyState(owner),
             companyCounts,
             settings: { enabled: s.enabled, submit: s.submit, dailyLimit: s.dailyLimit, gapMin: s.gapMin, gapMax: s.gapMax, from: s.from, to: s.to, learnAt: s.learnAt, minScore: s.minScore, searches: s.searches, avoid: s.avoid, nextAt: s.nextAt, lastLearn: s.lastLearn, lastSearchAt: s.lastSearchAt || null, lastStatus: s.lastStatus || "", lastStatusAt: s.lastStatusAt || null },
