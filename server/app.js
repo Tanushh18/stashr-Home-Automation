@@ -64,7 +64,8 @@ app.use(cors({
     }
   },
   credentials: true,
-  allowedHeaders: ["Content-Type", "Authorization", "Accept", "X-Client", "X-Client-Id", "X-Statement-Password"]
+  allowedHeaders: ["Content-Type", "Authorization", "Accept", "X-Client", "X-Client-Id", "X-Statement-Password"],
+  exposedHeaders: ["Content-Disposition", "X-Resume-Category", "X-Resume-Matched", "X-Resume-File"]   // the resume download reads them
 }));
 app.use(compression()); // gzip JSON: the vault and Render lists are large and the free instance has a thin pipe
 app.use(cookieParser());

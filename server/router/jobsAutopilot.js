@@ -338,8 +338,8 @@ router.post("/jobs/resume-source/preview", authenticate, writeLimiter, uploadJso
         const s = await discovery.settingsOf(req.rootUser._id), b = req.body || {};
         if (!s.resumeSource) return res.status(404).json({ error: "Save your resume data first." });
         const built = resumeBuilder.buildFor(s.resumeSource, { title: clip(b.title, 200), company: clip(b.company, 120), description: clip(b.description, 20000) });
-        if (req.query.format === "tex") return res.set("Content-Type", "text/plain; charset=utf-8").send(resumeBuilder.renderLatex(built.resume));
-        res.set("Content-Type", "application/pdf").set("X-Resume-Category", built.category).set("X-Resume-Matched", encodeURIComponent(built.matched.join(", "))).send(await resumeBuilder.renderPdf(built.resume));
+        if (req.query.format === "tex") return res.set("Content-Type", "text/plain; charset=utf-8").set("X-Resume-File", resumeBuilder.fileNameFor(built.resume).replace(/\.pdf$/, ".tex")).send(resumeBuilder.renderLatex(built.resume));
+        res.set("Content-Type", "application/pdf").set("X-Resume-File", resumeBuilder.fileNameFor(built.resume)).set("X-Resume-Category", built.category).set("X-Resume-Matched", encodeURIComponent(built.matched.join(", "))).send(await resumeBuilder.renderPdf(built.resume));
     } catch (e) { fail(res, e, "Could not write the resume."); }
 });
 /** The resume that went with this application: the one written for it, else the uploaded one. ?format=tex gives the LaTeX; ?inline=1 opens it. */

@@ -36,5 +36,5 @@ test("renders a one-page PDF and LaTeX with escaped characters", async () => {
     assert.equal((pdf.toString("latin1").match(/\/Type \/Page\b/g) || []).length, 1);
     const tex = rb.renderLatex(resume);
     assert.ok(tex.includes("Cert \\& Co") && tex.includes("\\end{document}") && tex.includes("2026 -- Present"));
-    assert.equal(rb.fileNameFor(resume, { company: "Acme Corp!" }), "Asha_Verma_Acme_Corp_.pdf");
+    assert.equal(rb.fileNameFor(resume, { company: "Acme Corp!" }), "Asha_Verma.pdf");   // the name only: portals never see the company
 });
