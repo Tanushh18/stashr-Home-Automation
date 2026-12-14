@@ -254,6 +254,8 @@ async function runScan(owner, options = {}) {
         // Looked at, whatever it is: a scan cut short does not start over.
         handled.push(messageId);
         if (handled.length % SAVE_EVERY === 0) await remember();
+        // What you wrote yourself is never news about an application.
+        if (link.email && String(headers.from || "").toLowerCase().includes(link.email.toLowerCase())) continue;
         if (!job) continue;
         const note = async (eventType) => {
             const quiet = eventType === "rejected" || eventType === "confirmation";

@@ -583,11 +583,12 @@ async function repairEmailStatus(owner, now = Date.now()) {
     // Mail that was never about this application: an advert, or (for a short company name once matched inside other words) a
     // message that does not name the company. A status that rested only on those goes back to what the site itself showed.
     const { PROMO } = require("./emailLink");
+    const own = String((await require("../../models/liGmailLink").findOne({ owner }).select("email").lean())?.email || "").toLowerCase();
     for (const a of await JobApplication.find({ owner, status: { $in: ["interview", "assessment_received", "offer_received", "rejected"] }, "emails.0": { $exists: true } }).select("company status emails submission").lean()) {
         const name = String(a.company || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").trim();
         const short = name.length > 0 && name.length <= 4;
         const named = new RegExp(`(^|[^a-z0-9])${name}([^a-z0-9]|$)`, "i");
-        const wrong = a.emails.filter((e) => PROMO.test(`${e.from} ${e.subject}`) || (short && !named.test(`${e.from} ${e.subject}`)));
+        const wrong = a.emails.filter((e) => PROMO.test(`${e.from} ${e.subject}`) || (own && String(e.from || "").toLowerCase().includes(own)) || (short && !named.test(`${e.from} ${e.subject}`)));
         if (!wrong.length) continue;
         const left = a.emails.filter((e) => !wrong.includes(e));
         const set = { emails: left };
