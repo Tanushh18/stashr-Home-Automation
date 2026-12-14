@@ -370,6 +370,21 @@ describe("field answers", () => {
         assert.equal(pre("Sales Trainee"), "title is not a target role");
         assert.equal(pre("Warehouse Associate", "entry level"), "title is not a target role");
     });
+    test("location and U.S.-person lists take the matching option (city, state, 'not a U.S. person'), the way OpenAI/Snowflake/Atlan/DigiCert forms need", async () => {
+        const job = { title: "Engineer", company: "X", country: "united states", location: "San Francisco, CA" };
+        const mk = (label, kind, options = []) => ({ key: label.slice(0, 8), label, kind, options, required: true });
+        const fields = [
+            mk("LOCATION", "select", ["Remote - US", "Bengaluru, India", "Pune, India"]),
+            mk("Where are you currently located?", "select", ["United States", "India", "Other"]),
+            mk("What state are you currently located in?", "text"),
+            mk("What state are you currently located in?", "select", ["Haryana", "Karnataka"]),
+            mk("A “U.S. PERSON” IS A CITIZEN, LEGAL PERMANENT RESIDENT, OR LEGAL TEMPORARY RESIDENT. WHICH OF THE FOLLOWING BEST DESCRIBES YOUR “U.S. PERSON” STATUS?", "select", ["I am a U.S. Person", "I am not a U.S. Person"])
+        ];
+        const r = await fieldAnswers.answerFields(owner, { fields, job, settings, complete: noModel, remember: false });
+        assert.deepEqual(r.answers.map((a) => a.value), ["Bengaluru, India", "India", "Haryana", "Haryana", "I am not a U.S. Person"]);
+        assert.deepEqual(r.pending, []);
+    });
+
     test("work authorisation: India from your facts; another country from facts saved for it, else honestly 'not authorised, needs sponsorship'", async () => {
         const q = { label: "Are you legally authorized to work in this country?", kind: "radio", options: ["Yes", "No"], required: true };
         assert.equal((await one(q, { country: "india" })).value, P.authorisedToWorkInIndia ? "Yes" : "No");
