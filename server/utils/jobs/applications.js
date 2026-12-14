@@ -633,6 +633,17 @@ async function refreshLine(owner) {
     return r.deletedCount || 0;
 }
 
+/** Once, on your word: everything waiting for you is set aside (forms marked withdrawn, open questions ignored; nothing deleted). */
+async function clearWaiting(owner, now = Date.now()) {
+    const LiQuestion = require("../../models/liQuestion");
+    const forms = await JobApplication.updateMany({ owner, status: { $in: ["needs_input", "awaiting_approval"] }, "submission.intentAt": null },
+        { $set: { status: "withdrawn", statusAt: new Date(now), nextAction: "Cleared by you", pendingQuestions: [], "approval.approvedAt": null }, $push: { logs: { $each: [logLine("info", "removed", "Cleared from Waiting for you")], $slice: -MAX_LOGS } } });
+    const open = await LiQuestion.find({ owner, status: "pending" }).lean();
+    await LiQuestion.updateMany({ _id: { $in: open.map((q) => q._id) } }, { $set: { status: "ignored", ignoredReason: "Cleared by you" } });
+    for (const q of open) { try { await require("../linkedin").clearQuestionMessage(owner, q); } catch { /* the Telegram message may be gone */ } }
+    return { forms: forms.modifiedCount || 0, questions: open.length };
+}
+
 async function reviveQuestions(owner) {
     const LiQuestion = require("../../models/liQuestion");
     const ids = (await JobApplication.find({ owner, status: "needs_input" }).select("pendingQuestions").lean()).flatMap((a) => (a.pendingQuestions || []).map((p) => p.questionId)).filter(Boolean);
@@ -640,4 +651,4 @@ async function reviveQuestions(owner) {
     return (await LiQuestion.updateMany({ _id: { $in: ids }, owner, status: "ignored" }, { $set: { status: "pending", ignoredReason: "", source: "telegram", autoResolvingAt: null, askedAt: null, tgMessageId: null }, $unset: { answer: "" } })).modifiedCount;
 }
 
-module.exports = { refreshLine, reviveFailed, reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+module.exports = { clearWaiting, refreshLine, reviveFailed, reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

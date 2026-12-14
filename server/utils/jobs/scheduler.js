@@ -119,6 +119,7 @@ async function tickOnce(now) {
         try { await apps.repairEmailStatus(s.owner, now); } catch (e) { console.log("[jobs] email status repair:", e.message); }
         try {
             const li = require("../linkedin");
+            if (await require("../homeAutomation").claim(`jobs-clear-waiting-14dec:${s.owner}`)) console.log("[jobs] waiting cleared:", JSON.stringify(await apps.clearWaiting(s.owner, now)));
             await apps.reviveQuestions(s.owner);
             // Once, after the change of countries (14 Dec 2026): the waiting line is built again.
             if ((s.sourcesVersion || 0) >= 14 && await require("../homeAutomation").claim(`jobs-refresh-14dec:${s.owner}`)) console.log("[jobs] line emptied to fill again:", await apps.refreshLine(s.owner));
