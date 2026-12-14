@@ -1,38 +1,7 @@
 name: Job Apply Gmail Monitor
 
 on:
-  pull_request:
-    paths:
-      - 'server/router/linkedinGmail.js'
-      - 'server/utils/liGmailMonitor.js'
-      - 'server/models/liGmailLink.js'
-      - 'server/models/liEmailEvent.js'
-      - 'server/tests/linkedinGmail.test.js'
-      - 'server/utils/gmailStatements.js'
-      - 'server/router/photoCloud.js'
-      - 'server/router/routing.js'
-      - 'server/utils/homeSweep.js'
-      - 'client/src/Pages/LinkedIn/**'
-      - 'client/src/lib/routeCatalog.js'
-      - 'client/src/api/client.js'
-      - '.github/workflows/job-apply-gmail-check.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'server/router/linkedinGmail.js'
-      - 'server/utils/liGmailMonitor.js'
-      - 'server/models/liGmailLink.js'
-      - 'server/models/liEmailEvent.js'
-      - 'server/tests/linkedinGmail.test.js'
-      - 'server/utils/gmailStatements.js'
-      - 'server/router/photoCloud.js'
-      - 'server/router/routing.js'
-      - 'server/utils/homeSweep.js'
-      - 'client/src/Pages/LinkedIn/**'
-      - 'client/src/lib/routeCatalog.js'
-      - 'client/src/api/client.js'
-      - '.github/workflows/job-apply-gmail-check.yml'
-
+  workflow_dispatch:
 permissions:
   contents: read
 

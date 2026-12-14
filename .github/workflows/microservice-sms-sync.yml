@@ -1,11 +1,6 @@
 name: Stashr Incoming SMS Microservice
 
 on:
-  push:
-    branches: ['**']
-    paths:
-      - 'microservice/**'
-      - '.github/workflows/microservice-sms-sync.yml'
   workflow_dispatch:
 
 permissions:

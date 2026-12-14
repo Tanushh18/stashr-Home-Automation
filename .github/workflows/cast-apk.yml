@@ -5,11 +5,6 @@ name: Stashr Cast Android Release
 # installed on phones updates itself from there. These releases are never marked "latest":
 # the main Stashr app's update check reads releases/latest.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "cast-app/**"
-      - ".github/workflows/cast-apk.yml"
   workflow_dispatch:
     inputs:
       releaseNotes:

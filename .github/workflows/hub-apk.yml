@@ -5,11 +5,6 @@ name: Stashr Hub Android Release
 # installed on the tablet and family phones updates itself from there. These releases are never marked "latest":
 # the main Stashr app's update check reads releases/latest.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "hub-app/**"
-      - ".github/workflows/hub-apk.yml"
   workflow_dispatch:
     inputs:
       releaseNotes:

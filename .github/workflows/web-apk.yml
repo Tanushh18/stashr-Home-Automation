@@ -1,10 +1,5 @@
 name: Stashr Web Android APK
 on:
-  push:
-    branches: [main]
-    paths:
-      - "web-mobile/**"
-      - ".github/workflows/web-apk.yml"
   workflow_dispatch:
 permissions:
   contents: write

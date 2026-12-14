@@ -3,11 +3,6 @@ name: Stashr Android Release (server-managed updates)
 # Every mobile app change creates a newly signed APK and a GitHub Release.
 # There is deliberately no Expo/EAS OTA publishing path.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "mobile/**"
-      - ".github/workflows/android-apk.yml"
   workflow_dispatch:
     inputs:
       releaseNotes:

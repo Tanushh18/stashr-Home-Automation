@@ -1,11 +1,6 @@
 name: Stashr Chat Android APK
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "chat-mobile/**"
-      - ".github/workflows/stashr-chat-apk.yml"
   workflow_dispatch:
 
 permissions:

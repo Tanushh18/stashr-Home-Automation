@@ -1,11 +1,6 @@
 name: Stashr SMS Service Android APK
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "sms-service-app/**"
-      - ".github/workflows/sms-service-apk.yml"
   workflow_dispatch:
 
 permissions:
