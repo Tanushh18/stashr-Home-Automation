@@ -3,8 +3,8 @@
  * has) matches each message to a job by company and title; when the best match is a Jobs Autopilot application it calls onEmail().
  *
  * onEmail classifies the message (confirmation, assessment, interview, offer, rejection, request for documents), ignores marketing
- * and job alerts, moves the application's status forward (never backwards), stores only the subject and sender (no bodies), and creates
- * at most one reminder per message (assessments and interviews), delivered by the existing Telegram reminder scheduler.
+ * and job alerts, moves the application's status forward (never backwards) and stores only the subject and sender (no bodies).
+ * It does not create reminders.
  */
 const JobApplication = require("../../models/jobApplication");
 const Reminder = require("../../models/reminder");
@@ -65,13 +65,8 @@ async function onEmail(owner, app, { messageId, subject = "", from = "", snippet
     }
     // The company's own mail proves it arrived: the applied list and the count take it as confirmed.
     if (type !== "documents") await require("./done").confirm(owner, app._id);
-    let reminder = null;
-    const label = `${fresh.title} at ${fresh.company}`;
-    if (type === "assessment") reminder = await createJobReminder(owner, fresh, { dueAt: Date.now() + 3 * 3600000, title: `Assessment: ${label}`, text: `An assessment arrived for ${label}: "${String(subject).slice(0, 140)}". Check its deadline in Gmail.`, priority: "high", jobKey: `email:${messageId}` }).catch(() => null);
-    if (type === "interview") reminder = await createJobReminder(owner, fresh, { dueAt: Date.now() + 2 * 3600000, title: `Interview: ${label}`, text: `Interview email for ${label}: "${String(subject).slice(0, 140)}". Confirm the slot and prepare.`, priority: "urgent", jobKey: `email:${messageId}` }).catch(() => null);
-    if (type === "documents") reminder = await createJobReminder(owner, fresh, { dueAt: Date.now() + 6 * 3600000, title: `Documents: ${label}`, text: `${fresh.company} asked for documents: "${String(subject).slice(0, 140)}".`, priority: "high", jobKey: `email:${messageId}` }).catch(() => null);
-    if (type === "offer") reminder = await createJobReminder(owner, fresh, { dueAt: Date.now() + 3600000, title: `Offer: ${label}`, text: `An offer email arrived for ${label}. Read it and reply.`, priority: "urgent", jobKey: `email:${messageId}` }).catch(() => null);
-    return { type, linked: true, moved, reminder };
+    // Mail never sets a reminder by itself (the user's choice): it only moves the application's status.
+    return { type, linked: true, moved, reminder: null };
 }
 
 /** Follow-up reminders for applications sent a week ago without any reply (one per application). */

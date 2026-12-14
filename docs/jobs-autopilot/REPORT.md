@@ -31,7 +31,7 @@ Written 12 Dec 2026. Company-site forms are filled **on the tablet** (Stashr Hub
 | `utils/jobs/aiOrchestrator.js` | Oracle Ollama first, Groq as fallback; timeouts, JSON validation, untrusted job text wrapped and never obeyed, minimal personal data, per-call metrics |
 | `utils/jobs/fieldAnswers.js` | Field → answer policy: profile facts, your saved answer bank, rules, and the AI only where allowed. Diversity questions declined. Legal declarations (criminal record, sanctions, citizenship…) only from your own saved answers. Anything else unknown → a question to you |
 | `utils/jobs/applications.js` | State machine, duplicate guard, work queue with leases, review fingerprint, **submit fence**, recovery after crashes |
-| `utils/jobs/emailLink.js`, `scheduler.js` | Gmail replies → status + reminders; follow-ups; the 60-s sweep hook |
+| `utils/jobs/emailLink.js`, `scheduler.js` | Gmail replies → status (no reminders); follow-ups; the 60-s sweep hook |
 | `models/job*.js`, `candidateResume.js` | New collections. `reminder.js` gained 3 optional fields (backward compatible) |
 | `router/jobsAutopilot.js` | ~40 routes: settings, profile facts, resumes, sources, postings, applications, approvals, answers, reminders, emails, AI health/usage, and the worker API (the Hub's device token or the Mac's pairing) |
 | `utils/jobs/tablet.js` | LinkedIn's company-site jobs → postings; sends the next application to the tablet only when it is free: inside the tablet's hours, no LinkedIn or WhatsApp job running, no reminder due in the next minutes |

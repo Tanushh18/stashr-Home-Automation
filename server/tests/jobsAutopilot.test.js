@@ -929,17 +929,14 @@ describe("emails linked to applications", () => {
         assert.equal(a.status, "submitted");
         assert.equal(a.submission.outcome, "confirmed_by_email");
     });
-    test("an interview email moves the status and creates one urgent reminder, never twice", async () => {
+    test("an interview email moves the status and never creates a reminder", async () => {
         const r = await emailLink.onEmail(owner, app, { messageId: "m2", subject: "Interview availability for Backend Engineer", from: "recruiting@acme.com" });
         assert.equal(r.type, "interview");
+        assert.equal(r.reminder, null);
         assert.equal((await JobApplication.findById(app._id).lean()).status, "interview");
-        const rem = await Reminder.find({ owner, jobApplicationId: app._id }).lean();
-        assert.equal(rem.length, 1);
-        assert.equal(rem[0].priority, "urgent");
-        assert.equal(rem[0].contact, "tanush");
+        assert.equal(await Reminder.countDocuments({ owner, jobApplicationId: app._id }), 0);
         const again = await emailLink.onEmail(owner, app, { messageId: "m2", subject: "Interview availability for Backend Engineer" });
         assert.equal(again.duplicate, true);
-        assert.equal(await Reminder.countDocuments({ owner, jobApplicationId: app._id }), 1);
     });
     test("statuses never move backwards (an old confirmation after an interview changes nothing)", async () => {
         const r = await emailLink.onEmail(owner, app, { messageId: "m3", subject: "We received your application" });
