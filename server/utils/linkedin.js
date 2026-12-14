@@ -295,6 +295,13 @@ function tabletBusy(tablet, now = now0()) {
     });
 }
 
+/** A reminder or a WhatsApp message handed to the tablet goes first; one stuck in line for 10 minutes no longer holds applications. */
+async function whatsappInLine(owner, now) {
+    if (await WaSend.exists({ owner, status: "queued", kind: "reminder" })) return "a reminder is being sent";
+    if (await WaSend.exists({ owner, status: "queued", queuedAt: { $gt: new Date(now - 10 * 60000) } })) return "a WhatsApp message is being sent";
+    return null;
+}
+
 /** Only a due WhatsApp reminder (P1) pauses a new application; routine sender timing is P3. */
 async function whatsappDueSoon(owner, now) {
     const { CONTACTS } = require("./reminders");
@@ -435,7 +442,8 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     if (!tablet) return { idle: "tablet offline" };
     if (tabletBusy(tablet, now)) return { idle: "tablet busy" };
     // Reminders are P1 and always drain before another application. Routine sender messages are P3 and do not block LinkedIn.
-    if (await WaSend.exists({ owner, status: "queued", kind: "reminder" })) return { idle: "a reminder is being sent" };
+    const busy = await whatsappInLine(owner, now);
+    if (busy) return { idle: busy };
 
     const jt = require("./jobs/tablet");
     const held = await jt.formsWaiting(owner), turn = held && await jt.easyTurn(owner, now);
@@ -451,6 +459,8 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     // A due reminder is not interrupted by a new multi-minute form.
     const soon = await whatsappDueSoon(owner, now);
     if (soon) return { idle: soon };
+    // One after another: a WhatsApp message that is due goes before the next application.
+    if ((await require("./waSender").tickOwner(owner, now)).did === "queued") return { idle: "a WhatsApp message goes first" };
 
     const LI = { platform: { $ne: "naukri" } };
     const candidates = await LiJob.find({
@@ -1128,4 +1138,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, askNext, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { whatsappInLine, splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, askNext, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

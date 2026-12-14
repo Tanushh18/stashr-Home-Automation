@@ -428,7 +428,7 @@ describe("the dispatcher shares the tablet", () => {
         assert.equal(new Date((await LiSettings.findOne({ owner }).lean()).lastSearchAt).getTime(), NOW);
     });
 
-    test("nothing LinkedIn starts while a WhatsApp command runs on the tablet or a reminder is queued; a routine sender message (P3) does not hold it", async () => {
+    test("nothing LinkedIn starts while a WhatsApp command runs on the tablet or a reminder is queued; a routine sender message takes its turn too", async () => {
         await setup();
         await tablet([{ id: "x1", type: "send_wa", args: {}, status: "sent", createdAt: new Date(NOW - 60000) }]);
         assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "tablet busy" });
@@ -436,8 +436,8 @@ describe("the dispatcher shares the tablet", () => {
         await WaSend.create({ owner, status: "queued", kind: "reminder", queuedAt: new Date(NOW - 60000) });
         assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "a reminder is being sent" });
         await WaSend.deleteMany({});
-        await WaSend.create({ owner, status: "queued", queuedAt: new Date(NOW - 60000) });          // the routine sender: P3, LinkedIn goes on
-        assert.equal((await li.tickOwner(owner, NOW)).idle, undefined);
+        await WaSend.create({ owner, status: "queued", queuedAt: new Date(NOW - 60000) });          // the routine sender: one after another
+        assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "a WhatsApp message is being sent" });
     });
 
     test("a WhatsApp message stuck in line (sending switched off with it queued) does not hold LinkedIn for ever", async () => {

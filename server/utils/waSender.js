@@ -310,7 +310,6 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
         if (s.nextDueAt && new Date(s.nextDueAt).getTime() > now) return note(`Next message at ${new Date(s.nextDueAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: s.timezone })}`);
     }
     if (!tablet) return note("The tablet is offline");
-    if (!s.testMode && await require("./jobs/tablet").formsWaiting(owner)) return note("Waiting for company application forms");
     if (!(await automation.claim(`wa:${owner}:${Math.floor(now / 30000)}`))) return { did: "wait", status: "claimed elsewhere" };
     const picked = await pickRecipient(owner, local.date);
     if (!picked) return note("Nobody is left to message");

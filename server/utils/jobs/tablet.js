@@ -13,7 +13,6 @@
  */
 const JobApplication = require("../../models/jobApplication");
 const LiJob = require("../../models/liJob");
-const WaSend = require("../../models/waSend");
 const automation = require("../homeAutomation");
 const li = require("../linkedin");
 const apps = require("./applications");
@@ -159,9 +158,12 @@ async function dispatchInner(owner, settings, now) {
     const tablet = await li.tabletOf(owner, now);
     if (!tablet) return { idle: "tablet offline" };
     if (li.tabletBusy(tablet, now)) return { idle: "tablet busy" };
-    if (await WaSend.exists({ owner, status: "queued", kind: "reminder" })) return { idle: "a reminder is being sent" };
+    const busy = await li.whatsappInLine(owner, now);
+    if (busy) return { idle: busy };
     const soon = await li.whatsappDueSoon(owner, now);
     if (soon) return { idle: soon };
+    // One after another: a WhatsApp message that is due goes before the next form.
+    if ((await require("../waSender").tickOwner(owner, now)).did === "queued") return { idle: "a WhatsApp message goes first" };
 
     if (!await automation.claim(`job-tablet:${next._id}:${next.attempts}:${Math.floor(now / 60000)}`)) return { idle: "another server sent it" };
     const entry = await automation.queue(tablet, "job_apply", { applicationId: String(next._id), company: next.company || "", title: next.title || "" });
@@ -188,7 +190,7 @@ function kick(owner, settings = null, { delays = [3000, 10000, 25000, 50000], di
                 await new Promise((r) => setTimeout(r, wait));
                 const r = await dispatchFn(owner, cfg, Date.now());
                 if (r.sent) return;
-                if (!/busy|being filled|another server/.test(r.idle || "")) return;   // nothing to wait for: the next tick decides
+                if (!/busy|being filled|another server|WhatsApp/.test(r.idle || "")) return;   // nothing to wait for: the next tick decides
             }
         } catch (e) { console.log("[jobs] kick failed:", e.message); }
         finally { kicking.delete(key); }
