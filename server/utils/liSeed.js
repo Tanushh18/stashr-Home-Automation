@@ -187,6 +187,10 @@ const RULES = [
     { key: "employed", re: /currently (employed|working)/, answer: (p) => yn(p.currentlyEmployed) },
     { key: "fresher", re: /\bfresher\b/, answer: (p) => (Number(p.totalExperienceYears) > 0 ? "No" : "Yes") },
     { key: "student", re: /^(are you|is the candidate) (currently )?(a |still a )?(student|studying|enrolled|pursuing)/, answer: () => "No" },
+    // A language you do not speak (Arabic, French, German...): the honest answer is No / None, never the English answer. A question that asks for
+    // English AND such a language is No too. (It used to match the English rule, whose "Professional" fits no Yes / No list: the form asked
+    // you again on every pass and the tablet looped on it.)
+    { key: "other_language", re: /\b(arabic|french|german|spanish|japanese|korean|mandarin|chinese|cantonese|portuguese|italian|dutch|russian|turkish|polish|swedish|hebrew|thai|vietnamese|indonesian|bahasa|tagalog|filipino|persian|farsi|urdu|bengali|tamil|telugu|marathi|gujarati|punjabi|malayalam|kannada)\b.*(speak|fluen|proficien|communicat|language|written|spoken|business|native)|(speak|fluen|proficien|communicat|language|written|spoken|business|native).*\b(arabic|french|german|spanish|japanese|korean|mandarin|chinese|cantonese|portuguese|italian|dutch|russian|turkish|polish|swedish|hebrew|thai|vietnamese|indonesian|bahasa|tagalog|filipino|persian|farsi)\b/, answer: () => ["No", "None", "Not proficient", "Basic", "Beginner", "No proficiency"] },
     { key: "english", re: /(proficien|fluent|comfortable|communicat|speak|rate).*(english)|english.*(proficien|level|communicat)/, answer: (p, q) => (/level|proficien|rate/.test(q) ? ["Professional", "Fluent", "Full professional proficiency", "Professional working proficiency", "Advanced", "Yes"] : ["Yes", "Professional", "Fluent"]) },
     { key: "hindi", re: /hindi/, answer: (p, q) => (/level|proficien/.test(q) ? ["Native or bilingual", "Native", "Fluent", "Yes"] : ["Yes", "Native or bilingual", "Native"]) },
     { key: "background_check", re: /background (check|verification)|drug (test|screen)/, answer: () => "Yes" },

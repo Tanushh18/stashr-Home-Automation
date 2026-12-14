@@ -385,6 +385,17 @@ describe("field answers", () => {
         assert.deepEqual(r.pending, []);
     });
 
+    test("a language you do not speak is answered No / None (it looped on Cohere's 'English and Arabic' question), English stays Professional", async () => {
+        const mk = (label, kind, options) => ({ key: label.slice(0, 6) + options.length, label, kind, options, required: true });
+        const r = await fieldAnswers.answerFields(owner, { fields: [
+            mk("Do you have business proficiency in English and Arabic?", "buttons", ["Yes", "No"]),
+            mk("Arabic language proficiency", "select", ["Native", "Fluent", "Basic", "None"]),
+            mk("What is your English proficiency level?", "select", ["Basic", "Professional", "Native"])
+        ], job: { country: "united arab emirates" }, settings, complete: noModel, remember: false });
+        assert.deepEqual(r.answers.map((a) => a.value), ["No", "None", "Professional"]);
+        assert.deepEqual(r.pending, []);
+    });
+
     test("work authorisation: India from your facts; another country from facts saved for it, else honestly 'not authorised, needs sponsorship'", async () => {
         const q = { label: "Are you legally authorized to work in this country?", kind: "radio", options: ["Yes", "No"], required: true };
         assert.equal((await one(q, { country: "india" })).value, P.authorisedToWorkInIndia ? "Yes" : "No");
