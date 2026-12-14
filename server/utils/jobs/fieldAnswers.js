@@ -198,7 +198,7 @@ async function withinBudget(field, opts, deadline) {
 /** How long the tablet is held for AI answers on one form. Past this the form is parked (needs_input) with the slow questions saved:
  *  the local models keep working on them in the background (utils/linkedin.js pending-question sweep) and the form returns to the
  *  line once they are answered, while the tablet moves on to the next form. */
-const AI_BUDGET_MS = (Number(process.env.JOBS_AI_BUDGET_MS) || 40) * 1000;
+const AI_BUDGET_MS = (Number(process.env.JOBS_AI_BUDGET_MS) || 15) * 1000;
 const noModel = async () => null;
 
 async function answerFields(owner, { fields = [], job = {}, settings = {}, complete, remember = true, aiBudgetMs = AI_BUDGET_MS, overrides = [] } = {}) {
