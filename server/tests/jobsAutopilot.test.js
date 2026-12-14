@@ -945,6 +945,20 @@ describe("the tablet fills company-site forms", () => {
         assert.equal(home.priorityOfCommand({ type: "job_apply" }), 1);
     });
 
+    test("Easy Apply's turn does not hold the tablet idle when Easy Apply cannot run for a while", async () => {
+        const LiJobM = require("../models/liJob");
+        await JobApplication.deleteMany({ owner }); await LiJobM.deleteMany({ owner });
+        const a = await ready();
+        await JobApplication.updateOne({ _id: a._id }, { $set: { "submission.intentAt": new Date(NOW - 5 * 60000), tabletSentAt: new Date(NOW - 5 * 60000) } });
+        await LiJobM.create({ owner, key: "k|easy", title: "Dev", company: "E", status: "queued", easyApply: true });
+        await LiSettings.updateOne({ owner }, { $set: { enabled: true, dailyLimit: 19, from: "00:00", to: "23:59", nextAt: new Date(NOW + 30 * 60000) } });
+        assert.equal(await tablet.easyTurn(owner, NOW), false, "its next run is 30 minutes away: company forms go on");
+        await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(NOW + 30000) } });
+        assert.equal(await tablet.easyTurn(owner, NOW), true, "it runs within two minutes: it gets the turn");
+        await LiSettings.updateOne({ owner }, { $set: { enabled: false, from: "07:30", to: "18:00" } });
+        await LiJobM.deleteMany({ owner });
+    });
+
     test("the next application goes to a free tablet once; busy, offline or outside the hours it waits", async () => {
         await HomeDevice.deleteMany({ owner }); await JobApplication.deleteMany({ owner });
         const a = await ready();
@@ -1224,5 +1238,21 @@ describe("tablet.kick: the next application goes out right after one finishes", 
             tabletMod.kick("kick-owner-2", {}, { delays: [1, 1, 1], dispatchFn: async () => { seen.push(1); setTimeout(resolve, 20); return { idle: "nothing to fill" }; } });
         });
         assert.equal(seen.length, 1);
+    });
+});
+
+describe("tablet.pickBest: the tablet's time goes to the form most likely to go through", () => {
+    const tabletMod = require("../utils/jobs/tablet");
+    const o = new (require("mongoose").Types.ObjectId)();
+    test("an approved one first, then fewer earlier tries, then the oldest", async () => {
+        const t = (n) => new Date(Date.parse("2026-12-14T00:00:00Z") + n * 1000);
+        const rows = [
+            { _id: 1, company: "A", attempts: 1, status: "ready_to_apply", ats: "greenhouse", updatedAt: t(1) },
+            { _id: 2, company: "B", attempts: 0, status: "ready_to_apply", ats: "greenhouse", updatedAt: t(3) },
+            { _id: 3, company: "C", attempts: 0, status: "ready_to_apply", ats: "greenhouse", updatedAt: t(2) }
+        ];
+        assert.equal((await tabletMod.pickBest(o, rows, Date.parse("2026-12-14T06:00:00Z")))._id, 3);
+        rows.push({ _id: 4, company: "D", attempts: 2, status: "awaiting_approval", ats: "custom", updatedAt: t(9) });
+        assert.equal((await tabletMod.pickBest(o, rows, Date.parse("2026-12-14T06:00:00Z")))._id, 4);
     });
 });

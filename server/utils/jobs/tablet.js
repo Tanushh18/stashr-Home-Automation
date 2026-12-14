@@ -64,6 +64,10 @@ async function easyTurn(owner, now = Date.now()) {
     const LiJob = require("../../models/liJob");
     const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day, status: "applied" });
     if (done >= s.dailyLimit || c.sent * c.ratioEasy <= done * c.ratioCompany) return false;
+    // Easy Apply keeps its turn only when it can really run soon. Its own gap / window can be many minutes away: holding the tablet idle for
+    // that (up to 10 minutes after every company form) cut the company forms to about one per 10 minutes.
+    if (s.nextAt && new Date(s.nextAt).getTime() > now + 2 * 60000) return false;
+    if (!li.inWindow(s, new Date(now + 19800000).getUTCHours() * 60 + new Date(now + 19800000).getUTCMinutes())) return false;
     if (!await LiJob.exists({ owner, platform: { $ne: "naukri" }, status: { $in: ["queued", "found"] }, easyApply: true })) return false;
     return Boolean(await JobApplication.exists({ owner, tabletSentAt: { $gte: new Date(now - 10 * 60000) } }));
 }
@@ -79,6 +83,31 @@ async function formsWaiting(owner) {
     ] }));
 }
 
+/**
+ * The best application to send next, so the tablet's time goes to forms that go through: an approved one first (it only has to submit),
+ * then by how well that kind of form (its ATS) did in the last 14 days, fewer earlier tries first, and a company whose forms failed
+ * today is tried less (its site is probably the problem). Oldest first among equals. Pure given the history; never returns nothing for a non-empty list.
+ */
+async function pickBest(owner, rows, now = Date.now()) {
+    const since = new Date(now - 14 * 86400e3), day = new Date(now - 86400e3);
+    const OK = ["submitted", "interview", "assessment_received", "offer_received", "rejected"];
+    const [byAts, bad] = await Promise.all([
+        JobApplication.aggregate([{ $match: { owner, updatedAt: { $gte: since }, $or: [{ status: { $in: OK } }, { "error.category": { $exists: true, $ne: null } }] } },
+            { $group: { _id: { ats: "$ats", ok: { $in: ["$status", OK] } }, n: { $sum: 1 } } }]),
+        JobApplication.aggregate([{ $match: { owner, "error.at": { $gte: day } } }, { $group: { _id: "$company", n: { $sum: 1 } } }])
+    ]);
+    const stat = {};
+    for (const r of byAts) { const k = r._id.ats || "custom"; (stat[k] = stat[k] || { ok: 0, bad: 0 })[r._id.ok ? "ok" : "bad"] += r.n; }
+    const fails = Object.fromEntries(bad.map((r) => [String(r._id || "").toLowerCase(), r.n]));
+    const score = (a) => {
+        if (a.status === "awaiting_approval") return 10;
+        const st = stat[a.ats || "custom"] || { ok: 0, bad: 0 };
+        const rate = (st.ok + 1) / (st.ok + st.bad + 2);
+        return rate * Math.pow(0.5, (a.attempts || 0)) * Math.pow(0.6, fails[String(a.company || "").toLowerCase()] || 0);
+    };
+    return rows.map((a) => ({ a, v: score(a) })).sort((x, y) => y.v - x.v || new Date(x.a.updatedAt || 0) - new Date(y.a.updatedAt || 0))[0].a;
+}
+
 async function dispatch(owner, settings, now = Date.now()) {
     if ((settings.applyOn || "tablet") !== "tablet") return { idle: "the laptop fills company-site forms" };
     const company = await companyState(owner, now);
@@ -87,15 +116,18 @@ async function dispatch(owner, settings, now = Date.now()) {
     if (await easyTurn(owner, now)) return { idle: "Easy Apply's turn (your ratio)" };
     if (!company.room) return { idle: `today's limit of ${company.limit} company applications is reached` };
     if (await JobApplication.exists({ owner, status: { $in: ["filling", "submitting"] }, "lease.until": { $gt: new Date(now) } })) return { idle: "an application is being filled" };
-    const first = (extra) => JobApplication.findOne({
-        ...extra,
-        owner,
-        $or: [
-            { status: "ready_to_apply", attempts: { $lt: apps.MAX_ATTEMPTS } },
-            { status: "awaiting_approval", "approval.approvedAt": { $ne: null }, "submission.intentAt": null }
-        ],
-        $and: [{ $or: [{ tabletSentAt: null }, { tabletSentAt: { $lt: new Date(now - RESEND_MS) } }] }]
-    }).sort({ status: 1, updatedAt: 1 }).select("_id company title attempts status").lean();
+    const first = async (extra) => {
+        const rows = await JobApplication.find({
+            ...extra,
+            owner,
+            $or: [
+                { status: "ready_to_apply", attempts: { $lt: apps.MAX_ATTEMPTS } },
+                { status: "awaiting_approval", "approval.approvedAt": { $ne: null }, "submission.intentAt": null }
+            ],
+            $and: [{ $or: [{ tabletSentAt: null }, { tabletSentAt: { $lt: new Date(now - RESEND_MS) } }] }]
+        }).sort({ status: 1, updatedAt: 1 }).limit(40).select("_id company title attempts status ats updatedAt").lean();
+        return rows.length ? (await pickBest(owner, rows, now)) : null;
+    };
     // A job just read from LinkedIn goes before the company boards' line.
     const next = await first({ source: "linkedin" }) || await first({});
     if (!next) return { idle: "nothing to fill" };
@@ -140,4 +172,4 @@ function kick(owner, settings = null, { delays = [3000, 10000, 25000, 50000], di
     })();
 }
 
-module.exports = { kick, easyTurn, companyState, formsWaiting, importLinkedIn, dispatch, RESEND_MS };
+module.exports = { pickBest, kick, easyTurn, companyState, formsWaiting, importLinkedIn, dispatch, RESEND_MS };
