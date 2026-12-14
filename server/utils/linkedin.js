@@ -433,7 +433,10 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
     // Refill proactively: a low total queue OR too few genuinely strong matches is considered unproductive.
     const minScore = Math.max(0.35, Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.35);
-    const inLineQuery = { owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } };
+    // "Company sites" off: a job that applies on the company's website is never opened on the tablet (not even to read its link).
+    const companyOn = (await require("./jobs/tablet").companyState(owner, now)).on;
+    const easyOnly = companyOn ? {} : { easyApply: { $ne: false } };
+    const inLineQuery = { owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] }, ...easyOnly };
     const inLine = await LiJob.countDocuments(inLineQuery);
     const goodInLine = await LiJob.countDocuments({ ...inLineQuery, score: { $gte: Math.max(minScore, GOOD_MATCH_SCORE) } });
     const low = inLine <= LOW_LINE || goodInLine < MIN_GOOD_QUEUE;
@@ -464,7 +467,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
 
     const LI = { platform: { $ne: "naukri" } };
     const candidates = await LiJob.find({
-        owner, ...LI,
+        owner, ...LI, ...easyOnly,
         $or: [{ status: "queued" }, { status: "found", score: { $gte: minScore } }]
     }).sort({ postedAt: -1, score: -1, createdAt: -1 }).limit(300).lean();
     // A role already applied to (any city, either side) leaves the line.
@@ -549,7 +552,8 @@ async function searchStep(owner, s, tablet, now, every) {
     // Every other search is without the Easy Apply filter, so jobs that apply on the company's own site are found too.
     // With few company forms in line every search is one: its cards are both kinds, so Easy Apply is still fed.
     const forms = await require("../models/jobApplication").countDocuments({ owner, status: "ready_to_apply" });
-    const companySite = forms < COMPANY_LOW || (Number(s.searchIndex) || 0) % 2 === 1;
+    const companyOn = (await require("./jobs/tablet").companyState(owner, now)).on;
+    const companySite = companyOn && (forms < COMPANY_LOW || (Number(s.searchIndex) || 0) % 2 === 1);
     const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "India", window, companySite });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, lastSearchAt: new Date(now) } });

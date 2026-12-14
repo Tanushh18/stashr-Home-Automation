@@ -259,6 +259,18 @@ describe("the dispatcher shares the tablet", () => {
         assert.equal((await li.tickOwner(owner, NOW)).applying, String(company._id));
     });
 
+    test("with company sites off, a company-site card is never opened and no search asks for them", async () => {
+        await setup(); await tablet();
+        await require("../models/jobAutopilotSettings").updateOne({ owner }, { $set: { companyOn: false } }, { upsert: true });
+        await LiJob.create({ owner, key: "off|site", title: "AI Engineer", company: "Own Site Co", status: "found", score: 1, easyApply: false });
+        await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW - 60 * 60000), searchesVersion: 6 } });
+        const r = await li.tickOwner(owner, NOW);
+        assert.ok(r.searching, JSON.stringify(r));
+        const sent = (await require("../models/homeDevice").findOne({ owner, kind: "hub" }).lean()).commands;
+        assert.deepEqual(sent.map((c) => [c.type, Boolean(c.args.companySite)]), [["li_search", false]]);
+        await require("../models/jobAutopilotSettings").deleteMany({ owner });
+    });
+
     test("a search that found nothing new twice rests for a day; the other fields are picked", () => {
         const A = { keywords: "data analyst", location: "Gurugram" }, B = { keywords: "AI engineer", location: "Gurugram" };
         const stats = { [li.searchKey(A)]: { zero: 2, at: new Date(NOW) } };
