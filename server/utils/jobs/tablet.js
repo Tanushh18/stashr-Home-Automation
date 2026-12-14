@@ -52,7 +52,7 @@ async function companyState(owner, now = Date.now()) {
     const at = new Date(now + 19800000).toISOString().slice(11, 16);
     const open = from <= to ? at >= from && at <= to : at >= from || at <= to;
     return { on: s.companyOn !== false, limit, sent, room: Math.max(0, limit - sent), applyOn: s.applyOn || "tablet", from, to, open,
-        ratioCompany: s.ratioCompany || 1, ratioEasy: s.ratioEasy || 1, autoSubmit: Boolean(s.autoSubmitEnabled && s.mode === "auto") };
+        ratioCompany: s.ratioCompany || 1, ratioEasy: s.ratioEasy || 1, autoSubmit: Boolean(s.autoSubmitEnabled && s.mode === "auto"), autoConsent: Boolean(s.autoAcceptPrivacyConsent) };
 }
 
 /** Your ratio of company to Easy Apply applications: is it Easy Apply's turn? Never holds company forms more than 10 minutes. */

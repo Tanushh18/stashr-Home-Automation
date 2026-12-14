@@ -61,6 +61,8 @@ function Controls({ s, company = {}, today, onChanged }) {
         {flip("Company sites", company.on, (on) => saveCompanyApplySettings({ on }))}
         {flip("Auto submit company sites", company.autoSubmit, (on) => saveCompanyApplySettings({ autoSubmit: on }),
           "Send company applications without asking you? Written answers go unread and privacy boxes are accepted. Forms that claim a skill or have other doubts still wait for you.")}
+        {flip("Accept privacy consents", company.autoConsent, (on) => saveCompanyApplySettings({ autoConsent: on }),
+          "Accept companies' privacy and consent boxes on your behalf without asking?")}
       </div>
       <table className="job-limits">
         <thead><tr><th /><th>Per day</th><th>From</th><th>To</th><th>Sent today</th></tr></thead>
