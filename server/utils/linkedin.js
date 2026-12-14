@@ -436,7 +436,14 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     if (await WaSend.exists({ owner, status: "queued", kind: "reminder" })) return { idle: "a reminder is being sent" };
 
     const jt = require("./jobs/tablet");
-    if (await jt.formsWaiting(owner) && !await jt.easyTurn(owner, now)) return { idle: "company application forms are waiting" };
+    if (await jt.formsWaiting(owner) && !await jt.easyTurn(owner, now)) {
+        // Company forms go first, but a thin line is still refilled: else Easy Apply never gets a turn (14 Dec 2026: none all morning).
+        if (low && !await whatsappDueSoon(owner, now)) {
+            const r = await searchStep(owner, s, tablet, now, LOW_LINE_SEARCH_MS);
+            if (r.searching) return r;
+        }
+        return { idle: "company application forms are waiting" };
+    }
     // A due reminder is not interrupted by a new multi-minute form.
     const soon = await whatsappDueSoon(owner, now);
     if (soon) return { idle: soon };

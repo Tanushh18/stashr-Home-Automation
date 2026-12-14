@@ -151,3 +151,11 @@ test("the model may only press an allowed button that the tablet listed", async 
     assert.deepEqual(allowed([{ text: "Next" }, { text: "Submit" }], "submit").map((b) => b.i), [1]);
     assert.deepEqual(await pickButton({ buttons: [{ text: "Log in" }] }), { i: -1 });
 });
+
+test("an employer asked 'current (or most recent)' is answered, and a self-rating is never guessed", async () => {
+    const seed = require("../utils/liSeed"), brain = require("../utils/liBrain");
+    const profile = { currentCompany: "CashKaro", github: "https://github.com/x" };
+    for (const q of ["Who is your current (or most recent) employer?", "Who is your current or previous employer?"]) assert.equal(seed.seedAnswer(q, profile)?.answer, "CashKaro", q);
+    const r = await brain.answerField({ label: "How would you rate yourself in Java?", kind: "select", options: ["1", "8"], required: true }, { profile, bank: [], complete: async () => ({ text: "{\"sure\":true,\"answer\":\"8\"}" }) });
+    assert.equal(r.skip, true);
+});

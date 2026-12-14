@@ -51,12 +51,14 @@ const MORE_SOURCES = [
     // Added 13 Dec 2026 (second round): big tech on open boards, each with a target-role India opening that day.
     ...[["cloudflare", "Cloudflare"], ["netskope", "Netskope"], ["anthropic", "Anthropic"], ["coursera", "Coursera"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
     ...[["snowflake", "Snowflake"], ["kong", "Kong"], ["tekion", "Tekion"], ["clickhouse", "ClickHouse"]].map(([board, company]) => ({ type: "ashby", board, company })),
+    // Added 14 Dec 2026: open boards with India openings that day.
+    ...[["highradius", "HighRadius"], ["roblox", "Roblox"], ["towerresearchcapital", "Tower Research Capital"], ["doordashusa", "DoorDash"], ["duolingo", "Duolingo"], ["block", "Block"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
     // Amazon's own career site (public search feed). Applying needs an Amazon sign-in, so its matches are listed for you.
     ...["software engineer", "data", "machine learning"].map((q) => ({ type: "amazon", board: q, company: "Amazon", searchText: q })),
     // The tablet cannot open this form yet, so its matches are listed for you.
     { type: "smartrecruiters", board: "Swiggy", company: "Swiggy" }
 ];
-const SOURCES_VERSION = 9;
+const SOURCES_VERSION = 10;
 const addSources = async (owner, list) => { for (const d of list) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {}); };
 
 async function settingsOf(owner) {
