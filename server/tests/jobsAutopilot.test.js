@@ -822,7 +822,7 @@ describe("AI orchestration", () => {
         assert.equal(r.ok, true);
         assert.equal(r.provider, "groq");
         assert.deepEqual(r.data, { skills: ["node.js"] });
-        assert.equal(seen.filter((u) => u.includes("ollama")).length, 2, "local is retried once");
+        assert.equal(seen.filter((u) => u.includes("ollama")).length, 3, "local is retried patiently (twice) before Groq");
     });
     test("invalid JSON or a failed validation moves to the next provider", async () => {
         const fetchImpl = async (url) => (url.includes("ollama.test") ? json(200, { message: { content: "sure! here you go" } }) : groqOk('{"answer":"Yes"}'));

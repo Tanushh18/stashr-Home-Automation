@@ -283,7 +283,7 @@ function vote(answers, kind) {
  * the local model has its own grounded answer and it differs, the question is yours. No cloud reply at all: the local answer.
  * A cloud model that answered "not sure" is not overruled by the small local one.
  */
-async function askAll(field, profile, bank, { localMs = 20000, completeAll = ai.complete, localModels = ai.localModels } = {}) {
+async function askAll(field, profile, bank, { localMs = 180000, completeAll = ai.complete, localModels = ai.localModels } = {}) {
     let replied = false;
     const one = async (prompt, opts) => {
         const r = await completeAll(SYSTEM, prompt, { consumer: "linkedin", ...opts }).catch(() => null);
@@ -465,7 +465,7 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
 
     if (!complete) {
         // LinkedIn's page waits less than a company form, so its local check is shorter.
-        const one = await askAll(field, profile, bank || [], { localMs: consensus ? 20000 : 8000 });
+        const one = await askAll(field, profile, bank || [], { localMs: consensus ? 150000 : 90000 });
         if (one) return { answer: one.answer, source: "llm", provider: one.provider };
         if (!field.required) return { skip: true };
         return { skip: true, discard: true, reason: "No model gave an answer the resume supports (or the two disagreed); the field was left for you." };
