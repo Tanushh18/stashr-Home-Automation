@@ -91,6 +91,7 @@ function factAnswer(f, p) {
     const l = lower(String(f.label || "").replace(/\*/g, "")).trim();
     const has = (list, name) => (list || []).some((x) => lower(x).includes(name) || name.includes(lower(x)));
     let m;
+    if (!(f.options || []).length && /\bstate\b.*(located|reside|live|based)|^state( \/ province)?$|^which state/.test(l)) return p.state;
     if (/country (of (your )?(current )?residence|where you (currently )?(reside|live))|current country|where do you (currently )?reside|countr(y|ies)( or countries)? you anticipate working/.test(l)) return p.country;
     if ((m = l.match(/^(?:are you (?:currently )?(?:living|located|based|residing|staying)|do you (?:currently )?(?:live|reside|stay)) in (the )?(.+?)\?/))) return (p.homeArea || []).some((c) => m[2].includes(c)) ? "Yes" : "No";
     if (/^do you (currently )?(live|reside|stay) (here|nearby|locally|in (this|the same) (city|area|location))\b/.test(l)) return "Yes";
@@ -98,6 +99,24 @@ function factAnswer(f, p) {
     if (/opt[- ]?in.*(whatsapp|sms|text message|marketing)/.test(l)) return "No";
     if (/^(school|university|college)( name)?$/.test(l)) return p.university;
     if (/^(what(['’]s| is) )?your primary programming language\b/.test(l)) return "Python";
+    return null;
+}
+
+/**
+ * Location and status questions whose answer must be one of the form's own options: the city, the state or the country in the order that
+ * fits (a "LOCATION" list of "Remote - US / Bengaluru, India" takes Bengaluru; a state list takes Haryana or Karnataka), and "I am not a
+ * U.S. person". Returns the option text or null. Pure.
+ */
+function locationChoice(f, p) {
+    const l = lower(String(f.label || "").replace(/\*/g, "")).trim();
+    const options = (f.options || []).map(String);
+    if (!options.length) return null;
+    const pick = (cands) => { for (const c of cands.filter(Boolean)) { const r = fitOptions(String(c), { ...f, options }); if (r && r.ok) return String(r.value); } return null; };
+    if (/\bu\.?s\.? person\b/.test(l)) return options.find((o) => /\bnot\b|\bnon[- ]/i.test(o) && /u\.?s\.?|united states/i.test(o)) || null;
+    if (/\bstate\b.*(located|reside|live|based|province)|^state\b|which state/.test(l)) return pick([p.state, "Karnataka", "Delhi"]);
+    if (/^(current |present )?(location|city)\b|where (are you|do you) (currently )?(located|live|based)|which city|current location/.test(l)) {
+        return pick([p.city, "Bengaluru", "Bangalore", "Gurgaon", "Gurugram", "Haryana", "Karnataka", p.country, "India"]);
+    }
     return null;
 }
 
@@ -210,6 +229,8 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         const idRaw = category === "general" ? identityAnswer(f, profile) : null;
         const idFit = idRaw ? fitOptions(String(idRaw), f) : null;
         if (idFit && idFit.ok) { answers.push(out(f, { value: String(idFit.value), source: "profile", confidence: 1, verified: true, category: "identity" })); continue; }
+        const locFit = category === "general" || /\bu\.?s\.? person\b/i.test(f.label || "") ? locationChoice(f, profile) : null;
+        if (locFit) { answers.push(out(f, { value: locFit, source: "profile", confidence: 1, verified: true, category })); continue; }
         const fact = category === "general" ? factAnswer(f, profile) : null;
         const factFit = fact ? fitOptions(String(fact), f) : null;
         if (factFit && factFit.ok) { answers.push(out(f, { value: String(factFit.value), source: "profile", confidence: 1, verified: true, category })); continue; }

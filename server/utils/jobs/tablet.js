@@ -85,25 +85,21 @@ async function formsWaiting(owner) {
 
 /**
  * The best application to send next, so the tablet's time goes to forms that go through: an approved one first (it only has to submit),
- * then by how well that kind of form (its ATS) did in the last 14 days, fewer earlier tries first, and a company whose forms failed
- * today is tried less (its site is probably the problem). Oldest first among equals. Pure given the history; never returns nothing for a non-empty list.
+ * then by how well that kind of form (its ATS) did in the last 14 days and fewer earlier tries first. A company whose forms fail is NOT
+ * pushed down: the cause is found and fixed instead (only a CAPTCHA or a sign-in wall leaves a site alone, elsewhere). Oldest first among equals. Pure given the history; never returns nothing for a non-empty list.
  */
 async function pickBest(owner, rows, now = Date.now()) {
-    const since = new Date(now - 14 * 86400e3), day = new Date(now - 86400e3);
+    const since = new Date(now - 14 * 86400e3);
     const OK = ["submitted", "interview", "assessment_received", "offer_received", "rejected"];
-    const [byAts, bad] = await Promise.all([
-        JobApplication.aggregate([{ $match: { owner, updatedAt: { $gte: since }, $or: [{ status: { $in: OK } }, { "error.category": { $exists: true, $ne: null } }] } },
-            { $group: { _id: { ats: "$ats", ok: { $in: ["$status", OK] } }, n: { $sum: 1 } } }]),
-        JobApplication.aggregate([{ $match: { owner, "error.at": { $gte: day } } }, { $group: { _id: "$company", n: { $sum: 1 } } }])
-    ]);
+    const byAts = await JobApplication.aggregate([{ $match: { owner, updatedAt: { $gte: since }, $or: [{ status: { $in: OK } }, { "error.category": { $exists: true, $ne: null } }] } },
+        { $group: { _id: { ats: "$ats", ok: { $in: ["$status", OK] } }, n: { $sum: 1 } } }]);
     const stat = {};
     for (const r of byAts) { const k = r._id.ats || "custom"; (stat[k] = stat[k] || { ok: 0, bad: 0 })[r._id.ok ? "ok" : "bad"] += r.n; }
-    const fails = Object.fromEntries(bad.map((r) => [String(r._id || "").toLowerCase(), r.n]));
     const score = (a) => {
         if (a.status === "awaiting_approval") return 10;
         const st = stat[a.ats || "custom"] || { ok: 0, bad: 0 };
         const rate = (st.ok + 1) / (st.ok + st.bad + 2);
-        return rate * Math.pow(0.5, (a.attempts || 0)) * Math.pow(0.6, fails[String(a.company || "").toLowerCase()] || 0);
+        return rate * Math.pow(0.5, (a.attempts || 0));
     };
     return rows.map((a) => ({ a, v: score(a) })).sort((x, y) => y.v - x.v || new Date(x.a.updatedAt || 0) - new Date(y.a.updatedAt || 0))[0].a;
 }
