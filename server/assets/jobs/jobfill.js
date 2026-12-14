@@ -387,6 +387,11 @@
     var CITY = { gurugram: "gurgaon", gurgaon: "gurugram", bengaluru: "bangalore", bangalore: "bengaluru" };
     var cityAlias = function (v) { var head = v.split(",")[0].trim(); return CITY[head] ? CITY[head] + v.slice(head.length) : ""; };
     S.matchOption = function (value, options, label) {
+        // A nationality list may name countries: "Indian" is picked as "India", never as "British Indian Ocean Territory".
+        if (/nationality|citizen/i.test(label || "") && norm(value) === "indian") {
+            var country = (options || []).find(function (o) { return norm(o) === "india"; });
+            if (country) return country;
+        }
         var found = matchOne(value, options, label), other = found ? "" : cityAlias(norm(value));
         return other ? matchOne(other, options, label) : found;
     };

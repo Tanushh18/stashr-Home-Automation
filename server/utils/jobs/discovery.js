@@ -142,6 +142,14 @@ function fresherOpening(p) {
     return FRESHER_SIGNAL.test(title) || FRESHER_SIGNAL.test(head);
 }
 
+/** Does the description demand US citizenship or a security clearance? Only for jobs outside India. Pure. */
+const CITIZEN_ONLY = /\b(requires?|required|requiring|must (be|have|hold|possess)|only|restricted to)\b.{0,60}\b(us|united states) (citizen(ship)?|persons?)\b|\b(requires?|must (have|hold|possess|obtain)|active)\b.{0,60}\bsecurity clearance\b|\b(us|united states) citizen(ship)?( is)? (required|only|mandatory)\b|\bsecurity clearance( is)? (required|mandatory)\b/i;
+function citizensOnly(description, location = "") {
+    if (countryOf(location) === "india") return false;
+    return String(description || "").replace(/\bU\.\s?S\.(A\.)?/g, "US").split(/[.;!?\n•]+/)
+        .some((s) => CITIZEN_ONLY.test(s) && !/\b(not|no|without|regardless|discriminat\w*|preferred|a plus|nice to have)\b/i.test(s));
+}
+
 /** Does a posting fit the preferences at all (before scoring)? -> "" or the reason it was left out. */
 function prefilter(p, prefs, maxAgeDays, now = Date.now()) {
     const title = lower(p.title);
@@ -149,6 +157,7 @@ function prefilter(p, prefs, maxAgeDays, now = Date.now()) {
     if ((prefs.excludedCompanies || []).some((c) => c && normCompany(c) === normCompany(p.company))) return "excluded company";
     if (p.postedAt && now - new Date(p.postedAt).getTime() > maxAgeDays * 86400000) return "too old";
     if ((prefs.countries || []).length && elsewhere(p.location, prefs.countries, p.title)) return `outside your countries (${p.location})`;
+    if (citizensOnly(p.description, p.location)) return "needs US citizenship or a security clearance";
     if (!roleFits(p.title, prefs.targetRoles) && !fresherOpening(p)) return "title is not a target role";
     if ((prefs.workplaces || []).length && p.workplace !== "unknown" && !prefs.workplaces.includes(p.workplace)) return `${p.workplace} not wanted`;
     if ((prefs.employmentTypes || []).length && p.employmentType && !prefs.employmentTypes.some((t) => lower(p.employmentType).includes(lower(t)))) return "employment type";
@@ -343,4 +352,4 @@ async function addFromLinkedIn(owner, j, { candidate, settings } = {}) {
           $setOnInsert: { owner, source: "linkedin", sourceJobId: p.sourceJobId, discoveredAt: new Date() } }, { upsert: true, returnDocument: "after" });
 }
 
-module.exports = { elsewhere, roleFits, fresherOpening, FRESHER_SOURCES, DEFAULT_SOURCES, MORE_SOURCES, settingsOf, prefilter, scorePosting, runSource, runDue, rescore, search, addManual, addFromLinkedIn, isCareerPortal };
+module.exports = { citizensOnly, elsewhere, roleFits, fresherOpening, FRESHER_SOURCES, DEFAULT_SOURCES, MORE_SOURCES, settingsOf, prefilter, scorePosting, runSource, runDue, rescore, search, addManual, addFromLinkedIn, isCareerPortal };

@@ -184,3 +184,15 @@ test("the one-time delete only asks for old failed or withdrawn forms without em
     assert.deepEqual(q["emails.0"], { $exists: false });
     assert.equal(q.statusAt.$lt.getTime(), 1000);
 });
+
+test("jobs that demand US citizenship or clearance are skipped, and Indian picks India", async () => {
+    const { citizensOnly } = require("../utils/jobs/discovery");
+    assert.equal(citizensOnly("This role requires U.S. citizenship and an active U.S. Government Secret security clearance.", "Remote - USA"), true);
+    assert.equal(citizensOnly("Applicants must be a US citizen.", "Austin, TX"), true);
+    assert.equal(citizensOnly("We hire regardless of citizenship. No security clearance is required.", "Austin, TX"), false);
+    assert.equal(citizensOnly("A security clearance is a plus.", "Austin, TX"), false);
+    assert.equal(citizensOnly("This team requires US citizenship for federal work.", "Bengaluru, India"), false);
+    const vm = require("vm"), fs = require("fs"), path = require("path"), window = {};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "assets", "jobs", "jobfill.js"), "utf8"), { window, document: {}, location: {} });
+    assert.equal(window.__sja.matchOption("Indian", ["British Indian Ocean Territory", "India", "Indonesia"], "What is your nationality?"), "India");
+});

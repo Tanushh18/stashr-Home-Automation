@@ -87,7 +87,7 @@ async function autoQueue(owner, settings, now = Date.now()) {
         // Only places one of your resumes is sent to.
         if (resumes.length && !profile.pickResume(resumes, p, settings.resumeCategories)) continue;
         // Never a place outside your countries or a title that is none of your roles, however it was found.
-        if (await apps.notWanted({ owner, title: p.title, location: p.location, source: p.source }, settings)) { await JobPosting.updateOne({ _id: p._id }, { $set: { status: "dismissed" } }); continue; }
+        if (await apps.notWanted({ owner, title: p.title, location: p.location, source: p.source, description: p.description || "" }, settings)) { await JobPosting.updateOne({ _id: p._id }, { $set: { status: "dismissed" } }); continue; }
         if ((p.match && p.match.flags || []).some((f) => ["work_authorisation", "seniority", "avoided_title", "prompt_injection"].includes(f.kind))) continue;
         try { const r = await apps.create(owner, p._id, { mode: settings.mode === "auto" && settings.autoSubmitEnabled ? "auto" : "assisted", categories: settings.resumeCategories }); if (r.created) { n++; today.set(key(p.company), (today.get(key(p.company)) || 0) + 1); } }
         catch (e) {

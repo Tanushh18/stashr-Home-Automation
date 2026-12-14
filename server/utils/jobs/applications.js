@@ -550,7 +550,9 @@ async function removeFailed(owner, now = Date.now()) {
 /** Why an application should not be in line: a place outside your countries, or a title that is none of your roles. "" = it fits. */
 async function notWanted(app, settings, source = "") {
     if (app.userResubmit || source === "manual" || app.source === "manual") return "";
-    const { elsewhere, roleFits } = require("./discovery");
+    const { elsewhere, roleFits, citizensOnly } = require("./discovery");
+    const description = app.description ?? (app.posting ? (await JobPosting.findOne({ _id: app.posting, owner: app.owner }).select("description").lean())?.description : "");
+    if (citizensOnly(description, app.location)) return "Needs US citizenship or a security clearance";
     const prefs = settings.preferences || {};
     // A US security clearance is for US citizens only.
     if (/ts\/sci|security clearance|clearance required|polygraph/i.test(app.title || "")) return "Needs a US security clearance";
