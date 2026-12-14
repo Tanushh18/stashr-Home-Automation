@@ -36,6 +36,7 @@ const jobApplicationSchema = new mongoose.Schema({
     url: { type: String, default: "" },
     applyUrl: { type: String, default: "" },
     ats: { type: String, default: "custom" },
+    inputLoops: { type: Number, default: 0 },   // how many times answers arrived and the form still asked again (3: it is left with you, so the tablet never loops on one form)
     source: { type: String, default: "" },
     status: { type: String, enum: STATUSES, default: "shortlisted", index: true },
     statusAt: { type: Date, default: Date.now },
