@@ -284,26 +284,41 @@ function vote(answers, kind) {
  * A cloud model that answered "not sure" is not overruled by the small local one.
  */
 async function askAll(field, profile, bank, { localMs = 180000, completeAll = ai.complete, localModels = ai.localModels } = {}) {
-    let replied = false;
+    // The local models answer first, one after the other; Groq (the cloud) is only the backup when none of them gives a usable answer.
     const one = async (prompt, opts) => {
         const r = await completeAll(SYSTEM, prompt, { consumer: "linkedin", ...opts }).catch(() => null);
         const x = Array.isArray(r) ? r[0] : r;
-        if (x && x.text && opts.exclude === "local") replied = true;
         return parseModel(x, prompt, field);
     };
-    const cloud = await one(modelPrompt(field, profile, bank, { cloud: true }), { maxTokens: 220, prefer: "groq", exclude: "local" });
     const exactKind = CHOICE.has(field.kind) || field.kind === "number";
-    if (cloud && !exactKind) return cloud;      // two written answers cannot be compared; the grounding checks already passed
-    if (!cloud && replied) return null;
+    const got = [];
     let timer;
-    const local = await Promise.race([
-        (async () => { const [model] = await localModels().catch(() => []); return model ? one(modelPrompt(field, profile, bank, { cloud: false }), { maxTokens: 180, only: "local", model }) : null; })(),
-        new Promise((resolve) => { timer = setTimeout(resolve, localMs, null); })
-    ]);
+    const deadline = new Promise((resolve) => { timer = setTimeout(resolve, localMs, "late"); });
+    const tryLocals = (async () => {
+        const models = await localModels().catch(() => []);
+        const prompt = modelPrompt(field, profile, bank, { cloud: false });
+        for (const model of models) {
+            const r = await one(prompt, { maxTokens: 180, only: "local", model });
+            if (!r) continue;
+            got.push(r);
+            if (!exactKind) return;                       // a written answer passed the grounding checks: that is enough
+            // A choice or a number: the first answer stands unless a second model disagrees, then a third decides.
+            const votes = new Map();
+            for (const g of got) { const k = norm(String(g.answer)); votes.set(k, (votes.get(k) || 0) + 1); }
+            if ([...votes.values()].some((n) => n >= 2)) return;
+            if (got.length === 1 && models.length < 2) return;
+        }
+    })();
+    await Promise.race([tryLocals.catch(() => null), deadline]);
     clearTimeout(timer);
-    if (!cloud) return local;
-    if (local && norm(String(local.answer)) !== norm(String(cloud.answer))) return null;
-    return { answer: cloud.answer, provider: local ? `${cloud.provider}, checked by local` : cloud.provider };
+    if (got.length) {
+        const votes = new Map();
+        for (const g of got) { const k = norm(String(g.answer)); const v = votes.get(k) || { n: 0, g }; v.n++; votes.set(k, v); }
+        const best = [...votes.values()].sort((x, y) => y.n - x.n)[0];
+        return { answer: best.g.answer, provider: best.g.provider || "local" };
+    }
+    // Backup: Groq (cloud), only now.
+    return one(modelPrompt(field, profile, bank, { cloud: true }), { maxTokens: 220, prefer: "groq", exclude: "local" });
 }
 
 /**
@@ -335,7 +350,7 @@ async function essay(field, profile, job = {}, complete) {
     const limit = Math.min(200, Number((label.match(/(\d{2,4})\s*words/i) || [])[1]) || 90);
     const facts = factsOf(profile, { cloud: true });
     const about = `Company: ${job.company || "(see question)"}\nRole: ${job.title || "(not given)"}\nDescription: ${String(job.description || "").slice(0, 1500)}`;
-    const r = await (complete || ai.complete)(ESSAY_SYSTEM, `Candidate facts:\n${facts}\nJob details:\n${about}\n\nQuestion: ${label}\nWrite at most ${limit} words.`, { consumer: "linkedin", maxTokens: 500, prefer: "groq" }).catch(() => null);
+    const r = await (complete || ai.complete)(ESSAY_SYSTEM, `Candidate facts:\n${facts}\nJob details:\n${about}\n\nQuestion: ${label}\nWrite at most ${limit} words.`, { consumer: "linkedin", maxTokens: 500, prefer: "local", allLocalModels: true }).catch(() => null);
     const x = Array.isArray(r) ? r[0] : r;
     const text = String((x && x.text) || "").trim().replace(/^["']|["']$/g, "");
     const words = text.split(/\s+/).length;
@@ -360,14 +375,14 @@ const CHECK_SYSTEM = "You check an answer against a candidate's facts. Reply YES
 async function grounded(text, facts, complete) {
     const have = facts.toLowerCase();
     if ((text.match(CLAIMS) || []).some((w) => !have.includes(w.toLowerCase()))) return false;
-    const r = await complete(CHECK_SYSTEM, `Candidate facts:\n${facts}\n\nAnswer:\n${text}`, { consumer: "linkedin", maxTokens: 20, prefer: "groq" }).catch(() => null);
+    const r = await complete(CHECK_SYSTEM, `Candidate facts:\n${facts}\n\nAnswer:\n${text}`, { consumer: "linkedin", maxTokens: 20, prefer: "local", allLocalModels: true }).catch(() => null);
     const x = Array.isArray(r) ? r[0] : r;
     return /^\W*yes\b/i.test(String((x && x.text) || ""));
 }
 
 async function story(question, profile, complete) {
     const facts = factsOf(profile, { cloud: true }), label = String(question).slice(0, 600);
-    const r = await (complete || ai.complete)(STORY_SYSTEM, `Candidate facts:\n${facts}\n\nQuestion: ${label}`, { consumer: "linkedin", maxTokens: 500, prefer: "groq" }).catch(() => null);
+    const r = await (complete || ai.complete)(STORY_SYSTEM, `Candidate facts:\n${facts}\n\nQuestion: ${label}`, { consumer: "linkedin", maxTokens: 500, prefer: "local", allLocalModels: true }).catch(() => null);
     const x = Array.isArray(r) ? r[0] : r;
     const text = String((x && x.text) || "").trim();
     const words = text.split(/\s+/).length;
@@ -471,11 +486,11 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
         return { skip: true, discard: true, reason: "No model gave an answer the resume supports (or the two disagreed); the field was left for you." };
     }
 
-    // Try every configured cloud provider (Groq first, then the others, rotating all configured keys), then local Ollama.
-    const cloud = await askModel(field, profile, bank || [], { complete });
-    if (cloud) return { answer: cloud.answer, source: "llm", provider: cloud.provider };
+    // The local Ollama models answer first (all of them, in turn); the cloud providers (Groq...) are only the backup.
     const local = await askModel(field, profile, bank || [], { complete, local: true });
     if (local) return { answer: local.answer, source: "llm", provider: local.provider || "local" };
+    const cloud = await askModel(field, profile, bank || [], { complete });
+    if (cloud) return { answer: cloud.answer, source: "llm", provider: cloud.provider };
 
     if (!field.required) return { skip: true };
     return { skip: true, discard: true, reason: "No configured AI model produced a resume-grounded answer; the field was left blank instead of guessing." };

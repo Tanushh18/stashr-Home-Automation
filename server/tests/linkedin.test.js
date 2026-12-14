@@ -643,7 +643,7 @@ describe("AI providers auto-answer supported questions", () => {
     beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
     afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
 
-    test("local Ollama is the final provider fallback and can fill a resume-grounded text field", async () => {
+    test("local Ollama answers first (Groq is only the backup) and can fill a resume-grounded text field", async () => {
         const calls = [];
         const complete = async (_system, _prompt, options) => {
             calls.push(options);
@@ -655,8 +655,8 @@ describe("AI providers auto-answer supported questions", () => {
         assert.equal(result.source, "llm");
         assert.equal(result.provider, "local");
         assert.match(result.answer, /inspect logs/);
-        assert.equal(calls[0].prefer, "groq");
-        assert.equal(calls[1].only, "local");
+        assert.equal(calls[0].only, "local");
+        assert.equal(calls.length, 1, "a usable local answer means the cloud is never called");
 
         await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28" });
         const job = await LiJob.create({ owner, key: "w|s", title: "Backend Engineer", company: "S", status: "applying" });

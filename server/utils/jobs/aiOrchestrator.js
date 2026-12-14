@@ -32,9 +32,9 @@ const TASKS = {
     extract_jd: { chain: ["local", "groq"], maxTokens: 500, timeoutMs: 240000, retries: 2, localOnly: false },
     classify_field: { chain: ["local", "groq"], maxTokens: 200, timeoutMs: 240000, retries: 2, localOnly: false },
     validate_answer: { chain: ["local"], maxTokens: 150, timeoutMs: 240000, retries: 2, localOnly: true },
-    screening_answer: { chain: ["groq", "local"], maxTokens: 400, timeoutMs: 240000, retries: 2, localOnly: false },
-    cover_letter: { chain: ["groq", "local"], maxTokens: 900, timeoutMs: 300000, retries: 2, localOnly: false },
-    pick_button: { chain: ["groq", "local"], maxTokens: 120, timeoutMs: 25000, retries: 1, localOnly: false },
+    screening_answer: { chain: ["local", "groq"], maxTokens: 400, timeoutMs: 240000, retries: 2, localOnly: false },
+    cover_letter: { chain: ["local", "groq"], maxTokens: 900, timeoutMs: 300000, retries: 2, localOnly: false },
+    pick_button: { chain: ["local", "groq"], maxTokens: 120, timeoutMs: 25000, retries: 1, localOnly: false },
     health: { chain: ["local", "groq"], maxTokens: 20, timeoutMs: 30000, retries: 0, localOnly: false }
 };
 
