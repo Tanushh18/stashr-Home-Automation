@@ -992,6 +992,11 @@ describe("the tablet fills company-site forms", () => {
         assert.equal(await tablet.easyTurn(owner, NOW), false, "its next run is 30 minutes away: company forms go on");
         await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(NOW + 30000) } });
         assert.equal(await tablet.easyTurn(owner, NOW), true, "it runs within two minutes: it gets the turn");
+        await LiJobM.deleteMany({ owner });
+        await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW - 10 * 60000) } });
+        assert.equal(await tablet.easyTurn(owner, NOW), "search", "the ratio wants Easy Apply and none is in line: search first");
+        await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW - 60000) } });
+        assert.equal(await tablet.easyTurn(owner, NOW), false, "searched a minute ago: company forms go on");
         await LiSettings.updateOne({ owner }, { $set: { enabled: false, from: "07:30", to: "18:00" } });
         await LiJobM.deleteMany({ owner });
     });

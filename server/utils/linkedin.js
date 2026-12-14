@@ -438,7 +438,9 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     if (await WaSend.exists({ owner, status: "queued", kind: "reminder" })) return { idle: "a reminder is being sent" };
 
     const jt = require("./jobs/tablet");
-    if (await jt.formsWaiting(owner) && !await jt.easyTurn(owner, now)) {
+    const held = await jt.formsWaiting(owner), turn = held && await jt.easyTurn(owner, now);
+    if (turn === "search") return searchStep(owner, s, tablet, now, 0);
+    if (held && !turn) {
         // Company forms go first, but a thin line is still refilled: else Easy Apply never gets a turn (14 Dec 2026: none all morning).
         if (low && !await whatsappDueSoon(owner, now)) {
             const r = await searchStep(owner, s, tablet, now, LOW_LINE_SEARCH_MS);

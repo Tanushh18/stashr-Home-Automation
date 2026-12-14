@@ -55,7 +55,13 @@ async function companyState(owner, now = Date.now()) {
         ratioCompany: s.ratioCompany || 1, ratioEasy: s.ratioEasy || 1, autoSubmit: Boolean(s.autoSubmitEnabled && s.mode === "auto"), autoConsent: Boolean(s.autoAcceptPrivacyConsent) };
 }
 
-/** Your ratio of company to Easy Apply applications: is it Easy Apply's turn? Never holds company forms more than 10 minutes. */
+const TURN_SEARCH_MS = 5 * 60000;
+
+/**
+ * Your ratio of company to Easy Apply applications: is it Easy Apply's turn? -> true (one is ready to send), "search" (your ratio
+ * wants Easy Apply but none is in line: the tablet looks for some before the next company form) or false. Never holds company
+ * forms more than 10 minutes.
+ */
 async function easyTurn(owner, now = Date.now()) {
     const c = await companyState(owner, now);
     const s = await li.settingsOf(owner);
@@ -66,10 +72,13 @@ async function easyTurn(owner, now = Date.now()) {
     if (done >= s.dailyLimit || c.sent * c.ratioEasy <= done * c.ratioCompany) return false;
     // Easy Apply keeps its turn only when it can really run soon. Its own gap / window can be many minutes away: holding the tablet idle for
     // that (up to 10 minutes after every company form) cut the company forms to about one per 10 minutes.
-    if (s.nextAt && new Date(s.nextAt).getTime() > now + 2 * 60000) return false;
     if (!li.inWindow(s, new Date(now + 19800000).getUTCHours() * 60 + new Date(now + 19800000).getUTCMinutes())) return false;
-    if (!await LiJob.exists({ owner, platform: { $ne: "naukri" }, status: { $in: ["queued", "found"] }, easyApply: true })) return false;
-    return Boolean(await JobApplication.exists({ owner, tabletSentAt: { $gte: new Date(now - 10 * 60000) } }));
+    let turn = true;
+    if (!await LiJob.exists({ owner, platform: { $ne: "naukri" }, status: { $in: ["queued", "found"] }, easyApply: true })) {
+        if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < TURN_SEARCH_MS) return false;
+        turn = "search";
+    } else if (s.nextAt && new Date(s.nextAt).getTime() > now + 2 * 60000) return false;
+    return await JobApplication.exists({ owner, tabletSentAt: { $gte: new Date(now - 10 * 60000) } }) ? turn : false;
 }
 
 /** Company forms in line or being filled: the tablet is kept for them (reminders still go first). */
