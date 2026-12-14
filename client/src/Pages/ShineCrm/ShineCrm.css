@@ -38,6 +38,7 @@
 .shine-crm__lead-list,.shine-crm__ids-list { display:grid; gap:.65rem; min-width:0; }
 .shine-crm__lead { min-width:0; padding:.9rem; display:grid; grid-template-columns:minmax(0,1fr) minmax(190px,auto); align-items:center; gap:1rem; }
 .shine-crm__lead-main { min-width:0; }
+.shine-crm__lead-main > .shine-crm__form { width:100%; margin:.7rem 0 0; }
 .shine-crm__lead-title { display:flex; align-items:baseline; flex-wrap:wrap; gap:.55rem; }
 .shine-crm__lead-title strong { color:var(--heading); font-size:1rem; overflow-wrap:anywhere; }
 .shine-crm__lead-title span { color:var(--text-muted); font-size:.85rem; }

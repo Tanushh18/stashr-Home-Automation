@@ -22,6 +22,7 @@ const reminderSchema = new mongoose.Schema({
     // reminders and tasks that repeat, and their lead
     title: { type: String, default: "", maxlength: 120 },
     kind: { type: String, enum: ["reminder", "task"], default: "reminder" },
+    purpose: { type: String, enum: ["reminder", "lead-follow-up"], default: "reminder", index: true },
     repeatDays: { type: Number, default: 0, min: 0, max: 365 },   // 0 = once; n = again every n days until done or cancelled
     sentCount: { type: Number, default: 0 },
     lastSentAt: { type: Date, default: null },
@@ -29,7 +30,7 @@ const reminderSchema = new mongoose.Schema({
     leadId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
     leadName: { type: String, default: "" },
     leadPhone: { type: String, default: "" },
-    leads: { type: [{ _id: false, id: { type: mongoose.Schema.Types.ObjectId }, name: { type: String, default: "" }, phone: { type: String, default: "" } }], default: [] },  // every linked lead (leadId = the first)
+    leads: { type: [{ _id: false, id: { type: mongoose.Schema.Types.ObjectId }, name: { type: String, default: "" }, phone: { type: String, default: "" }, sourceType: { type: String, default: "" } }], default: [] },  // every linked lead (leadId = the first)
     withLead: { type: Boolean, default: true },
     digestMonth: { type: String, default: "" },                    // "2026-12": the month's lead follow-ups, listed when it is sent                    // add the lead's details under the message
     doneAt: { type: Date, default: null },

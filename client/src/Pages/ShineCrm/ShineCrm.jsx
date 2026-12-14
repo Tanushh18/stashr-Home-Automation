@@ -429,7 +429,18 @@ export default function ShineCrm() {
               </form>
             )}
 
-            {editor && (
+            
+            {loading ? <div className="card shine-crm__empty">Loading leads…</div> : leads.length === 0 ? <div className="card shine-crm__empty">No leads match these filters.</div> : (
+              <section id="shine-crm-lead-list" className="shine-crm__lead-list">
+                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                  <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={leads.length > 0 && leads.every((l) => picked[l.id])} onChange={(e) => setPicked((p) => { const n = { ...p }; for (const l of leads) { if (e.target.checked) n[l.id] = l; else delete n[l.id]; } return n; })} />Select this page</label>
+                  {Object.keys(picked).length > 0 && <><span>{Object.keys(picked).length} selected</span><button className="btn btn--primary btn--sm" type="button" disabled={Object.keys(picked).length < 2} onClick={() => setBatchOpen(true)} title={Object.keys(picked).length < 2 ? "Pick two or more leads to send together" : ""}>Send / schedule selected</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => setFollowUp(Object.values(picked).slice(0, 100))}>Follow up selected</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => setPicked({})}>Clear</button></>}
+                </div>
+                {leads.map((lead, i) => (
+                  <article className={"card card--hover shine-crm__lead" + (isFreshNew(lead) ? " shine-crm__lead--new" : "")} key={lead.id} style={{ "--i": Math.min(i, 12) }}>
+                    <div className="shine-crm__lead-main">
+                      <div className="shine-crm__lead-title"><input type="checkbox" aria-label={"Select " + (lead.name || lead.phone)} checked={!!picked[lead.id]} onChange={(e) => setPicked((p) => { const n = { ...p }; if (e.target.checked) n[lead.id] = lead; else delete n[lead.id]; return n; })} />{isFreshNew(lead) && <span className="shine-crm__new-badge">NEW</span>}<strong>{lead.name || "Unnamed lead"}</strong><span>{lead.phone}</span></div>
+                      {editor?.id === lead.id && (
               <form id="shine-crm-edit-lead" className="card shine-crm__form" onSubmit={saveLead}>
                 <div className="shine-crm__form-head"><div><p className="eyebrow">Edit lead</p><h2>{editor.name || editor.phone}</h2></div><button type="button" className="btn btn--ghost btn--sm" onClick={() => setEditor(null)}>Close</button></div>
                 <div className="shine-crm__form-grid">
@@ -461,17 +472,6 @@ export default function ShineCrm() {
                 </div>
               </form>
             )}
-
-            {loading ? <div className="card shine-crm__empty">Loading leads…</div> : leads.length === 0 ? <div className="card shine-crm__empty">No leads match these filters.</div> : (
-              <section id="shine-crm-lead-list" className="shine-crm__lead-list">
-                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                  <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={leads.length > 0 && leads.every((l) => picked[l.id])} onChange={(e) => setPicked((p) => { const n = { ...p }; for (const l of leads) { if (e.target.checked) n[l.id] = l; else delete n[l.id]; } return n; })} />Select this page</label>
-                  {Object.keys(picked).length > 0 && <><span>{Object.keys(picked).length} selected</span><button className="btn btn--primary btn--sm" type="button" disabled={Object.keys(picked).length < 2} onClick={() => setBatchOpen(true)} title={Object.keys(picked).length < 2 ? "Pick two or more leads to send together" : ""}>Send / schedule selected</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => { const ls = Object.values(picked).slice(0, 10); navigate(`/reminders?lead=${ls.map((l) => l.id || l._id).join(",")}&leadName=${encodeURIComponent(ls.map((l) => (l.name || "").replace(/\|/g, " ")).join("|"))}`); }}>Remind selected</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => setFollowUp(Object.values(picked).slice(0, 100))}>Follow up selected</button><button className="btn btn--ghost btn--sm" type="button" onClick={() => setPicked({})}>Clear</button></>}
-                </div>
-                {leads.map((lead, i) => (
-                  <article className={"card card--hover shine-crm__lead" + (isFreshNew(lead) ? " shine-crm__lead--new" : "")} key={lead.id} style={{ "--i": Math.min(i, 12) }}>
-                    <div className="shine-crm__lead-main">
-                      <div className="shine-crm__lead-title"><input type="checkbox" aria-label={"Select " + (lead.name || lead.phone)} checked={!!picked[lead.id]} onChange={(e) => setPicked((p) => { const n = { ...p }; if (e.target.checked) n[lead.id] = lead; else delete n[lead.id]; return n; })} />{isFreshNew(lead) && <span className="shine-crm__new-badge">NEW</span>}<strong>{lead.name || "Unnamed lead"}</strong><span>{lead.phone}</span></div>
                       <div className="shine-crm__lead-meta">
                         {lead.category && <span>{lead.category}</span>}
                         {lead.ad && <span><strong>Ad: {lead.ad}</strong>{lead.adBanner ? ` (${lead.adBanner})` : ""}</span>}
@@ -493,7 +493,7 @@ export default function ShineCrm() {
                       <a className="btn btn--ghost btn--sm" href={"tel:" + lead.phone}>Call</a>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => openWhatsApp(lead)}>WhatsApp</button>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => setShareLead(lead)} title="The home tablet sends this lead's details on WhatsApp to a person you choose">Send lead</button>
-                      <Link className="btn btn--ghost btn--sm" to={`/reminders?lead=${encodeURIComponent(lead.id)}&leadName=${encodeURIComponent(lead.name || "")}`} title="A reminder about this lead, once or every few days, from normal WhatsApp">Remind</Link>
+                      
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => setFollowUp([lead])} title="A date and time to call back: ShineOne Estate's WhatsApp gets a reminder then">{lead.followUpAt ? `Follow up · ${new Date(lead.followUpAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : "Follow up"}</button>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => void markWhatsApp(lead)}>{lead.whatsappSentAt ? "Undo sent" : "Mark sent"}</button>
                       <button className="btn btn--ghost btn--sm" type="button" onClick={() => startEdit(lead)}>Details / edit</button>

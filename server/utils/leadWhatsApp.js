@@ -46,9 +46,20 @@ function leadText(l, note = "", place = "") {
     return [String(note || "").trim(), "*Lead*", ...rows.map(([k, v]) => `${k}: ${String(v).trim()}`)].filter(Boolean).join("\n").slice(0, 900);
 }
 
+/** The built-in document recipients are added once, while every existing saved person is retained. */
+const DEFAULT_DOCUMENT_RECIPIENT_PHONES = ["9811946056", "9899334123", "8130483894"];
+
 /** Saved people to share with, most used first. */
 async function contacts() {
-    const list = await ShareContact.find({}).sort({ uses: -1, lastUsedAt: -1, name: 1 }).limit(100).lean();
+    await Promise.all(DEFAULT_DOCUMENT_RECIPIENT_PHONES.map((number) => {
+        const phone = wa.normalizePhone(number);
+        return phone ? ShareContact.updateOne(
+            { phone },
+            { $setOnInsert: { phone, name: "" } },
+            { upsert: true }
+        ) : Promise.resolve();
+    }));
+    const list = await ShareContact.find({}).sort({ uses: -1, lastUsedAt: -1, name: 1, phone: 1 }).limit(100).lean();
     return list.map((c) => ({ id: String(c._id), name: c.name, phone: c.phone }));
 }
 async function removeContact(id) { if (mongoose.isValidObjectId(id)) await ShareContact.deleteOne({ _id: id }); }
