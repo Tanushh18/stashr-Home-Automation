@@ -11,6 +11,7 @@ const liGmailLinkSchema = new mongoose.Schema({
     seenMessageIds: { type: [String], default: [] },
     historyPageToken: { type: String, default: "" },
     rules: { type: Number, default: 0 },     // which reading of the mail the counts come from
+    historyBackfillVersion: { type: Number, default: 0 },
     rejectedCount: { type: Number, default: 0 },
     rejectedJobIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     lastScanAt: { type: Date, default: null },
