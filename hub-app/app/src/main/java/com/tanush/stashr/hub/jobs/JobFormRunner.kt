@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -172,7 +173,11 @@ object JobFormRunner {
         /* ───────── the page ───────── */
         suspend fun js(expr: String): String = withContext(Dispatchers.Main) {
             if (act.closed || act.isFinishing) throw Stop("failed: The form window was closed on the tablet", report = true)
-            suspendCancellableCoroutine { c -> web.evaluateJavascript(expr) { v -> if (c.isActive) c.resume(v ?: "null") } }
+            // A page that navigates right after Submit can swallow the callback for good: without a limit the run sat here until its
+            // 8 minute limit (the form was sent in 35 s, then 7 minutes lost). Past 15 s the call counts as "no answer" and the run goes on.
+            withTimeoutOrNull(15_000) {
+                suspendCancellableCoroutine<String> { c -> web.evaluateJavascript(expr) { v -> if (c.isActive) c.resume(v ?: "null") } }
+            } ?: "null"
         }
         fun enc(a: Any?): String = when (a) {
             null -> "null"
