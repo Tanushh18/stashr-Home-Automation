@@ -53,7 +53,7 @@ async function autoQueue(owner, settings, now = Date.now()) {
     const [sent, pressed, inLine] = await Promise.all([
         JobApplication.countDocuments({ owner, "submission.intentAt": { $gte: start }, status: { $ne: "submission_unconfirmed" } }),
         JobApplication.countDocuments({ owner, "submission.intentAt": { $gte: start } }),
-        JobApplication.countDocuments({ owner, status: { $in: ["ready_to_apply", "filling", "awaiting_approval"] } })
+        JobApplication.countDocuments({ owner, status: { $in: ["ready_to_apply", "filling", "submitting", "awaiting_approval"] } })
     ]);
     const room = Math.max(0, Math.min((settings.companyDailyLimit || apps.DAILY_SUBMITS) - sent, apps.DAILY_SUBMITS - pressed, LINE_MAX - inLine));
     if (!room) return 0;
@@ -81,7 +81,7 @@ async function autoQueue(owner, settings, now = Date.now()) {
     // At most a few forms per company per day, counting those already in line.
     const { PER_COMPANY_DAY } = require("./done");
     const today = new Map();
-    for (const a of await JobApplication.find({ owner, $or: [{ "submission.intentAt": { $gte: start } }, { status: { $in: ["ready_to_apply", "filling", "awaiting_approval"] } }] }).select("company").lean()) today.set(key(a.company), (today.get(key(a.company)) || 0) + 1);
+    for (const a of await JobApplication.find({ owner, $or: [{ "submission.intentAt": { $gte: start } }, { status: { $in: ["ready_to_apply", "filling", "submitting", "awaiting_approval"] } }] }).select("company").lean()) today.set(key(a.company), (today.get(key(a.company)) || 0) + 1);
     let n = 0;
     for (const p of best) {
         if (n >= room) break;
@@ -113,10 +113,10 @@ async function tickOnce(now) {
     if (!(await lease(now))) return { ...out, skipped: "lease" };
     const accounts = await JobAutopilotSettings.find({}).lean();
     for (const s of accounts) {
+        // Top up the company line to its full available capacity before dispatching the next application.
+        try { await tablet.importLinkedIn(s.owner, s, now); await autoQueue(s.owner, s, now); } catch (e) { console.log("[jobs] company queue top-up failed:", e.message); }
         try { const r = await tablet.dispatch(s.owner, s, now); if (r.sent) out.sentToTablet = (out.sentToTablet || 0) + 1; } catch (e) { console.log("[jobs] tablet dispatch failed:", e.message); }
         try { out.followUps = (out.followUps || 0) + await emailLink.followUps(s.owner, now); } catch (e) { console.log("[jobs] follow-ups failed:", e.message); }
-        // LinkedIn's company-site jobs join the line; then the next application goes to the tablet (utils/jobs/tablet.js).
-        try { await tablet.importLinkedIn(s.owner, s, now); await autoQueue(s.owner, s, now); } catch (e) { console.log("[jobs] LinkedIn import failed:", e.message); }
         try { await apps.dropUnwanted(s.owner, s, now); } catch (e) { console.log("[jobs] removing unwanted ones:", e.message); }
         try { await apps.repairEmailStatus(s.owner, now); } catch (e) { console.log("[jobs] email status repair:", e.message); }
         try {
@@ -149,11 +149,12 @@ async function tickOnce(now) {
                         if (found.added) console.log(`[jobs] company finder: ${found.added} new board(s) from ${found.probed} name(s)`);
                     } catch (e) { console.log("[jobs] company finder:", e.message); }
                     // The line about to run out: the company feeds are read again after an hour instead of six.
-                    const waiting = await JobApplication.countDocuments({ owner: s.owner, status: { $in: ["ready_to_apply", "filling"] } });
+                    const waiting = await JobApplication.countDocuments({ owner: s.owner, status: { $in: ["ready_to_apply", "filling", "submitting", "awaiting_approval"] } });
                     const res = await discovery.runDue(s.owner, { now, staleMin: waiting < LOW_QUEUE ? 60 : null });
-                    if (res.length) {
-                        const fresh = await JobAutopilotSettings.findOne({ owner: s.owner }).lean();
-                        const queued = await autoQueue(s.owner, fresh, now);
+                    // Even an empty/not-due scan may leave earlier discovered postings available to queue.
+                    const fresh = await JobAutopilotSettings.findOne({ owner: s.owner }).lean();
+                    const queued = await autoQueue(s.owner, fresh, now);
+                    if (res.length || queued) {
                         console.log(`[jobs] discovery: ${res.filter((r) => r.ok).length}/${res.length} sources ok, ${res.reduce((a, r) => a + (r.added || 0), 0)} new, ${queued} queued`);
                     }
                 }

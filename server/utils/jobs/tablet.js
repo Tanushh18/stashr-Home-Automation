@@ -70,7 +70,7 @@ async function refillBeforeNextApply(owner, settings, now = Date.now(), company 
     }
 
     const waiting = await JobApplication.countDocuments({
-        owner, status: { $in: ["ready_to_apply", "filling", "awaiting_approval"] }
+        owner, status: { $in: ["ready_to_apply", "filling", "submitting", "awaiting_approval"] }
     });
     if (waiting >= REFILL_TRIGGER) return { triggered: false, waiting };
 

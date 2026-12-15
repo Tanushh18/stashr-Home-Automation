@@ -15,6 +15,8 @@ const liQuestionSchema = new mongoose.Schema({
     ignoredReason: { type: String, default: "" },
     aiProvider: { type: String, default: "" },
     autoResolvingAt: { type: Date, default: null },
+    autoRetryAt: { type: Date, default: null, index: true },
+    autoResolveAttempts: { type: Number, default: 0 },
     fact: { type: String, default: null },                // the profile fact this answers (an answer also fills the fact)
     jobs: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     tgMessageId: { type: Number, default: null, index: true },
@@ -26,5 +28,6 @@ const liQuestionSchema = new mongoose.Schema({
 }, { timestamps: true });
 liQuestionSchema.index({ owner: 1, norm: 1, kind: 1 }, { unique: true });
 liQuestionSchema.index({ owner: 1, status: 1, source: 1 });
+liQuestionSchema.index({ owner: 1, status: 1, autoRetryAt: 1 });
 
 module.exports = mongoose.models.LiQuestion || mongoose.model("LiQuestion", liQuestionSchema);

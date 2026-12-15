@@ -352,13 +352,30 @@ describe("field answers", () => {
         assert.equal(fieldAnswers.categoryOf({ label: "Gender", kind: "select", section: "Voluntary Disclosures" }), "eeo");
         assert.equal(fieldAnswers.categoryOf({ label: "I agree to disclose my disability status", kind: "checkbox", section: "Voluntary Disclosures" }), "eeo");
     });
-    test("'do you live in Gurgaon / Bengaluru?' is Yes for both (home town and where you stay), No elsewhere", async () => {
+    test("home area defaults to Gurgaon/NCR, not Bengaluru", async () => {
         const yn = (label) => one({ label, kind: "radio", options: ["Yes", "No"], required: true }, { country: "india" }).then((a) => a.value);
-        assert.equal(await yn("Do you live in Bengaluru?"), "Yes");
+        const legacy = li.profileOf({ profile: { homeArea: ["bengaluru", "Gurgaon"] } });
+        assert.ok(!legacy.homeArea.some((x) => /bengaluru|bangalore|karnataka/i.test(x)));
+        assert.equal(await yn("Do you live in Bengaluru?"), "No");
         assert.equal(await yn("Do you currently reside in Gurgaon?"), "Yes");
-        assert.equal(await yn("Are you currently based in Bangalore?"), "Yes");
+        assert.equal(await yn("Are you currently based in Bangalore?"), "No");
         assert.equal(await yn("Do you live here?"), "Yes");
         assert.equal(await yn("Do you live in Pune?"), "No");
+    });
+    test("application address is city and state only, based on the posting city", async () => {
+        const p = { ...seed.DEFAULT_PROFILE };
+        const bengaluru = fieldAnswers.locationProfile(p, { location: "Bengaluru, India" });
+        const defaultCity = fieldAnswers.locationProfile(p, { location: "Remote - India" });
+        assert.deepEqual([bengaluru.city, bengaluru.state], ["Bengaluru", "Karnataka"]);
+        assert.deepEqual([defaultCity.city, defaultCity.state], ["Gurgaon", "Haryana"]);
+        const addr = await fieldAnswers.answerFields(owner, {
+            fields: [
+                { key: "address", label: "Current address", kind: "text", required: true },
+                { key: "street", label: "Street Address Line 1", kind: "text", required: true }
+            ],
+            job: { location: "Remote - India" }, settings, complete: noModel, remember: false
+        });
+        assert.deepEqual(addr.answers.map((a) => a.value), ["Gurgaon, Haryana", "Gurgaon, Haryana"]);
     });
     test("a fresher opening is let in whatever its title; senior, non-technical and experienced ones are not", () => {
         const d = require("../utils/jobs/discovery");
@@ -383,8 +400,15 @@ describe("field answers", () => {
             mk("A “U.S. PERSON” IS A CITIZEN, LEGAL PERMANENT RESIDENT, OR LEGAL TEMPORARY RESIDENT. WHICH OF THE FOLLOWING BEST DESCRIBES YOUR “U.S. PERSON” STATUS?", "select", ["I am a U.S. Person", "I am not a U.S. Person"])
         ];
         const r = await fieldAnswers.answerFields(owner, { fields, job, settings, complete: noModel, remember: false });
-        assert.deepEqual(r.answers.map((a) => a.value), ["Bengaluru, India", "India", "Haryana", "Haryana", "I am not a U.S. Person"]);
-        assert.deepEqual(r.pending, []);
+        assert.equal(r.answers[0].value, null, "a US posting must not use Bengaluru as the candidate's home location");
+        assert.deepEqual(r.answers.slice(1).map((a) => a.value), ["India", "Haryana", "Haryana", "I am not a U.S. Person"]);
+        assert.ok(r.pending.some((q) => q.label === "LOCATION"));
+        const bengaluru = await fieldAnswers.answerFields(owner, {
+            fields: [mk("LOCATION", "select", ["Bengaluru, India", "Pune, India"])],
+            job: { title: "Engineer", country: "india", location: "Bengaluru, India" },
+            settings, complete: noModel, remember: false
+        });
+        assert.equal(bengaluru.answers[0].value, "Bengaluru, India");
     });
 
     test("a language you do not speak is answered No / None (it looped on Cohere's 'English and Arabic' question), English stays Professional", async () => {
@@ -557,6 +581,34 @@ describe("facts, model agreement and the served scripts", () => {
     test("the server serves the same scripts the app ships", () => {
         const fs = require("fs"), path = require("path");
         for (const n of ["jobfill.js", "inpage.js"]) assert.equal(fs.readFileSync(path.join(__dirname, "..", "assets", "jobs", n), "utf8"), fs.readFileSync(path.join(__dirname, "..", "..", "hub-app", "app", "src", "main", "assets", "jobs", n), "utf8"), n);
+    });
+});
+
+
+describe("job-specific resume tailoring", () => {
+    test("Azure and infrastructure roles get a relevant heading without invented experience", () => {
+        const builder = require("../utils/jobs/resumeBuilder");
+        const source = {
+            name: "Tanush Chawla", tagline: "Backend Developer",
+            location: "A full street address that must not be copied",
+            summary: "Backend developer building APIs with Node.js.",
+            skills: [{ label: "Cloud", items: ["Azure", "Linux"] }, { label: "Backend", items: ["Node.js", "MongoDB"] }],
+            experience: [{ title: "Backend Developer", org: "CashKaro", bullets: ["Built REST APIs in Node.js."] }],
+            projects: [{ title: "Azure VM Lab", stack: "Microsoft Azure, Windows Server" }, { title: "API Service", stack: "Node.js, MongoDB" }]
+        };
+        const cloud = builder.buildFor(source, {
+            title: "Azure Administrator", company: "Example", location: "Bengaluru, India",
+            description: "Cloud infrastructure, virtual machines and Windows Server."
+        });
+        assert.equal(cloud.category, "cloud-infra");
+        assert.equal(cloud.resume.tagline, "Azure Administrator");
+        assert.equal(cloud.resume.location, "Bengaluru, Karnataka");
+        assert.equal(cloud.resume.projects[0].title, "Azure VM Lab");
+        assert.doesNotMatch(cloud.resume.summary, /Backend developer building APIs/i);
+        assert.match(cloud.resume.summary, /Azure/);
+        assert.doesNotMatch(JSON.stringify(cloud.resume), /Terraform/);
+        const otherCity = builder.buildFor(source, { title: "Azure Administrator", location: "Remote - India", description: "Azure cloud infrastructure." });
+        assert.equal(otherCity.resume.location, "Gurgaon, Haryana");
     });
 });
 
@@ -1326,6 +1378,92 @@ describe("Telegram applied-job summary", () => {
         assert.ok(message.includes("Total since 13 Dec 2026: <b>9</b>"));
         assert.ok(message.includes("LinkedIn: <b>5</b>"));
         assert.doesNotMatch(message, /Company Name|Job title|application=/);
+    });
+});
+
+
+describe("saved answer matching", () => {
+    test("near-reworded free-text questions reuse a saved answer, but personal questions require a close match", () => {
+        const bank = [{
+            status: "answered", source: "telegram", kind: "text",
+            text: "Please describe your Azure cloud infrastructure project and the virtual machines you configured",
+            norm: brain.norm("Please describe your Azure cloud infrastructure project and the virtual machines you configured"),
+            answer: "I built and configured an Azure virtual machine lab."
+        }];
+        const match = brain.bestSavedAnswer(bank, brain.norm("Tell us about your Azure cloud infrastructure project and the virtual machines you configured"), {
+            label: "Tell us about your Azure cloud infrastructure project and the virtual machines you configured", kind: "text"
+        });
+        assert.ok(match, "a clearly closest, non-sensitive saved-answer match should be reused");
+        assert.equal(match.answer, bank[0].answer);
+        const sensitive = brain.bestSavedAnswer(bank, brain.norm("Describe your salary expectations"), {
+            label: "Describe your salary expectations", kind: "text"
+        });
+        assert.equal(sensitive, null);
+    });
+});
+
+describe("Easy Apply daily target pacing", () => {
+    test("removes an avoidable wait when real submissions fall behind the configured window pace", () => {
+        const s = { from: "21:30", to: "00:00", dailyLimit: 30, submit: true, gapMin: 2, gapMax: 6 };
+        assert.equal(li.dailyPaceBehind(s, 3, 22 * 60 + 30), true);
+        assert.equal(li.dailyPaceGapMs(s, () => 0.5, 90, 27, 3, 22 * 60 + 30), 0);
+        assert.equal(li.dailyPaceBehind(s, 12, 22 * 60 + 30), false);
+        assert.equal(li.dailyPaceBehind({ ...s, submit: false }, 0, 22 * 60 + 30), false);
+    });
+});
+
+describe("saved-question worker", () => {
+    test("reuses a previously saved answer for a near-identical question", async () => {
+        const owner = oid();
+        await li.settingsOf(owner);
+        const saved = await LiQuestion.create({
+            owner, text: "Please describe your Azure experience", norm: brain.norm("Please describe your Azure experience"),
+            kind: "text", answer: "Azure is listed in my saved skills and project information.",
+            source: "telegram", status: "answered", confidence: 1
+        });
+        const pending = await LiQuestion.create({
+            owner, text: "Describe your Azure experience", norm: brain.norm("Describe your Azure experience"),
+            kind: "text", status: "pending", source: "telegram"
+        });
+        try {
+            const result = await li.autoResolvePendingQuestions(owner, { limit: 5, complete: async () => null });
+            const after = await LiQuestion.findById(pending._id).lean();
+            assert.equal(after.status, "answered");
+            assert.equal(after.answer, saved.answer);
+            assert.equal(result.answered, 1);
+        } finally {
+            await LiQuestion.deleteMany({ owner });
+            await require("../models/liSettings").deleteOne({ owner });
+        }
+    });
+    test("an unanswered first batch backs off so the next waiting question gets processed", async () => {
+        const owner = oid();
+        await li.settingsOf(owner);
+        const rows = [];
+        for (let i = 0; i < 6; i++) {
+            rows.push(await LiQuestion.create({
+                owner, text: "Unique unsupported question " + i,
+                norm: brain.norm("Unique unsupported question " + i),
+                kind: "text", status: "pending", source: "telegram"
+            }));
+        }
+        const original = brain.answerField;
+        brain.answerField = async () => ({});
+        try {
+            const first = await li.autoResolvePendingQuestions(owner, { limit: 10 });
+            assert.equal(first.processed, 0);
+            assert.equal(first.remaining, 6);
+            const firstRows = await LiQuestion.find({ owner, _id: { $in: rows.map((x) => x._id) } }).lean();
+            assert.equal(firstRows.filter((x) => x.autoResolveAttempts === 1 && x.autoRetryAt > new Date()).length, 5);
+            const second = await li.autoResolvePendingQuestions(owner, { limit: 10 });
+            assert.equal(second.processed, 0);
+            const finalRows = await LiQuestion.find({ owner, _id: { $in: rows.map((x) => x._id) } }).lean();
+            assert.equal(finalRows.filter((x) => x.autoResolveAttempts === 1).length, 6);
+        } finally {
+            brain.answerField = original;
+            await LiQuestion.deleteMany({ owner });
+            await require("../models/liSettings").deleteOne({ owner });
+        }
     });
 });
 

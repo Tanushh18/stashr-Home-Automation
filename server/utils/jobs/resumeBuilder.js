@@ -30,6 +30,7 @@ const namesOf = (item) => [low(item), ...(ALIASES[low(item)] || [])];
 const inText = (text, item) => namesOf(item).some((n) => has(text, n));
 
 const FAMILIES = [
+    { id: "cloud-infra", label: "Cloud & Infrastructure Engineer", re: /\b(azure|cloud|infrastructure|devops|site reliability|sre|windows server|active directory|entra id|cloud administrator|cloud support|systems? administrator|network administrator|identity and access|iam|virtuali[sz]ation|vmware|terraform|kubernetes|linux administrator|cloud operations|platform engineer|platform engineering)\b/g },
     { id: "ai-ml", label: "AI/ML Engineer", re: /\b(ai|a\.i\.|ml|machine learning|deep learning|llm|genai|generative|nlp|computer vision|data scientist|mlops|rag|neural)\b/g },
     { id: "data", label: "Data Analyst", re: /\b(data analyst|analytics|analyst|business intelligence|bi|power bi|tableau|reporting|dashboards?|sql|data engineer)\b/g },
     { id: "backend", label: "Backend Developer", re: /\b(backend|back-end|back end|python|node|node\.js|api|apis|microservices?|django|flask|express|server[- ]side|software (engineer|developer)|full[- ]?stack|developer)\b/g }
@@ -37,9 +38,9 @@ const FAMILIES = [
 /** The role family a posting is about; the title counts three times as much as the description. */
 function familyOf(title, description) {
     const t = low(title), d = low(description).slice(0, 6000);
-    const score = (f) => (t.match(f.re) || []).length * 3 + (d.match(f.re) || []).length;
+    const score = (f) => (t.match(f.re) || []).length * 5 + (d.match(f.re) || []).length;
     const best = FAMILIES.map((f) => ({ f, n: score(f) })).sort((a, b) => b.n - a.n)[0];
-    return best.n > 0 ? best.f : FAMILIES[2];
+    return best.n > 0 ? best.f : (FAMILIES.find((f) => f.id === "backend") || FAMILIES[FAMILIES.length - 1]);
 }
 
 function buildFor(source, job = {}) {
@@ -50,17 +51,33 @@ function buildFor(source, job = {}) {
         return { label: row.label, items: [...hit, ...(row.items || []).filter((i) => !hit.includes(i))], hits: hit.length };
     });
     const matched = [...new Set(skillRows.flatMap((r) => r.items.slice(0, r.hits)))];
-    const textScore = (...parts) => { const p = low(parts.flat().join(" ")); return matched.filter((m) => namesOf(m).some((n) => has(p, n))).length; };
+    const jobTerms = ["azure", "cloud", "infrastructure", "devops", "windows server", "active directory", "entra id", "linux", "networking", "iam", "terraform", "kubernetes", "docker", "aws", "gcp", "platform engineering", "site reliability", "sre"]
+        .filter((term) => has(text, term));
+    const rankTerms = [...new Set([...matched, ...jobTerms])];
+    const textScore = (...parts) => {
+        const p = low(parts.flat().join(" "));
+        return rankTerms.filter((term) => namesOf(term).some((n) => has(p, n))).length;
+    };
     const projects = [...(source.projects || [])].map((p, i) => ({ p, i, n: textScore(p.title, p.stack, p.bullets || []) })).sort((a, b) => b.n - a.n || a.i - b.i).map((x) => x.p);
     const experience = (source.experience || []).map((e) => ({ ...e, bullets: [...(e.bullets || [])].map((b, i) => ({ b, i, n: textScore(b) })).sort((a, b) => b.n - a.n || a.i - b.i).map((x) => x.b) }));
     const summaries = source.summaries || {};
-    let summary = summaries[fam.id] || summaries.default || source.summary || "";
-    if (matched.length) summary += ` Hands-on with ${matched.slice(0, 6).join(", ")}.`;
+    let summary = String(summaries[fam.id] || "").trim();
+    if (!summary) {
+        const fallback = String(summaries.default || source.summary || "").trim();
+        if (fallback && familyOf("", fallback).id === fam.id) summary = fallback;
+    }
+    if (!summary && matched.length) {
+        summary = "Relevant skills already listed on this resume: " + matched.slice(0, 6).join(", ") + ".";
+    }
+    const relevantProjects = projects.slice(0, 2).map((p) => p.title || p.name || "").filter(Boolean);
+    if (!summary && relevantProjects.length) summary = "Related projects already listed on this resume: " + relevantProjects.join(", ") + ".";
     const lead = skillRows.filter((r) => r.hits).sort((a, b) => b.hits - a.hits).concat(skillRows.filter((r) => !r.hits));
-    const tagline = (source.taglines && source.taglines[fam.id]) || source.tagline || fam.label;
+    const tagline = (source.taglines && source.taglines[fam.id]) || job.title || fam.label;
+    const bengaluruRole = /\b(bengaluru|bangalore)\b/i.test(String(job.location || ""));
+    const location = bengaluruRole ? "Bengaluru, Karnataka" : "Gurgaon, Haryana";
     return {
         category: fam.id, matched,
-        resume: { ...source, tagline, summary, experience, projects, skills: lead.map((r) => ({ label: r.label, items: r.items })), forJob: { title: job.title || "", company: job.company || "" } }
+        resume: { ...source, location, tagline, summary, experience, projects, skills: lead.map((r) => ({ label: r.label, items: r.items })), forJob: { title: job.title || "", company: job.company || "" } }
     };
 }
 

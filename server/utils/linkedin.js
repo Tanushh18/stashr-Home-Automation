@@ -184,7 +184,8 @@ const profileOf = (s) => {
     const saved = Object.fromEntries(Object.entries(s.profile || {}).filter(([k, v]) => k === "skillYears" || v === null || typeof v === "object" || factValue(k, v) !== undefined));
     if (saved.portfolio && /ggnhome/i.test(saved.portfolio)) delete saved.portfolio;
     // Home town and where you stay now: a "do you live here?" question is Yes for both, even when an older saved list lacks one.
-    const homeArea = [...new Set([...(saved.homeArea || seed.DEFAULT_PROFILE.homeArea), ...seed.DEFAULT_PROFILE.homeArea])];
+    const homeArea = [...new Set([...(saved.homeArea || seed.DEFAULT_PROFILE.homeArea), ...seed.DEFAULT_PROFILE.homeArea])]
+        .filter((city) => !/\b(bengaluru|bangalore|karnataka)\b/i.test(String(city)));
     return { ...seed.DEFAULT_PROFILE, ...saved, homeArea, skillYears: { ...seed.DEFAULT_PROFILE.skillYears, ...(saved.skillYears || {}) } };
 };
 
@@ -344,6 +345,32 @@ function nextApplicationGapMs(s, random = Math.random, minutesLeft = Infinity, a
     return Math.min(configured, fairShareMs);
 }
 
+/** Whether real submissions are behind a straight-line target during the active local-time window. */
+function dailyPaceBehind(s, done, minutes) {
+    if (!s || s.submit !== true) return false; // A dry run must never become a real submission.
+    const from = automation.toMinutes(s.from), to = automation.toMinutes(s.to);
+    if (from === null || to === null || from === to) return false;
+    let duration, elapsed;
+    if (from < to) {
+        duration = to - from;
+        if (minutes < from || minutes >= to) return false;
+        elapsed = minutes - from;
+    } else {
+        duration = 1440 - from + to;
+        if (minutes >= from) elapsed = minutes - from;
+        else if (minutes < to) elapsed = 1440 - from + minutes;
+        else return false;
+    }
+    const limit = Math.max(1, Number(s.dailyLimit) || 15);
+    return (limit * elapsed / duration) - Math.max(0, Number(done) || 0) >= 1;
+}
+
+/** Do not let an avoidable scheduled gap make the configured daily target impossible. */
+function dailyPaceGapMs(s, random, minutesLeft, applicationsLeft, done, minutes) {
+    if (dailyPaceBehind(s, done, minutes)) return 0;
+    return nextApplicationGapMs(s, random, minutesLeft, applicationsLeft);
+}
+
 /** Jobs that waited for answers and now have them all go back in line. Returns how many. */
 async function releaseAnswered(owner) {
     const waiting = await LiJob.find({ owner, status: "needs_answer" }).lean();
@@ -368,7 +395,7 @@ function schedulePendingQuestionSweep(owner, now = now0()) {
     void automation.claim(`li-question-ai:${ownerKey}:${minute}`).then((claimed) => {
         if (!claimed || pendingQuestionSweepOwners.has(ownerKey)) return;
         pendingQuestionSweepOwners.add(ownerKey);
-        setImmediate(() => autoResolvePendingQuestions(owner, { limit: 10 })
+        setImmediate(() => autoResolvePendingQuestions(owner, { limit: 5 })
             .catch((e) => console.log("[linkedin] pending-question AI sweep failed:", e.message))
             .finally(() => pendingQuestionSweepOwners.delete(ownerKey)));
     }).catch((e) => console.log("[linkedin] pending-question AI claim failed:", e.message));
@@ -430,7 +457,12 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const full = done >= dailyLimit;
     const applicationsLeft = Math.max(1, dailyLimit - done);
     const minutesLeft = windowRemainingMinutes(s, local.minutes);
-    const inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
+    let inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
+    if (inGap && dailyPaceBehind(s, done, local.minutes)) {
+        await LiSettings.updateOne({ owner }, { $set: { nextAt: null } });
+        s.nextAt = null;
+        inGap = false;
+    }
     // Refill proactively: a low total queue OR too few genuinely strong matches is considered unproductive.
     const minScore = Math.max(0.35, Number.isFinite(Number(s.minScore)) ? Number(s.minScore) : 0.35);
     // "Company sites" off: a job that applies on the company's website is never opened on the tablet (not even to read its link).
@@ -504,7 +536,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: searchToFind(next), location: next.searchLocation || "India", url: next.jobUrl || "", submit: s.submit === true && !full, companySite: next.easyApply === false });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", s.submit ? "Opening it on the tablet" : "Opening it on the tablet (dry run: it stops before Submit)")], $slice: -MAX_EVENTS } } });
-    await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + nextApplicationGapMs(s, random, minutesLeft, applicationsLeft)) } });
+    await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + dailyPaceGapMs(s, random, minutesLeft, applicationsLeft, done, local.minutes)) } });
     return { applying: String(next._id) };
 }
 
@@ -1002,72 +1034,118 @@ async function answerFromTelegram(owner, { replyToId, text, questionId, optionIn
  * Revisit questions already waiting from older runs. Resume rules and the full configured AI chain are retried; a question
  * is either answered, or moved out of the question queue as ignored when no truthful resume-backed answer exists. Never invents facts.
  */
-async function autoResolvePendingQuestions(owner, { limit = 2, complete } = {}) {
-    const cap = Math.max(1, Math.min(5, Number(limit) || 2));
-    // Ones tried lately wait their turn out here, so they do not stand in front of the ones never tried.
-    // A "not for six hours" set before this server started is void: a deploy brings new rules and models, so they are tried again.
-    const free = () => [{ autoResolvingAt: null }, { autoResolvingAt: { $lt: new Date(Date.now() - 5 * 60 * 1000) } }, { autoResolvingAt: { $gt: new Date(Date.now() + 60000), $lt: new Date(STARTED + 6 * 3600000 - 1) } }];
-    const pending = await LiQuestion.find({ owner, status: "pending", $or: free() }).sort({ autoResolvingAt: 1, createdAt: 1 }).limit(cap).lean();
-    if (!pending.length) return { processed: 0, answered: 0, ignored: 0, remaining: 0, released: 0 };
+async function autoResolvePendingQuestions(owner, { limit = 5, complete } = {}) {
+    const cap = Math.max(1, Math.min(5, Number(limit) || 5));
+    const JobApplication = require("../models/jobApplication");
+    const JobPosting = require("../models/jobPosting");
+
+    // Migrate future timestamps used as retry markers by older releases. A real lease is a recent timestamp.
+    await LiQuestion.updateMany({
+        owner, status: "pending", autoResolvingAt: { $gt: new Date(Date.now() + 5 * 60 * 1000) }
+    }, { $unset: { autoResolvingAt: "" } });
+
+    const free = () => ({
+        $and: [
+            { $or: [{ autoRetryAt: null }, { autoRetryAt: { $lte: new Date(Date.now()) } }] },
+            { $or: [{ autoResolvingAt: null }, { autoResolvingAt: { $lt: new Date(Date.now() - 10 * 60 * 1000) } }] }
+        ]
+    });
+    const pending = await LiQuestion.find({ owner, status: "pending", ...free() })
+        .sort({ autoRetryAt: 1, createdAt: 1 }).limit(cap).lean();
+    if (!pending.length) {
+        return {
+            processed: 0, answered: 0, ignored: 0,
+            remaining: await LiQuestion.countDocuments({ owner, status: "pending" }), released: 0
+        };
+    }
 
     const settings = await settingsOf(owner);
     const profile = profileOf(settings);
     let answered = 0, ignored = 0, processed = 0;
 
-    // Run model inference sequentially: the server may be CPU-only and local Ollama can be slow.
+    // A batch is capped at five. Sequential inference avoids overloading the local Ollama service.
     for (const row of pending) {
         const leaseAt = new Date();
         const leased = await LiQuestion.findOneAndUpdate({
-            _id: row._id, owner, status: "pending",
-            $or: free()
+            _id: row._id, owner, status: "pending", ...free()
         }, { $set: { autoResolvingAt: leaseAt } }, { returnDocument: "after" }).lean();
         if (!leased) continue;
 
         const field = { label: leased.text, kind: leased.kind || "text", options: leased.options || [], required: true, value: "" };
-        let result;
+        let result, form = null, job = null;
         try {
             const bank = await LiQuestion.find({ owner }).lean();
-            // A company form's question may be written for you (it is checked against the resume, and the form asks your ✅).
-            const form = await require("../models/jobApplication").findOne({ owner, "pendingQuestions.questionId": leased._id }).select("company title").lean();
-            result = await brain.answerField(field, { profile, bank, complete, stories: Boolean(form), job: form || undefined });
+            form = await JobApplication.findOne({ owner, "pendingQuestions.questionId": leased._id })
+                .select("posting company title location country").lean();
+            if (form) {
+                const posting = form.posting ? await JobPosting.findOne({ _id: form.posting, owner })
+                    .select("description location country").lean() : null;
+                job = {
+                    company: form.company, title: form.title,
+                    location: form.location || (posting && posting.location) || "",
+                    country: form.country || (posting && posting.country) || "",
+                    description: (posting && posting.description) || ""
+                };
+            } else if ((leased.jobs || []).length) {
+                const linked = await LiJob.findOne({ _id: { $in: leased.jobs }, owner })
+                    .select("title company location searchLocation").lean();
+                if (linked) job = {
+                    title: linked.title, company: linked.company,
+                    location: linked.location || linked.searchLocation || ""
+                };
+            }
+            result = await brain.answerField(field, { profile, bank, complete, stories: Boolean(form), job: job || undefined });
         } catch (e) {
-            await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, { $unset: { autoResolvingAt: "" } });
+            await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, {
+                $set: { autoRetryAt: new Date(Date.now() + 5 * 60 * 1000) },
+                $unset: { autoResolvingAt: "" },
+                $inc: { autoResolveAttempts: 1 }
+            });
             console.log("[linkedin] auto-answer failed for question:", e.message);
             continue;
         }
 
-        if (result.answer !== undefined && result.answer !== null && String(result.answer).trim()) {
+        if (result && result.answer !== undefined && result.answer !== null && String(result.answer).trim()) {
             const source = result.source === "bank" ? "learned" : result.source || "llm";
             const saved = await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, {
                 $set: {
                     status: "answered", answer: String(result.answer).slice(0, 1000), source,
                     aiProvider: result.provider || "", confidence: source === "seed" ? 0.8 : 0.85,
-                    answeredAt: new Date(), suggestion: "", ignoredReason: ""
+                    answeredAt: new Date(), suggestion: "", ignoredReason: "", autoResolveAttempts: 0
                 },
-                $unset: { autoResolvingAt: "" }
+                $unset: { autoResolvingAt: "", autoRetryAt: "" }
             });
             if (saved.modifiedCount) {
                 answered++; processed++;
                 await clearQuestionMessage(owner, leased);
                 if (leased.fact) await setFacts(owner, { [leased.fact]: result.answer });
             }
-        } else if ((result.discard || result.skip) && (leased.askedAt || leased.tgMessageId || await require("../models/jobApplication").exists({ owner, "pendingQuestions.questionId": leased._id }))) {
-            // Put to you, or a company form waits for it: it stays yours to answer. The models try again in six hours.
-            await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, { $set: { autoResolvingAt: new Date(Date.now() + 6 * 3600000) } });
-        } else if (result.discard || result.skip) {
+        } else if (result && (result.discard || result.skip) && (leased.askedAt || leased.tgMessageId || form)) {
+            // Questions that need your personal answer remain pending, but are retried only after a backoff.
+            await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, {
+                $set: { autoRetryAt: new Date(Date.now() + 6 * 3600000) },
+                $unset: { autoResolvingAt: "" },
+                $inc: { autoResolveAttempts: 1 }
+            });
+        } else if (result && (result.discard || result.skip)) {
             const saved = await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, {
                 $set: {
                     status: "ignored", answer: "", source: "profile", aiProvider: "", confidence: 0,
                     suggestion: "", ignoredReason: String(result.reason || "No truthful resume-backed answer is available.").slice(0, 240)
                 },
-                $unset: { autoResolvingAt: "" }
+                $unset: { autoResolvingAt: "", autoRetryAt: "" }
             });
             if (saved.modifiedCount) {
                 ignored++; processed++;
                 await clearQuestionMessage(owner, leased);
             }
         } else {
-            await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, { $unset: { autoResolvingAt: "" } });
+            // UNKNOWN / empty model answers back off so the same first item cannot starve the other saved questions.
+            await LiQuestion.updateOne({ _id: leased._id, owner, status: "pending" }, {
+                $set: { autoRetryAt: new Date(Date.now() + 15 * 60 * 1000) },
+                $unset: { autoResolvingAt: "" },
+                $inc: { autoResolveAttempts: 1 }
+            });
         }
     }
 
@@ -1145,4 +1223,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { whatsappInLine, splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, askNext, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { whatsappInLine, splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, dailyPaceBehind, dailyPaceGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, askNext, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

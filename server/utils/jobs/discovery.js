@@ -254,7 +254,11 @@ async function runDueUnlocked(owner, { force = false, fetchImpl, now = Date.now(
     const sources = await JobSource.find(q).sort({ _id: 1 }).lean();      // oldest source first: the canonical copy of a duplicate is stable
     const out = [];
     for (const src of sources) {
-        const every = (staleMin || src.everyMin || settings.discovery.everyMin || 360) * 60000;
+        const requestedEvery = staleMin || src.everyMin || settings.discovery.everyMin || 360;
+        const everyMinutes = src.type === "remotive"
+            ? Math.max(360, Number(src.everyMin) || 360, Number(staleMin) || 0)
+            : Math.max(requestedEvery, 30);
+        const every = everyMinutes * 60000;
         if (!force && src.lastRunAt && now - new Date(src.lastRunAt).getTime() < every) continue;
         out.push(await runSource(owner, src, { candidate, settings, fetchImpl, now }));
     }

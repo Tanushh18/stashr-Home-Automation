@@ -73,8 +73,12 @@ async function resumeForApp(owner, a) {
         if (have) return { ...have, data: bytesOf(have.data) };
         const s = await discovery.settingsOf(owner);
         if (!s.resumeSource || !s.resumeSource.name) throw Object.assign(new Error("no source"), { quiet: true });
-        const p = a.posting ? await JobPosting.findById(a.posting).select("description").lean() : null;
-        const built = resumeBuilder.buildFor(s.resumeSource, { title: a.title, company: a.company, description: (p && p.description) || "" });
+        const p = a.posting ? await JobPosting.findById(a.posting).select("description location country").lean() : null;
+        const built = resumeBuilder.buildFor(s.resumeSource, {
+            title: a.title, company: a.company,
+            location: (p && p.location) || a.location || "",
+            description: (p && p.description) || ""
+        });
         const data = await resumeBuilder.renderPdf(built.resume);
         const doc = await GeneratedResume.findOneAndUpdate({ owner, application: a._id }, { $setOnInsert: { owner, application: a._id, company: a.company, title: a.title, category: built.category, matched: built.matched, fileName: resumeBuilder.fileNameFor(built.resume, { company: a.company }), mime: "application/pdf", kind: "pdf", size: data.length, sha256: fileSha(data), data, latex: resumeBuilder.renderLatex(built.resume) } }, { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }).select("+data fileName mime sha256 size kind").lean();
         await JobApplication.updateOne({ _id: a._id, owner }, { $set: { generatedResume: doc._id, resumeFileName: doc.fileName } });

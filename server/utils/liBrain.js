@@ -16,7 +16,7 @@ const STOP = new Set("a an the of to in on for and or with your you do are is be
 const { topicOf } = require("./questionTopics");
 const { noticeOption, NOTICE_LABEL } = require("./jobs/options");
 const MATCH = 0.72;                        // how close two questions must be to share an answer
-const PERSONAL = /salary|ctc|compensation|stipend|notice|relocat|sponsor|visa|gender|disabilit|veteran|\brace\b|ethnic|religion|caste|date of birth|\bage\b|marital|address|aadhaar|\bpan\b|passport|reference|referr|nationality|citizenship|pronoun|sexual orientation|sexual identity|military service|criminal record/i;
+const PERSONAL = /salary|ctc|compensation|stipend|notice|relocat|sponsor|visa|gender|disabilit|veteran|\brace\b|ethnic|religion|caste|date of birth|\bage\b|marital|address|city|state|country|location|aadhaar|\bpan\b|passport|reference|referr|nationality|citizenship|pronoun|sexual orientation|sexual identity|military service|criminal record|current employer|previous employer|employer history|university|school name|right to work|work authori[sz]ation|security clearance|non[- ]?compete|sanction|export control|government official|employment agreement|work permit|immigration/i;
 
 function norm(text) {
     return String(text || "").toLowerCase().replace(/\*/g, " ").replace(/[^a-z0-9+#. ]/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
@@ -101,6 +101,32 @@ function bestMatch(bank, n, kind) {
         if (!best || s > best.score) best = { q, score: s };
     }
     return best && best.score >= MATCH ? best : null;
+}
+
+/**
+ * Fuzzy reuse for saved free-text answers. Only non-sensitive text/textarea questions
+ * may use the lower threshold, and only if the best candidate is clearly ahead of the next one.
+ * Choice, numeric, identity and legal/eligibility questions retain the strict MATCH threshold.
+ */
+function bestSavedAnswer(bank, n, field) {
+    if (!["text", "textarea"].includes(field.kind)) return null;
+    const candidates = [];
+    for (const q of bank || []) {
+        if (q.status !== "answered" || q.answer === null || q.answer === undefined || !String(q.answer).trim()) continue;
+        if (["seed", "profile"].includes(q.source)) continue;
+        const answer = fit(q.answer, field);
+        if (answer === null) continue;
+        let score = similarity(n, q.norm || norm(q.text));
+        if (q.kind !== field.kind) score -= 0.05;
+        candidates.push({ q, answer, score });
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    const best = candidates[0], second = candidates[1];
+    if (!best) return null;
+    if (PERSONAL.test(String(field.label || ""))) return best.score >= MATCH ? best : null;
+    if (best.score >= MATCH) return best;
+    if (best.score < 0.54 || (second && best.score - second.score < 0.12)) return null;
+    return best;
 }
 
 const SYSTEM = "You complete one candidate's job application. Use only facts explicitly supported by the supplied resume/profile and saved answers. " +
@@ -399,7 +425,8 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
     const ignored = (bank || []).find((q) => q.status === "ignored" && q.kind === field.kind && similarity(q.norm || norm(q.text), n) >= MATCH);
     if (ignored) return { skip: true, ignored: true };
 
-    if (!bestMatch(bank, n, field.kind)) {
+    const savedAnswer = bestSavedAnswer(bank, n, field);
+    if (!savedAnswer && !bestMatch(bank, n, field.kind)) {
         const written = await essay(field, profile, job, complete);
         if (written) return written;
         if (stories && ["text", "textarea"].includes(field.kind) && field.label.length > 30 && STORY.test(field.label) && !PERSONAL.test(field.label)) {
@@ -431,9 +458,9 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
 
     // Saved candidate-provided answers win; stale generated seed/profile answers are recalculated from current facts.
     // "Immediately or within 15 days?" is not "immediately?": the notice-period sum answers it, not the look-alike saved question.
-    const hit = bestMatch([...(rule && rule.key === "join_within" ? [] : seeded), ...(bank || []).filter((q) => q.source !== "seed" && q.source !== "profile")], n, field.kind);
+    const hit = savedAnswer || bestMatch([...(rule && rule.key === "join_within" ? [] : seeded), ...(bank || []).filter((q) => q.source !== "seed" && q.source !== "profile")], n, field.kind);
     if (hit) {
-        const answer = fit(hit.q.answer, field);
+        const answer = hit.answer !== undefined ? hit.answer : fit(hit.q.answer, field);
         if (answer !== null) {
             const source = hit.q.source === "llm" || hit.q.source === "learned" ? "learned" : hit.q.source || "bank";
             return { answer, source, questionId: hit.q._id };
@@ -590,4 +617,4 @@ function learnTitles(jobs, protect = []) {
     return { weights, avoid, liked: Object.values(good).length ? jobs.filter((j) => j.status === "applied" || j.status === "ready").length : 0 };
 }
 
-module.exports = { story, vote, askAll, learnTitles, norm, similarity, pickOption, fit, bestMatch, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };
+module.exports = { story, vote, askAll, learnTitles, norm, similarity, pickOption, fit, bestMatch, bestSavedAnswer, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };

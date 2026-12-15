@@ -89,12 +89,21 @@ function identityAnswer(f, p) {
     return null;
 }
 
+/** The posting location chooses the city line; it is never a full street address. */
+function locationProfile(profile, job = {}) {
+    const bengaluruRole = /\b(bengaluru|bangalore)\b/i.test(String(job.location || ""));
+    return { ...profile, city: bengaluruRole ? "Bengaluru" : "Gurgaon", state: bengaluruRole ? "Karnataka" : "Haryana" };
+}
+
 /** Questions your saved facts settle by themselves, so they are never put to you or to a model. */
 function factAnswer(f, p) {
     const l = lower(String(f.label || "").replace(/\*/g, "")).trim();
     const has = (list, name) => (list || []).some((x) => lower(x).includes(name) || name.includes(lower(x)));
     let m;
-    if (!(f.options || []).length && /\bstate\b.*(located|reside|live|based)|^state( \/ province)?$|^which state/.test(l)) return p.state;
+    if (!(f.options || []).length && /^(?:(?:current|present) )?city$|^which city|^what city|^your current city$/.test(l)) return p.city;
+    if (!(f.options || []).length && !/e-?mail/.test(l) && /\b(address|street address|address line\s*[12]?|mailing address|residential address)\b/.test(l)) return [p.city, p.state].filter(Boolean).join(", ");
+    if (!(f.options || []).length && /^(?:current |present )?location$|where are you (?:currently )?(?:located|based)$/.test(l)) return [p.city, p.state].filter(Boolean).join(", ");
+    if (!(f.options || []).length && /\bstate\b.*(located|reside|live|based)|^(?:(?:current|present) )?state( \/ province)?$|^which state/.test(l)) return p.state;
     if (/country (of (your )?(current )?residence|where you (currently )?(reside|live))|current country|where do you (currently )?reside|countr(y|ies)( or countries)? you anticipate working/.test(l)) return p.country;
     if ((m = l.match(/^(?:are you (?:currently )?(?:living|located|based|residing|staying)|do you (?:currently )?(?:live|reside|stay)) in (the )?(.+?)\?/))) return (p.homeArea || []).some((c) => m[2].includes(c)) ? "Yes" : "No";
     if (/^do you (currently )?(live|reside|stay) (here|nearby|locally|in (this|the same) (city|area|location))\b/.test(l)) return "Yes";
@@ -114,12 +123,21 @@ function locationChoice(f, p) {
     const l = lower(String(f.label || "").replace(/\*/g, "")).trim();
     const options = (f.options || []).map(String);
     if (!options.length) return null;
-    const pick = (cands) => { for (const c of cands.filter(Boolean)) { const r = fitOptions(String(c), { ...f, options }); if (r && r.ok) return String(r.value); } return null; };
-    // (Some forms give such a question a code for a label: the choices say what it is.)
-    if (/\bu\.?s\.? person\b/.test(l) || options.some((o) => /\bu\.?s\.? person\b/i.test(o))) return options.find((o) => /\bnot\b|\bnon[- ]/i.test(o) && /u\.?s\.?|united states/i.test(o)) || null;
-    if (/\bstate\b.*(located|reside|live|based|province)|^state\b|which state/.test(l)) return pick([p.state, "Karnataka", "Delhi"]);
+    const pick = (cands) => {
+        for (const c of cands.filter(Boolean)) {
+            const r = fitOptions(String(c), { ...f, options });
+            if (r && r.ok) return String(r.value);
+        }
+        return null;
+    };
+    if (/\bu\.?s\.? person\b/.test(l) || options.some((o) => /\bu\.?s\.? person\b/i.test(o))) {
+        return options.find((o) => /\bnot\b|\bnon[- ]/i.test(o) && /u\.?s\.?|united states/i.test(o)) || null;
+    }
+    if (/\bstate\b.*(located|reside|live|based|province)|^(current |present )?state\b|which state/.test(l)) return pick([p.state]);
     if (/^(current |present )?(location|city)\b|where (are you|do you) (currently )?(located|live|based)|which city|current location/.test(l)) {
-        return pick([p.city, "Bengaluru", "Bangalore", "Gurgaon", "Gurugram", "Haryana", "Karnataka", p.country, "India"]);
+        const city = pick([p.city, p.city + ", " + p.state, p.state]);
+        if (city) return city;
+        return options.find((o) => lower(o.trim()) === lower(String(p.country || ""))) || null;
     }
     return null;
 }
@@ -211,6 +229,7 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
     const deadline = Date.now() + aiBudgetMs;
     const s = await li.settingsOf(owner);
     const profile = li.profileOf(s);
+    const locationFacts = locationProfile(profile, job);
     // A dropdown's prompt once saved as an "answer" is left out, so your profile answers that question instead.
     const bank = (await LiQuestion.find({ owner }).lean()).filter((q) => !/select an option/i.test(String(q.answer || "")))
         .map((q) => (q.answer && profile.portfolio ? { ...q, answer: String(q.answer).replace(require("../liSeed").OLD_SITE, profile.portfolio) } : q));
@@ -235,9 +254,9 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         const idRaw = category === "general" ? identityAnswer(f, profile) : null;
         const idFit = idRaw ? fitOptions(String(idRaw), f) : null;
         if (idFit && idFit.ok) { answers.push(out(f, { value: String(idFit.value), source: "profile", confidence: 1, verified: true, category: "identity" })); continue; }
-        const locFit = category === "general" || /\bu\.?s\.? person\b/i.test(`${f.label || ""} ${(f.options || []).join(" ")}`) ? locationChoice(f, profile) : null;
+        const locFit = category === "general" || /\bu\.?s\.? person\b/i.test(`${f.label || ""} ${(f.options || []).join(" ")}`) ? locationChoice(f, locationFacts) : null;
         if (locFit) { answers.push(out(f, { value: locFit, source: "profile", confidence: 1, verified: true, category })); continue; }
-        const fact = category === "general" ? factAnswer(f, profile) : null;
+        const fact = category === "general" ? factAnswer(f, locationFacts) : null;
         const factFit = fact ? fitOptions(String(fact), f) : null;
         if (factFit && factFit.ok) { answers.push(out(f, { value: String(factFit.value), source: "profile", confidence: 1, verified: true, category })); continue; }
 
@@ -349,4 +368,4 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
     return { answers, pending: remember ? saved : pending, autoBlockers: [...new Set(autoBlockers)] };
 }
 
-module.exports = { factAnswer, answerFields, categoryOf, identityAnswer, eligibility, validate, fitDate, brainKind, HONEYPOT, EEO, CONSENT };
+module.exports = { factAnswer, answerFields, categoryOf, identityAnswer, locationProfile, locationChoice, eligibility, validate, fitDate, brainKind, HONEYPOT, EEO, CONSENT };
