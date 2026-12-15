@@ -1667,6 +1667,6 @@ describe("yes/no skill and city questions that used to fail the form", () => {
         const brain = require("../utils/liBrain"), seed = require("../utils/liSeed");
         const yn = (label) => ({ label, kind: "choice", options: ["Yes", "No"], required: true });
         assert.equal((await brain.answerField(yn("Are you comfortable for Delhi/Gurgaon Location?"), { profile: {}, bank: [] })).answer, "Yes");
-        assert.equal((seed.seedAnswer("Have you written SQL against PostgreSQL or another relational database", { skills: ["SQL", "PostgreSQL"] }) || {}).answer, "Yes");
+        assert.equal((seed.seedAnswer("Have you written SQL against PostgreSQL or another relational database", { skillYears: { sql: 1, postgresql: 1 } }) || {}).answer, "Yes");
     });
 });
