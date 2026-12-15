@@ -422,6 +422,34 @@ async function story(question, profile, complete) {
     return { answer: text, source: "llm", provider: x.provider };
 }
 
+const VERIFY_SYSTEM = "You check a job-application form before it is sent. You get the candidate's facts and a numbered list of 'question => answer'. " +
+    "An answer is BAD if it contradicts the facts, states something the facts do not support (a number, employer, school, skill, date, place, pay figure), answers a different question, or looks random. " +
+    "Answers about gender, birth date, religion, disability, veteran status, criminal record, Bengaluru/Bangalore location questions, and visa sponsorship are decided by fixed rules: treat them as GOOD. " +
+    'Reply with JSON only: {"bad":[numbers of the bad answers]} and {"bad":[]} when all are good.';
+
+/**
+ * A second reading of the whole page of answers by the local models (the candidate's facts never leave the VM).
+ * [{label, value}] -> { checked: boolean, bad: [label] }. checked=false when no model answered (the rule checks still stand).
+ */
+async function verifyAnswers(items, profile, { complete = ai.complete } = {}) {
+    const list = items.filter((x) => x && String(x.value ?? "").trim() && !/•|…/.test(String(x.value))).slice(0, 40);
+    if (!list.length) return { checked: true, bad: [] };
+    const prompt = `Candidate facts:\n${factsOf(profile, { cloud: false })}\n\nForm:\n` + list.map((x, i) => `${i + 1}. ${String(x.label).slice(0, 160)} => ${String(x.value).slice(0, 200)}`).join("\n");
+    const votes = [];
+    try {
+        const r = await complete(VERIFY_SYSTEM, prompt, { consumer: "linkedin", maxTokens: 160, prefer: "local", only: "local", allLocalModels: true });
+        for (const x of (Array.isArray(r) ? r : [r])) {
+            const m = x && x.text ? /\{[\s\S]*\}/.exec(String(x.text)) : null;
+            if (!m) continue;
+            try { const j = JSON.parse(m[0]); if (Array.isArray(j.bad)) votes.push(new Set(j.bad.map(Number))); } catch { /* unreadable reply: no vote */ }
+        }
+    } catch { /* no model: the rule checks stand */ }
+    if (!votes.length) return { checked: false, bad: [] };
+    // One model saying BAD is enough: a wrong answer sent is worse than a form that waits.
+    const bad = new Set(); for (const v of votes) for (const n of v) bad.add(n);
+    return { checked: true, bad: list.filter((_, i) => bad.has(i + 1)).map((x) => x.label) };
+}
+
 const BLR = /\b(bengaluru|bangalore)\b/i;
 const BLR_ASK = /located|based|reside|resident|living|live in|commut|within .{0,30}distance|relocat|willing|available|comfortable|work(ing)? from (the )?office|on-?site|onsite|hybrid|in[- ]office|face[- ]to[- ]face|\bf2f\b|attend/i;
 /** A Bengaluru question ("located in Bangalore?", "commutable to the office?", "relocate?", "work from office?") -> Yes, for a yes/no field. */
@@ -692,4 +720,4 @@ function learnTitles(jobs, protect = []) {
     return { weights, avoid, liked: Object.values(good).length ? jobs.filter((j) => j.status === "applied" || j.status === "ready").length : 0 };
 }
 
-module.exports = { identityAnswer, story, vote, askAll, learnTitles, norm, similarity, pickOption, fit, bestMatch, bestSavedAnswer, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };
+module.exports = { verifyAnswers, identityAnswer, story, vote, askAll, learnTitles, norm, similarity, pickOption, fit, bestMatch, bestSavedAnswer, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };

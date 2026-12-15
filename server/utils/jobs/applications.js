@@ -238,6 +238,11 @@ async function wrongFacts(app, fields) {
         const g = truth.check(f.label, value, profile);
         if (!g.ok) b.push(`Wrong information: "${String(f.label).slice(0, 60)}" = "${value.slice(0, 40)}" (${g.why})`);
     }
+    // Then the local models read the whole form against your facts: anything they call wrong or invented stops the automatic submit.
+    const mineKept = fields.filter((f) => f.action === "fill" && f.source !== "user" && !mine.has(String(f.label || "").replace(/\*/g, "").trim().toLowerCase())).map((f) => ({ label: f.label, value: f.value }));
+    const v = await require("../liBrain").verifyAnswers(mineKept, profile);
+    for (const label of v.bad) b.push(`The models doubt this answer: "${String(label).slice(0, 80)}"`);
+    if (!v.checked && mineKept.length) console.log("[jobs] no local model could check the form before submit; rule checks only");
     return b;
 }
 

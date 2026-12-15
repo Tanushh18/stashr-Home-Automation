@@ -1629,3 +1629,14 @@ describe("identity questions (15 Dec 2026)", () => {
         assert.equal(id({ label: "Why do you want this job?", kind: "text" }), null);
     });
 });
+
+describe("models read the answers before they go", () => {
+    const brain = require("../utils/liBrain");
+    test("a model that calls an answer wrong stops it; no model means the rule checks stand", async () => {
+        const items = [{ label: "Total experience", value: "1" }, { label: "Current employer", value: "Google" }];
+        const say = (bad) => async () => [{ text: JSON.stringify({ bad }) }];
+        assert.deepEqual(await brain.verifyAnswers(items, {}, { complete: say([2]) }), { checked: true, bad: ["Current employer"] });
+        assert.deepEqual(await brain.verifyAnswers(items, {}, { complete: say([]) }), { checked: true, bad: [] });
+        assert.deepEqual(await brain.verifyAnswers(items, {}, { complete: async () => { throw new Error("down"); } }), { checked: false, bad: [] });
+    });
+});

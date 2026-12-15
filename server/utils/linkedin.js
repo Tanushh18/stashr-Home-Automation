@@ -801,6 +801,11 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = 
     // call in turn (average 4.7 s, up to 28 s a page; the tablet gives up at 60 s). answerField only reads, so the order does not matter.
     const prepared = fields.slice(0, 40).map((raw) => { const f = raw || {}; return { label: String(f.label || "").slice(0, 400), kind: ["text", "number", "choice", "select", "check", "multi"].includes(f.kind) ? f.kind : "text", options: Array.isArray(f.options) ? f.options.slice(0, 30).map(String) : [], required: f.required !== false, value: String(f.value || "").slice(0, 300) }; });
     const results = await mapLimit(prepared, 4, (field) => brain.answerField(field, { profile, bank, complete }));
+    // The local models read the page of answers once more against your facts; an answer they call wrong is left for you, not sent.
+    try {
+        const v = await brain.verifyAnswers(prepared.map((f, i) => ({ label: f.label, value: results[i] && !results[i].skip && !results[i].pending ? results[i].answer : "" })), profile);
+        for (const label of v.bad) { const i = prepared.findIndex((f) => f.label === label); if (i >= 0) results[i] = { skip: true, discard: true, reason: "The models doubted this answer against your resume, so it was not sent." }; }
+    } catch { /* the rule checks already ran */ }
     for (let i = 0; i < prepared.length; i++) {
         const field = prepared[i];
         const r = results[i];
