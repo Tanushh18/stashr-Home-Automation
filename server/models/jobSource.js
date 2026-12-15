@@ -9,7 +9,7 @@ const mongoose = require("mongoose");
  */
 const jobSourceSchema = new mongoose.Schema({
     owner: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
-    type: { type: String, enum: ["greenhouse", "lever", "ashby", "smartrecruiters", "workday", "amazon"], required: true },
+    type: { type: String, enum: ["greenhouse", "lever", "ashby", "smartrecruiters", "workday", "amazon", "remoteok", "jobicy", "arbeitnow", "remotive", "workable", "recruitee"], required: true },
     board: { type: String, default: "" },               // board token / company slug / company id
     url: { type: String, default: "" },                 // Workday: the career site URL
     company: { type: String, default: "" },
