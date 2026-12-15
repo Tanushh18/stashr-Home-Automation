@@ -10,7 +10,7 @@ const GROUPS = [
   { name: "Money", commands: [["expenses","Expense storage and transaction counts"],["spending","Spending data availability"],["expensemonth","Current month expense summary"]] },
   { name: "Apps", commands: [["apps","Stashr app update endpoints"],["ota","Stashr OTA endpoint and manifest"],["notifications","Notification categories and settings"],["updates","Automatic Telegram message settings"]] },
   { name: "Reminders", commands: [["reminder","New WhatsApp reminder (buttons)"],["reminders","Upcoming WhatsApp reminders"],["queue","What is still pending: tablet queue, bill and vehicle reminders"],["pending","Same as /queue"]] },
-  { name: "LinkedIn", commands: [["linkedin","LinkedIn auto-apply: today and the questions waiting for you"]] },
+  { name: "Jobs", commands: [["jobs","Applied-job counts on request (today, last 7 days, totals by source)"],["linkedin","LinkedIn auto-apply status"]] },
   { name: "Video", commands: [["video","Make a video: send pictures and a song"]] },
   { name: "Menu", commands: [["more","More buttons, in groups"],["commands","Every command"]] },
   { name: "Reports", commands: [["report","Home report for the last 24 hours"],["week","Home report for the last 7 days"]] },
