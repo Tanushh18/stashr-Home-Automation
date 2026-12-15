@@ -197,6 +197,8 @@ describe("text helpers", () => {
         assert.equal(sources.atsOfUrl("https://jobs.lever.co/acme/123/apply"), "lever");
         assert.equal(sources.atsOfUrl("https://jobs.ashbyhq.com/acme/1/application"), "ashby");
         assert.equal(sources.atsOfUrl("https://acme.wd5.myworkdayjobs.com/en-US/External/job/X"), "workday");
+        assert.equal(sources.atsOfUrl("https://acme.recruitee.com/o/backend"), "recruitee");
+        assert.equal(sources.atsOfUrl("https://apply.workable.com/acme/j/123"), "workable");
         assert.equal(sources.atsOfUrl("https://example.com/careers/1"), "custom");
     });
     test("ambiguous skill words need a tech context", () => {
@@ -232,7 +234,7 @@ describe("discovery", () => {
     test("a new account gets the default feeds", async () => {
         const o2 = oid();
         await discovery.settingsOf(o2);
-        assert.equal(await JobSource.countDocuments({ owner: o2 }), discovery.DEFAULT_SOURCES.length + discovery.MORE_SOURCES.length + discovery.FRESHER_SOURCES.length);
+        assert.equal(await JobSource.countDocuments({ owner: o2 }), discovery.DEFAULT_SOURCES.length + discovery.MORE_SOURCES.length + discovery.FRESHER_SOURCES.length + discovery.REMOTE_SOURCES.length);
     });
     test("first run: keeps only matching roles in preferred countries; the same opening on another board is a duplicate", async () => {
         const res = await discovery.runDue(owner, { force: true, fetchImpl: fakeFetch });
@@ -1311,5 +1313,18 @@ describe("tablet.pickBest: the tablet's time goes to the form most likely to go 
         assert.equal((await tabletMod.pickBest(o, rows, Date.parse("2026-12-14T06:00:00Z")))._id, 3);
         rows.push({ _id: 4, company: "D", attempts: 2, status: "awaiting_approval", ats: "custom", updatedAt: t(9) });
         assert.equal((await tabletMod.pickBest(o, rows, Date.parse("2026-12-14T06:00:00Z")))._id, 4);
+    });
+});
+
+
+describe("Telegram applied-job summary", () => {
+    const stats = require("../utils/jobs/jobStats");
+    test("returns aggregate totals and source counts without job-level details", () => {
+        const message = stats.telegramSummary({ today: 2, last7Days: 7, total: 9, unconfirmed: 1, bySource: [{ _id: "linkedin", count: 5 }, { _id: "company", count: 4 }] });
+        assert.match(message, /Today: <b>2<\\/b>/);
+        assert.match(message, /Last 7 days: <b>7<\\/b>/);
+        assert.match(message, /Total since 13 Dec 2026: <b>9<\\/b>/);
+        assert.match(message, /LinkedIn: <b>5<\\/b>/);
+        assert.doesNotMatch(message, /Company Name|Job title|application=/);
     });
 });
