@@ -26,4 +26,25 @@ function telegramSummary(s) {
         "", "<b>By source</b>", ...(rows.length ? rows : ["No applied jobs recorded yet."])].join("\n");
 }
 async function telegramText(owner, now = Date.now()) { return telegramSummary(await counts(owner, now)); }
-module.exports = { counts, telegramSummary, telegramText, indiaDate, indiaStart };
+/**
+ * The tablet's number tiles (router/home.js): applied roles for good (the register), today's, per kind, what waits in each line,
+ * and only today's errors. `total` used to be every LinkedIn record the tablet had ever seen (2487), not what was applied.
+ */
+async function pipeline(owner, day) {
+    const JobDone = require("../../models/jobDone"), LiJob = require("../../models/liJob"), JobApplication = require("../../models/jobApplication");
+    const base = { owner, via: { $ne: "refused" }, confirmed: { $ne: false } };
+    const today = { ...base, at: { $gte: day.start, $lt: day.end } };
+    const easyVia = { $in: ["linkedin", "naukri"] }, portalVia = { $in: ["company", "you"] };
+    const [easy, company, easyToday, companyToday, easyQueue, companyQueue, failedForms] = await Promise.all([
+        JobDone.countDocuments({ ...base, via: easyVia }), JobDone.countDocuments({ ...base, via: portalVia }),
+        JobDone.countDocuments({ ...today, via: easyVia }), JobDone.countDocuments({ ...today, via: portalVia }),
+        LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } }),
+        JobApplication.countDocuments({ owner, status: { $in: ["ready_to_apply", "filling", "submitting", "awaiting_approval"] } }),
+        JobApplication.countDocuments({ owner, "error.at": { $gte: day.start, $lt: day.end } })
+    ]);
+    let errors = 0;
+    try { errors = await require("../eventLog").today(Date.now()); } catch { /* the count is optional */ }
+    return { total: easy + company, success: easy + company, todayDone: easyToday + companyToday, easyDone: easy, companyDone: company, easyToday, companyToday,
+        incoming: easyQueue + companyQueue, easyQueue, companyQueue, queueTotal: easyQueue + companyQueue, errorsToday: errors, failed: failedForms + errors, failedForms };
+}
+module.exports = { pipeline, counts, telegramSummary, telegramText, indiaDate, indiaStart };

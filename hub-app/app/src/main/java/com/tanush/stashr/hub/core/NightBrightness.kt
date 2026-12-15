@@ -20,7 +20,24 @@ object NightBrightness {
         return m >= FROM || m < TO
     }
 
-    /** Called about once a minute. Never throws. */
+    private var watching = false
+
+    /** Whatever changes the brightness at night (another app, the system, the Hub's own screens) is set back to 0 at once. */
+    fun watch(ctx: Context) {
+        if (watching) return
+        watching = true
+        val app = ctx.applicationContext
+        val obs = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { enforce(app) }
+        }
+        app.contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), false, obs)
+        app.contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE), false, obs)
+    }
+
+    /** What a window of the Hub asks for: 0 at night, else [normal]. */
+    fun windowLevel(normal: Float): Float = if (isNight()) 0f else normal
+
+    /** Called every few seconds and on every change. Never throws. */
     fun enforce(ctx: Context) {
         try {
             if (!Settings.System.canWrite(ctx)) return

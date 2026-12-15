@@ -83,7 +83,8 @@ class HubService : LifecycleService() {
         lifecycleScope.launch { loop() }
         // Watchdog: Android drops the Accessibility service after a crash or update; reconnect it within a minute (needs the one-time WRITE_SECURE_SETTINGS grant).
         // Night brightness: 0 from 23:00 to 06:30 whatever the tablet is doing, checked every 20 seconds.
-        lifecycleScope.launch { while (true) { NightBrightness.enforce(this@HubService); delay(20_000L) } }
+        NightBrightness.watch(this)
+        lifecycleScope.launch { while (true) { NightBrightness.enforce(this@HubService); delay(5_000L) } }
         lifecycleScope.launch {
             delay(45_000L)
             while (true) {

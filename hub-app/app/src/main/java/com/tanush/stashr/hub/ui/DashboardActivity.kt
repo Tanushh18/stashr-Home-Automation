@@ -522,7 +522,7 @@ class DashboardActivity : Activity() {
         val saving = com.tanush.stashr.hub.core.Power.saving(this)
         if (saving || prefs.screenOffAfter) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val lp = window.attributes
-        val want = if (saving) 0.25f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        val want = com.tanush.stashr.hub.core.NightBrightness.windowLevel(if (saving) 0.25f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
         if (lp.screenBrightness != want) { lp.screenBrightness = want; window.attributes = lp }
     }
 
@@ -669,15 +669,17 @@ class DashboardActivity : Activity() {
             else -> "Next scheduled run"
         }
         val metrics = listOf(
-            QueueMetric("TOTAL JOBS", p.optInt("total").toString(), "All saved records", 0xFF59CDEB.toInt()),
-            QueueMetric("INCOMING", p.optInt("incoming").toString(), "Found and queued", 0xFFFFC46B.toInt()),
-            QueueMetric("OUTGOING", p.optInt("outgoing").toString(), "Applying / sent", 0xFF70B9FF.toInt()),
-            QueueMetric("SUCCESSFUL", p.optInt("success").toString(), "Applications marked applied", 0xFF70DDA8.toInt()),
-            QueueMetric("APPLIED TODAY", p.optInt("todayDone").toString(), "Daily target activity", 0xFF70DDA8.toInt()),
-            QueueMetric("DAILY TARGET", p.optInt("dailyTarget").toString(), "Configured application limit", 0xFF59CDEB.toInt()),
-            QueueMetric("DISCOVERED TODAY", p.optInt("discoveredToday").toString(), "New job records", 0xFFFFC46B.toInt()),
-            QueueMetric("SUCCESS RATE", "${p.optInt("successRate")}%", "Applied ÷ applied + failed", 0xFF70DDA8.toInt()),
-            QueueMetric("FAILED", p.optInt("failed").toString(), "Needs retry / review", 0xFFFF858C.toInt()),
+            QueueMetric("APPLIED · LIFETIME", p.optInt("total").toString(), "All applied jobs", 0xFF59CDEB.toInt()),
+            QueueMetric("APPLIED · TODAY", p.optInt("todayDone").toString(), "All applied today", 0xFF70DDA8.toInt()),
+            QueueMetric("LINKEDIN · LIFETIME", p.optInt("easyDone").toString(), "Easy Apply (LinkedIn, Naukri)", 0xFF59CDEB.toInt()),
+            QueueMetric("LINKEDIN · TODAY", p.optInt("easyToday").toString(), "Easy Apply today", 0xFF70DDA8.toInt()),
+            QueueMetric("COMPANY · LIFETIME", p.optInt("companyDone").toString(), "Company-site forms", 0xFF59CDEB.toInt()),
+            QueueMetric("COMPANY · TODAY", p.optInt("companyToday").toString(), "Company-site forms today", 0xFF70DDA8.toInt()),
+            QueueMetric("QUEUE · LINKEDIN", p.optInt("easyQueue").toString(), "LinkedIn pipeline waiting", 0xFFFFC46B.toInt()),
+            QueueMetric("QUEUE · COMPANY", p.optInt("companyQueue").toString(), "Company forms waiting", 0xFFFFC46B.toInt()),
+            QueueMetric("QUEUE · COMBINED", p.optInt("queueTotal").toString(), "Both lines together", 0xFFFFC46B.toInt()),
+            QueueMetric("ERRORS · TODAY", p.optInt("errorsToday").toString(), "Errors since midnight", 0xFFFF858C.toInt()),
+            QueueMetric("FAILED · TODAY", p.optInt("failedForms").toString(), "Company forms that failed today", 0xFFFF858C.toInt()),
             QueueMetric("NEEDS ANSWER", p.optInt("waiting").toString(), "Waiting for your input", 0xFFB69AFF.toInt()),
             QueueMetric("AUTOMATION", p.optString("enabledPlatforms", "0 / 2"), p.optString("platformDetail", "LinkedIn OFF · Naukri OFF"), 0xFF70B9FF.toInt()),
             QueueMetric("NEXT APPLY", nextLabel, nextDetail, 0xFF59CDEB.toInt())
