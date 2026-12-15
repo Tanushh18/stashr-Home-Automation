@@ -441,7 +441,7 @@ describe("the dispatcher shares the tablet", () => {
     });
 
     test("a role that gives enough keeps the usual pace", async () => {
-        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 5, lastSearchAt: new Date(NOW), searches: [{ keywords: "ML Engineer" }, { keywords: "Data Analyst" }] });
+        await LiSettings.create({ owner, enabled: true, from: "00:00", to: "23:59", lastLearnDay: "2026-11-28", searchesVersion: 5, lastSearchAt: new Date(NOW), searches: [{ keywords: "ML Engineer" }, { keywords: "Data Analyst" }] });
         for (let i = 0; i < 12; i++) await LiJob.create({ owner, key: `stock|${i}`, title: "Machine Learning Engineer", company: `Stock ${i}`, status: "found", score: 1 });
         const jobs = [1, 2, 3, 4, 5].map((i) => ({ title: "Machine Learning Engineer", company: `Good Co ${i}` }));
         await li.saveFound(owner, { keywords: "ML Engineer", location: "", window: "day", jobs });
