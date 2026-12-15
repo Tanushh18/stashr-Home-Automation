@@ -234,7 +234,7 @@ describe("discovery", () => {
     test("a new account gets the default feeds", async () => {
         const o2 = oid();
         await discovery.settingsOf(o2);
-        assert.equal(await JobSource.countDocuments({ owner: o2 }), discovery.DEFAULT_SOURCES.length + discovery.MORE_SOURCES.length + discovery.FRESHER_SOURCES.length + discovery.REMOTE_SOURCES.length);
+        assert.equal(await JobSource.countDocuments({ owner: o2 }), discovery.DEFAULT_SOURCES.length + discovery.MORE_SOURCES.length + discovery.FRESHER_SOURCES.length + discovery.REPUTED_SOURCES.length + discovery.REMOTE_SOURCES.length);
     });
     test("first run: keeps only matching roles in preferred countries; the same opening on another board is a duplicate", async () => {
         const res = await discovery.runDue(owner, { force: true, fetchImpl: fakeFetch });
@@ -1375,7 +1375,7 @@ describe("Telegram applied-job summary", () => {
         const message = stats.telegramSummary({ today: 2, last7Days: 7, total: 9, unconfirmed: 1, bySource: [{ _id: "linkedin", count: 5 }, { _id: "company", count: 4 }] });
         assert.ok(message.includes("Today: <b>2</b>"));
         assert.ok(message.includes("Last 7 days: <b>7</b>"));
-        assert.ok(message.includes("Total since 13 Dec 2026: <b>9</b>"));
+        assert.ok(message.includes("Total (lifetime): <b>9</b>"));
         assert.ok(message.includes("LinkedIn: <b>5</b>"));
         assert.doesNotMatch(message, /Company Name|Job title|application=/);
     });
@@ -1440,7 +1440,7 @@ describe("saved-question worker", () => {
         const owner = oid();
         await li.settingsOf(owner);
         const rows = [];
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < 22; i++) {
             rows.push(await LiQuestion.create({
                 owner, text: "Unique unsupported question " + i,
                 norm: brain.norm("Unique unsupported question " + i),
@@ -1452,13 +1452,13 @@ describe("saved-question worker", () => {
         try {
             const first = await li.autoResolvePendingQuestions(owner, { limit: 10 });
             assert.equal(first.processed, 0);
-            assert.equal(first.remaining, 6);
+            assert.equal(first.remaining, 22);
             const firstRows = await LiQuestion.find({ owner, _id: { $in: rows.map((x) => x._id) } }).lean();
-            assert.equal(firstRows.filter((x) => x.autoResolveAttempts === 1 && x.autoRetryAt > new Date()).length, 5);
+            assert.equal(firstRows.filter((x) => x.autoResolveAttempts === 1 && x.autoRetryAt > new Date()).length, 10);
             const second = await li.autoResolvePendingQuestions(owner, { limit: 10 });
             assert.equal(second.processed, 0);
             const finalRows = await LiQuestion.find({ owner, _id: { $in: rows.map((x) => x._id) } }).lean();
-            assert.equal(finalRows.filter((x) => x.autoResolveAttempts === 1).length, 6);
+            assert.equal(finalRows.filter((x) => x.autoResolveAttempts === 1).length, 20);
         } finally {
             brain.answerField = original;
             await LiQuestion.deleteMany({ owner });
@@ -1546,3 +1546,58 @@ describe("discovery refresh concurrency", () => {
     });
 });
 
+
+describe("tailoring, visa answers and cleanup (15 Dec 2026)", () => {
+    const builder = require("../utils/jobs/resumeBuilder");
+    const source = {
+        name: "Asha Verma", tagline: "Engineer", location: "Pune, India", phone: "+91-9000000000", email: "asha@example.com",
+        summaries: { default: "Engineer with 1 year of Python and Node.js backend work.", backend: "Backend developer with 1 year of Python and Node.js work." },
+        skills: [{ label: "Languages", items: ["Python", "JavaScript", "SQL"] }],
+        projects: [{ title: "API Service", stack: "Node.js, MongoDB", bullets: ["Built REST APIs."] }, { title: "ML Lab", stack: "scikit-learn", bullets: ["Trained models."] }],
+        experience: [{ title: "Backend Developer", org: "Acme", bullets: ["Built REST APIs in Node.js."] }], education: { title: "B.Tech" }
+    };
+    test("the model's summary is kept only when it claims nothing that is not on the resume", () => {
+        const job = { title: "Backend Developer", company: "Zeta" };
+        assert.equal(builder.summaryIsTruthful("Backend developer with 1 year of Python and Node.js work, interested in Zeta.", source, job), true);
+        assert.equal(builder.summaryIsTruthful("Backend developer with 5 years of Python and Node.js work.", source, job), false);
+        assert.equal(builder.summaryIsTruthful("Backend developer experienced in Kubernetes and Python and Node.js work.", source, job), false);
+        assert.equal(builder.summaryIsTruthful("I am a backend developer with Python and Node.js work and one year.", source, job), false);
+    });
+    test("buildForAI keeps only true choices (skill order, project order) and falls back when the model fails", async () => {
+        const job = { title: "Backend Developer", company: "Zeta", description: "Python SQL" };
+        const ok = await builder.buildForAI(source, job, { run: async () => ({ ok: true, provider: "groq", data: { summary: "Backend developer with 1 year of Python and Node.js work.", skills: { Languages: ["SQL", "Rust", "python"] }, projects: ["ML Lab", "Invented"] } }) });
+        assert.equal(ok.ai, true);
+        assert.deepEqual(ok.resume.skills[0].items, ["SQL", "Python", "JavaScript"]);
+        assert.equal(ok.resume.projects[0].title, "ML Lab");
+        const bad = await builder.buildForAI(source, job, { run: async () => ({ ok: false }) });
+        assert.equal(bad.ai, false);
+        assert.deepEqual(bad.resume.skills.map((r) => r.items), builder.buildFor(source, job).resume.skills.map((r) => r.items));
+    });
+    test("a title with a level you do not hold is never the resume headline", () => {
+        assert.equal(builder.buildFor(source, { title: "Senior Staff Engineer", location: "Pune" }).resume.tagline, "Backend Developer");
+        assert.equal(builder.buildFor(source, { title: "Python Developer", location: "Pune" }).resume.tagline, "Python Developer");
+    });
+    test("visa questions on a job outside India: sponsorship Yes, authorised No, whatever an earlier answer said", async () => {
+        const brain = require("../utils/liBrain");
+        const bank = [{ _id: oid(), norm: brain.norm("Will you require visa sponsorship?"), text: "Will you require visa sponsorship?", kind: "choice", status: "answered", answer: "No", source: "telegram" }];
+        const field = { label: "Will you require visa sponsorship?", kind: "choice", options: ["Yes", "No"], required: true };
+        const abroad = await brain.answerField(field, { profile: {}, bank, job: { location: "Berlin, Germany" } });
+        assert.equal(abroad.answer, "Yes");
+        const auth = await brain.answerField({ label: "Are you legally authorised to work in this country?", kind: "choice", options: ["Yes", "No"], required: true }, { profile: {}, bank: [], job: { location: "Toronto, Canada" } });
+        assert.equal(auth.answer, "No");
+    });
+    test("cleanup removes resolved errors and old logs but never an applied role", async () => {
+        const cleanup = require("../utils/jobs/cleanup"), EventLog = require("../models/EventLog"), JobDone = require("../models/jobDone"), LiJob = require("../models/liJob");
+        const o = oid(), old = new Date(Date.now() - 30 * 86400000);
+        await EventLog.create([{ level: "error", area: "x", msg: "boom", at: new Date(Date.now() - 3600000) }, { level: "info", area: "x", msg: "old", at: old }]);
+        await JobDone.create({ owner: o, key: "acme|dev", company: "Acme", title: "Dev", at: old });
+        await LiJob.create([{ owner: o, key: "a|b", title: "B", company: "A", status: "applied", appliedAt: old, updatedAt: old }, { owner: o, key: "c|d", title: "D", company: "C", status: "skipped" }]);
+        await LiJob.collection.updateOne({ owner: o, key: "c|d" }, { $set: { updatedAt: old } });
+        const r = await cleanup.run(o, Date.now(), { resetErrors: true });
+        assert.ok(r.errorLines >= 1 && r.infoLines >= 1);
+        assert.equal(await EventLog.countDocuments({ level: "error", msg: "boom" }), 0);
+        assert.equal(await JobDone.countDocuments({ owner: o }), 1);
+        assert.equal(await LiJob.countDocuments({ owner: o, status: "applied" }), 1);
+        assert.equal(await LiJob.countDocuments({ owner: o, key: "c|d" }), 0);
+    });
+});

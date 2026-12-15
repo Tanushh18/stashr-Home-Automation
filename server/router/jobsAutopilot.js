@@ -74,7 +74,7 @@ async function resumeForApp(owner, a) {
         const s = await discovery.settingsOf(owner);
         if (!s.resumeSource || !s.resumeSource.name) throw Object.assign(new Error("no source"), { quiet: true });
         const p = a.posting ? await JobPosting.findById(a.posting).select("description location country").lean() : null;
-        const built = resumeBuilder.buildFor(s.resumeSource, {
+        const built = await resumeBuilder.buildForAI(s.resumeSource, {
             title: a.title, company: a.company,
             location: (p && p.location) || a.location || "",
             description: (p && p.description) || ""

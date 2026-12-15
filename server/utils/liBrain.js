@@ -417,6 +417,20 @@ async function story(question, profile, complete) {
     return { answer: text, source: "llm", provider: x.provider };
 }
 
+/** Sponsorship / work-authorisation question on a job outside India -> { answer, source:"seed" } ("Yes" sponsorship, "No" authorised), else null. */
+function visaAbroad(field, job) {
+    const loc = String((job && job.location) || "");
+    const { countryOf } = require("./jobs/text");
+    const country = countryOf(loc);
+    if (!loc || !country || country === "india") return null;
+    const q = String(field.label || "").toLowerCase();
+    const sponsor = /sponsor|\bvisa\b|immigration/.test(q), auth = /(authori[sz]ed|eligible|permitted|legally|right) (to )?work|work authori[sz]ation|right to work/.test(q);
+    if (!sponsor && !auth) return null;
+    const want = sponsor && !/\bnot\b.*sponsor/.test(q) ? "Yes" : "No";
+    const answer = fit(want, field);
+    return answer === null || answer === undefined ? null : { answer, source: "seed", rule: sponsor ? "sponsorship_abroad" : "authorised_abroad" };
+}
+
 async function rawAnswer(field, { profile, bank, complete, consensus = false, job, stories = false } = {}) {
     const n = norm(field.label);
     if (!n) return { skip: true };
@@ -424,6 +438,10 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
     // Previously dismissed unsupported/personal fields stay out of Telegram and do not block later applications.
     const ignored = (bank || []).find((q) => q.status === "ignored" && q.kind === field.kind && similarity(q.norm || norm(q.text), n) >= MATCH);
     if (ignored) return { skip: true, ignored: true };
+
+    // A job outside India: you need the company's visa sponsorship and have no work authorisation there, whatever an earlier India answer said.
+    const abroad = visaAbroad(field, job);
+    if (abroad) return abroad;
 
     const savedAnswer = bestSavedAnswer(bank, n, field);
     if (!savedAnswer && !bestMatch(bank, n, field.kind)) {

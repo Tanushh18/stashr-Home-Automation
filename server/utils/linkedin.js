@@ -36,13 +36,15 @@ const MAX_ATTEMPTS = 3;
 const MAX_EVENTS = 80;
 const TARGET = ["machine", "learning", "ml", "ai", "artificial", "intelligence", "data", "analyst", "analytics", "scientist", "science", "backend", "back-end", "developer", "engineer", "python", "node", "node.js", "genai", "llm", "nlp", "software", "associate", "junior", "intern", "graduate", "trainee", "fresher", "entry", "cloud", "azure", "administrator", "support", "bi", "sql", "api", "mlops", "rag"];
 
-const LOW_LINE = 6;                          // this many in line (or fewer): search again soon, not after the usual wait
+const LOW_LINE = 7;                          // this many in line (or fewer): urgent, a whole batch of searches runs back to back (no application in between)
+const BATCH_SIZE = 10;                       // an urgent refill goes on until this many more jobs joined the line
+const NIGHT_FROM = 22 * 60, NIGHT_TO = 5 * 60, NIGHT_LINE = 40, NIGHT_SEARCH_MS = 8 * 60 * 1000;   // late night: the idle tablet tops the line up
 const LOW_LINE_SEARCH_MS = 3 * 60 * 1000;
 const MIN_FRUITFUL_RESULTS = 4;
 const MIN_GOOD_QUEUE = 4;
 const GOOD_MATCH_SCORE = 0.55;
 const QUICK_WINDOW_MS = 30 * 60 * 1000;      // a weak search is followed at once only while fewer than QUICK_BUDGET searches ...
-const QUICK_BUDGET = 6;                      // ... ran in this window: LinkedIn must not see a search every minute for hours
+const QUICK_BUDGET = 8;                      // ... ran in this window: LinkedIn must not see a search every minute for hours
 const COOL_ZERO_RUNS = 2;                    // a search that found nothing new this many times in a row ...
 const COOL_MS = 24 * 3600 * 1000;            // ... rests for a day, so another field is searched instead
 
@@ -395,7 +397,7 @@ function schedulePendingQuestionSweep(owner, now = now0()) {
     void automation.claim(`li-question-ai:${ownerKey}:${minute}`).then((claimed) => {
         if (!claimed || pendingQuestionSweepOwners.has(ownerKey)) return;
         pendingQuestionSweepOwners.add(ownerKey);
-        setImmediate(() => autoResolvePendingQuestions(owner, { limit: 5 })
+        setImmediate(() => autoResolvePendingQuestions(owner, { limit: 20 })
             .catch((e) => console.log("[linkedin] pending-question AI sweep failed:", e.message))
             .finally(() => pendingQuestionSweepOwners.delete(ownerKey)));
     }).catch((e) => console.log("[linkedin] pending-question AI claim failed:", e.message));
@@ -447,7 +449,18 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
         { $set: { status: "skipped", result: `${PUT_ASIDE}an old search result, cleared; searching fresh` } });
     if (!s.enabled) return { idle: "off" };
     // Outside your hours the tablet is left alone: no applying and no searching ("Search now" on the website still searches).
-    if (!inWindow(s, local.minutes)) return { idle: "outside the time window" };
+    if (!inWindow(s, local.minutes)) {
+        // Late at night the idle tablet fills the line for the next day, one search every few minutes, until about 40 are waiting.
+        if (local.minutes >= NIGHT_FROM || local.minutes < NIGHT_TO) {
+            const waiting = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } });
+            const night = await tabletOf(owner, now);
+            if (waiting < NIGHT_LINE && night && !tabletBusy(night, now) && !await whatsappInLine(owner, now) && !await whatsappDueSoon(owner, now)) {
+                const r = await searchStep(owner, s, night, now, NIGHT_SEARCH_MS);
+                if (r.searching) return r;
+            }
+        }
+        return { idle: "outside the time window" };
+    }
     // A new day starts with fresh searches (see refreshLine): the emptier line makes the next search come sooner.
     if (s.lineDay !== local.date) await refreshLine(owner, local, now);
 
@@ -521,9 +534,16 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const ranked = rankJobsForApply(open.filter((j) => j.easyApply === false || times(j) < jobsDone.PER_COMPANY_DAY), now);
     const next = ranked.sort((a, b) => times(a) - times(b))[0] || null;
     // Between applications the tablet looks for new jobs: often with a thin line, every 20 minutes with a full one.
+    // Never in the middle of applying: with a healthy line the gap between two applications stays idle; only a line of 7 or fewer
+    // is refilled (urgent, in a batch of searches back to back).
     if (inGap) {
-        const r = await searchStep(owner, s, tablet, now, low ? LOW_LINE_SEARCH_MS : FRESH_SEARCH_MS);
+        if (!low) return { idle: "waiting for the gap" };
+        const r = await searchStep(owner, s, tablet, now, LOW_LINE_SEARCH_MS);
         return r.searching ? r : { idle: "waiting for the gap" };
+    }
+    if (s.batchRefill !== false && low && next && !full) {
+        const r = await searchStep(owner, s, tablet, now, LOW_LINE_SEARCH_MS);
+        if (r.searching) return r;
     }
     if (full) {
         const r = await searchStep(owner, s, tablet, now, FRESH_SEARCH_MS);
@@ -739,10 +759,15 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         // A role that gave too little: the next search (LinkedIn: its week fallback, then the next role; Naukri: the next role)
         // starts on the next minute's tick instead of waiting out the usual 3 to 15 minutes. A good result keeps the usual pace.
         let moveOn = false;
-        if (fresh < MIN_FRUITFUL_RESULTS && read > 0) {
-            // The log line of this very search is already written, so it counts: at most QUICK_BUDGET searches per half hour.
-            const recent = await LiLog.countDocuments({ owner, step: "search", "data.platform": platform, at: { $gte: new Date(Date.now() - QUICK_WINDOW_MS) } });
-            moveOn = recent <= QUICK_BUDGET;
+        if (read > 0) {
+            // Weak result, or an urgent batch still short of BATCH_SIZE new jobs: the next search follows at once.
+            const lineNow = naukri ? BATCH_SIZE + LOW_LINE : await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } });
+            const refilling = lineNow < LOW_LINE + BATCH_SIZE && lineNow <= LOW_LINE + fresh;
+            if (fresh < MIN_FRUITFUL_RESULTS || refilling) {
+                // The log line of this very search is already written, so it counts: at most QUICK_BUDGET searches per half hour.
+                const recent = await LiLog.countDocuments({ owner, step: "search", "data.platform": platform, at: { $gte: new Date(Date.now() - QUICK_WINDOW_MS) } });
+                moveOn = recent <= QUICK_BUDGET;
+            }
         }
         await Model.updateOne({ owner }, { $set: { [`searchStats.${key}`]: { zero, at: new Date(), last: fresh, window: win }, ...(moveOn ? { lastSearchAt: null } : {}) } });
     }
@@ -1035,7 +1060,7 @@ async function answerFromTelegram(owner, { replyToId, text, questionId, optionIn
  * is either answered, or moved out of the question queue as ignored when no truthful resume-backed answer exists. Never invents facts.
  */
 async function autoResolvePendingQuestions(owner, { limit = 5, complete } = {}) {
-    const cap = Math.max(1, Math.min(5, Number(limit) || 5));
+    const cap = Math.max(1, Math.min(20, Number(limit) || 20));   // a batch of up to 20 questions, answered from your resume and saved answers
     const JobApplication = require("../models/jobApplication");
     const JobPosting = require("../models/jobPosting");
 
@@ -1063,7 +1088,7 @@ async function autoResolvePendingQuestions(owner, { limit = 5, complete } = {}) 
     const profile = profileOf(settings);
     let answered = 0, ignored = 0, processed = 0;
 
-    // A batch is capped at five. Sequential inference avoids overloading the local Ollama service.
+    // A batch is capped at twenty. Sequential inference avoids overloading the local Ollama service.
     for (const row of pending) {
         const leaseAt = new Date();
         const leased = await LiQuestion.findOneAndUpdate({

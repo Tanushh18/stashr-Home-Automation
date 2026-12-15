@@ -73,13 +73,20 @@ const FRESHER_SOURCES = [
     ...[["togetherai", "Together AI"], ["turing", "Turing"], ["truefoundry", "TrueFoundry"], ["devrev", "DevRev"]].map(([board, company]) => ({ type: "greenhouse", board, company })),
     ...[["spotdraft", "SpotDraft"], ["mindbody", "Mindbody"]].map(([board, company]) => ({ type: "ashby", board, company }))
 ];
+// 15 Dec 2026: reputed employers with India openings on Workday (each checked live: the board answered with jobs for "India").
+const REPUTED_SOURCES = [
+    ["https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite", "NVIDIA"], ["https://adobe.wd5.myworkdayjobs.com/external_experienced", "Adobe"],
+    ["https://ms.wd5.myworkdayjobs.com/External", "Morgan Stanley"], ["https://paypal.wd1.myworkdayjobs.com/jobs", "PayPal"], ["https://hp.wd5.myworkdayjobs.com/ExternalCareerSite", "HP"],
+    ["https://motorolasolutions.wd5.myworkdayjobs.com/Careers", "Motorola Solutions"], ["https://wf.wd1.myworkdayjobs.com/WellsFargoJobs", "Wells Fargo"], ["https://pwc.wd3.myworkdayjobs.com/Global_Experienced_Careers", "PwC"],
+    ["https://cisco.wd5.myworkdayjobs.com/Cisco_Careers", "Cisco"], ["https://workday.wd5.myworkdayjobs.com/Workday", "Workday"]
+].map(([url, company]) => ({ type: "workday", url, company, searchText: "India" }));
 const REMOTE_SOURCES = [
     { type: "remoteok", board: "all", company: "Remote OK" },
     { type: "jobicy", board: "all", company: "Jobicy" },
     { type: "arbeitnow", board: "all", company: "Arbeitnow" },
     { type: "remotive", board: "all", company: "Remotive", everyMin: 360 }
 ];
-const SOURCES_VERSION = 15;
+const SOURCES_VERSION = 16;
 /** Where you want to work (your instruction of 14 Dec 2026): India and these abroad, nowhere else. */
 const MY_COUNTRIES = ["india", "united states", "united kingdom", "united arab emirates", "canada", "germany"];
 const addSources = async (owner, list) => { for (const d of list) await JobSource.updateOne({ owner, type: d.type, board: d.board || "", url: d.url || "" }, { $setOnInsert: { owner, ...d, board: d.board || "", url: d.url || "" } }, { upsert: true }).catch(() => {}); };
@@ -89,13 +96,13 @@ async function settingsOf(owner) {
     if (!s) {
         s = await JobAutopilotSettings.findOneAndUpdate({ owner }, { $setOnInsert: { owner } }, { upsert: true, returnDocument: "after" });
         // A new account starts with the default feeds (they can be switched off or removed on the website).
-        await addSources(owner, [...DEFAULT_SOURCES, ...MORE_SOURCES, ...FRESHER_SOURCES, ...REMOTE_SOURCES]);
+        await addSources(owner, [...DEFAULT_SOURCES, ...MORE_SOURCES, ...FRESHER_SOURCES, ...REPUTED_SOURCES, ...REMOTE_SOURCES]);
         // Fresh accounts receive the same explicit country scope as upgraded accounts.
         s.preferences.countries = MY_COUNTRIES;
         s.sourcesVersion = SOURCES_VERSION;
         await s.save();
     } else if ((s.sourcesVersion || 0) < SOURCES_VERSION) {
-        await addSources(owner, [...MORE_SOURCES, ...FRESHER_SOURCES, ...REMOTE_SOURCES]);
+        await addSources(owner, [...MORE_SOURCES, ...FRESHER_SOURCES, ...REPUTED_SOURCES, ...REMOTE_SOURCES]);
         // Once: jobs outside India are wanted too (your instruction of 13 Dec 2026).
         await JobAutopilotSettings.updateOne({ owner }, { $set: { sourcesVersion: SOURCES_VERSION }, ...((s.sourcesVersion || 0) < 7 ? { $addToSet: { "preferences.countries": "anywhere" } } : {}) });
         // Once: more openings are queued, from a match of 45 instead of 55 (13 Dec 2026: "apply to as many as show up").
@@ -384,4 +391,4 @@ async function addFromLinkedIn(owner, j, { candidate, settings } = {}) {
           $setOnInsert: { owner, source: "linkedin", sourceJobId: p.sourceJobId, discoveredAt: new Date() } }, { upsert: true, returnDocument: "after" });
 }
 
-module.exports = { citizensOnly, elsewhere, roleFits, fresherOpening, FRESHER_SOURCES, DEFAULT_SOURCES, MORE_SOURCES, REMOTE_SOURCES, settingsOf, prefilter, scorePosting, runSource, runDue, rescore, search, addManual, addFromLinkedIn, isCareerPortal };
+module.exports = { citizensOnly, elsewhere, roleFits, fresherOpening, FRESHER_SOURCES, REPUTED_SOURCES, DEFAULT_SOURCES, MORE_SOURCES, REMOTE_SOURCES, settingsOf, prefilter, scorePosting, runSource, runDue, rescore, search, addManual, addFromLinkedIn, isCareerPortal };

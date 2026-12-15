@@ -22,7 +22,9 @@ const emailLink = require("./emailLink");
 const tablet = require("./tablet");
 const { countryOf } = require("./text");
 
-const LINE_MAX = 30;
+const LINE_MAX = 40;                     // the most forms waiting in line (filled while the tablet's company hours are closed)
+const URGENT_LINE = 7;                   // this many waiting (or fewer): refilled at once, in bulk
+const BATCH = 10;                        // jobs added together in one refill (never one by one)
 const LINKEDIN_MIN_SCORE = 0.5;          // LinkedIn's own match (0-1) a company-site job from LinkedIn needs to be queued
 const LEASE_ID = "jobs-autopilot";
 // The tick runs every minute (utils/homeSweep.js) and renews the lease; a short lease means that after a deploy the new server
@@ -39,9 +41,10 @@ async function lease(now = Date.now()) {
     } catch { return false; }
 }
 
-const LOW_QUEUE = 8;
+const LOW_QUEUE = URGENT_LINE + 1;
 // Sites whose application form the tablet cannot open yet: SmartRecruiters ("No application form was found", 12 Dec 2026).
 const NO_TABLET_FORM = ["smartrecruiters"];
+const REPUTED = /\b(google|alphabet|amazon|microsoft|apple|meta|nvidia|adobe|intel|cisco|oracle|salesforce|sap|ibm|dell|hp|paypal|mastercard|visa|morgan stanley|goldman|jpmorgan|wells fargo|deloitte|pwc|ey|kpmg|accenture|capgemini|infosys|tcs|wipro|hcl|tech mahindra|flipkart|swiggy|zomato|phonepe|razorpay|paytm|cred|meesho|groww|uber|atlassian|databricks|snowflake|mongodb|stripe|datadog|cloudflare|twilio|workday|motorola|bosch|siemens|samsung|walmart|target|linkedin|openai|anthropic|sarvam)\b/i;
 const placeRank = (location) => (/gurgaon|gurugram|delhi|noida|\bncr\b|faridabad/i.test(location || "") ? 0 : ["", "india"].includes(countryOf(location || "")) ? 1 : 2);
 
 async function autoQueue(owner, settings, now = Date.now()) {
@@ -55,7 +58,13 @@ async function autoQueue(owner, settings, now = Date.now()) {
         JobApplication.countDocuments({ owner, "submission.intentAt": { $gte: start } }),
         JobApplication.countDocuments({ owner, status: { $in: ["ready_to_apply", "filling", "submitting", "awaiting_approval"] } })
     ]);
-    const room = Math.max(0, Math.min((settings.companyDailyLimit || apps.DAILY_SUBMITS) - sent, apps.DAILY_SUBMITS - pressed, LINE_MAX - inLine));
+    // Never refilled in the middle of the apply hours unless the line is down to 7 (then 10 at once). With the company hours closed
+    // (night) the line is topped up to full for the next day, whatever today's count was.
+    const hours = await require("./tablet").companyState(owner, now);
+    const urgent = inLine <= URGENT_LINE;
+    if (hours.open && !urgent) return 0;
+    const dayRoom = Math.max(0, Math.min((settings.companyDailyLimit || apps.DAILY_SUBMITS) - sent, apps.DAILY_SUBMITS - pressed));
+    const room = hours.open ? Math.min(dayRoom, BATCH, LINE_MAX - inLine) : Math.max(0, LINE_MAX - inLine);
     if (!room) return 0;
     // LinkedIn jobs that apply on the company site first (they came from your own LinkedIn searches; LinkedIn's match is kept as
     // sourceScore because the tablet sees no description there), then the company boards' best matches.
@@ -75,7 +84,9 @@ async function autoQueue(owner, settings, now = Date.now()) {
     };
     // India first (your instruction of 14 Dec 2026): every India job, from either side, before any abroad.
     const inIndia = (p) => countryOf(p.location || "") === "india";
-    const best = [true, false].flatMap((home) => [fromLinkedIn, fromBoards].flatMap((list) => spread(list.filter((p) => inIndia(p) === home).sort(near))));
+    // Well-known employers first inside each group (a stable sort keeps the earlier order otherwise).
+    const repute = (p) => (REPUTED.test(String(p.company || "")) ? 0 : 1);
+    const best = [true, false].flatMap((home) => [fromLinkedIn, fromBoards].flatMap((list) => spread(list.filter((p) => inIndia(p) === home).sort((a, b) => near(a, b) || repute(a) - repute(b)))));
     const profile = require("./profile");
     const resumes = await profile.resumeList(owner);
     // At most a few forms per company per day, counting those already in line.
@@ -90,7 +101,7 @@ async function autoQueue(owner, settings, now = Date.now()) {
         if (resumes.length && !profile.pickResume(resumes, p, settings.resumeCategories)) continue;
         // Never a place outside your countries or a title that is none of your roles, however it was found.
         if (await apps.notWanted({ owner, title: p.title, location: p.location, source: p.source, description: p.description || "" }, settings)) { await JobPosting.updateOne({ _id: p._id }, { $set: { status: "dismissed" } }); continue; }
-        if ((p.match && p.match.flags || []).some((f) => ["work_authorisation", "seniority", "avoided_title", "prompt_injection"].includes(f.kind))) continue;
+        if ((p.match && p.match.flags || []).some((f) => ["seniority", "avoided_title", "prompt_injection"].includes(f.kind))) continue;   // abroad is wanted too: its visa question is answered Yes (needs sponsorship)
         try { const r = await apps.create(owner, p._id, { mode: settings.mode === "auto" && settings.autoSubmitEnabled ? "auto" : "assisted", categories: settings.resumeCategories }); if (r.created) { n++; today.set(key(p.company), (today.get(key(p.company)) || 0) + 1); } }
         catch (e) {
             if (e.code === "duplicate") await JobPosting.updateOne({ _id: p._id }, { $set: { status: "applied" } });
@@ -134,6 +145,13 @@ async function tickOnce(now) {
             li.schedulePendingQuestionSweep(s.owner, now);   // the models keep trying, one question at a time, LinkedIn on or off
             await li.askNext(s.owner);
         } catch (e) { console.log("[jobs] waiting questions:", e.message); }
+        try {
+            // 15 Dec 2026, once: the errors counted so far were looked at and are cleared; then every night the database is tidied.
+            const auto = require("../homeAutomation"), cleanup = require("./cleanup");
+            if (await auto.claim(`jobs-reset-15dec:${s.owner}`)) console.log("[jobs] errors cleared, database tidied:", JSON.stringify(await cleanup.run(s.owner, now, { resetErrors: true })), JSON.stringify(await apps.reviveFailed(s.owner, now)));
+            const local = new Date(now + 19800000), hhmm = local.toISOString().slice(11, 16);
+            if (hhmm >= "02:00" && hhmm < "05:00" && await auto.claim(`jobs-cleanup:${s.owner}:${local.toISOString().slice(0, 10)}`)) console.log("[jobs] nightly cleanup:", JSON.stringify(await cleanup.run(s.owner, now)));
+        } catch (e) { console.log("[jobs] cleanup failed:", e.message); }
         try { await require("./done").backfill(s.owner); } catch (e) { console.log("[jobs] applied register:", e.message); }
         try { await apps.removeFailed(s.owner, now); } catch (e) { console.log("[jobs] removing failed ones:", e.message); }
         // Job updates stay in Stashr. Telegram returns aggregate counts only when /jobs is requested.
@@ -167,4 +185,4 @@ async function tickOnce(now) {
     return out;
 }
 
-module.exports = { NO_TABLET_FORM, tickAll, autoQueue, lease, LINKEDIN_MIN_SCORE };
+module.exports = { URGENT_LINE, BATCH, LINE_MAX, NO_TABLET_FORM, tickAll, autoQueue, lease, LINKEDIN_MIN_SCORE };

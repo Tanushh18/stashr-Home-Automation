@@ -185,7 +185,7 @@ describe("the dispatcher shares the tablet", () => {
     beforeEach(async () => { for (const m of [LiSettings, LiJob, LiQuestion, HomeDevice, WaSend]) await m.deleteMany({}); await mongoose.connection.db.collection("homeclaims").deleteMany({}).catch(() => {}); });
 
     const tablet = (commands = []) => HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW), commands });
-    const setup = async () => { await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28" }); };
+    const setup = async () => { await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", batchRefill: false }); };
 
     test("it searches when nothing is in line, then applies to the best found job", async () => {
         await setup(); await tablet();
@@ -242,13 +242,20 @@ describe("the dispatcher shares the tablet", () => {
         const r = await li.tickOwner(owner, NOW);
         assert.ok(r.searching, JSON.stringify(r));
     });
-    test("with more than six strong matches in line, the gap is waited out, searching only every 20 minutes", async () => {
+    test("with more than seven strong matches in line, the gap is waited out and no search runs in the middle of applying", async () => {
         await setup(); await tablet();
         await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(NOW + 10 * 60000), lastSearchAt: new Date(NOW - 5 * 60000), searchesVersion: 6 } });
-        for (let i = 0; i < 7; i++) await LiJob.create({ owner, key: `many|${i}`, title: "Machine Learning Engineer", company: `Many ${i}`, status: "found", score: 1 });
+        for (let i = 0; i < 8; i++) await LiJob.create({ owner, key: `many|${i}`, title: "Machine Learning Engineer", company: `Many ${i}`, status: "found", score: 1 });
         assert.deepEqual(await li.tickOwner(owner, NOW), { idle: "waiting for the gap" });
         await LiSettings.updateOne({ owner }, { $set: { lastSearchAt: new Date(NOW - 25 * 60000) } });
-        assert.ok((await li.tickOwner(owner, NOW + 61000)).searching);
+        assert.deepEqual(await li.tickOwner(owner, NOW + 61000), { idle: "waiting for the gap" });
+    });
+
+    test("a line of seven or fewer is refilled by searches before the next application; a healthy line is not", async () => {
+        await setup(); await tablet();
+        await LiSettings.updateOne({ owner }, { $set: { batchRefill: true, lastSearchAt: new Date(NOW - 10 * 60000), searchesVersion: 6 } });
+        for (let i = 0; i < 3; i++) await LiJob.create({ owner, key: `few|${i}`, title: "Machine Learning Engineer", company: `Few ${i}`, status: "found", score: 1 });
+        assert.ok((await li.tickOwner(owner, NOW)).searching);
     });
 
     test("a full line no longer stops the search for new jobs, and a company card is opened while few forms wait", async () => {
@@ -435,9 +442,17 @@ describe("the dispatcher shares the tablet", () => {
 
     test("a role that gives enough keeps the usual pace", async () => {
         await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 5, lastSearchAt: new Date(NOW), searches: [{ keywords: "ML Engineer" }, { keywords: "Data Analyst" }] });
+        for (let i = 0; i < 12; i++) await LiJob.create({ owner, key: `stock|${i}`, title: "Machine Learning Engineer", company: `Stock ${i}`, status: "found", score: 1 });
         const jobs = [1, 2, 3, 4, 5].map((i) => ({ title: "Machine Learning Engineer", company: `Good Co ${i}` }));
         await li.saveFound(owner, { keywords: "ML Engineer", location: "", window: "day", jobs });
         assert.equal(new Date((await LiSettings.findOne({ owner }).lean()).lastSearchAt).getTime(), NOW);
+    });
+
+    test("an urgent refill (line of 7 or fewer) goes on with the next search at once until about 10 more jobs joined", async () => {
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", searchesVersion: 5, lastSearchAt: new Date(NOW), searches: [{ keywords: "ML Engineer" }, { keywords: "Data Analyst" }] });
+        const jobs = [1, 2, 3, 4, 5].map((i) => ({ title: "Machine Learning Engineer", company: `Good Co ${i}` }));
+        await li.saveFound(owner, { keywords: "ML Engineer", location: "", window: "day", jobs });
+        assert.equal((await LiSettings.findOne({ owner }).lean()).lastSearchAt, null);
     });
 
     test("nothing LinkedIn starts while a WhatsApp command runs on the tablet or a reminder is queued; a routine sender message takes its turn too", async () => {
@@ -615,7 +630,7 @@ describe("Try again", () => {
     beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
     afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
     test("a job tried before and put back in line (attempts back to 0) is sent to the tablet again", async () => {
-        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", lastSearchAt: new Date(NOW) });
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", lastSearchAt: new Date(NOW), batchRefill: false });
         await HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW), commands: [] });
         const job = await LiJob.create({ owner, key: "ai|fin", title: "AI Engineer", company: "Fin", status: "queued", attempts: 0 });
         assert.ok((await li.tickOwner(owner, NOW)).applying);
@@ -634,7 +649,7 @@ describe("sharing the tablet with WhatsApp", () => {
     afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
     beforeEach(async () => {
         for (const m of [LiSettings, LiJob, HomeDevice, WaSend, WaSettingsM, ReminderM]) await m.deleteMany({});
-        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", lastSearchAt: new Date(NOW) });
+        await LiSettings.create({ owner, enabled: true, lastLearnDay: "2026-11-28", lastSearchAt: new Date(NOW), batchRefill: false });
         await HomeDevice.create({ owner, name: "Hub", kind: "hub", status: { agent: "stashr-hub" }, online: true, lastSeen: new Date(NOW), commands: [] });
         await LiJob.create({ owner, key: "a|b", title: "AI Engineer", company: "B", status: "queued" });
     });

@@ -8,7 +8,7 @@ async function counts(owner, now = Date.now()) {
     await done.backfill(owner);
     const dayStart = indiaStart(indiaDate(now));
     const weekStart = indiaStart(indiaDate(now - 6 * 86400000));
-    const base = { owner, via: { $ne: "refused" }, at: { $gte: done.COUNT_FROM } };
+    const base = { owner, via: { $ne: "refused" } };   // lifetime: the register keeps every role ever applied to
     const [total, today, last7Days, unconfirmed, bySource] = await Promise.all([
         JobDone.countDocuments(base),
         JobDone.countDocuments({ ...base, at: { $gte: dayStart } }),
@@ -22,7 +22,7 @@ function telegramSummary(s) {
     const labels = { linkedin: "LinkedIn", naukri: "Naukri", company: "Company career sites", you: "Manual / other" };
     const rows = (s.bySource || []).map((x) => "• " + esc(labels[x._id] || x._id || "Other") + ": <b>" + Number(x.count || 0) + "</b>");
     return ["<b>📊 Applied jobs</b>", "Today: <b>" + s.today + "</b>", "Last 7 days: <b>" + s.last7Days + "</b>",
-        "Total since 13 Dec 2026: <b>" + s.total + "</b>", "Awaiting confirmation: <b>" + s.unconfirmed + "</b>",
+        "Total (lifetime): <b>" + s.total + "</b>", "Awaiting confirmation: <b>" + s.unconfirmed + "</b>",
         "", "<b>By source</b>", ...(rows.length ? rows : ["No applied jobs recorded yet."])].join("\n");
 }
 async function telegramText(owner, now = Date.now()) { return telegramSummary(await counts(owner, now)); }

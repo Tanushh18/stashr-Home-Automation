@@ -81,6 +81,14 @@ class HubService : LifecycleService() {
         startInForeground(Prefs(this).tabletMode)
         if (!Prefs(this).tabletMode) startActiveComponents() else startControlPolling()
         lifecycleScope.launch { loop() }
+        // Watchdog: Android drops the Accessibility service after a crash or update; reconnect it within a minute (needs the one-time WRITE_SECURE_SETTINGS grant).
+        lifecycleScope.launch {
+            delay(45_000L)
+            while (true) {
+                try { com.tanush.stashr.hub.whatsapp.AccessibilityHeal.ensure(this@HubService) } catch (_: Throwable) { }
+                delay(60_000L)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

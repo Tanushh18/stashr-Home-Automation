@@ -56,6 +56,7 @@ const liSettingsSchema = new mongoose.Schema({
     titleWeights: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },   // learned nightly from what was applied to / skipped by you
     learnedAvoid: { type: [String], default: [] },
     lastLearnDay: { type: String, default: "" },
+    batchRefill: { type: Boolean, default: true },   // a line of 7 or fewer is refilled by a batch of searches before the next application (false: apply first)
     lineDay: { type: String, default: "" },                    // the local day whose start put aside earlier days' jobs (utils/linkedin.js refreshLine)
     lastLearn: { type: mongoose.Schema.Types.Mixed, default: null },
     lastStatus: { type: String, default: "" },          // what the dispatcher is doing or waiting for ("tablet busy", "applying", ...)

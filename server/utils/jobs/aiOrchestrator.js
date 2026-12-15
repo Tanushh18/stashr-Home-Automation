@@ -34,6 +34,8 @@ const TASKS = {
     validate_answer: { chain: ["local"], maxTokens: 150, timeoutMs: 240000, retries: 2, localOnly: true },
     screening_answer: { chain: ["local", "groq"], maxTokens: 400, timeoutMs: 240000, retries: 2, localOnly: false },
     cover_letter: { chain: ["local", "groq"], maxTokens: 900, timeoutMs: 300000, retries: 2, localOnly: false },
+    // Its own, smaller Groq model: Groq counts tokens per model, so resume tailoring never eats the LinkedIn answers' daily allowance on the 120b model.
+    tailor_resume: { chain: ["groq", "local"], groqModel: "llama-3.1-8b-instant", maxTokens: 700, timeoutMs: 40000, retries: 1, localOnly: false },
     pick_option: { chain: ["groq", "local"], maxTokens: 60, timeoutMs: 12000, retries: 0, localOnly: false },
     pick_button: { chain: ["local", "groq"], maxTokens: 120, timeoutMs: 25000, retries: 1, localOnly: false },
     health: { chain: ["local", "groq"], maxTokens: 20, timeoutMs: 30000, retries: 0, localOnly: false }
@@ -98,12 +100,13 @@ async function callLocal({ system, prompt, maxTokens, timeoutMs, model, fetchImp
     return { text: (j.message && j.message.content) || "", tokensIn: j.prompt_eval_count || estTokens(prompt), tokensOut: j.eval_count || 0, model };
 }
 
-async function callGroq({ system, prompt, maxTokens, timeoutMs, fetchImpl, keysFor }) {
+async function callGroq({ system, prompt, maxTokens, timeoutMs, fetchImpl, keysFor, model = "" }) {
     const keys = keysFor("jobs");
     if (!keys.length) throw Object.assign(new Error("No Groq key is assigned to the jobs service (or it is over its limit)"), { code: "unavailable" });
     let last;
     // A 400 is usually the model or the JSON mode being refused: try the plain request, then a second model, before giving up.
     const variants = [
+        ...(model ? [{ model, json: true }] : []),
         { model: GROQ_MODEL(), json: true },
         { model: GROQ_MODEL(), json: false },
         { model: process.env.JOBS_GROQ_FALLBACK_MODEL || "llama-3.3-70b-versatile", json: false }
@@ -156,7 +159,7 @@ async function run(task, { system = "", input = "", untrusted = "", validate = (
             try {
                 const res = provider === "local"
                     ? await callLocal({ system: sys, prompt, maxTokens: policy.maxTokens, timeoutMs: policy.timeoutMs, model: task === "cover_letter" ? LOCAL_BIG_MODEL() : LOCAL_MODEL(), fetchImpl })
-                    : await callGroq({ system: sys, prompt, maxTokens: policy.maxTokens, timeoutMs: policy.timeoutMs, fetchImpl, keysFor });
+                    : await callGroq({ system: sys, prompt, maxTokens: policy.maxTokens, timeoutMs: policy.timeoutMs, fetchImpl, keysFor, model: policy.groqModel ? (process.env.JOBS_GROQ_TAILOR_MODEL || policy.groqModel) : "" });
                 rec = { ...rec, model: res.model, ms: Date.now() - started, tokensIn: res.tokensIn, tokensOut: res.tokensOut };
                 const data = parseJsonLoose(res.text);
                 const verdict = data ? validate(data) : "not JSON";

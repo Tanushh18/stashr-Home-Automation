@@ -360,11 +360,15 @@ export default function LinkedInApply() {
 
       {tab === "home" ? <>
         <div className="job-count-grid">
-          <CountTile label="Total applications" value={number(n.total)} />
-          <CountTile label="Easy Apply submitted" value={number(n.easy)} tone="is-success" />
-          <CountTile label="Company jobs submitted" value={number(n.company)} tone="is-success" note={n.unconfirmed ? `${n.unconfirmed} more not confirmed (see Apply yourself)` : ""} />
-          <CountTile label="Easy Apply in queue" value={number(n.easyQueue)} />
-          <CountTile label="Company jobs in queue" value={number(n.companyQueue)} />
+          <CountTile label="Applied: lifetime (all)" value={number(n.total)} />
+          <CountTile label="Applied: today (all)" value={number(n.today)} tone="is-success" />
+          <CountTile label="Easy Apply (LinkedIn): lifetime" value={number(n.easy)} />
+          <CountTile label="Easy Apply (LinkedIn): today" value={number(n.easyToday)} tone="is-success" />
+          <CountTile label="Company forms: lifetime" value={number(n.company)} note={n.unconfirmed ? `${n.unconfirmed} more not confirmed (see Apply yourself)` : ""} />
+          <CountTile label="Company forms: today" value={number(n.companyToday)} tone="is-success" />
+          <CountTile label="Queue: LinkedIn pipeline" value={number(n.easyQueue)} />
+          <CountTile label="Queue: company forms" value={number(n.companyQueue)} />
+          <CountTile label="Queue: combined" value={number(n.queueTotal)} />
           <CountTile label={n.countsSince ? "Errors since reset" : "Errors today"} value={number(n.errors)} tone={n.errors ? "is-active" : ""} />
           <CountTile label={n.countsSince ? "Company forms failed since reset" : "Company forms failed today"} value={number(n.failedForms)} tone={n.failedForms ? "is-active" : ""} />
         </div>

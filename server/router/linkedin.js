@@ -98,7 +98,10 @@ router.get("/linkedin", authenticate, async (req, res) => {
         const [errors, manual] = await Promise.all([eventLog.summary(), require("../utils/jobs/manual").manualJobs(owner).catch(() => [])]);
         // The overview's five numbers, from the register of applied roles (from COUNT_FROM on) and what is in line now.
         const jobsDone = require("../utils/jobs/done"), JobDone = require("../models/jobDone");
-        const since = { owner, at: { $gte: jobsDone.COUNT_FROM } };
+        // Lifetime numbers (the register keeps every role ever applied to) and today's (India's day).
+        const since = { owner };
+        const dayStart = new Date(`${new Date(Date.now() + 19800000).toISOString().slice(0, 10)}T00:00:00+05:30`);
+        const todayOf = { owner, at: { $gte: dayStart } };
         const countsSince = (await require("../models/jobAutopilotSettings").findOne({ owner }).select("countsSince").lean())?.countsSince || null;
         const failedFrom = countsSince || new Date(`${new Date(Date.now() + 19800000).toISOString().slice(0, 10)}T00:00:00+05:30`);
         const failedForms = await JobApplication.countDocuments({ owner, "error.at": { $gte: failedFrom } });
@@ -111,15 +114,17 @@ router.get("/linkedin", authenticate, async (req, res) => {
             return { applications: rows.length, companies: names(rows), easyApplications: easy.length, easyCompanies: names(easy), portalApplications: portal.length, portalCompanies: names(portal) };
         };
         const coverage = { all: spreadOf(reg), recent: spreadOf(reg.filter((r) => r.at >= jobsDone.COUNT_FROM)), from: jobsDone.COUNT_FROM };
-        const [easyDone, companyDone, unconfirmed, easyQueue, errorsToday] = await Promise.all([
+        const [easyDone, companyDone, unconfirmed, easyQueue, errorsToday, easyToday, companyToday] = await Promise.all([
             JobDone.countDocuments({ ...since, via: { $in: ["linkedin", "naukri"] } }),
             JobDone.countDocuments({ ...since, via: { $in: ["company", "you"] }, confirmed: { $ne: false } }),   // only what the site confirmed
             JobDone.countDocuments({ ...since, via: { $in: ["company", "you"] }, confirmed: false }),
             LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] }, easyApply: { $ne: false }, score: { $gte: Math.max(0.35, Number(s.minScore) || 0.35) } }),
-            eventLog.today(Date.now(), countsSince)
+            eventLog.today(Date.now(), countsSince),
+            JobDone.countDocuments({ ...todayOf, via: { $in: ["linkedin", "naukri"] } }),
+            JobDone.countDocuments({ ...todayOf, via: { $in: ["company", "you"] }, confirmed: { $ne: false } })
         ]);
         res.json({
-            numbers: { total: easyDone + companyDone, easy: easyDone, company: companyDone, unconfirmed, easyQueue, companyQueue: forms.filter((a) => QUEUE_ORDER.includes(a.status)).length, errors: errorsToday, failedForms, countsSince }, coverage,
+            numbers: { total: easyDone + companyDone, easy: easyDone, company: companyDone, today: easyToday + companyToday, easyToday, companyToday, unconfirmed, easyQueue, companyQueue: forms.filter((a) => QUEUE_ORDER.includes(a.status)).length, queueTotal: easyQueue + forms.filter((a) => QUEUE_ORDER.includes(a.status)).length, errors: errorsToday, failedForms, countsSince }, coverage,
             errors, manual,
             asking: (await LiQuestion.find({ owner, status: "pending" }).sort({ updatedAt: -1 }).limit(30).lean()).map((q) => ({ ...qOut(q), from: askedBy.has(String(q._id)) ? `Company site: ${askedBy.get(String(q._id))}` : "LinkedIn Easy Apply" })),
             // Company forms in line, in the order they go to the tablet (what is being filled or waits for your ✅ first).
@@ -189,7 +194,7 @@ router.get("/linkedin/learning", authenticate, async (req, res) => {
 router.get("/linkedin/applied", authenticate, async (req, res) => {
     try {
         const JobDone = require("../models/jobDone");
-        const q = { owner: req.rootUser._id, at: { $gte: require("../utils/jobs/done").COUNT_FROM }, via: { $in: req.query.type === "company" ? ["company", "you"] : ["linkedin", "naukri"] } };
+        const q = { owner: req.rootUser._id, via: { $in: req.query.type === "company" ? ["company", "you"] : ["linkedin", "naukri"] } };
         const w = windowOf(await JobDone.countDocuments(q), pageParams(req.query, { size: 15, max: 100 }));
         const rows = await JobDone.find(q).sort({ at: -1, _id: -1 }).skip(w.skip).limit(w.pageSize).lean();
         // What Gmail has said about each, the furthest step first.

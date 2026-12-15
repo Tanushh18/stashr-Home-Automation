@@ -72,13 +72,84 @@ function buildFor(source, job = {}) {
     const relevantProjects = projects.slice(0, 2).map((p) => p.title || p.name || "").filter(Boolean);
     if (!summary && relevantProjects.length) summary = "Related projects already listed on this resume: " + relevantProjects.join(", ") + ".";
     const lead = skillRows.filter((r) => r.hits).sort((a, b) => b.hits - a.hits).concat(skillRows.filter((r) => !r.hits));
-    const tagline = (source.taglines && source.taglines[fam.id]) || job.title || fam.label;
+    // The headline may take the posting's title only when it claims no level you do not hold (never senior / lead / manager ...); else your own tagline for the role family.
+    const plainTitle = job.title && job.title.length <= 60 && !/\b(senior|sr\.?|lead|principal|staff|manager|director|head|architect|vp|chief|president|distinguished|fellow)\b/i.test(job.title);
+    const tagline = (source.taglines && source.taglines[fam.id]) || (plainTitle ? job.title : fam.label);
     const bengaluruRole = /\b(bengaluru|bangalore)\b/i.test(String(job.location || ""));
     const location = bengaluruRole ? "Bengaluru, Karnataka" : "Gurgaon, Haryana";
     return {
         category: fam.id, matched,
         resume: { ...source, location, tagline, summary, experience, projects, skills: lead.map((r) => ({ label: r.label, items: r.items })), forJob: { title: job.title || "", company: job.company || "" } }
     };
+}
+
+/* ───────── LLM tailoring (Groq / local), checked against your own facts ───────── */
+const STOPWORDS = new Set("a an and or the of to in on for with by at as is are was were be been being this that these those it its into from using use used over under about across per via while who which what when where how also more most than then their there they them we our your you he she his her i me my can will would should could may might not no yes all any each both other such own same so too very just only one two three first new well strong based focused skilled experienced engineer developer analyst intern candidate role team teams work working building build built develop developing developed design designing designed deliver delivering data systems system solutions solution software applications application projects project learning machine skills".split(/\s+/));
+const corpusOf = (source) => low(JSON.stringify(source));
+/** True when `text` makes no claim that is not in your resume: no new number, no new name or tool, no first person. */
+function summaryIsTruthful(text, source, job = {}) {
+    const t = String(text || "").trim();
+    if (t.length < 40 || t.length > 520 || /\b(I|I'm|my|me)\b/.test(t)) return false;
+    const corpus = corpusOf(source), extra = low([job.title, job.company].join(" "));
+    for (const n of t.match(/\d+(?:[.,]\d+)?\+?/g) || []) if (!corpus.includes(n.replace(/\+$/, ""))) return false;
+    for (const raw of t.match(/[A-Za-z][A-Za-z0-9.+#/-]*/g) || []) {
+        const w = raw.replace(/[.\-/]+$/, ""), l = low(w);
+        if (STOPWORDS.has(l) || l.length < 3) continue;
+        const special = /[A-Z]/.test(w.slice(1)) || /[.+#/0-9]/.test(w) || /^[A-Z]/.test(w);
+        if (!special) continue;                                   // plain lower-case words are wording, not claims
+        if (corpus.includes(l) || extra.includes(l)) continue;
+        if (namesOf(l).some((n) => corpus.includes(n))) continue;
+        return false;
+    }
+    return true;
+}
+/** The model's choices, kept only where they are true to your resume. -> { summary?, skills?, projects? } */
+function acceptTailoring(source, job, out) {
+    const res = {};
+    if (out && typeof out.summary === "string" && summaryIsTruthful(out.summary, source, job)) res.summary = out.summary.trim();
+    if (out && out.skills && typeof out.skills === "object") {
+        const rows = {};
+        for (const row of source.skills || []) {
+            const asked = Array.isArray(out.skills[row.label]) ? out.skills[row.label] : null;
+            if (!asked) continue;
+            const own = new Map((row.items || []).map((i) => [low(i), i]));
+            const first = [...new Set(asked.map((i) => own.get(low(i))).filter(Boolean))];
+            if (first.length) rows[row.label] = [...first, ...(row.items || []).filter((i) => !first.includes(i))];
+        }
+        if (Object.keys(rows).length) res.skills = rows;
+    }
+    if (out && Array.isArray(out.projects)) {
+        const titles = (source.projects || []).map((p) => p.title || p.name || "");
+        const order = [...new Set(out.projects.map((t) => titles.find((x) => low(x) === low(t))).filter(Boolean))];
+        if (order.length) res.projects = [...order, ...titles.filter((t) => !order.includes(t))];
+    }
+    return res;
+}
+/**
+ * buildFor, then the model (Groq first, local second) picks the summary wording, skill order and project order for this posting.
+ * Whatever it returns is checked against your resume (acceptTailoring); anything untrue is dropped and the rule-based choice stays.
+ */
+async function buildForAI(source, job = {}, { run = null } = {}) {
+    const base = buildFor(source, job);
+    try {
+        const call = run || require("./aiOrchestrator").run;
+        const facts = { summaries: source.summaries || { default: source.summary || "" }, skills: (source.skills || []).map((r) => ({ label: r.label, items: r.items })), projects: (source.projects || []).map((p) => ({ title: p.title || p.name, stack: p.stack, bullets: p.bullets })), experience: (source.experience || []).map((e) => ({ title: e.title, org: e.org, bullets: e.bullets })), education: source.education && source.education.title };
+        const r = await call("tailor_resume", {
+            system: "You tailor a resume to one job posting WITHOUT inventing anything. Use ONLY the candidate facts given. Return JSON {\"summary\": string (2-3 sentences, at most 420 characters, third person without pronouns, mention only skills, tools, projects and numbers that appear in the facts), \"skills\": {\"<row label>\": [skill names from that row, the ones the posting wants first]}, \"projects\": [project titles, most relevant first]}. Never add a skill, employer, number, degree, title or years of experience that is not in the facts.",
+            input: `Candidate facts (trusted): ${JSON.stringify(facts)}\nJob title: ${job.title || ""}\nCompany: ${job.company || ""}`,
+            untrusted: String(job.description || "").slice(0, 6000) || `${job.title || ""} at ${job.company || ""}`,
+            validate: (d) => (d && (typeof d.summary === "string" || d.skills || d.projects) ? true : "no tailoring"),
+            chain: ["groq", "local"]
+        });
+        if (!r.ok) return { ...base, ai: false };
+        const ok = acceptTailoring(source, job, r.data);
+        if (!Object.keys(ok).length) return { ...base, ai: false };
+        const resume = { ...base.resume };
+        if (ok.summary) resume.summary = ok.summary;
+        if (ok.skills) resume.skills = resume.skills.map((row) => ({ label: row.label, items: ok.skills[row.label] || row.items }));
+        if (ok.projects) { const at = (p) => ok.projects.indexOf(p.title || p.name || ""); resume.projects = [...resume.projects].sort((a, b) => (at(a) < 0 ? 99 : at(a)) - (at(b) < 0 ? 99 : at(b))); }
+        return { ...base, resume, ai: true, provider: r.provider };
+    } catch { return { ...base, ai: false }; }
 }
 
 /* ───────── PDF ───────── */
@@ -212,4 +283,4 @@ function renderLatex(r) {
 /** The file name every portal sees: just your name (Tanush_Chawla.pdf), never the company. Which resume went to which company is kept per application. */
 const fileNameFor = (resume) => `${String(resume.name || "Resume").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "Resume"}.pdf`;
 
-module.exports = { buildFor, renderPdf, renderLatex, familyOf, fileNameFor, inText };
+module.exports = { buildFor, buildForAI, summaryIsTruthful, acceptTailoring, renderPdf, renderLatex, familyOf, fileNameFor, inText };
