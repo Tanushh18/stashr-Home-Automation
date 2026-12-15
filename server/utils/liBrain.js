@@ -423,6 +423,7 @@ async function story(question, profile, complete) {
 }
 
 const VERIFY_SYSTEM = "You check a job-application form before it is sent. You get the candidate's facts and a numbered list of 'question => answer'. " +
+    "Use common sense as a careful recruiter would: a fresher with about 1 year of experience does not have 5 years, is not a manager, does not hold a visa for another country, and a yes/no question gets yes or no. "+
     "An answer is BAD if it contradicts the facts, states something the facts do not support (a number, employer, school, skill, date, place, pay figure), answers a different question, or looks random. " +
     "Answers about gender, birth date, religion, disability, veteran status, criminal record, Bengaluru/Bangalore location questions, and visa sponsorship are decided by fixed rules: treat them as GOOD. " +
     'Reply with JSON only: {"bad":[numbers of the bad answers]} and {"bad":[]} when all are good.';
@@ -450,7 +451,7 @@ async function verifyAnswers(items, profile, { complete = ai.complete } = {}) {
     return { checked: true, bad: list.filter((_, i) => bad.has(i + 1)).map((x) => x.label) };
 }
 
-const BLR = /\b(bengaluru|bangalore)\b/i;
+const BLR = /\b(bengaluru|bangalore|gurgaon|gurugram|delhi|ncr|noida|new delhi)\b/i;
 const BLR_ASK = /located|based|reside|resident|living|live in|commut|within .{0,30}distance|relocat|willing|available|comfortable|work(ing)? from (the )?office|on-?site|onsite|hybrid|in[- ]office|face[- ]to[- ]face|\bf2f\b|attend/i;
 /** A Bengaluru question ("located in Bangalore?", "commutable to the office?", "relocate?", "work from office?") -> Yes, for a yes/no field. */
 function bengaluruYes(field, job) {

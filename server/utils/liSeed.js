@@ -100,6 +100,16 @@ const NOT_INDIA = (q) => FOREIGN.test(q) && !/\bindia\b/.test(q);
  * null); `answer(profile, q)` computes it. Order matters: the first matching rule wins.
  */
 const RULES = [
+    // Added 15 Dec 2026 so the questions that kept waiting for you are answered from facts you already gave.
+    { key: "work_right_abroad", re: /right to work (in|within) (the )?(uk|united kingdom|us|usa|united states|eu|europe|germany|canada|australia|singapore|uae)\b|(legally )?(authori[sz]ed|eligible|permitted) to work (in|within) (the )?(uk|united kingdom|us|usa|united states|eu|europe|germany|canada|australia)\b/, answer: () => "No" },
+    { key: "skill_yes", re: /^(have|do) you (ever |actively |previously )?(written|used|worked (with|on|in)|built|developed|shipped|deployed|created|designed|implemented|managed|handled|experience (with|in|using)|hands.?on|familiar)\b/, answer: (p, q) => (skillsIn(p, q).length ? "Yes" : null) },
+    { key: "citizenship", re: /\b(citizenship|citizen of|nationality)\b/, answer: () => "India" },
+    { key: "never_at_company", re: /^(have|did) you (ever |previously )?(worked (at|for)|applied (to|at|for|with)|been employed (at|by)|interviewed (at|with)|been a (former )?(employee|contractor))\b/, answer: () => "No" },
+    { key: "no_sms", re: /(receive|contact|communicat).{0,50}\b(sms|whatsapp|text message)/, answer: () => "No" },
+    { key: "first_name", re: /^(what is your |your )?(legal |preferred |first |given )+name\??$/, answer: (p) => p.firstName || null },
+    { key: "last_name", re: /^(what is your |your )?(legal |preferred |last |family )+(sur)?name\??$/, answer: (p) => p.lastName || null },
+    { key: "full_name", re: /^(what is your |your )?(preferred |legal |full )+name\??$/, answer: (p) => p.fullName || null },
+    { key: "years_relevant", re: /^years of (relevant |total |professional )?experience( for the role| for this role| you('| a)re applying to)?\b/, answer: (p) => num(p.totalExperienceYears) },
     // "Rate yourself 1-10": from the years with the skill (2+ -> 8, 1 -> 7); a skill the resume does not have is asked.
     { key: "rate_skill", re: /scale of (1|one)|\b1 ?(-|to) ?10\b|out of 10|rate (yourself|your)/, answer: (p, q) => { const y = skillYears(p, q); return y === null || Number(y) === 0 ? null : Number(y) >= 2 ? "8" : "7"; } },
     // "Do you have 3+ years of ... (Python)?": the years with the skill named (or in total) against the number asked.

@@ -707,8 +707,14 @@ async function verifyQueue(owner, { limit = 3, complete } = {}) {
     let n = 0;
     for (const a of rows) {
         const hash = a.progress.verifyHash;
-        const v = await brain.verifyAnswers((a.progress.verifyItems || []).map((x) => ({ label: x.label, value: x.value })), profile, complete ? { complete } : {});
-        if (!v.checked && (a.progress.verifyTries || 0) < 2) { await JobApplication.updateOne({ _id: a._id }, { $inc: { "progress.verifyTries": 1 } }); continue; }
+        // One form never holds the queue: the check has 2 minutes, and a form that has waited 30 minutes goes on its rule checks.
+        const late = Date.now() - new Date(a.statusAt || 0).getTime() > 30 * 60000;
+        const v = await Promise.race([
+            brain.verifyAnswers((a.progress.verifyItems || []).map((x) => ({ label: x.label, value: x.value })), profile, complete ? { complete } : {}),
+            new Promise((r) => setTimeout(() => r({ checked: false, bad: [], timeout: true }), 120000))
+        ]).catch(() => ({ checked: false, bad: [] }));
+        if (late && !v.checked) v.tries = 9;
+        if (!v.checked && !late && (a.progress.verifyTries || 0) < 2) { await JobApplication.updateOne({ _id: a._id }, { $inc: { "progress.verifyTries": 1 } }); continue; }
         if (v.bad.length) {
             await JobApplication.updateOne({ _id: a._id }, { $set: { "progress.verifiedHash": hash, "progress.verifyHash": "" } });
             await move(owner, a._id, "needs_input", "system", { from: "awaiting_approval", extra: { nextAction: `The models doubt: ${v.bad.slice(0, 3).join("; ").slice(0, 200)}` }, note: `The models doubted ${v.bad.length} answer(s): ${v.bad.join("; ").slice(0, 300)}` });

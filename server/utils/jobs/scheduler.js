@@ -135,6 +135,7 @@ async function tickOnce(now) {
             if (await require("../homeAutomation").claim(`jobs-clear-waiting-14dec:${s.owner}`)) console.log("[jobs] waiting cleared:", JSON.stringify(await apps.clearWaiting(s.owner, now)));
             if (await require("../homeAutomation").claim(`jobs-purge-14dec:${s.owner}`)) console.log("[jobs] old forms deleted:", await apps.purgeOld(s.owner, now));
             await apps.reviveQuestions(s.owner);
+            if (await require("../homeAutomation").claim(`jobs-retry-questions-15dec-b:${s.owner}`)) await require("../../models/liQuestion").updateMany({ owner: s.owner, status: "pending" }, { $set: { autoRetryAt: null, autoResolvingAt: null, askedAt: null } });
             await apps.verifyQueue(s.owner).catch((e) => console.log("[jobs] model check queue:", e.message));
             // Once, on your word (14 Dec 2026): privacy and consent boxes are accepted without asking. The switch on the Jobs page turns it off.
             if (await require("../homeAutomation").claim(`jobs-consent-14dec:${s.owner}`)) { await require("../../models/jobAutopilotSettings").updateOne({ owner: s.owner }, { $set: { autoAcceptPrivacyConsent: true } }); s.autoAcceptPrivacyConsent = true; console.log("[jobs] privacy consents are accepted automatically"); }

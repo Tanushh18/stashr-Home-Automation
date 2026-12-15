@@ -1068,11 +1068,14 @@ async function answerFromTelegram(owner, { replyToId, text, questionId, optionIn
  * Revisit questions already waiting from older runs. Resume rules and the full configured AI chain are retried; a question
  * is either answered, or moved out of the question queue as ignored when no truthful resume-backed answer exists. Never invents facts.
  */
+const JUNK_Q = /^\s*(company|from|to|job description|description|town|postcode|post code|zip( code)?|vorname|nachname)\s*\*?\s*:?\s*$|\b(hast du|wie bist du|gewünschter|gehaltsvorstellung|arbeitserlaubnis|starttermin)\b/i;
 async function autoResolvePendingQuestions(owner, { limit = 5, complete } = {}) {
     const cap = Math.max(1, Math.min(20, Number(limit) || 20));   // a batch of up to 20 questions, answered from your resume and saved answers
     const JobApplication = require("../models/jobApplication");
     const JobPosting = require("../models/jobPosting");
 
+    // Not questions at all: a bare section word of a page ("From", "To", "Company"), or a form in German for a job you would not take. They are dropped, never asked.
+    await LiQuestion.updateMany({ owner, status: "pending", text: { $regex: JUNK_Q } }, { $set: { status: "ignored", ignoredReason: "Not a real question (page label or foreign-language form)." } });
     // Migrate future timestamps used as retry markers by older releases. A real lease is a recent timestamp.
     await LiQuestion.updateMany({
         owner, status: "pending", autoResolvingAt: { $gt: new Date(Date.now() + 5 * 60 * 1000) }

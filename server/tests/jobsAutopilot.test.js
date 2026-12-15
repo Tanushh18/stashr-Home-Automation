@@ -1645,3 +1645,28 @@ describe("models read the answers before they go", () => {
         assert.deepEqual(await brain.verifyAnswers(items, {}, { complete: async () => { throw new Error("down"); } }), { checked: false, bad: [] });
     });
 });
+
+describe("questions answered from facts you gave (15 Dec 2026)", () => {
+    const seed = require("../utils/liSeed");
+    const p = { firstName: "Tanush", lastName: "Chawla", fullName: "Tanush Chawla", totalExperienceYears: 1 };
+    test("right to work abroad, citizenship, never worked there, SMS, names, years", () => {
+        const a = (q) => (seed.seedAnswer(q, p) || {}).answer;
+        assert.equal(a("Do you currently have the right to work in the UK?"), "No");
+        assert.equal(a("Which citizenship(s) do you currently hold?"), "India");
+        assert.equal(a("Have you worked at DoorDash?"), "No");
+        assert.equal(a("Have you previously applied to work at Point72?"), "No");
+        assert.equal(a("Would you like to receive communications via SMS and/or WhatsApp?"), "No");
+        assert.equal(a("What is your Preferred First Name?"), "Tanush");
+        assert.equal(a("Years of relevant experience for the role you're applying to"), "1");
+        assert.notEqual(a("Have you worked in Python?"), "No");
+    });
+});
+
+describe("yes/no skill and city questions that used to fail the form", () => {
+    test("Delhi/Gurgaon comfort and a SQL experience question are answered Yes", async () => {
+        const brain = require("../utils/liBrain"), seed = require("../utils/liSeed");
+        const yn = (label) => ({ label, kind: "choice", options: ["Yes", "No"], required: true });
+        assert.equal((await brain.answerField(yn("Are you comfortable for Delhi/Gurgaon Location?"), { profile: {}, bank: [] })).answer, "Yes");
+        assert.equal((seed.seedAnswer("Have you written SQL against PostgreSQL or another relational database", { skills: ["SQL", "PostgreSQL"] }) || {}).answer, "Yes");
+    });
+});
