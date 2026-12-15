@@ -57,6 +57,7 @@ const jobApplicationSchema = new mongoose.Schema({
         missingRequired: { type: [String], default: [] }, validationErrors: { type: [String], default: [] },
         resumeUploaded: { type: Boolean, default: false }, resumeShownAs: { type: String, default: "" },
         blockers: { type: [{ kind: String, text: String, _id: false }], default: [] },
+        verifyHash: { type: String, default: "" }, verifiedHash: { type: String, default: "" }, verifyTries: { type: Number, default: 0 }, verifyItems: { type: [{ label: String, value: String, _id: false }], default: [] },
         reviewHash: { type: String, default: "" }, reviewParts: { type: [String], default: [] }, autoGrantedHash: { type: String, default: "" }, at: { type: Date, default: null }
     },
     // The answers put in on the first fill (field label -> value), used again on every refill so an approved form stays the same.

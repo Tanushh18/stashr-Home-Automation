@@ -238,11 +238,6 @@ async function wrongFacts(app, fields) {
         const g = truth.check(f.label, value, profile);
         if (!g.ok) b.push(`Wrong information: "${String(f.label).slice(0, 60)}" = "${value.slice(0, 40)}" (${g.why})`);
     }
-    // Then the local models read the whole form against your facts: anything they call wrong or invented stops the automatic submit.
-    const mineKept = fields.filter((f) => f.action === "fill" && f.source !== "user" && !mine.has(String(f.label || "").replace(/\*/g, "").trim().toLowerCase())).map((f) => ({ label: f.label, value: f.value }));
-    const v = await require("../liBrain").verifyAnswers(mineKept, profile);
-    for (const label of v.bad) b.push(`The models doubt this answer: "${String(label).slice(0, 80)}"`);
-    if (!v.checked && mineKept.length) console.log("[jobs] no local model could check the form before submit; rule checks only");
     return b;
 }
 
@@ -314,6 +309,15 @@ async function reachedReview(owner, id, worker, { fields = [], answerBlockers = 
     // Already approved for exactly this state: go.
     if (approved && (same || app.approval.approvedHash === hash)) return { action: "submit", hash, blockers: [] };
     const blockers = await autoSubmitBlockers(app.toObject(), settings, { fields, answerBlockers, missingRequired, validationErrors, resumeUploaded });
+    if (!blockers.length && !(app.progress && app.progress.verifiedHash === hash)) {
+        // The rule checks passed. The models still read the form against your facts, in a queue (verifyQueue), and only then does it go: nothing waits on them here.
+        const mine = new Set((app.overrides || []).map((o) => String(o.label || "").replace(/\*/g, "").trim().toLowerCase()));
+        const items = fields.filter((f) => f.action === "fill" && f.source !== "user" && String(f.value ?? "").trim() && !mine.has(String(f.label || "").replace(/\*/g, "").trim().toLowerCase())).map((f) => ({ label: String(f.label || "").slice(0, 200), value: String(f.value).slice(0, 300) }));
+        const was = app.status;
+        if (was !== "awaiting_approval") await move(owner, id, "awaiting_approval", "worker", { from: was, extra: { "progress.reviewHash": hash, "approval.approvedAt": null, "approval.approvedHash": "", nextAction: "In the models' check queue" }, note: "Waiting for the models to check every answer" });
+        await JobApplication.updateOne({ _id: id }, { $set: { "progress.reviewHash": hash, "progress.verifyHash": hash, "progress.verifyItems": items, "progress.verifyTries": 0 } });
+        return { action: "wait_approval", hash, blockers: ["In the models' check queue"] };
+    }
     if (!blockers.length) {
         // Auto-submit is granted for exactly this reviewed state; submitIntent(auto) checks the same hash.
         await JobApplication.updateOne({ _id: id }, { $set: { "progress.reviewHash": hash, "progress.autoGrantedHash": hash } });
@@ -690,4 +694,31 @@ async function reviveQuestions(owner) {
     return (await LiQuestion.updateMany({ _id: { $in: ids }, owner, status: "ignored" }, { $set: { status: "pending", ignoredReason: "", source: "telegram", autoResolvingAt: null, askedAt: null, tgMessageId: null }, $unset: { answer: "" } })).modifiedCount;
 }
 
-module.exports = { startAssist, waitingForYou, purgeOld, clearWaiting, refreshLine, reviveFailed, reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+/**
+ * The models' check queue: forms the rule checks passed wait here (awaiting_approval, verifyHash set). The local models read each form
+ * against your facts; good -> approved for this exact state, so the tablet fills it again and sends it; doubted -> it waits for you.
+ * No model answering three times -> the rule checks stand and it goes. 3 forms at a time. -> number checked.
+ */
+async function verifyQueue(owner, { limit = 3, complete } = {}) {
+    const brain = require("../liBrain"), li = require("../linkedin");
+    const rows = await JobApplication.find({ owner, status: "awaiting_approval", "approval.approvedAt": null, "progress.verifyHash": { $ne: "" }, $expr: { $ne: ["$progress.verifyHash", "$progress.verifiedHash"] } }).sort({ statusAt: 1 }).limit(limit);
+    if (!rows.length) return 0;
+    const profile = li.profileOf(await li.settingsOf(owner));
+    let n = 0;
+    for (const a of rows) {
+        const hash = a.progress.verifyHash;
+        const v = await brain.verifyAnswers((a.progress.verifyItems || []).map((x) => ({ label: x.label, value: x.value })), profile, complete ? { complete } : {});
+        if (!v.checked && (a.progress.verifyTries || 0) < 2) { await JobApplication.updateOne({ _id: a._id }, { $inc: { "progress.verifyTries": 1 } }); continue; }
+        if (v.bad.length) {
+            await JobApplication.updateOne({ _id: a._id }, { $set: { "progress.verifiedHash": hash, "progress.verifyHash": "" } });
+            await move(owner, a._id, "needs_input", "system", { from: "awaiting_approval", extra: { nextAction: `The models doubt: ${v.bad.slice(0, 3).join("; ").slice(0, 200)}` }, note: `The models doubted ${v.bad.length} answer(s): ${v.bad.join("; ").slice(0, 300)}` });
+        } else {
+            await JobApplication.updateOne({ _id: a._id }, { $set: { "progress.verifiedHash": hash, "approval.approvedAt": new Date(), "approval.approvedHash": hash, "approval.approvedBy": v.checked ? "models" : "rules", "progress.autoGrantedHash": hash } });
+            await log(a._id, "info", "verify", v.checked ? "The models checked every answer: it goes" : "No model could check; the rule checks stand: it goes");
+        }
+        n++;
+    }
+    return n;
+}
+
+module.exports = { verifyQueue, startAssist, waitingForYou, purgeOld, clearWaiting, refreshLine, reviveFailed, reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };

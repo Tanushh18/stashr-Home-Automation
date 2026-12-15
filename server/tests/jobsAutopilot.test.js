@@ -833,11 +833,16 @@ describe("applications", () => {
         const blocked = await apps.reachedReview(owner, application._id, "w1", { fields: [...fields, { key: "q", label: "Why us?", action: "fill", value: "AI text", verified: false }], resumeUploaded: true, settings: auto });
         assert.equal(blocked.action, "wait_approval");
         assert.ok(blocked.blockers.some((b) => /AI model/.test(b)));
+        // The rules pass: the form goes to the models' check queue first. A model that doubts an answer holds it; a clean read lets it go.
+        const queued = await apps.reachedReview(owner, application._id, "w1", { fields, resumeUploaded: true, settings: auto });
+        assert.equal(queued.action, "wait_approval");
+        assert.equal(await apps.verifyQueue(owner, { complete: async () => [{ text: JSON.stringify({ bad: [] }) }] }), 1);
         const ok = await apps.reachedReview(owner, application._id, "w1", { fields, resumeUploaded: true, settings: auto });
-        assert.deepEqual([ok.action, ok.auto], ["submit", true]);
-        assert.equal((await apps.submitIntent(owner, application._id, "w1", { hash: ok.hash, auto: true })).ok, true);
+        assert.equal(ok.action, "submit");
+        const intent = await apps.submitIntent(owner, application._id, "w1", { hash: ok.hash, auto: ok.auto === true });
+        assert.equal(intent.ok, true, JSON.stringify(intent));
         await apps.submitted(owner, application._id, "w1", { evidence: { kind: "text", text: "Application submitted" } });
-        assert.equal((await JobApplication.findById(application._id).lean()).submission.auto, true);
+        assert.equal((await JobApplication.findById(application._id).lean()).approval.approvedBy, "models");
         // Below the minimum score, auto-submit is refused.
         const low = await posting({ matchScore: 20 });
         const la = await apps.create(owner, low._id, { mode: "auto" });
