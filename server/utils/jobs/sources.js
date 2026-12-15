@@ -187,7 +187,100 @@ async function amazon(src, { fetchImpl, query = "" } = {}) {
     });
 }
 
-const ADAPTERS = { greenhouse, lever, ashby, smartrecruiters, workday, amazon };
+/* ───────── permitted public remote-job feeds ───────── */
+async function remoteok(src, { fetchImpl } = {}) {
+    const rows = await getJson("https://remoteok.com/api", { fetchImpl });
+    return (Array.isArray(rows) ? rows : []).filter((x) => x && x.id && x.position).map((x) => {
+        const url = x.url || "";
+        return { source: "remoteok", sourceJobId: String(x.id), board: src.board, company: squash(x.company) || "Remote OK",
+            title: squash(x.position), location: squash(x.location) || "Remote - Worldwide", workplace: "remote",
+            employmentType: squash(x.job_type || x.type), description: htmlToText(x.description),
+            salary: x.salary_min || x.salary_max ? { min: Number(x.salary_min) || null, max: Number(x.salary_max) || null, currency: "", period: "", text: "" } : null,
+            postedAt: date(x.date || x.epoch), postedAtKind: "published", url, applyUrl: x.apply_url || url, ats: "custom" };
+    });
+}
+async function jobicy(src, { fetchImpl } = {}) {
+    const j = await getJson("https://jobicy.com/api/jobs?count=100", { fetchImpl });
+    const rows = Array.isArray(j) ? j : (j.jobs || j.data || []);
+    return rows.filter((x) => x && (x.id || x.jobId) && (x.jobTitle || x.title)).map((x) => {
+        const url = x.url || x.jobUrl || "";
+        return { source: "jobicy", sourceJobId: String(x.jobId || x.id), board: src.board,
+            company: squash(x.companyName || x.company_name) || "Jobicy", title: squash(x.jobTitle || x.title),
+            location: squash(x.jobGeo || x.location || x.candidate_required_location) || "Remote - Worldwide", workplace: "remote",
+            employmentType: squash([].concat(x.jobType || x.job_type || []).join(", ")), experienceLevel: squash(x.jobLevel || x.experienceLevel),
+            description: htmlToText(x.jobDescription || x.description || x.jobExcerpt), salary: null,
+            postedAt: date(x.pubDate || x.publication_date || x.createdAt), postedAtKind: "published", url, applyUrl: url, ats: "custom" };
+    });
+}
+async function arbeitnow(src, { fetchImpl } = {}) {
+    const out = [];
+    for (let page = 1; page <= 10; page++) {
+        const j = await getJson("https://www.arbeitnow.com/api/job-board-api?page=" + page, { fetchImpl });
+        const rows = j.data || [];
+        for (const x of rows) {
+            if (!x || !x.slug || !x.title) continue;
+            const location = squash(x.location) || (x.remote ? "Remote - Worldwide" : "");
+            const url = x.url || "";
+            out.push({ source: "arbeitnow", sourceJobId: String(x.slug), board: src.board,
+                company: squash(x.company_name || x.company) || "Arbeitnow", title: squash(x.title),
+                location: x.remote && !/^remote/i.test(location) ? "Remote - " + location : location,
+                workplace: x.remote ? "remote" : workplaceOf(location, x.title),
+                employmentType: squash([].concat(x.job_types || x.job_type || []).join(", ")),
+                description: htmlToText(x.description), salary: null, postedAt: date(x.created_at || x.createdAt),
+                postedAtKind: "published", url, applyUrl: url, ats: "custom" });
+        }
+        if (!j.links?.next && !j.next_page_url) break;
+    }
+    return out;
+}
+/* Remotive asks for attribution and a maximum of four refreshes a day; the default six-hour cadence honours that. */
+async function remotive(src, { fetchImpl } = {}) {
+    const j = await getJson("https://remotive.com/api/remote-jobs?limit=100", { fetchImpl });
+    return (j.jobs || []).filter((x) => x && x.id && x.title).map((x) => {
+        const url = x.url || "";
+        return { source: "remotive", sourceJobId: String(x.id), board: src.board, company: squash(x.company_name) || "Remotive",
+            title: squash(x.title), location: squash(x.candidate_required_location) || "Remote - Worldwide", workplace: "remote",
+            employmentType: squash(x.job_type), description: htmlToText(x.description), salary: null,
+            postedAt: date(x.publication_date), postedAtKind: "published", url, applyUrl: url, ats: "custom" };
+    });
+}
+async function workable(src, { fetchImpl } = {}) {
+    const j = await getJson("https://apply.workable.com/api/v1/widget/accounts/" + encodeURIComponent(src.board) + "?details=true", { fetchImpl });
+    const rows = j.jobs || j.results || [];
+    return rows.filter((x) => x && (x.id || x.shortcode) && x.title).map((x) => {
+        const loc = x.location || {};
+        const location = squash([loc.city, loc.region, loc.country, x.location_string].filter(Boolean).join(", "));
+        const url = x.url || x.shortlink || "";
+        return { source: "workable", sourceJobId: String(x.shortcode || x.id), board: src.board,
+            company: squash(x.company_name || j.name || src.company) || src.board, title: squash(x.title), location,
+            workplace: x.telecommuting ? "remote" : workplaceOf(location, x.title), employmentType: squash(x.employment_type),
+            description: htmlToText(x.description || x.description_html), salary: null,
+            postedAt: date(x.published_on || x.created_at), postedAtKind: "published", url,
+            applyUrl: x.application_url || url, ats: "workable" };
+    });
+}
+async function recruitee(src, { fetchImpl = fetch } = {}) {
+    const headers = process.env.RECRUITEE_CAREERS_TOKEN ? { "X-Careers-Sites-Token": process.env.RECRUITEE_CAREERS_TOKEN } : {};
+    const url = "https://" + encodeURIComponent(src.board) + ".recruitee.com/api/offers/";
+    const r = await fetchImpl(url, { headers: { "User-Agent": UA, Accept: "application/json", ...headers }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (r.status === 404) throw Object.assign(new Error("Recruitee board not found (404)."), { code: "not_found", status: 404 });
+    if (r.status === 429) throw Object.assign(new Error("Recruitee rate limited the request (429)."), { code: "rate_limited", status: 429 });
+    if (!r.ok) throw Object.assign(new Error("Recruitee answered " + r.status + "."), { code: "http_error", status: r.status });
+    const j = await r.json();
+    return (j.offers || []).filter((x) => x && x.id && x.title).map((x) => {
+        const locations = (x.locations || []).map((l) => [l.city, l.state, l.country].filter(Boolean).join(", "));
+        const location = squash([...locations, x.location || x.city].filter(Boolean).join("; "));
+        const url = x.careers_url || ("https://" + src.board + ".recruitee.com/o/" + (x.slug || x.id));
+        return { source: "recruitee", sourceJobId: String(x.id), board: src.board,
+            company: squash(x.company_name || src.company) || src.board, title: squash(x.title), location,
+            workplace: x.remote ? "remote" : x.hybrid ? "hybrid" : x.on_site ? "onsite" : workplaceOf(location, x.title),
+            employmentType: squash(x.employment_type_code || x.employment_type),
+            description: htmlToText([x.description, x.requirements].filter(Boolean).join("\\n")), salary: null,
+            postedAt: date(x.published_at || x.created_at), postedAtKind: "published", url,
+            applyUrl: x.careers_apply_url || url, ats: "recruitee" };
+    });
+}
+const ADAPTERS = { greenhouse, lever, ashby, smartrecruiters, workday, amazon, remoteok, jobicy, arbeitnow, remotive, workable, recruitee };
 
 /** The ATS that serves an apply URL (also used by the laptop worker to pick its adapter). */
 function atsOfUrl(url) {
@@ -204,6 +297,8 @@ function atsOfUrl(url) {
     if (/bamboohr\.com/.test(s)) return "bamboohr";
     if (/jobvite\.com/.test(s)) return "jobvite";
     if (/amazon\.jobs/.test(s)) return "amazon";
+    if (/workable\.com/.test(s)) return "workable";
+    if (/recruitee\.com/.test(s)) return "recruitee";
     if (/naukri\.com/.test(s)) return "naukri";
     if (/linkedin\.com/.test(s)) return "linkedin";
     return "custom";
