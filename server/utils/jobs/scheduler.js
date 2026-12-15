@@ -136,7 +136,7 @@ async function tickOnce(now) {
         } catch (e) { console.log("[jobs] waiting questions:", e.message); }
         try { await require("./done").backfill(s.owner); } catch (e) { console.log("[jobs] applied register:", e.message); }
         try { await apps.removeFailed(s.owner, now); } catch (e) { console.log("[jobs] removing failed ones:", e.message); }
-        await require("./telegramApproval").reportDue(s.owner);
+        // Job updates stay in Stashr. Telegram returns aggregate counts only when /jobs is requested.
     }
     if (!discovering) {
         discovering = true;
