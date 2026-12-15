@@ -454,7 +454,8 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
         if (local.minutes >= TOPUP_FROM && local.minutes < TOPUP_TO) {
             const waiting = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } });
             const night = await tabletOf(owner, now);
-            if (waiting < TOPUP_LINE && night && !tabletBusy(night, now) && !await whatsappInLine(owner, now) && !await whatsappDueSoon(owner, now)) {
+            // Applying comes first: while company forms are waiting inside the company hours, the tablet is theirs.
+            if (waiting < TOPUP_LINE && night && !tabletBusy(night, now) && !await require("./jobs/tablet").formsWaiting(owner) && !await whatsappInLine(owner, now) && !await whatsappDueSoon(owner, now)) {
                 const r = await searchStep(owner, s, night, now, TOPUP_SEARCH_MS);
                 if (r.searching) return r;
             }
