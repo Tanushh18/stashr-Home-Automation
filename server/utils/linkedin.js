@@ -38,7 +38,7 @@ const TARGET = ["machine", "learning", "ml", "ai", "artificial", "intelligence",
 
 const LOW_LINE = 7;                          // this many in line (or fewer): urgent, a whole batch of searches runs back to back (no application in between)
 const BATCH_SIZE = 10;                       // an urgent refill goes on until this many more jobs joined the line
-const TOPUP_FROM = 6 * 60 + 30, TOPUP_TO = 23 * 60, TOPUP_LINE = 40, TOPUP_SEARCH_MS = 3 * 60 * 1000;   // 06:30-23:00, outside the apply window: the idle tablet tops the line up in bulk
+const TOPUP_FROM = 0, TOPUP_TO = 24 * 60, TOPUP_LINE = 40, TOPUP_SEARCH_MS = 3 * 60 * 1000;   // any hour outside the apply window (the Hub keeps the screen at brightness 0 from 23:00 to 06:30): the idle tablet tops the line up in bulk
 const LOW_LINE_SEARCH_MS = 3 * 60 * 1000;
 const MIN_FRUITFUL_RESULTS = 4;
 const MIN_GOOD_QUEUE = 4;
@@ -450,7 +450,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     if (!s.enabled) return { idle: "off" };
     // Outside your hours the tablet is left alone: no applying and no searching ("Search now" on the website still searches).
     if (!inWindow(s, local.minutes)) {
-        // Whenever the tablet is free between 06:30 and 23:00 it searches back to back until about 40 jobs are waiting.
+        // Whenever the tablet is free (day or night) it searches back to back until about 40 jobs are waiting.
         if (local.minutes >= TOPUP_FROM && local.minutes < TOPUP_TO) {
             const waiting = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } });
             const night = await tabletOf(owner, now);
@@ -764,7 +764,7 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
             // Weak result, or an urgent batch still short of BATCH_SIZE new jobs: the next search follows at once.
             const lineNow = naukri ? BATCH_SIZE + LOW_LINE : await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } });
             const refilling = lineNow < LOW_LINE + BATCH_SIZE && lineNow <= LOW_LINE + fresh;
-            // Outside the apply window (06:30-23:00) the bulk top-up goes on until about 40 are waiting.
+            // Outside the apply window the bulk top-up goes on until about 40 are waiting.
             const lp = automation.localParts(Date.now(), cur.timezone);
             const topUp = !naukri && !inWindow(cur, lp.minutes) && lp.minutes >= TOPUP_FROM && lp.minutes < TOPUP_TO && lineNow < TOPUP_LINE;
             if (fresh < MIN_FRUITFUL_RESULTS || refilling || topUp) {
