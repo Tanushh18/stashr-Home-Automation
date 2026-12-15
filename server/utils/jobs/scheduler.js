@@ -149,6 +149,8 @@ async function tickOnce(now) {
             // 15 Dec 2026, once: the errors counted so far were looked at and are cleared; then every night the database is tidied.
             const auto = require("../homeAutomation"), cleanup = require("./cleanup");
             if (await auto.claim(`jobs-reset-15dec:${s.owner}`)) console.log("[jobs] errors cleared, database tidied:", JSON.stringify(await cleanup.run(s.owner, now, { resetErrors: true })), JSON.stringify(await apps.reviveFailed(s.owner, now)));
+            // Once (15 Dec 2026): questions the models gave up on are tried again now that they may answer pay, employer and notice questions from your saved facts.
+            if (await auto.claim(`jobs-retry-questions-15dec:${s.owner}`)) console.log("[jobs] waiting questions given back to the models:", (await require("../../models/liQuestion").updateMany({ owner: s.owner, status: "pending" }, { $set: { autoRetryAt: null, autoResolvingAt: null, askedAt: null } })).modifiedCount);
             const local = new Date(now + 19800000), hhmm = local.toISOString().slice(11, 16);
             if (hhmm >= "02:00" && hhmm < "05:00" && await auto.claim(`jobs-cleanup:${s.owner}:${local.toISOString().slice(0, 10)}`)) console.log("[jobs] nightly cleanup:", JSON.stringify(await cleanup.run(s.owner, now)));
         } catch (e) { console.log("[jobs] cleanup failed:", e.message); }

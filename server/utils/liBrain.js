@@ -16,6 +16,9 @@ const STOP = new Set("a an the of to in on for and or with your you do are is be
 const { topicOf } = require("./questionTopics");
 const { noticeOption, NOTICE_LABEL } = require("./jobs/options");
 const MATCH = 0.72;                        // how close two questions must be to share an answer
+// Identity and protected details a model never answers (they go to "decline to answer" / to you). Pay, notice, employer, school and place are
+// NOT in this list: the local models on the Oracle VM answer those from your saved facts (nothing leaves the server).
+const HARD = /gender|disabilit|veteran|\brace\b|ethnic|religion|caste|date of birth|\bage\b|marital|aadhaar|\bpan\b|passport|pronoun|sexual|criminal record|military service|government official|sanction|export control|non[- ]?compete|security clearance|employment agreement/i;
 const PERSONAL = /salary|ctc|compensation|stipend|notice|relocat|sponsor|visa|gender|disabilit|veteran|\brace\b|ethnic|religion|caste|date of birth|\bage\b|marital|address|city|state|country|location|aadhaar|\bpan\b|passport|reference|referr|nationality|citizenship|pronoun|sexual orientation|sexual identity|military service|criminal record|current employer|previous employer|employer history|university|school name|right to work|work authori[sz]ation|security clearance|non[- ]?compete|sanction|export control|government official|employment agreement|work permit|immigration/i;
 
 function norm(text) {
@@ -191,7 +194,7 @@ function factsOf(p, { cloud = false } = {}) {
     }
     return line("Name", p.fullName) + line("Location", [p.city, p.state, p.country].filter(Boolean).join(", ")) + line("Total experience (years)", p.totalExperienceYears) +
         line("Current company", p.currentCompany) + line("Current title", p.currentTitle) + line("Highest education", p.highestEducation) + line("Degree", p.degree) +
-        careerLines(p, line) + line("University", p.university) + line("CGPA", p.cgpa) + line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
+        careerLines(p, line) + line("Current CTC (INR per year)", p.currentCtcAnnual) + line("Expected CTC (INR per year)", p.expectedCtcAnnual) + line("Previous employers and internships", (p.employers || []).join("; ")) + line("University", p.university) + line("CGPA", p.cgpa) + line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
         line("Open to remote", p.openToRemote === true ? "yes" : "") + line("Languages", "English (professional), Hindi (native)") +
         line("Certifications", (p.certifications || []).join("; ")) + line("Skills with years", skills) + line("Skills NOT on the resume", no) + line("Summary", p.resumeSummary);
 }
@@ -234,7 +237,7 @@ function parseModel(r, prompt, field) {
 }
 
 async function askModel(field, profile, bank, { complete = ai.complete, local = false, providers = null } = {}) {
-    if (PERSONAL.test(field.label)) return null;
+    if (PERSONAL.test(field.label) && (HARD.test(field.label) || !local)) return null;   // pay, employer, notice...: the local model only
     const prompt = modelPrompt(field, profile, bank, { cloud: !local });
     const parse = (r) => parseModel(r, prompt, field);
 
@@ -310,6 +313,7 @@ function vote(answers, kind) {
  * A cloud model that answered "not sure" is not overruled by the small local one.
  */
 async function askAll(field, profile, bank, { localMs = 180000, completeAll = ai.complete, localModels = ai.localModels } = {}) {
+    const privateQ = PERSONAL.test(String(field.label || ""));   // pay, employer, notice...: local models only, never the cloud
     // The local models answer first, one after the other; Groq (the cloud) is only the backup when none of them gives a usable answer.
     const one = async (prompt, opts) => {
         const r = await completeAll(SYSTEM, prompt, { consumer: "linkedin", ...opts }).catch(() => null);
@@ -343,7 +347,8 @@ async function askAll(field, profile, bank, { localMs = 180000, completeAll = ai
         const best = [...votes.values()].sort((x, y) => y.n - x.n)[0];
         return { answer: best.g.answer, provider: best.g.provider || "local" };
     }
-    // Backup: Groq (cloud), only now.
+    // Backup: Groq (cloud), only now (never for a personal question).
+    if (privateQ) return null;
     return one(modelPrompt(field, profile, bank, { cloud: true }), { maxTokens: 220, prefer: "groq", exclude: "local" });
 }
 
@@ -514,7 +519,7 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
     if (rule && rule.fact) return { skip: true, discard: true, reason: "This personal/profile fact is not present in the saved resume or answer bank." };
     // How good you are at something is yours to say: a model once rated it "8" and "7".
     if (/how (would|do) you rate|rate (your|yourself)|on a scale (of|from)|self[- ]?(rating|assessment)/i.test(field.label)) return { skip: true, discard: true, reason: "A rating of yourself is yours to give." };
-    if (PERSONAL.test(field.label)) return { skip: true, discard: true, reason: "Personal or demographic information is not required to represent the resume and was not answered from saved facts." };
+    if (HARD.test(field.label)) return { skip: true, discard: true, reason: "Personal or demographic information is not required to represent the resume and was not answered from saved facts." };
 
     // A specific skill-duration question must use that skill's own resume fact. The candidate's total experience is not substituted.
     const experienceQuestion = /(?:years?|duration|how many).{0,55}(?:experience|proficien|hands.?on)|(?:experience|proficien).{0,55}\b(?:years?|with|in|using)\b/i.test(field.label) && !/\b(summary|describe|elaborate|brief|tell us about)\b/i.test(field.label);

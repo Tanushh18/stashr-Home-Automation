@@ -1014,7 +1014,7 @@ async function askNext(owner) {
         // The models get their turn first: a question goes to you only once they have failed it (the sweep then sets its next try
         // hours ahead), or after ten minutes without them.
         const failed = q.autoResolvingAt && new Date(q.autoResolvingAt).getTime() > Date.now() + 60000;
-        if (!failed && Date.now() - new Date(q.createdAt).getTime() < 10 * 60000) continue;
+        if (!failed && Date.now() - new Date(q.createdAt).getTime() < 3 * 3600000) continue;   // the models get three hours before anything is asked of you
         const form = formOf(q);
         if (form) { if (await askInTelegram(owner, q, form, "A company application needs your answer", { blocking: true })) return true; continue; }
         const job = await LiJob.findOne({ _id: { $in: q.jobs || [] } }).select("title company").lean()
