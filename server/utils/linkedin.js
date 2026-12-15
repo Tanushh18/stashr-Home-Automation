@@ -1202,6 +1202,16 @@ async function autoResolvePendingQuestions(owner, { limit = 5, complete } = {}) 
 async function exportTraining(owner, profile, file = process.env.LI_TRAIN_FILE || require("path").join(require("os").homedir(), "stashr", "li-train.json")) {
     const rows = (await LiQuestion.find({ owner, status: "answered", source: { $in: ["telegram", "web", "learned"] } }).lean())
         .map((q) => ({ q: q.text, kind: q.kind, options: q.options || [], label: q.answer, source: q.source }));
+    // Also what company forms were sent with after the models checked them and the site took them: only forms that were really submitted.
+    try {
+        const sent = await require("../models/jobApplication").find({ owner, status: "submitted", "answerCache.0": { $exists: true } }).sort({ appliedAt: -1 }).limit(300).select("answerCache").lean();
+        const seen = new Set(rows.map((r) => String(r.q).toLowerCase()));
+        for (const a of sent) for (const c of a.answerCache || []) {
+            const k = String(c.label || "").toLowerCase();
+            if (!k || !String(c.value || "").trim() || seen.has(k) || String(c.value).length > 400) continue;
+            seen.add(k); rows.push({ q: c.label, kind: "text", options: [], label: String(c.value), source: "submitted" });
+        }
+    } catch { /* the export of your own answers still stands */ }
     const fs = require("fs");
     fs.mkdirSync(require("path").dirname(file), { recursive: true });
     fs.writeFileSync(file + ".tmp", JSON.stringify({ at: new Date().toISOString(), profile, rows }, null, 0));
