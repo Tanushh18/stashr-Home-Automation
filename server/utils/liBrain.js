@@ -422,6 +422,51 @@ async function story(question, profile, complete) {
     return { answer: text, source: "llm", provider: x.provider };
 }
 
+const BLR = /\b(bengaluru|bangalore)\b/i;
+const BLR_ASK = /located|based|reside|resident|living|live in|commut|within .{0,30}distance|relocat|willing|available|comfortable|work(ing)? from (the )?office|on-?site|onsite|hybrid|in[- ]office|face[- ]to[- ]face|\bf2f\b|attend/i;
+/** A Bengaluru question ("located in Bangalore?", "commutable to the office?", "relocate?", "work from office?") -> Yes, for a yes/no field. */
+function bengaluruYes(field, job) {
+    const q = String(field.label || "");
+    const named = BLR.test(q), onBlrJob = job && BLR.test(String(job.location || ""));
+    if (!BLR_ASK.test(q) || !(named || (onBlrJob && /commut|within .{0,30}distance|located|based|reside|relocat/i.test(q)))) return null;
+    if (!["choice", "select", "check", "text"].includes(field.kind) || (field.kind === "text" && q.length > 160)) return null;
+    if (/\b(not|never|unable|cannot)\b/i.test(q) || /\bsalary|ctc|notice\b/i.test(q)) return null;
+    const answer = fit("Yes", field);
+    return answer ? { answer, source: "seed", rule: "bengaluru_yes" } : null;
+}
+
+/**
+ * Identity and background questions, answered from the facts you gave on 15 Dec 2026: male, born 18 May 2005, no disability, not a veteran,
+ * no criminal record, Hindu, Indian; caste is never given ("prefer not to say"). -> { answer, source, rule } or null. Pure.
+ */
+function identityAnswer(field) {
+    const q = String(field.label || "").toLowerCase().replace(/\s+/g, " ");
+    const opts = (field.options || []).map(String).filter((o) => !/select an option\s*$/i.test(o));
+    const pick = (re) => opts.find((o) => re.test(o.trim()));
+    const decline = pick(/decline|prefer not|do not wish|don'?t wish|not to (answer|say|disclose)|choose not|rather not/i);
+    const no = () => (opts.length ? pick(/^no\b|^i (do not|don'?t|am not|have not|haven'?t)\b|not a (protected )?veteran|do not have|^none\b|^never\b/i) : "No");
+    const done = (answer, rule) => (answer ? { answer, source: "seed", rule } : null);
+    if (field.kind === "check" && !opts.length) return null;
+    if (/transgender/.test(q)) return done(no(), "identity_no");
+    if (/sexual (orientation|identity)|lgbtq/.test(q)) return done(decline || (opts.length ? null : "Prefer not to say"), "identity_decline");
+    if (/\bpronouns?\b/.test(q)) return done(opts.length ? pick(/\bhe\b/i) : "He/Him", "identity_pronoun");
+    if (/\bgender\b|\bsex\b/.test(q)) return done(opts.length ? pick(/^(male|man)\b/i) : "Male", "identity_gender");
+    if (/date of birth|\bdob\b|birth ?date/.test(q)) {
+        const iso = field.kind === "date" || /yyyy[-/.]mm[-/.]dd|iso/.test(q), us = /mm[-/.]dd[-/.]yyyy/.test(q);
+        return done(iso ? "2005-05-18" : us ? "05/18/2005" : "18/05/2005", "identity_dob");
+    }
+    if (/\b(over|above|at least|older than|minimum age)\b.*\b(1[5-9]|2[01])\b|\b(1[5-9]|2[01])\b.*\b(years|yrs)\b.*(old|age)/.test(q) && opts.length <= 3) return done(opts.length ? pick(/^yes\b/i) : "Yes", "identity_age");
+    if (/\bage\b/.test(q) && field.kind !== "check") return done(opts.length ? null : "21", "identity_age");
+    if (/disabilit|disabled/.test(q)) return done(no(), "identity_no");
+    if (/veteran|military|armed forces/.test(q)) return done(no(), "identity_no");
+    if (/criminal|convict|felony|misdemeanor|offen[cs]e/.test(q)) return done(no(), "identity_no");
+    if (/sanction|export control|government official|non[- ]?compete|security clearance|employment agreement/.test(q)) return done(no(), "identity_no");
+    if (/religio/.test(q)) return done(opts.length ? pick(/hindu/i) : "Hindu", "identity_religion");
+    if (/\bcaste\b|community category|reservation category/.test(q)) return done(decline || (opts.length ? null : "Prefer not to say"), "identity_decline");
+    if (/\brace\b|ethnic/.test(q)) return done(opts.length ? pick(/asian|indian/i) || decline : "Asian (Indian)", "identity_ethnicity");
+    return null;
+}
+
 /** Sponsorship / work-authorisation question on a job outside India -> { answer, source:"seed" } ("Yes" sponsorship, "No" authorised), else null. */
 function visaAbroad(field, job) {
     const loc = String((job && job.location) || "");
@@ -443,6 +488,13 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
     // Previously dismissed unsupported/personal fields stay out of Telegram and do not block later applications.
     const ignored = (bank || []).find((q) => q.status === "ignored" && q.kind === field.kind && similarity(q.norm || norm(q.text), n) >= MATCH);
     if (ignored) return { skip: true, ignored: true };
+
+    const who = identityAnswer(field);
+    if (who) return who;
+
+    // Bengaluru: you answer Yes to being there, being able to commute, working from that office and relocating (your instruction of 15 Dec 2026).
+    const here = bengaluruYes(field, job);
+    if (here) return here;
 
     // A job outside India: you need the company's visa sponsorship and have no work authorisation there, whatever an earlier India answer said.
     const abroad = visaAbroad(field, job);
@@ -640,4 +692,4 @@ function learnTitles(jobs, protect = []) {
     return { weights, avoid, liked: Object.values(good).length ? jobs.filter((j) => j.status === "applied" || j.status === "ready").length : 0 };
 }
 
-module.exports = { story, vote, askAll, learnTitles, norm, similarity, pickOption, fit, bestMatch, bestSavedAnswer, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };
+module.exports = { identityAnswer, story, vote, askAll, learnTitles, norm, similarity, pickOption, fit, bestMatch, bestSavedAnswer, answerField, askModel, suggest, modelPrompt, factsOf, remember, teach, learnPlan, PERSONAL, MATCH, SYSTEM };

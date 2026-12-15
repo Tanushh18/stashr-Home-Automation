@@ -149,6 +149,8 @@ async function tickOnce(now) {
             // 15 Dec 2026, once: the errors counted so far were looked at and are cleared; then every night the database is tidied.
             const auto = require("../homeAutomation"), cleanup = require("./cleanup");
             if (await auto.claim(`jobs-reset-15dec:${s.owner}`)) console.log("[jobs] errors cleared, database tidied:", JSON.stringify(await cleanup.run(s.owner, now, { resetErrors: true })), JSON.stringify(await apps.reviveFailed(s.owner, now)));
+            // Once: forms already filled with "No" to a Bengaluru question are filled again with the new answer.
+            if (await auto.claim(`jobs-bengaluru-yes-15dec:${s.owner}`)) console.log("[jobs] Bengaluru answers cleared from forms in line:", (await require("../../models/jobApplication").updateMany({ owner: s.owner, status: { $in: ["needs_input", "ready_to_apply", "awaiting_approval"] }, "answerCache.label": /bengaluru|bangalore/i }, { $pull: { answerCache: { label: /bengaluru|bangalore/i } } })).modifiedCount);
             // Once (15 Dec 2026): questions the models gave up on are tried again now that they may answer pay, employer and notice questions from your saved facts.
             if (await auto.claim(`jobs-retry-questions-15dec:${s.owner}`)) console.log("[jobs] waiting questions given back to the models:", (await require("../../models/liQuestion").updateMany({ owner: s.owner, status: "pending" }, { $set: { autoRetryAt: null, autoResolvingAt: null, askedAt: null } })).modifiedCount);
             const local = new Date(now + 19800000), hhmm = local.toISOString().slice(11, 16);

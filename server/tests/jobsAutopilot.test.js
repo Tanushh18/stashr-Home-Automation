@@ -322,10 +322,11 @@ describe("field answers", () => {
         assert.equal(r.answers[0].action, "manual");
         assert.ok(r.autoBlockers.length);
     });
-    test("voluntary self-identification is declined, never guessed", async () => {
+    test("voluntary self-identification is answered from your facts; what is not known is declined, never guessed", async () => {
         const g = await one({ label: "Gender", kind: "select", options: ["Male", "Female", "Decline to self-identify"] });
-        assert.equal(g.value, "Decline to self-identify");
-        assert.equal((await one({ label: "Veteran status", kind: "select", options: ["I am a veteran", "I am not a veteran"], required: false })).action, "skip");
+        assert.equal(g.value, "Male");
+        assert.equal((await one({ label: "Veteran status", kind: "select", options: ["I am a veteran", "I am not a veteran"], required: false })).value, "I am not a veteran");
+        assert.equal((await one({ label: "Sexual orientation", kind: "select", options: ["Straight", "Gay", "Decline to self-identify"] })).value, "Decline to self-identify");
     });
     test("date fields get YYYY-MM-DD: a notice period becomes the start date, dd/mm/yyyy is converted, words are refused", async () => {
         const now = new Date("2026-12-12T06:00:00Z");
@@ -1599,5 +1600,32 @@ describe("tailoring, visa answers and cleanup (15 Dec 2026)", () => {
         assert.equal(await JobDone.countDocuments({ owner: o }), 1);
         assert.equal(await LiJob.countDocuments({ owner: o, status: "applied" }), 1);
         assert.equal(await LiJob.countDocuments({ owner: o, key: "c|d" }), 0);
+    });
+});
+
+describe("Bengaluru questions are answered Yes", () => {
+    const brain = require("../utils/liBrain");
+    const yn = (label) => ({ label, kind: "choice", options: ["Yes", "No"], required: true });
+    test("located / commutable / relocate / office questions on Bangalore or a Bengaluru job", async () => {
+        for (const label of ["Are you located in Bangalore and commutable to our office?", "Are you available to attend a face-to-face interview in Bangalore?", "Are you comfortable working from office 5 days a week? (Location - Koramangala, Bengaluru)"]) {
+            assert.equal((await brain.answerField(yn(label), { profile: {}, bank: [], job: { location: "Bengaluru, India" } })).answer, "Yes", label);
+        }
+        assert.equal((await brain.answerField(yn("Are you within commuting distance of the office?"), { profile: {}, bank: [], job: { location: "Bengaluru, India" } })).answer, "Yes");
+    });
+});
+
+describe("identity questions (15 Dec 2026)", () => {
+    const { identityAnswer: id } = require("../utils/liBrain");
+    test("answered from the facts you gave; caste is never answered", () => {
+        assert.equal(id({ label: "Gender", kind: "select", options: ["Male", "Female", "Decline to self-identify"] }).answer, "Male");
+        assert.equal(id({ label: "Date of birth (DD/MM/YYYY)", kind: "text" }).answer, "18/05/2005");
+        assert.equal(id({ label: "Date of birth", kind: "date" }).answer, "2005-05-18");
+        assert.equal(id({ label: "Do you have a disability?", kind: "select", options: ["Yes, I have a disability", "No, I do not have a disability", "I do not want to answer"] }).answer, "No, I do not have a disability");
+        assert.equal(id({ label: "Are you a protected veteran?", kind: "select", options: ["I am a protected veteran", "I am not a protected veteran"] }).answer, "I am not a protected veteran");
+        assert.equal(id({ label: "Have you ever been convicted of a criminal offence?", kind: "choice", options: ["Yes", "No"] }).answer, "No");
+        assert.equal(id({ label: "Religion", kind: "select", options: ["Christian", "Hindu", "Muslim"] }).answer, "Hindu");
+        assert.equal(id({ label: "Caste", kind: "select", options: ["General", "OBC", "Prefer not to say"] }).answer, "Prefer not to say");
+        assert.equal(id({ label: "Caste", kind: "select", options: ["General", "OBC"] }), null);
+        assert.equal(id({ label: "Why do you want this job?", kind: "text" }), null);
     });
 });

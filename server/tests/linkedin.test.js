@@ -718,7 +718,7 @@ describe("AI providers auto-answer supported questions", () => {
     test("an old personal question is auto-dismissed and an AI-answerable question is saved and releases its job", async () => {
         await LiSettings.updateOne({ owner }, { $set: { enabled: true, lastLearnDay: "2026-11-28" } }, { upsert: true });   // an earlier test's background work may have made the row
         const project = await LiQuestion.create({ owner, norm: brain.norm("Tell us about a machine learning project"), kind: "text", text: "Tell us about a machine learning project", status: "pending", source: "telegram" });
-        const gender = await LiQuestion.create({ owner, norm: brain.norm("What is your gender?"), kind: "text", text: "What is your gender?", status: "pending", source: "telegram" });
+        const gender = await LiQuestion.create({ owner, norm: brain.norm("What is your Aadhaar number?"), kind: "text", text: "What is your Aadhaar number?", status: "pending", source: "telegram" });
         const j1 = await LiJob.create({ owner, key: "p|one", title: "ML Engineer", company: "One", status: "needs_answer", waitingFor: [project._id] });
         const j2 = await LiJob.create({ owner, key: "p|two", title: "ML Engineer", company: "Two", status: "needs_answer", waitingFor: [gender._id] });
         const result = await li.autoResolvePendingQuestions(owner, { limit: 10, complete: async (_system, _prompt, options) => options.only === "local" ? null : ({

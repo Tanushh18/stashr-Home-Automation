@@ -261,6 +261,8 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         if (factFit && factFit.ok) { answers.push(out(f, { value: String(factFit.value), source: "profile", confidence: 1, verified: true, category })); continue; }
 
         if (category === "eeo") {
+            const known = brain.identityAnswer({ label: f.label, kind: f.kind, options: f.options || [] });
+            if (known) { answers.push(out(f, { value: known.answer, source: "profile", confidence: 1, verified: true, category, sensitive: true, reason: "From the identity facts you gave." })); continue; }
             const decline = f.options.find((o) => DECLINE.test(o));
             if (decline) answers.push(out(f, { value: decline, source: "policy", confidence: 1, verified: true, category, reason: "Voluntary self-identification: declined." }));
             else if (!f.required) answers.push(out(f, { action: "skip", category, reason: "Voluntary self-identification left blank." }));
