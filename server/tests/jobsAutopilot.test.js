@@ -1321,10 +1321,10 @@ describe("Telegram applied-job summary", () => {
     const stats = require("../utils/jobs/jobStats");
     test("returns aggregate totals and source counts without job-level details", () => {
         const message = stats.telegramSummary({ today: 2, last7Days: 7, total: 9, unconfirmed: 1, bySource: [{ _id: "linkedin", count: 5 }, { _id: "company", count: 4 }] });
-        assert.match(message, /Today: <b>2<\\/b>/);
-        assert.match(message, /Last 7 days: <b>7<\\/b>/);
-        assert.match(message, /Total since 13 Dec 2026: <b>9<\\/b>/);
-        assert.match(message, /LinkedIn: <b>5<\\/b>/);
+        assert.ok(message.includes("Today: <b>2</b>"));
+        assert.ok(message.includes("Last 7 days: <b>7</b>"));
+        assert.ok(message.includes("Total since 13 Dec 2026: <b>9</b>"));
+        assert.ok(message.includes("LinkedIn: <b>5</b>"));
         assert.doesNotMatch(message, /Company Name|Job title|application=/);
     });
 });
