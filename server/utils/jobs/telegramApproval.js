@@ -43,6 +43,8 @@ function reportText(app) {
 
 /** Sends the details of up to `limit` applications sent since 12 Dec 2026 that you have not had yet. Never throws. */
 async function reportDue(owner, limit = 3) {
+    // Silent mode: application details are not pushed to Telegram; /jobs returns aggregates on request.
+    return 0;
     let sent = 0;
     try {
         const User = require("../../models/schema");
@@ -63,6 +65,8 @@ async function reportDue(owner, limit = 3) {
 
 /** The tablet is stopped at a code or a CAPTCHA and shows its screen on the Jobs page. Never throws. */
 async function needHelp(owner, app) {
+    // Tablet progress, CAPTCHAs and job details are shown on the Stashr Jobs page only.
+    return false;
     try {
         const User = require("../../models/schema");
         const tb = require("../telegramBot");
@@ -74,6 +78,8 @@ async function needHelp(owner, app) {
 
 /** Sends the approval message for an application waiting for approval. Never throws; -> whether it was sent. */
 async function ask(owner, id) {
+    // Approval is handled on the Stashr Jobs page; Telegram stays count-only.
+    return false;
     try {
         const app = await JobApplication.findOne({ _id: id, owner }).lean();
         if (!app || app.status !== "awaiting_approval" || !app.progress || !app.progress.reviewHash) return false;

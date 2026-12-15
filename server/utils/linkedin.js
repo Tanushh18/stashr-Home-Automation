@@ -901,7 +901,8 @@ async function onAck(device, ack, now = now0()) {
 const esc = (t) => String(t || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 async function notify(owner, html) {
-    try { const User = require("../models/schema"); const u = await User.findById(owner); if (u) await require("./telegramBot").notifyUser(u, html, { category: "home" }); } catch { /* Telegram is optional */ }
+    // Learning summaries are job updates; keep them on Stashr and answer only to /jobs.
+    return false;
 }
 
 // Few questions at a time: at most this many unanswered in the chat, and this many in a day. The rest wait their turn.
@@ -910,6 +911,8 @@ const STARTED = Date.now();
 
 /** Sends one question to Telegram with the answer box open under it (again only if it was asked more than a day ago). */
 async function askInTelegram(owner, q, job, heading = "LinkedIn needs your answer", { blocking = false } = {}) {
+    // Job-related prompts and questions remain on the Stashr Jobs page in silent mode.
+    return false;
     const fresh = await LiQuestion.findById(q._id).lean();
     if (!fresh || fresh.status !== "pending") return false;
     if (fresh.askedAt && Date.now() - new Date(fresh.askedAt).getTime() < 24 * 3600 * 1000) return false;

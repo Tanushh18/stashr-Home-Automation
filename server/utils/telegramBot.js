@@ -457,6 +457,7 @@ async function handleUpdate(hookId, secret, update) {
       const result = await require("./linkedin").suggestPendingQuestions(light._id);
       return void (await send(token, chatId, `🤖 <b>AI question suggestions refreshed</b>\nAuto-answered: ${result.answered || 0}\nRemoved as non-job/demographic: ${result.ignored || 0}\nAI suggestion messages sent: ${result.suggestionsSent || 0}\nStill waiting: ${result.remaining || 0}`));
     }
+    if (cmd === "jobs") return void (await send(token, chatId, await require("./jobs/jobStats").telegramText(light._id)));
     if (cmd === "linkedin") return void (await send(token, chatId, await require("./linkedin").statusText(light._id)));
     if (!cmd && !pendingOf(state)) {
       const view = await reminders.textInput(light, msg.text.trim()).catch(() => null);
