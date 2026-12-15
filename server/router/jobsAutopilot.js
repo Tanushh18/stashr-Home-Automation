@@ -370,7 +370,7 @@ router.get("/jobs/sources", authenticate, async (req, res) => {
 router.post("/jobs/sources", authenticate, writeLimiter, async (req, res) => {
     try {
         const b = req.body || {};
-        if (!["greenhouse", "lever", "ashby", "smartrecruiters", "workday"].includes(b.type)) return res.status(400).json({ error: "Pick greenhouse, lever, ashby, smartrecruiters or workday." });
+        if (!["greenhouse", "lever", "ashby", "smartrecruiters", "workday", "amazon", "remoteok", "jobicy", "arbeitnow", "remotive", "workable", "recruitee"].includes(b.type)) return res.status(400).json({ error: "Unsupported source type. Use one of the enabled public ATS or remote-job feeds." });
         const board = String(b.board || "").trim().slice(0, 120), url = String(b.url || "").trim().slice(0, 300);
         if (b.type === "workday" ? !require("../utils/jobs/sources").workdaySite(url) : !/^[A-Za-z0-9_.-]{2,120}$/.test(board)) return res.status(400).json({ error: b.type === "workday" ? "Give the Workday careers URL (https://<tenant>.wdN.myworkdayjobs.com/<site>)." : "Give the board name (the part of the careers URL after the ATS domain)." });
         const doc = await JobSource.create({ owner: req.rootUser._id, type: b.type, board: b.type === "workday" ? "" : board, url: b.type === "workday" ? url : "", company: String(b.company || board).slice(0, 80), searchText: String(b.searchText || "").slice(0, 120), everyMin: Math.min(10080, Math.max(30, Number(b.everyMin) || 360)) });
