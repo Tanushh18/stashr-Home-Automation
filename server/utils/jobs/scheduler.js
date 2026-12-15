@@ -144,19 +144,21 @@ async function tickOnce(now) {
             try {
                 for (const s of accounts) {
                     if (!s.discovery || !s.discovery.enabled) continue;
-                    try {
-                        const found = await require("./companyBot").run(s.owner, { settings: s });
-                        if (found.added) console.log(`[jobs] company finder: ${found.added} new board(s) from ${found.probed} name(s)`);
-                    } catch (e) { console.log("[jobs] company finder:", e.message); }
-                    // The line about to run out: the company feeds are read again after an hour instead of six.
+                    // Refresh known company feeds first: probing new company names can make several slow ATS requests
+                    // and must never delay jobs already available from the configured sources.
                     const waiting = await JobApplication.countDocuments({ owner: s.owner, status: { $in: ["ready_to_apply", "filling", "submitting", "awaiting_approval"] } });
                     const res = await discovery.runDue(s.owner, { now, staleMin: waiting < LOW_QUEUE ? 60 : null });
-                    // Even an empty/not-due scan may leave earlier discovered postings available to queue.
+                    // Queue immediately after discovery; do not wait for best-effort company-name probing.
                     const fresh = await JobAutopilotSettings.findOne({ owner: s.owner }).lean();
                     const queued = await autoQueue(s.owner, fresh, now);
                     if (res.length || queued) {
                         console.log(`[jobs] discovery: ${res.filter((r) => r.ok).length}/${res.length} sources ok, ${res.reduce((a, r) => a + (r.added || 0), 0)} new, ${queued} queued`);
                     }
+                    // Company discovery is supplementary and can be slow; run only after the ready queue has been topped up.
+                    try {
+                        const found = await require("./companyBot").run(s.owner, { settings: fresh || s });
+                        if (found.added) console.log(`[jobs] company finder: ${found.added} new board(s) from ${found.probed} name(s)`);
+                    } catch (e) { console.log("[jobs] company finder:", e.message); }
                 }
             } catch (e) { console.log("[jobs] discovery failed:", e.message); }
             finally { discovering = false; }
