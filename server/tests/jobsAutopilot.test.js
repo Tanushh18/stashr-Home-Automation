@@ -1328,3 +1328,83 @@ describe("Telegram applied-job summary", () => {
         assert.doesNotMatch(message, /Company Name|Job title|application=/);
     });
 });
+
+describe("tablet pre-apply low-queue refill", () => {
+    const tabletMod = require("../utils/jobs/tablet");
+    const owner = oid();
+
+    test("starts discovery at seven or fewer queued company applications, but not at eight", async () => {
+        await JobAutopilotSettings.create({
+            owner, autoQueue: true, companyOn: true, applyOn: "tablet",
+            companyFrom: "00:00", companyTo: "23:59",
+            discovery: { enabled: true, everyMin: 360, maxAgeDays: 30 }
+        });
+        const discoveryModule = require("../utils/jobs/discovery");
+        const originalRunDue = discoveryModule.runDue;
+        const calls = [];
+        discoveryModule.runDue = async (who, options) => { calls.push({ who, options }); return []; };
+        const company = { on: true, applyOn: "tablet", open: true, room: 100 };
+
+        try {
+            for (let i = 0; i < 7; i++) {
+                await JobApplication.create({
+                    owner, idempotencyKey: `pre-apply-${i}`, dedupeKey: `pre-apply-${i}`,
+                    status: i === 6 ? "awaiting_approval" : "ready_to_apply", company: "Test", title: `Job ${i}`
+                });
+            }
+            const settings = await JobAutopilotSettings.findOne({ owner }).lean();
+            const seven = await tabletMod.refillBeforeNextApply(owner, settings, NOW.getTime(), company);
+            assert.equal(seven.triggered, true);
+            assert.equal(seven.waiting, 7);
+            await seven.completion;
+            assert.equal(calls.length, 1);
+            assert.equal(calls[0].options.staleMin, 60);
+
+            await JobApplication.deleteMany({ owner });
+            for (let i = 0; i < 8; i++) {
+                await JobApplication.create({
+                    owner, idempotencyKey: `pre-apply-eight-${i}`, dedupeKey: `pre-apply-eight-${i}`,
+                    status: "ready_to_apply", company: "Test", title: `Job ${i}`
+                });
+            }
+            const eight = await tabletMod.refillBeforeNextApply(owner, settings, NOW.getTime(), company);
+            assert.equal(eight.triggered, false);
+            assert.equal(eight.waiting, 8);
+            assert.equal(calls.length, 1);
+        } finally {
+            discoveryModule.runDue = originalRunDue;
+            await JobApplication.deleteMany({ owner });
+            await JobAutopilotSettings.deleteOne({ owner });
+        }
+    });
+});
+
+describe("discovery refresh concurrency", () => {
+    test("serializes concurrent refreshes for the same account and re-checks source freshness", async () => {
+        const owner = oid();
+        await discovery.settingsOf(owner);
+        await JobSource.deleteMany({ owner });
+        const source = await JobSource.create({
+            owner, type: "greenhouse", board: "serial-test", company: "Serial Test", enabled: true, everyMin: 360
+        });
+        let calls = 0;
+        const fetchImpl = async () => {
+            calls++;
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            return { ok: true, status: 200, json: async () => ({ jobs: [] }) };
+        };
+        try {
+            const [first, second] = await Promise.all([
+                discovery.runDue(owner, { now: NOW.getTime(), only: source._id, staleMin: 60, fetchImpl }),
+                discovery.runDue(owner, { now: NOW.getTime(), only: source._id, staleMin: 60, fetchImpl })
+            ]);
+            assert.equal(calls, 1);
+            assert.equal(first.length, 1);
+            assert.equal(second.length, 0);
+        } finally {
+            await JobSource.deleteMany({ owner });
+            await JobAutopilotSettings.deleteOne({ owner });
+        }
+    });
+});
+

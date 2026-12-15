@@ -12,6 +12,7 @@
  * and checks every field, stops on CAPTCHAs and sign-in walls, and clicks Submit at most once, only after the server's fence.
  */
 const JobApplication = require("../../models/jobApplication");
+const JobAutopilotSettings = require("../../models/jobAutopilotSettings");
 const LiJob = require("../../models/liJob");
 const automation = require("../homeAutomation");
 const li = require("../linkedin");
@@ -19,6 +20,8 @@ const apps = require("./applications");
 
 const RESEND_MS = 5 * 60 * 1000;     // an application the tablet never took (an old Hub, a crash) is sent again after 5 minutes
 const IMPORT_DAYS = 7;
+const REFILL_TRIGGER = 8;                 // trigger when fewer than 8 company applications remain
+const refillTasks = new Map();             // one background refill per account at a time
 
 /** -> how many LinkedIn jobs became postings. */
 async function importLinkedIn(owner, settings, now = Date.now()) {
@@ -52,6 +55,47 @@ async function companyState(owner, now = Date.now()) {
     const open = from <= to ? at >= from && at <= to : at >= from || at <= to;
     return { on: s.companyOn !== false, limit, sent, room: Math.max(0, limit - sent), applyOn: s.applyOn || "tablet", from, to, open,
         ratioCompany: s.ratioCompany || 1, ratioEasy: s.ratioEasy || 1, autoSubmit: Boolean(s.autoSubmitEnabled && s.mode === "auto"), autoConsent: Boolean(s.autoAcceptPrivacyConsent) };
+}
+
+/**
+ * Start a non-blocking company-job refill immediately before the tablet selects its next application.
+ * The existing one-hour low-queue source freshness rule is preserved; the current application is never
+ * held up by feed/network latency.
+ */
+async function refillBeforeNextApply(owner, settings, now = Date.now(), company = {}) {
+    if (!settings || settings.autoQueue === false || settings.companyOn === false ||
+        !settings.discovery || settings.discovery.enabled === false ||
+        !company.on || company.applyOn !== "tablet" || !company.open || !company.room) {
+        return { triggered: false };
+    }
+
+    const waiting = await JobApplication.countDocuments({
+        owner, status: { $in: ["ready_to_apply", "filling", "awaiting_approval"] }
+    });
+    if (waiting >= REFILL_TRIGGER) return { triggered: false, waiting };
+
+    const key = String(owner);
+    const existing = refillTasks.get(key);
+    if (existing) return { triggered: false, waiting, inProgress: true, completion: existing };
+
+    const task = (async () => {
+        try {
+            const results = await require("./discovery").runDue(owner, { now, staleMin: 60 });
+            const latest = await JobAutopilotSettings.findOne({ owner }).lean() || settings;
+            const queued = await require("./scheduler").autoQueue(owner, latest, now);
+            const added = results.reduce((sum, result) => sum + (result.added || 0), 0);
+            console.log(`[jobs] pre-apply refill: ${waiting} in line, ${added} new postings, ${queued} queued`);
+            return { results, queued };
+        } catch (e) {
+            console.log("[jobs] pre-apply refill failed:", e.message);
+            return { error: e.message };
+        } finally {
+            if (refillTasks.get(key) === task) refillTasks.delete(key);
+        }
+    })();
+
+    refillTasks.set(key, task);
+    return { triggered: true, waiting, completion: task };
 }
 
 const TURN_SEARCH_MS = 5 * 60000;
@@ -138,6 +182,11 @@ async function dispatchInner(owner, settings, now) {
     if (!helping && await easyTurn(owner, now)) return { idle: "Easy Apply's turn (your ratio)" };
     if (!company.room) return { idle: `today's limit of ${company.limit} company applications is reached` };
     if (await JobApplication.exists({ owner, status: { $in: ["filling", "submitting"] }, "lease.until": { $gt: new Date(now) } })) return { idle: "an application is being filled" };
+
+    // Refill the line at <=7 before choosing the next application, including when the line is empty.
+    try { await refillBeforeNextApply(owner, settings, now, company); }
+    catch (e) { console.log("[jobs] pre-apply refill check failed:", e.message); }
+
     const first = async (extra) => {
         const rows = await JobApplication.find({
             ...extra,
@@ -197,4 +246,4 @@ function kick(owner, settings = null, { delays = [3000, 10000, 25000, 50000], di
     })();
 }
 
-module.exports = { pickBest, kick, easyTurn, companyState, formsWaiting, importLinkedIn, dispatch, RESEND_MS };
+module.exports = { pickBest, kick, easyTurn, companyState, formsWaiting, importLinkedIn, dispatch, refillBeforeNextApply, REFILL_TRIGGER, RESEND_MS };

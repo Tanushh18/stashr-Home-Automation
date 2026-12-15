@@ -17,6 +17,7 @@ const { matchJob } = require("./match");
 const { candidateOf, candidateFinder } = require("./profile");
 
 const HISTORY = 30;
+const runDueLocks = new Map();             // serialize scheduled and urgent refreshes per account
 
 /** Default feeds: companies hiring in India for AI/ML, backend and data roles (all checked live on 12 Dec 2026). */
 const DEFAULT_SOURCES = [
@@ -245,7 +246,7 @@ async function runSource(owner, src, { candidate, settings, fetchImpl, now = Dat
     return { source: String(src._id), type: src.type, board: src.board || src.url, ok: true, found: list.length, kept, added, updated, closed: closed.modifiedCount || 0, skipped, ms };
 }
 
-async function runDue(owner, { force = false, fetchImpl, now = Date.now(), only = null, staleMin = null } = {}) {
+async function runDueUnlocked(owner, { force = false, fetchImpl, now = Date.now(), only = null, staleMin = null } = {}) {
     const settings = await settingsOf(owner);
     const candidate = await candidateOf(owner);
     const q = { owner, enabled: true };
@@ -259,6 +260,25 @@ async function runDue(owner, { force = false, fetchImpl, now = Date.now(), only 
     }
     await JobAutopilotSettings.updateOne({ owner }, { $set: { "discovery.lastRunAt": new Date(now) } });
     return out;
+}
+
+/**
+ * A low-queue pre-apply refresh can arrive while the regular scheduler is already scanning.
+ * Serialize runs per account so the urgent pass runs after the active pass and source freshness is re-checked.
+ */
+async function runDue(owner, options = {}) {
+    const key = String(owner);
+    const previous = runDueLocks.get(key) || Promise.resolve();
+    let release;
+    const lock = new Promise((resolve) => { release = resolve; });
+    runDueLocks.set(key, lock);
+    try {
+        await previous;
+        return await runDueUnlocked(owner, options);
+    } finally {
+        release();
+        if (runDueLocks.get(key) === lock) runDueLocks.delete(key);
+    }
 }
 
 /** Recomputes the scores made with an older profile (after a resume upload or a profile change). */
