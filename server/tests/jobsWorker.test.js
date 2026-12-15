@@ -1,0 +1,5 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { createWorker, INTERVAL_MS } = require("../workers/jobsWorker");
+test("worker connects, runs a tick and schedules the next cycle", async () => { let connected = false, ticks = 0, scheduled = null; const worker = createWorker({ connectDatabase: async () => { connected = true; }, isConnected: () => connected, tick: async () => { ticks++; return { queued: 2 }; }, schedule: (fn, ms) => { scheduled = { fn, ms }; return { unref() {} }; }, cancel() {}, logger: { log() {}, error() {} } }); await worker.start(); assert.equal(ticks, 1); assert.equal(scheduled.ms, INTERVAL_MS); await scheduled.fn(); assert.equal(ticks, 2); worker.stop(); });
+test("worker reports MongoDB failures and can retry on the next cycle", async () => { let attempts = 0; const worker = createWorker({ connectDatabase: async () => { attempts++; }, isConnected: () => false, tick: async () => assert.fail("scheduler must not run without MongoDB"), logger: { log() {}, error() {} } }); const result = await worker.runOnce(); assert.match(result.error, /MongoDB is not connected/); assert.equal(attempts, 1); });

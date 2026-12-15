@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "dev:start": "node --watch server.js",
-    "test": "node --test --test-concurrency=1 tests/*.test.js"
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
+    "jobs:worker": "node workers/jobsWorker.js"
   },
   "author": "Rohit Saini",
   "license": "ISC",

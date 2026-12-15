@@ -72,7 +72,10 @@ function startHomeSweep() {
         require("../router/expensesGmail").autoTick().catch((e) => console.log("[gmail] auto check failed:", e.message));
         require("../router/linkedinGmail").autoTick().catch((e) => console.log("[job-gmail] auto check failed:", e.message));
         // Jobs Autopilot: lease recovery, scheduled discovery, auto queue and follow-ups (utils/jobs/scheduler.js)
-        require("./jobs/scheduler").tickAll().catch((e) => console.log("[jobs] tick failed:", e.message));
+        // A dedicated systemd worker owns Jobs Autopilot when enabled; avoid duplicate minute ticks.
+        if (process.env.JOBS_AUTOPILOT_EXTERNAL_WORKER !== "true") {
+            require("./jobs/scheduler").tickAll().catch((e) => console.log("[jobs] tick failed:", e.message));
+        }
         phonePush.nudgeStale().catch((e) => console.log("[home] phone push failed:", e.message));
         require("./placeLearn").tickAll().catch((e) => console.log("[places] tick failed:", e.message));
         require("./homeFeed").tickAll().catch((e) => console.log("[home] quiet note failed:", e.message));

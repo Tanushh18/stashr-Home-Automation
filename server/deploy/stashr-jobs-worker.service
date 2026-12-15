@@ -1,0 +1,22 @@
+[Unit]
+Description=Stashr 24x7 Jobs Autopilot Worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/stashr/server
+EnvironmentFile=/home/ubuntu/stashr/server/config.env
+Environment=NODE_ENV=production
+Environment=JOBS_AUTOPILOT_EXTERNAL_WORKER=true
+ExecStart=/usr/bin/node /home/ubuntu/stashr/server/workers/jobsWorker.js
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
