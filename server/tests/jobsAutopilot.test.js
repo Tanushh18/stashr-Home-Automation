@@ -746,17 +746,16 @@ describe("applications", () => {
         // …but another company on Lever is not affected
         const other = await posting({ source: "lever", ats: "lever", company: "Otherco", title: "Engineer O1", url: "https://jobs.lever.co/otherco/1", applyUrl: "https://jobs.lever.co/otherco/1/apply" });
         assert.equal((await apps.create(owner, other._id)).created, true);
-        // a CAPTCHA is yours to pass: the job waits for you and the company is not left
+        // a CAPTCHA takes the job off the list, and that site is left alone
         await JobApplication.deleteMany({ owner });
         const h1 = await posting({ source: "lever", ats: "lever", company: "Holdco", title: "Engineer H1", url: "https://jobs.lever.co/holdco/1", applyUrl: "https://jobs.lever.co/holdco/1/apply" });
         const ha = (await apps.create(owner, h1._id)).application;
         await apps.claim(owner, "w1");
-        const held = await apps.fail(owner, ha._id, "w1", { category: "captcha", message: "hCaptcha on the form" });
-        assert.equal(held.status, "needs_input");
-        assert.equal(held.waitsForYou, "captcha");
-        assert.equal(await gate.blockedReason(owner, { applyUrl: "https://jobs.lever.co/holdco/2/apply", ats: "lever" }), null);
-        assert.equal(await apps.startAssist(owner), 1);
-        assert.equal((await JobApplication.findById(ha._id).lean()).status, "ready_to_apply");
+        const gone = await apps.fail(owner, ha._id, "w1", { category: "captcha", message: "hCaptcha on the form" });
+        assert.equal(gone.status, "failed");
+        assert.ok(await gate.blockedReason(owner, { applyUrl: "https://jobs.lever.co/holdco/2/apply", ats: "lever" }));
+        await apps.removeFailed(owner);
+        assert.equal((await JobApplication.findById(ha._id).lean()).status, "withdrawn");
         // an ordinary error is still retried, and leaves nothing behind
         await JobApplication.deleteMany({ owner });
         const e1 = await posting({ source: "lever", ats: "lever", company: "Errco", title: "Engineer E1", url: "https://jobs.lever.co/errco/1", applyUrl: "https://jobs.lever.co/errco/1/apply" });

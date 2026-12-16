@@ -397,7 +397,7 @@ async function submitted(owner, id, worker, { evidence = {}, confirmed = true } 
     const to = confirmed && (ev.text || ev.applicationId || ev.kind === "url") ? "submitted" : "submission_unconfirmed";
     const coded = to !== "submitted" && CODE_TEXT.test(ev.text);
     // Never confirmed and stopped at a check only you can pass: it waits to be filled again while you are there.
-    const held = coded ? "email_code" : to !== "submitted" && /captcha|human check/i.test(ev.text) ? "captcha" : "";
+    const held = coded ? "email_code" : "";
     const res = await move(owner, id, to, "worker", { from: "submitting", extra: { waitsForYou: held, ...(coded ? { error: { category: "email_code", message: ev.text, at: new Date() } } : {}), "submission.clickedAt": new Date(), "submission.confirmedAt": to === "submitted" ? new Date() : null, "submission.evidence": ev, "submission.outcome": to === "submitted" ? "confirmed" : "unconfirmed", appliedAt: new Date(), followUpAt: new Date(Date.now() + 7 * 86400000), nextAction: to === "submitted" ? "Wait for a reply (follow up in 7 days)" : held ? "Not submitted: waits for you. Press the button on the Jobs page to type the code." : "Check the company site or your email: confirmation was not seen", "lease.worker": "", "lease.until": null }, note: to === "submitted" ? `confirmed by ${ev.kind}` : "no confirmation evidence" });
     if (to === "submitted") {
         await done.remember(owner, { company: app.company, title: app.title, location: app.location, url: app.url, ref: app._id });
@@ -429,8 +429,9 @@ const nextStepFor = (category) => NEXT_STEP[category] || `Needs your attention (
 /** The site's own wording for an emailed code, and the tablet's (jobfill.js blockers), which it sends when you are not there. */
 const CODE_TEXT = /(verification|security) code|code or link sent to your (email|phone)/i;
 
-/** Checks you can pass yourself from the Jobs page. A sign-in is not one: a password is never passed along. */
-const HOLD = ["captcha", "email_code", "mfa"];
+/** Only an emailed code is waited for. A CAPTCHA, a sign-in or two-step check takes the job off the list (your word, 16 Dec 2026). */
+const HOLD = ["email_code"];
+const GONE = ["captcha", "captcha_invisible", "mfa", "login_required", "access_denied"];
 
 /** Stopped at an emailed code but never marked as waiting. */
 const UNMARKED = { status: "submission_unconfirmed", waitsForYou: { $in: ["", null] }, $or: [{ "error.category": "email_code" }, { "submission.evidence.text": CODE_TEXT }] };
@@ -591,6 +592,9 @@ async function editAnswers(owner, id, { answers = [], remember = false, resubmit
 
 /** Applications that failed leave the list (kept as withdrawn, so the same job is not queued again). LinkedIn's failed ones too. */
 async function removeFailed(owner, now = Date.now()) {
+    // Forms still waiting at such a check from before go too.
+    const stuck = { owner, status: "needs_input", waitsForYou: { $in: GONE }, "submission.intentAt": null };
+    if (await JobApplication.exists(stuck)) await JobApplication.updateMany(stuck, { $set: { status: "failed", waitsForYou: "" } });
     // Only when there is something to remove: building the log line records it, and every minute's empty run counted as an error.
     const r = !await JobApplication.exists({ owner, status: "failed", "submission.intentAt": null }) ? {} : await JobApplication.updateMany({ owner, status: "failed", "submission.intentAt": null }, { $set: { status: "withdrawn", statusAt: new Date(now), nextAction: "Removed: it could not be filled" }, $push: { logs: { $each: [logLine("info", "removed", "Removed because it failed")], $slice: -MAX_LOGS } } });
     const li = await require("../../models/liJob").updateMany({ owner, status: "failed" }, { $set: { status: "skipped" } });
