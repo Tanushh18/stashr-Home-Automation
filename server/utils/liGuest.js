@@ -4,7 +4,7 @@
  * One request per call, never closer than MIN_GAP_MS; an answer of "too many requests" pauses all requests (longer each time).
  */
 const BASE = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search";
-const MIN_GAP_MS = 60 * 1000;
+const MIN_GAP_MS = 3 * 60 * 1000;
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
 const decode = (v) => String(v || "").replace(/<[^>]*>/g, " ")
