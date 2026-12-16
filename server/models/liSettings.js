@@ -52,6 +52,11 @@ const liSettingsSchema = new mongoose.Schema({
     profile: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },   // facts that answer questions (liSeed.DEFAULT_PROFILE merged with yours)
     nextAt: { type: Date, default: null },                // no new application before this (the random gap)
     lastSearchAt: { type: Date, default: null },
+    serverSearch: { type: Boolean, default: false },      // true: the server fills the line from LinkedIn's public search (utils/liGuest.js); the tablet only applies
+    guestAt: { type: Date, default: null },               // the server's last public search
+    guestTurn: { type: Number, default: 0 },              // even: Easy Apply search, odd: all jobs (company sites too)
+    guestPausedUntil: { type: Date, default: null },      // LinkedIn refused a request: nothing is asked before this
+    guestBackoff: { type: Number, default: 0 },           // minutes of the last pause
     searchIndex: { type: Number, default: 0 },            // which search runs next
     titleWeights: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },   // learned nightly from what was applied to / skipped by you
     learnedAvoid: { type: [String], default: [] },

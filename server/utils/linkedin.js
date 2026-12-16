@@ -40,6 +40,7 @@ const LOW_LINE = 7;                          // this many in line (or fewer): ur
 const BATCH_SIZE = 10;                       // an urgent refill goes on until this many more jobs joined the line
 const TOPUP_FROM = 0, TOPUP_TO = 24 * 60, TOPUP_LINE = 40, TOPUP_SEARCH_MS = 3 * 60 * 1000;   // any hour outside the apply window (the Hub keeps the screen at brightness 0 from 23:00 to 06:30): the idle tablet tops the line up in bulk
 const LOW_LINE_SEARCH_MS = 3 * 60 * 1000;
+const GUEST_EVERY_MS = 20 * 60 * 1000, GUEST_LOW_EVERY_MS = 5 * 60 * 1000;   // server searches: one small page at a time, day and night
 const MIN_FRUITFUL_RESULTS = 4;
 const MIN_GOOD_QUEUE = 4;
 const GOOD_MATCH_SCORE = 0.55;
@@ -593,6 +594,7 @@ async function searchesFor(owner, s) {
 }
 
 async function searchStep(owner, s, tablet, now, every) {
+    if (s.serverSearch) return { idle: "jobs are searched by the server" };
     const searches = await searchesFor(owner, s);
     if (!searches.length) return { idle: "no searches set" };
     if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < every) return { idle: "searched recently" };
@@ -613,12 +615,44 @@ async function searchStep(owner, s, tablet, now, every) {
     return { searching: pick.keywords, window };
 }
 
+/** One small server search when it is due (until TOPUP_LINE jobs wait). The tablet is not touched, so it runs with applying off too. */
+async function serverFill(owner, now = now0(), { force = false, fetchImpl } = {}) {
+    const s = await settingsOf(owner);
+    if (!s.serverSearch) return null;
+    if (s.guestPausedUntil && new Date(s.guestPausedUntil).getTime() > now) return { idle: "LinkedIn search paused" };
+    const waiting = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } });
+    const every = waiting <= LOW_LINE ? GUEST_LOW_EVERY_MS : GUEST_EVERY_MS;
+    if (!force && (waiting >= TOPUP_LINE || (s.guestAt && now - new Date(s.guestAt).getTime() < every))) return null;
+    const searches = await searchesFor(owner, s);
+    if (!searches.length) return { idle: "no searches set" };
+    if (!await automation.claim(`li-guest:${owner}:${Math.floor(now / 60000)}`)) return null;
+    const pick = pickSearch(s, searches, now);
+    const window = windowFor(s, pick);
+    const easy = (Number(s.guestTurn) || 0) % 2 === 0;
+    const r = await require("./liGuest").search({ keywords: pick.keywords, location: pick.location || "India", window, easy }, { now, ...(fetchImpl ? { fetchImpl } : {}) });
+    if (r.wait) return null;
+    if (r.blocked) {
+        const minutes = require("./liGuest").nextBackoff(Number(s.guestBackoff) || 0);
+        await LiSettings.updateOne({ owner }, { $set: { guestAt: new Date(now), guestBackoff: minutes, guestPausedUntil: new Date(now + minutes * 60000) } });
+        await runLog(owner, null, "search", `LinkedIn refused the job search (${r.blocked}): no more requests for ${minutes} minutes`, null, "warn");
+        return { blocked: r.blocked, minutes };
+    }
+    await LiSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, guestAt: new Date(now), guestTurn: (Number(s.guestTurn) || 0) + 1, guestBackoff: 0, guestPausedUntil: null } });
+    const saved = await saveFound(owner, { keywords: pick.keywords, location: pick.location || "India", window, companySite: !easy, jobs: r.jobs.map((j) => ({ ...j, easyApply: easy })) });
+    return { searched: pick.keywords, easy, ...saved };
+}
+
 /** "Search now" from the website: sends the next saved search to the tablet at once (no 25-minute wait), to see whether searching works. */
 async function searchNow(owner, now = now0()) {
     const refuse = (status, message) => Object.assign(new Error(message), { status });
     const s = await settingsOf(owner);
     const searches = await searchesFor(owner, s);
     if (!searches.length) throw refuse(400, "No searches are set. Add some under Settings.");
+    if (s.serverSearch) {
+        const r = await serverFill(owner, now, { force: true });
+        if (!r || !r.searched) throw refuse(409, "The server searched LinkedIn a moment ago or is paused. Try again later.");
+        return { searching: r.searched, location: "", window: "day" };
+    }
     const tablet = await tabletOf(owner, now);
     if (!tablet) throw refuse(409, "The tablet is offline.");
     if (tabletBusy(tablet, now)) throw refuse(409, "The tablet is busy with another job or a WhatsApp message. Try again in a few minutes.");
@@ -636,6 +670,7 @@ async function tickAll(now = now0()) {
     for (const owner of await LiSettings.distinct("owner")) {
         try {
             schedulePendingQuestionSweep(owner, now);
+            await serverFill(owner, now).catch((e) => console.log("[linkedin] server search failed:", e.message));
             const r = await tickOwner(owner, now);
             const text = r.idle ? r.idle : r.applying ? "applying" : r.searching ? `searching “${r.searching}”` : "";
             if (text && text !== "another server took it" && text !== "another server searches" && lastStatus.get(String(owner)) !== text) {
@@ -1276,4 +1311,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { whatsappInLine, splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, dailyPaceBehind, dailyPaceGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, askNext, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { serverFill, whatsappInLine, splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, dailyPaceBehind, dailyPaceGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, askNext, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
