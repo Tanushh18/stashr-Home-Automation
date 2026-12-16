@@ -211,6 +211,21 @@ function modelPrompt(field, profile, bank = [], { cloud = false } = {}) {
         (field.options && field.options.length ? `\nOptions: ${fewOptions(field.options, profile).map((o) => JSON.stringify(o)).join(", ")}` : "");
 }
 
+function payRange(rupees, options) {
+    if (!(rupees >= 100000) || !options.every((o) => /\bl\b|\bl\+|lpa|lakh|\blacs?\b/i.test(o))) return null;
+    const v = rupees / 100000;
+    const spans = options.map((o) => {
+        const n = (String(o).match(/\d+(\.\d+)?/g) || []).map(Number);
+        if (!n.length) return null;
+        if (n.length > 1) return { o, lo: n[0], hi: n[1] };
+        if (/less|within|under|below|up ?to|<|max/i.test(o)) return { o, lo: 0, hi: n[0] };
+        if (/more|above|over|\+|greater|>/i.test(o)) return { o, lo: n[0], hi: Infinity };
+        return null;
+    }).filter(Boolean).filter((x) => v >= x.lo && v <= x.hi);
+    spans.sort((a, b) => (a.hi - a.lo) - (b.hi - b.lo) || b.lo - a.lo);
+    return spans.length ? spans[0].o : null;
+}
+
 function fewOptions(options, profile = {}) {
     if (options.length <= 60) return options;
     const words = Object.values(profile).filter((v) => typeof v === "string").join(" ").toLowerCase().match(/[a-z]{4,}/g) || [];
@@ -610,6 +625,10 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
     if (rule && rule.answer !== null && rule.answer !== undefined) {
         const values = Array.isArray(rule.answer) ? rule.answer : [rule.answer];
         if (field.kind === "select" && (field.options || []).length >= MAX_OPTIONS && ["university", "degree"].includes(rule.key)) return { answer: String(values[0]), source: "seed", rule: rule.key };
+        if (/^(current|expected)_ctc$/.test(rule.key) && (field.options || []).length > 1) {
+            const range = payRange(Number(values[0]), field.options);
+            if (range) return { answer: range, source: "seed", rule: rule.key };
+        }
         for (const value of values) {
             const answer = fit(value, field);
             if (answer !== null) return { answer, source: "seed", rule: rule.key };
