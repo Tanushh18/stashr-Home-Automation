@@ -12,3 +12,9 @@ test("a key that answered 429 is not asked again at once", async () => {
     assert.ok(first > 0);
     assert.equal(calls, first);
 });
+
+test("a culture or poster page is not an apply link", async () => {
+    const { addFromLinkedIn } = require("../utils/jobs/discovery");
+    const r = await addFromLinkedIn("x", { applyUrl: "https://www.novartis.com/about/strategy/people-and-culture", company: "Novartis India" }, { settings: {}, candidate: {} });
+    assert.equal(r, null);
+});

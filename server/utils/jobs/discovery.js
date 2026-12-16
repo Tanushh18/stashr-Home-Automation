@@ -375,6 +375,8 @@ async function addManual(owner, { url, company = "", title = "", location = "", 
 // farms that LinkedIn also links to are not applied on (LinkedIn and Naukri's own Apply go through their tablet flows).
 const HIRING_SYSTEMS = /(^|\.)(greenhouse\.io|grnh\.se|recruit\.zoho\.(com|in|eu)|lever\.co|ashbyhq\.com|myworkdayjobs\.com|workdayjobs\.com|smartrecruiters\.com|icims\.com|successfactors\.(com|eu)|oraclecloud\.com|taleo\.net|eightfold\.ai|darwinbox\.(in|com)|keka\.com|freshteam\.com|zohorecruit\.(com|in)|workable\.com|recruitee\.com|teamtailor\.com|bamboohr\.com|phenompeople\.com)$/;
 const NOT_PORTALS = /(^|\.)(linkedin\.com|naukri\.com|lnkd\.in|indeed\.com|glassdoor\.[a-z.]+|instahyre\.com|hirist\.(com|tech)|foundit\.in|shine\.com|internshala\.com|wellfound\.com|cutshort\.io|google\.com|forms\.gle|bit\.ly)$/;
+const NOT_A_JOB = /\/(poster|strategy|people-and-culture|our-culture|privacy|terms|cookies?|eeo[a-z-]*|accessibility|about(-us)?)(\/|-|\.|$)/i;
+
 function isCareerPortal(host, company) {
     if (NOT_PORTALS.test(host)) return false;
     if (HIRING_SYSTEMS.test(host)) return true;
@@ -397,6 +399,9 @@ async function addFromLinkedIn(owner, j, { candidate, settings } = {}) {
     if (!clean) return null;
     const host = new URL(clean).hostname.toLowerCase();
     if (!isCareerPortal(host, j.company)) return null;
+    // A link read off the company's page that is not a job there (an "Equal Opportunity" poster, a culture page).
+    const { pathname, search } = new URL(clean);
+    if (NOT_A_JOB.test(pathname) && !/job|position|opening|vacanc|requisition/i.test(pathname + search)) return null;
     settings = settings || await settingsOf(owner);
     candidate = candidate || await candidateOf(owner);
     const location = String(j.location || "").slice(0, 200);
