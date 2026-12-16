@@ -78,10 +78,18 @@ const available = (consumer = "assistant") => PROVIDERS.filter((p) => keysOf(p, 
 const webReady = () => Boolean(process.env.GOOGLE_CSE_KEY && process.env.GOOGLE_CSE_CX);
 const clean = (q, n = 400) => String(q || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n);
 
+// A key that answered "too many requests" is left alone for a while: asking it again only fails and fills the error log
+// (6,500 of them in one evening, 16 Dec 2026).
+const resting = new WeakMap();      // per fetch (tests bring their own) -> Map("key|model" -> until)
 async function postJson(fetchImpl, url, headers, body) {
+    const who = `${headers.Authorization || headers["x-api-key"] || headers["x-goog-api-key"] || url}|${body.model || ""}`;
+    const rest = resting.get(fetchImpl) || resting.set(fetchImpl, new Map()).get(fetchImpl);
+    if ((rest.get(who) || 0) > Date.now()) throw Object.assign(new Error("The AI provider is resting this key."), { status: 502 });
     const r = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
+        // The provider says how long to wait; else a minute. Never longer than an hour.
+        if (r.status === 429) rest.set(who, Date.now() + Math.min(3600, Math.max(60, Number(r.headers?.get?.("retry-after")) || 0)) * 1000);
         require("./eventLog").record("model", `${new URL(url).hostname} answered HTTP ${r.status}`, "error");
         throw Object.assign(new Error("The AI provider rejected the request."), { status: 502 });
     }
