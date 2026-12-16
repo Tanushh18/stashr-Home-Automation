@@ -41,7 +41,7 @@ const BATCH_SIZE = 10;                       // an urgent refill goes on until t
 const TOPUP_FROM = 0, TOPUP_TO = 24 * 60, TOPUP_LINE = 40, TOPUP_SEARCH_MS = 3 * 60 * 1000;   // any hour outside the apply window (the Hub keeps the screen at brightness 0 from 23:00 to 06:30): the idle tablet tops the line up in bulk
 const LOW_LINE_SEARCH_MS = 3 * 60 * 1000;
 const EASY_LINE = 30;                         // Easy Apply jobs in line the server fills to (the company-site queue has no limit)
-const GUEST_EVERY_MS = 30 * 60 * 1000, GUEST_LOW_EVERY_MS = 10 * 60 * 1000;   // server searches: one small page at a time, day and night
+const GUEST_EVERY_MS = 4 * 60 * 1000, GUEST_LOW_EVERY_MS = 3 * 60 * 1000;   // line above LOW_LINE: 4 min; at or below it: 3 min (the request floor)   // server searches: one small page at a time, day and night
 const MIN_FRUITFUL_RESULTS = 4;
 const MIN_GOOD_QUEUE = 4;
 const GOOD_MATCH_SCORE = 0.55;
