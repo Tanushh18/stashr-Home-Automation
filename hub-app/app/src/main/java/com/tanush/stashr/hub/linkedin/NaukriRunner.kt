@@ -199,7 +199,8 @@ object NaukriRunner {
         if (box == null && options.isEmpty()) return false
         val field = JSONObject().put("label", question).put("kind", kind).put("options", JSONArray(options)).put("required", true).put("value", "")
         li("question ${round + 1}: $question ${if (options.isNotEmpty()) options.toString() else "($kind)"}")
-        val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/answers", JSONObject().put("jobId", jobId).put("page", "chat ${round + 1}").put("fields", JSONArray().put(field))) }
+        com.tanush.stashr.hub.core.TabletLock.holdForm()
+                val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/answers", JSONObject().put("jobId", jobId).put("page", "chat ${round + 1}").put("fields", JSONArray().put(field)).put("waitMs", LinkedInRunner.ANSWER_WAIT_MS)) }
         val missing = r.optJSONArray("missing")
         if (missing != null && missing.length() > 0) throw LinkedInRunner.Stop("needs_answer: ${missing.optString(0).take(160)}")
         val answer = r.optJSONArray("answers")?.optJSONObject(0)?.optString("answer").orEmpty()

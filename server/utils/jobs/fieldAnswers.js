@@ -208,8 +208,10 @@ const out = (f, o) => ({ key: f.key, label: String(f.label || "").slice(0, 300),
  * @param complete injectable model call (tests); defaults to the server's providers through liBrain
  */
 /** brain.answerField, giving up on the models when the form's time is used up (saved answers and rules still apply). */
-async function withinBudget(field, opts, deadline) {
+async function withinBudget(field, opts, deadline, longWait) {
     const left = deadline - Date.now();
+    // The tablet keeps the page open: the local models get the time, less what Groq needs after them.
+    if (longWait) opts = { ...opts, localMs: Math.max(0, left - 30000) };
     if (left <= 0) return brain.answerField(field, { ...opts, complete: noModel });
     let timer;
     const late = new Promise((resolve) => { timer = setTimeout(resolve, left, "late"); });
@@ -225,7 +227,7 @@ async function withinBudget(field, opts, deadline) {
 const AI_BUDGET_MS = (Number(process.env.JOBS_AI_BUDGET_MS) || 15) * 1000;
 const noModel = async () => null;
 
-async function answerFields(owner, { fields = [], job = {}, settings = {}, complete, remember = true, aiBudgetMs = AI_BUDGET_MS, overrides = [] } = {}) {
+async function answerFields(owner, { fields = [], job = {}, settings = {}, complete, remember = true, aiBudgetMs = AI_BUDGET_MS, overrides = [], longWait = false } = {}) {
     const same = (a) => String(a || "").replace(/\s+/g, " ").replace(/\*/g, "").trim().toLowerCase();
     const mine = new Map((overrides || []).map((o) => [same(o.label), o.value]));
     const deadline = Date.now() + aiBudgetMs;
@@ -305,7 +307,7 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         // Everything else: the shared answer model (bank -> rules -> AI, never personal guesses).
         const bf = { label: f.label, kind: brainKind(f), options: f.options, required: f.required, value: f.value };
         let r;
-        try { r = await withinBudget(bf, { profile, bank, complete, consensus: true, job, stories: true }, deadline); }
+        try { r = await withinBudget(bf, { profile, bank, complete, consensus: true, job, stories: true }, deadline, longWait); }
         catch (e) { r = { skip: true, discard: true, reason: `Answer model failed: ${e.message}` }; }
         if (category === "legal" && r && !r.skip && !BANK_SOURCES.has(r.source)) r = { skip: true, discard: true, reason: "Legal declarations are answered only from your own saved answers." };
         if (r && !r.skip && r.answer !== undefined && r.answer !== null) {

@@ -965,9 +965,11 @@ async function mapLimit(items, limit, fn) {
 }
 
 /** The answers for one page of a form. -> { answers: [{ i, answer }], missing: [label] } and, when something is missing, the job waits. */
-const ANSWER_WAIT_MS = 45 * 1000;   // the tablet gives up at 60 s; the check of the answers runs after this
+const ANSWER_WAIT_MS = 45 * 1000;   // an older Hub gives up at 60 s; the check of the answers runs after this
+// A newer Hub says how long it keeps the page open: the local models get that time, then Groq, and only then the question waits.
+const waitFor = (ms) => Math.max(ANSWER_WAIT_MS, Math.min(210 * 1000, (Number(ms) || 0) - 60 * 1000));
 
-async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = {}) {
+async function answerPage(owner, jobId, { page = "", fields = [], waitMs = 0 } = {}, opts = {}) {
     const { complete } = opts;
     const job = await LiJob.findOne({ _id: jobId, owner });
     if (!job) { const e = new Error("Unknown job"); e.status = 404; throw e; }
@@ -980,12 +982,12 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = 
     const prepared = fields.slice(0, 40).map((raw) => { const f = raw || {}; return { label: String(f.label || "").slice(0, 400), kind: ["text", "number", "choice", "select", "check", "multi"].includes(f.kind) ? f.kind : "text", options: Array.isArray(f.options) ? f.options.slice(0, 500).map(String) : [], required: f.required !== false, value: String(f.value || "").slice(0, 300) }; });
     // The form stays open on the tablet for 60 s: what the models (Groq, then the local one) have not answered by ANSWER_WAIT_MS is
     // left pending, the job waits in line, and it is applied again (found by title and company) once the answer is there.
-    const until = Date.now() + (opts.waitMs || ANSWER_WAIT_MS);
+    const until = Date.now() + (opts.waitMs || waitFor(waitMs));
     const inTime = (work) => new Promise((resolve, reject) => {
         const t = setTimeout(() => resolve({ pending: true }), Math.max(0, until - Date.now()));
         work.then(resolve, reject).finally(() => clearTimeout(t));
     });
-    const results = await mapLimit(prepared, 4, (field) => inTime(brain.answerField(field, { profile, bank, complete })));
+    const results = await mapLimit(prepared, 4, (field) => inTime(brain.answerField(field, { profile, bank, complete, localMs: waitMs ? Math.max(0, until - Date.now() - 30000) : undefined })));
     // The local models read the page of answers once more against your facts; an answer they call wrong is left for you, not sent.
     try {
         const v = await brain.verifyAnswers(prepared.map((f, i) => ({ label: f.label, value: results[i] && !results[i].skip && !results[i].pending ? results[i].answer : "" })), profile);

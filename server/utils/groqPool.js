@@ -78,6 +78,13 @@ function keysFor(service, env = process.env) {
     return shareOf(envKeys(env)).filter((k) => allowedFor(keyId(k), service));
 }
 
+/** The keys outside this service's share that it may fall back on when its own fail. */
+function spillFor(service, env = process.env) {
+    if (blockedReason(service)) return [];
+    const all = envKeys(env), own = new Set(shareOf(all));
+    return all.filter((k) => !own.has(k) && allowedFor(keyId(k), service));
+}
+
 /** A service wanted Groq and found nothing it may use (off, over its limit, no key): shown as "blocked" on the page. */
 function noteBlocked(service) { bucket(service).blocked++; persist(service, { blocked: 1 }); }
 
@@ -201,4 +208,4 @@ function start() {
 const reset = () => { cfg = { assign: {}, limits: {} }; usage.clear(); pending.clear(); };
 const setConfig = (c) => { cfg = { assign: (c && c.assign) || {}, limits: (c && c.limits) || {} }; };
 
-module.exports = { shareOf, SERVICES, envKeys, keyId, keysFor, noteBlocked, allowedFor, blockedReason, record, load, update, snapshot, history, start, flush, reset, setConfig };
+module.exports = { shareOf, SERVICES, envKeys, keyId, keysFor, spillFor, noteBlocked, allowedFor, blockedReason, record, load, update, snapshot, history, start, flush, reset, setConfig };

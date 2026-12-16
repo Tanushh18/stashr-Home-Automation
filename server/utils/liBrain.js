@@ -567,7 +567,7 @@ function visaAbroad(field, job) {
     return answer === null || answer === undefined ? null : { answer, source: "seed", rule: sponsor ? "sponsorship_abroad" : "authorised_abroad" };
 }
 
-async function rawAnswer(field, { profile, bank, complete, consensus = false, job, stories = false } = {}) {
+async function rawAnswer(field, { profile, bank, complete, consensus = false, job, stories = false, localMs } = {}) {
     const n = norm(field.label);
     if (!n) return { skip: true };
 
@@ -682,7 +682,7 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
 
     if (!complete) {
         // LinkedIn's page waits less than a company form, so its local check is shorter.
-        const one = await askAll(field, profile, bank || [], { localMs: consensus ? 150000 : 90000 });
+        const one = await askAll(field, profile, bank || [], { localMs: localMs ?? (consensus ? 150000 : 90000) });
         if (one) return { answer: one.answer, source: "llm", provider: one.provider };
         const none = notInResume(field, profile);
         if (none) return none;

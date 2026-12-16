@@ -657,7 +657,7 @@ wroute("heartbeat", async (req, owner, id, worker) => ({ ok: await apps.heartbea
 wroute("answers", async (req, owner, id, worker, b) => {
     const a = await apps.leased(owner, id, worker);
     const s = await discovery.settingsOf(owner);
-    const r = await fieldAnswers.answerFields(owner, { fields: Array.isArray(b.fields) ? b.fields : [], job: { title: a.title, company: a.company, country: a.country, location: a.location, description: a.posting ? ((await JobPosting.findById(a.posting).select("description").lean()) || {}).description : "" }, overrides: a.overrides, settings: s });
+    const r = await fieldAnswers.answerFields(owner, { fields: Array.isArray(b.fields) ? b.fields : [], job: { title: a.title, company: a.company, country: a.country, location: a.location, description: a.posting ? ((await JobPosting.findById(a.posting).select("description").lean()) || {}).description : "" }, overrides: a.overrides, settings: s, ...(Number(b.waitMs) ? { aiBudgetMs: Math.min(210000, Math.max(15000, Number(b.waitMs) - 60000)), longWait: true } : {}) });
     await apps.keepAnswers(a, r.answers);
     // The models try first, in the background; only what they cannot answer is put to you (askNext, at the end of the sweep).
     // The slow ones are parked: the local models answer them in the background while the tablet goes on to the next form.

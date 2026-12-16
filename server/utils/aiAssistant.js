@@ -18,7 +18,7 @@ const PROVIDERS = [
 ];
 // The friend's answers never come from a model tuned on your answers: a plain one.
 const friendModel = () => process.env.FRIEND_LOCAL_MODEL || "qwen2.5:3b-instruct";
-const ANSWER_TIMEOUT = 45000;      // a form answer: a local model slower than this hands the question to Groq
+const ANSWER_TIMEOUT = 90000;      // a form answer: a local model slower than this hands the question to Groq (the form stays open)
 const LOCAL_TIMEOUT = 240000;      // a small model on the server's CPU is slower than the cloud ones
 
 let localTagsCache = { at: 0, base: "", models: [] };
@@ -68,11 +68,12 @@ function keysOf(def, consumer = "assistant") {
 const turn = new Map();
 function keyOrder(def, consumer = "assistant") {
     const ks = keysOf(def, consumer);
-    if (ks.length < 2) return ks;
+    if (ks.length < 2 && def.id !== "groq") return ks;
     const slot = `${def.id}|${consumer}`;
     const i = (turn.get(slot) || 0) % ks.length;
     turn.set(slot, i + 1);
-    return [...ks.slice(i), ...ks.slice(0, i)];
+    // Groq: every key of this service's share first, then (one failed) the other keys, so all of them back each other up.
+    return [...ks.slice(i), ...ks.slice(0, i), ...(def.id === "groq" ? require("./groqPool").spillFor(consumer) : [])];
 }
 const available = (consumer = "assistant") => PROVIDERS.filter((p) => keysOf(p, consumer).length).map((p) => ({ id: p.id, label: p.label, model: p.model(), keys: keysOf(p, consumer).length }));
 const webReady = () => Boolean(process.env.GOOGLE_CSE_KEY && process.env.GOOGLE_CSE_CX);

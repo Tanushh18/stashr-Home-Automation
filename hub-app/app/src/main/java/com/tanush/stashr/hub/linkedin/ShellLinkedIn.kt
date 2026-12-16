@@ -44,14 +44,14 @@ class ShellLinkedIn : BroadcastReceiver() {
 }
 
 class ApiBackend(private val api: Api) : LinkedInRunner.Backend {
-    override fun post(path: String, body: JSONObject): JSONObject = api.post(path, body, timeoutMs = 60_000)
+    override fun post(path: String, body: JSONObject): JSONObject = api.post(path, body, timeoutMs = if (path.endsWith("/answers")) LinkedInRunner.ANSWER_WAIT_MS + 30_000 else 60_000)
 }
 
 private class TestBackend(private val base: String, private val token: String) : LinkedInRunner.Backend {
     override fun post(path: String, body: JSONObject): JSONObject {
         val c = URL(base + path).openConnection() as HttpURLConnection
         try {
-            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 15_000; c.readTimeout = 60_000
+            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 15_000; c.readTimeout = 300_000
             c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("Authorization", "Bearer $token")
             c.outputStream.use { it.write(body.toString().toByteArray()) }
             val text = (if (c.responseCode in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: "{}"

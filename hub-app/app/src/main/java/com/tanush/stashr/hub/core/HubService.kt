@@ -349,12 +349,12 @@ class HubService : LifecycleService() {
 
     private suspend fun linkedInGuarded(run: suspend () -> String): String {
         val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + linkedInThread).async { run() }
-        val r = kotlinx.coroutines.withTimeoutOrNull(570_000L) { job.await() }
+        val r = kotlinx.coroutines.withTimeoutOrNull(1_140_000L) { job.await() }
         if (r != null) return r
         job.cancel()
         com.tanush.stashr.hub.core.TabletLock.releaseLinkedIn()
         try { startActivity(Intent(this, com.tanush.stashr.hub.ui.DashboardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
-        return "failed: The run did not finish in 9 minutes and was stopped"
+        return "failed: The run did not finish in 19 minutes and was stopped"
     }
 
     private fun handle(c: JSONObject) {

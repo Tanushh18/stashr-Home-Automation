@@ -517,7 +517,7 @@ router.post("/home/agent/linkedin/answers", agentLimiter, agentAuth, async (req,
     try {
         const b = req.body || {};
         if (!validId(b.jobId)) return res.status(400).json({ error: "Bad job id." });
-        res.json(await li.answerPage(req.device.owner, b.jobId, { page: String(b.page || "").slice(0, 60), fields: Array.isArray(b.fields) ? b.fields : [] }));
+        res.json(await li.answerPage(req.device.owner, b.jobId, { page: String(b.page || "").slice(0, 60), fields: Array.isArray(b.fields) ? b.fields : [], waitMs: b.waitMs }));
     } catch (e) { fail(res, e, "Could not answer the form."); }
 });
 router.post("/home/agent/linkedin/event", agentLimiter, agentAuth, async (req, res) => {

@@ -22,7 +22,7 @@ const LINKEDIN_COMMANDS = new Set(["li_search", "li_apply", "nk_search", "nk_app
 const HEAVY = new Set(["send_wa", "send_whatsapp", "li_search", "li_apply", "nk_search", "nk_apply", "visual_form_test", "job_apply"]);
 const WARMUP_MS = 60 * 1000;
 const AWAY_MS = 3 * 60 * 1000;                  // offline this long (or more) = "came back": WARMUP_MS before screen jobs
-const HEAVY_STUCK_MS = 10 * 60 * 1000;
+const HEAVY_STUCK_MS = 20 * 60 * 1000;    // longer than the longest run on the tablet (a form waiting for a model)
 /** 0 = reminders/tasks; 1 = LinkedIn/Naukri; 2 = routine WhatsApp sender. */
 function priorityOfCommand(command) {
     const explicit = Number(command && command.priority);

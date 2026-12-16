@@ -41,7 +41,8 @@ object LinkedInRunner {
         try { withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/log", JSONObject().put("jobId", jobId).put("lines", arr)) } } catch (e: Exception) { Log.w(TAG, "log not sent: ${e.message}") }
         runLines.clear()
     }
-    private const val RUN_MS = 8 * 60_000L
+    private const val RUN_MS = 17 * 60_000L
+    const val ANSWER_WAIT_MS = 270_000          // the form stays open this long for the models
 
     /** Where the runner reports. The app's own server normally; the adb test receiver can point it at a test server. */
     interface Backend { fun post(path: String, body: JSONObject): JSONObject }
@@ -105,6 +106,7 @@ object LinkedInRunner {
                 runLines.clear(); runStep = "start"
                 val one = JSONObject().put("jobId", jobId).put("title", card.title).put("company", card.company).put("submit", submit).put("opened", true).put("url", "-")
                 val result = applyRun(ctx, one, backend, inRun = true)
+                TabletLock.formDone()
                 sendLog(backend, jobId, result)
                 withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/outcome", JSONObject().put("jobId", jobId).put("message", result).put("submit", submit)) }
                 if (result.startsWith("applied") || result.startsWith("ready")) { applied++; break }   // one application a run: Stashr picks the pause before the next
@@ -372,7 +374,8 @@ object LinkedInRunner {
     private suspend fun fillFields(fields: List<LiScreen.Field>, jobId: String, page: String, backend: Backend) {
         val arr = JSONArray()
         for (f in fields) arr.put(JSONObject().put("label", f.label).put("kind", f.kind).put("options", JSONArray(f.options)).put("required", f.required || f.label in forceRequired).put("value", f.value))
-        val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/answers", JSONObject().put("jobId", jobId).put("page", page).put("fields", arr)) }
+        TabletLock.holdForm()
+        val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/answers", JSONObject().put("jobId", jobId).put("page", page).put("fields", arr).put("waitMs", ANSWER_WAIT_MS)) }
         val missing = r.optJSONArray("missing")
         if (missing != null && missing.length() > 0) throw NeedsAnswer((0 until missing.length()).joinToString("; ") { missing.getString(it) }.take(180))
         val answers = r.optJSONArray("answers") ?: JSONArray()
@@ -551,7 +554,7 @@ object LinkedInRunner {
         }
     }
 
-    internal fun checkYield() { if (TabletLock.whatsappWants()) throw Yield() }
+    internal fun checkYield() { if (TabletLock.mustYield()) throw Yield() }
 
     internal suspend fun waitFor(ms: Long, ok: () -> Boolean): Boolean {
         val until = System.currentTimeMillis() + ms

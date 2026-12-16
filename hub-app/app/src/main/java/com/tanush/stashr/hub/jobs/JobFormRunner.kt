@@ -54,7 +54,8 @@ import kotlin.coroutines.resume
  */
 object JobFormRunner {
     private const val TAG = "StashrJobs"
-    private const val RUN_MS = 13 * 60_000L
+    private const val RUN_MS = 18 * 60_000L
+    private const val ANSWER_WAIT_MS = 270_000      // the form stays open this long for the models
     /** Nothing moving for this long (no field, step, page or server answer): the form is given up and the next one gets the tablet. */
     private const val STALL_MS = 90_000L
     private class Stalled : Exception("stalled")
@@ -143,7 +144,7 @@ object JobFormRunner {
         try { withContext(Dispatchers.IO) { api.post("/jobs/worker/applications/$id/fail", JSONObject().put("category", category).put("message", message.take(400)).put("retry", retry)) } } catch (e: Exception) { }
     }
 
-    internal fun checkYield() { if (TabletLock.whatsappWants()) throw Yield() }
+    internal fun checkYield() { if (TabletLock.mustYield()) throw Yield() }
 
     private class Resume(val bytes: ByteArray, val name: String, val mime: String, val sha: String) {
         val b64: String by lazy { Base64.encodeToString(bytes, Base64.NO_WRAP) }
@@ -297,8 +298,14 @@ object JobFormRunner {
         /* ───────── the server ───────── */
         suspend fun post(path: String, body: JSONObject): JSONObject {
             moved()
-            // The server answers /answers within 40 s (slow questions are parked there), so a minute means it is not coming.
-            val r = withContext(Dispatchers.IO) { api.post("/jobs/worker/applications/$id/$path", body, timeoutMs = if (path == "answers") 60_000 else 30_000) }
+            // /answers waits for the models (the page stays open); slow ones are parked by the server before this gives up.
+            val asking = path == "answers"
+            if (asking) { TabletLock.holdForm(); body.put("waitMs", ANSWER_WAIT_MS) }
+            val r = coroutineScope {
+                val alive = launch { while (true) { delay(20_000); moved() } }      // waiting for a model is not a stuck form
+                try { withContext(Dispatchers.IO) { api.post("/jobs/worker/applications/$id/$path", body, timeoutMs = if (asking) ANSWER_WAIT_MS + 30_000 else 30_000) } }
+                finally { alive.cancel() }
+            }
             moved()
             return r
         }
