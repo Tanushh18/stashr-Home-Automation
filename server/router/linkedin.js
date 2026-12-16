@@ -330,6 +330,10 @@ router.put("/linkedin/company-settings", authenticate, writeLimiter, async (req,
         if (typeof b.on === "boolean") set.companyOn = b.on;
         if (b.dailyLimit !== undefined) set.companyDailyLimit = clampNum(b.dailyLimit, 1, 100, 100);
         for (const [k, to] of [["from", "companyFrom"], ["to", "companyTo"]]) if (/^([01]\d|2[0-3]):[0-5]\d$/.test(b[k] || "")) set[to] = b[k];
+        if (set.companyFrom || set.companyTo) {
+            const why = await require("../utils/dayWindows").clashAfter(req.rootUser._id, { company: { from: set.companyFrom, to: set.companyTo } });
+            if (why) return res.status(400).json({ error: why });
+        }
         for (const k of ["ratioCompany", "ratioEasy"]) if (b[k] !== undefined) set[k] = clampNum(b[k], 1, 20, 1);
         if (typeof b.autoConsent === "boolean") set.autoAcceptPrivacyConsent = b.autoConsent;
         if (typeof b.autoSubmit === "boolean") Object.assign(set, { mode: b.autoSubmit ? "auto" : "assisted", autoSubmitEnabled: b.autoSubmit });
@@ -348,6 +352,10 @@ router.put("/linkedin/settings", authenticate, writeLimiter, async (req, res) =>
         if (set.gapMin !== undefined && set.gapMax !== undefined && set.gapMax < set.gapMin) set.gapMax = set.gapMin;
         if (b.minScore !== undefined) set.minScore = clampNum(b.minScore, 0, 1, 0.25);
         for (const k of ["from", "to", "learnAt"]) if (b[k] !== undefined) { if (!okTime(b[k])) return res.status(400).json({ error: `${k} must be a time like 09:30.` }); set[k] = b[k]; }
+        if (set.from || set.to) {
+            const why = await require("../utils/dayWindows").clashAfter(req.rootUser._id, { easy: { from: set.from, to: set.to } });
+            if (why) return res.status(400).json({ error: why });
+        }
         // One job role per search: a combined "A" OR "B" query is split here, so it never reaches LinkedIn as one long query.
         if (Array.isArray(b.searches)) set.searches = li.splitSearches(b.searches.slice(0, 60).filter((x) => x && typeof x === "object").map((x) => ({ keywords: String(x.keywords || "").trim().slice(0, 600), location: String(x.location || "").trim().slice(0, 80), on: x.on !== false }))).slice(0, 60);
         if (Array.isArray(b.avoid)) set.avoid = b.avoid.slice(0, 40).map((w) => String(w).trim().toLowerCase().slice(0, 40)).filter(Boolean);

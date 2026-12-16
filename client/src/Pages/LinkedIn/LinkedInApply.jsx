@@ -366,9 +366,7 @@ export default function LinkedInApply() {
           <CountTile label="Easy Apply (LinkedIn): today" value={number(n.easyToday)} tone="is-success" />
           <CountTile label="Company forms: lifetime" value={number(n.company)} note={n.unconfirmed ? `${n.unconfirmed} more not confirmed (see Apply yourself)` : ""} />
           <CountTile label="Company forms: today" value={number(n.companyToday)} tone="is-success" />
-          <CountTile label="Queue: LinkedIn pipeline" value={number(n.easyQueue)} />
           <CountTile label="Queue: company forms" value={number(n.companyQueue)} />
-          <CountTile label="Queue: combined" value={number(n.queueTotal)} />
           <CountTile label={n.countsSince ? "Errors since reset" : "Errors today"} value={number(n.errors)} tone={n.errors ? "is-active" : ""} />
           <CountTile label={n.countsSince ? "Company forms failed since reset" : "Company forms failed today"} value={number(n.failedForms)} tone={n.failedForms ? "is-active" : ""} />
         </div>
@@ -397,7 +395,6 @@ export default function LinkedInApply() {
       </> : null}
 
       {tab === "easy" ? <>
-        <p className="wa-muted">{number(n.easyQueue)} in queue.</p>
         <Applied type="easy" title="Easy Apply: applied" />
       </> : null}
 

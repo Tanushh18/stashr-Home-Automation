@@ -481,7 +481,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const applicationsLeft = Math.max(1, dailyLimit - done);
     const minutesLeft = windowRemainingMinutes(s, local.minutes);
     let inGap = Boolean(s.nextAt && new Date(s.nextAt).getTime() > now);
-    if (inGap && dailyPaceBehind(s, done, local.minutes)) {
+    if (inGap && !s.easyBrowse && dailyPaceBehind(s, done, local.minutes)) {
         await LiSettings.updateOne({ owner }, { $set: { nextAt: null } });
         s.nextAt = null;
         inGap = false;
@@ -732,19 +732,32 @@ async function outcome(owner, { jobId, message = "", submit = true } = {}, now =
     if (!job) return false;
     await onAck({ owner, commands: [{ id: job.commandId, type: "li_apply", args: { submit } }] }, { id: job.commandId, ok: true, message: String(message).slice(0, 600) }, now);
     const s = await settingsOf(owner);
-    if (/^applied:/.test(message)) await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + (Math.max(1, s.gapMin || 1) + Math.random() * Math.max(0, (s.gapMax || 2) - (s.gapMin || 1))) * 60000) } });
+    if (/^applied:/.test(message)) {
+        const local = automation.localParts(now, s.timezone);
+        const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: "applied" });
+        const gap = browseGap(windowRemainingMinutes(s, local.minutes), (Number(s.dailyLimit) || 15) - done, s.gapMin);
+        await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + gap * 60000) } });
+    }
     return true;
+}
+
+/** Minutes to the next application: the time left shared over the applications left, then 50% to 150% of that at random, so no two
+ *  gaps are alike. At least gapMin (1) and at most 30 minutes. */
+function browseGap(minutesLeft, applicationsLeft, gapMin = 1, random = Math.random) {
+    const share = Math.max(0, minutesLeft) / Math.max(1, applicationsLeft);
+    return Math.min(30, Math.max(Math.max(1, Number(gapMin) || 1), share * (0.5 + random())));
 }
 
 /** Sends the tablet to search the next role and apply to what matches. */
 async function browseStep(owner, s, tablet, now) {
     const searches = await searchesFor(owner, s);
     if (!searches.length) return { idle: "no searches set" };
-    const pick = pickSearch(s, searches, now);
+    // Every role in turn, so each one is looked at; none is rested.
+    const pick = searches[(Number(s.searchIndex) || 0) % searches.length];
     if (!await automation.claim(`li-browse:${owner}:${Math.floor(now / 60000)}`)) return { idle: "another server searches" };
     const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "India", window: "week", browse: true, submit: s.submit === true });
     if (!entry) return { idle: "the tablet's queue is full" };
-    await LiSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, lastSearchAt: new Date(now) } });
+    await LiSettings.updateOne({ owner }, { $set: { searchIndex: (Number(s.searchIndex) || 0) + 1, lastSearchAt: new Date(now) } });
     return { searching: pick.keywords };
 }
 
@@ -1417,4 +1430,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { consider, outcome, jdYears, serverFill, whatsappInLine, splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, dailyPaceBehind, dailyPaceGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, askNext, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { browseGap, consider, outcome, jdYears, serverFill, whatsappInLine, splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, dailyPaceBehind, dailyPaceGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, askNext, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

@@ -156,6 +156,10 @@ router.put("/wa/settings", authenticate, writeLimiter, async (req, res) => {
         if (b.gapMin !== undefined) set.gapMin = clamp(b.gapMin, 1, 120, 6);
         if (b.gapMax !== undefined) set.gapMax = clamp(b.gapMax, 1, 240, 12);
         for (const k of ["from", "to"]) if (b[k] !== undefined) { if (!automation.okTime(b[k])) return res.status(400).json({ error: `"${k}" must be a time like 10:00.` }); set[k] = b[k]; }
+        if (set.from || set.to) {
+            const why = await require("../utils/dayWindows").clashAfter(owner, { whatsapp: { from: set.from, to: set.to } });
+            if (why) return res.status(400).json({ error: why });
+        }
         const cur = await sender.settingsOf(owner);
         const next = { ...cur, ...set };
         if (next.splitMax < next.splitMin) return res.status(400).json({ error: "The highest Business share must not be lower than the lowest." });
