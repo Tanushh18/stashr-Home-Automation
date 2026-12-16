@@ -876,6 +876,12 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = 
 /** A step the tablet reports (opened, page 2/4, pressed Next, submitted...). */
 async function tabletEvent(owner, jobId, { step, note } = {}) {
     if (!mongoose.isValidObjectId(jobId)) return false;
+    // The job's own link, copied from the tablet's ⋮ → Share menu: kept so a later apply can open the job directly.
+    if (step === "link") {
+        const u = cleanJobUrl(note);
+        if (u) await LiJob.updateOne({ _id: jobId, owner, $or: [{ jobUrl: "" }, { jobUrl: null }, { jobUrl: { $exists: false } }] }, { $set: { jobUrl: u } });
+        return Boolean(u);
+    }
     const r = await LiJob.updateOne({ _id: jobId, owner }, { $push: { events: { $each: [event(step || "step", note || "")], $slice: -MAX_EVENTS } } });
     return r.matchedCount > 0;
 }

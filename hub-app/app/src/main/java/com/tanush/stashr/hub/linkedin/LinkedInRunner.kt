@@ -138,6 +138,8 @@ object LinkedInRunner {
                 LiScreen.press(card.titleNode); delay(3_000)
             }
             ev("opened", "Opened “$title” at $company")
+            // The job's own link, from its ⋮ menu → Share → Copy link. Only looked for once per job; nothing is applied here.
+            if (args.optString("url").isEmpty()) captureLink(ctx)?.let { ev("link", it) }
 
             // 2. The job's sheet: Easy Apply, already applied, or the company's own website.
             val start = System.currentTimeMillis()
@@ -474,6 +476,26 @@ object LinkedInRunner {
         svc.back(); delay(1_500)
         if (chrome()) nodes().firstOrNull { LiScreen.desc(it).equals("Close tab", true) }?.let { LiScreen.press(it); delay(1_000) }
         return link
+    }
+
+    /** ⋮ → Share → Copy link on the open job, then the copied text. Returns a LinkedIn job link, or null. Never applies. */
+    private suspend fun captureLink(ctx: Context): String? {
+        val linkRe = Regex("https://(?:www\\.)?linkedin\\.com/jobs/view/\\d{6,15}[^\\s\"<>]*")
+        return try {
+            val more = LiScreen.everything().firstOrNull { LiScreen.desc(it).matches(Regex("(?i)more( options| actions)?")) || LiScreen.txt(it).matches(Regex("(?i)more( options| actions)?")) } ?: return null
+            LiScreen.press(more); delay(1_200)
+            val share = LiScreen.everything().firstOrNull { LiScreen.desc(it).matches(Regex("(?i)share( job| this job)?")) || LiScreen.txt(it).matches(Regex("(?i)share( job| this job)?")) } ?: return null
+            LiScreen.press(share); delay(1_500)
+            val copy = LiScreen.everything().firstOrNull { LiScreen.desc(it).matches(Regex("(?i)copy link")) || LiScreen.txt(it).matches(Regex("(?i)copy link")) }
+            if (copy != null) { LiScreen.press(copy); delay(1_000) }
+            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+            val onScreen = LiScreen.everything().map { LiScreen.txt(it) + " " + LiScreen.desc(it) }.joinToString(" ")
+            val found = linkRe.find(clip) ?: linkRe.find(onScreen)
+            // Close a sheet that is still open (never back out of the job itself: the sheet is the only thing above it).
+            if (LiScreen.everything().any { LiScreen.txt(it).equals("Copy link", true) }) LiScreen.svc()?.back()
+            found?.value?.let { Regex("/jobs/view/(\\d{6,15})").find(it)?.groupValues?.get(1) }?.let { "https://www.linkedin.com/jobs/view/$it/" }
+        } catch (_: Exception) { null }
     }
 
     /** Opens the job by its link. True only when the page shows this title and company; anything else falls back to the search. */
