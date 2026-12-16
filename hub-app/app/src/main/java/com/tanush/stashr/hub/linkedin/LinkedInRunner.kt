@@ -97,8 +97,10 @@ object LinkedInRunner {
         for ((k, c) in found) {
             if (taken >= 15 || System.currentTimeMillis() - t0 > 180_000) break
             checkYield()
-            val card = LiScreen.cards().firstOrNull { it.title == c.title && it.company == c.company } ?: continue
-            LiScreen.press(card.titleNode); delay(2_500)
+            val card = LiScreen.cards().firstOrNull { it.title == c.title && it.company == c.company }
+            if (card == null) { lw("link: card not on screen: ${c.title}"); continue }
+            if (!LiScreen.press(card.titleNode)) lw("link: card press failed: ${c.title}")
+            delay(2_500)
             captureLink(ctx)?.let { links[k] = it }
             taken++
             LiScreen.svc()?.back(); delay(1_800)
@@ -496,9 +498,18 @@ object LinkedInRunner {
     /** ⋮ → Share → Copy link on the open job, then the copied text. Returns a LinkedIn job link, or null. Never applies. */
     private suspend fun captureLink(ctx: Context): String? {
         return try {
-            val more = LiScreen.everything().firstOrNull { LiScreen.desc(it).matches(Regex("(?i)more( options| actions)?")) || LiScreen.txt(it).matches(Regex("(?i)more( options| actions)?")) } ?: return null
+            // The job's own ⋮ and Share are the top-right ones on screen: a search list also has a ⋮ and Share per card, lower down.
+            fun topRight(words: Regex): AccessibilityNodeInfo? = LiScreen.everything()
+                .filter { it.isVisibleToUser && (words.matches(LiScreen.desc(it)) || words.matches(LiScreen.txt(it))) }
+                .sortedWith(compareBy({ LiScreen.bounds(it).top }, { -LiScreen.bounds(it).right }))
+                .firstOrNull()
+            val moreRe = Regex("(?i)more( options| actions)?")
+            val shareRe = Regex("(?i)share( job| this job)?")
+            val more = topRight(moreRe)
+            if (more == null) { lw("link: no ⋮ on screen; screen: ${LiScreen.summary(14)}"); return null }
             LiScreen.press(more); delay(1_200)
-            val share = LiScreen.everything().firstOrNull { LiScreen.desc(it).matches(Regex("(?i)share( job| this job)?")) || LiScreen.txt(it).matches(Regex("(?i)share( job| this job)?")) } ?: return null
+            val share = topRight(shareRe)
+            if (share == null) { lw("link: no Share in ⋮ menu; screen: ${LiScreen.summary(14)}"); LiScreen.svc()?.back(); return null }
             LiScreen.press(share); delay(1_500)
             // Android's share sheet shows the link at its top (sometimes only after a moment): read it there, up to 8 s.
             val idRe = Regex("linkedin\\.com/jobs/view/(\\d{6,15})")
@@ -511,9 +522,10 @@ object LinkedInRunner {
                 id = idRe.find(shown)?.groupValues?.get(1) ?: idRe.find(clip)?.groupValues?.get(1)
                 if (id == null) delay(1_000)
             }
+            if (id == null) lw("link: share sheet had no job URL; screen: ${LiScreen.summary(14)}")
             // Close the share sheet and go back to the job (Back from the sheet is enough; the job stays open under it).
             LiScreen.svc()?.back(); delay(800)
-            if (LiScreen.everything().any { LiScreen.txt(it).equals("Copy link", true) }) LiScreen.svc()?.back()
+            if (LiScreen.everything().any { LiScreen.txt(it).equals("Copy link", true) || LiScreen.txt(it).equals("Copy URL", true) }) LiScreen.svc()?.back()
             id?.let { "https://www.linkedin.com/jobs/view/$it/" }
         } catch (_: Exception) { null }
     }
