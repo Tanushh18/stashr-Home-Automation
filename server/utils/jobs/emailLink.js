@@ -74,6 +74,7 @@ async function followUps(owner, now = Date.now()) {
     const due = await JobApplication.find({ owner, status: { $in: ["submitted", "submission_unconfirmed"] }, followUpAt: { $lte: new Date(now) } }).select("_id company title status").limit(20).lean();
     let made = 0;
     for (const a of due) {
+        if (require("../tenant").isFriend()) { await JobApplication.updateOne({ _id: a._id }, { $set: { followUpAt: null } }); continue; }   // reminders are yours only
         const id = await createJobReminder(owner, a, { dueAt: now + 5 * 60000, title: `Follow up: ${a.title} at ${a.company}`, text: a.status === "submission_unconfirmed" ? `Check whether your application to ${a.company} (${a.title}) went through: Stashr saw no confirmation.` : `No reply yet from ${a.company} for ${a.title} (applied a week ago). Consider a follow-up.`, priority: a.status === "submission_unconfirmed" ? "high" : "normal", jobKey: `followup:${a._id}` }).catch(() => null);
         await JobApplication.updateOne({ _id: a._id }, { $set: { followUpAt: null } });
         if (id) made++;

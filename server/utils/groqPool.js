@@ -65,10 +65,17 @@ function blockedReason(service) {
     return "";
 }
 
+/** 3 keys in every 10 are the friend's (the last ones), the rest yours; with fewer than 6 keys both share them. */
+function shareOf(keys, friend = require("./tenant").isFriend()) {
+    if (keys.length < 6) return keys;
+    const n = Math.max(1, Math.round(keys.length * 0.3));
+    return friend ? keys.slice(-n) : keys.slice(0, -n);
+}
+
 /** The keys this service may use now: [] when it is off or over its limit. */
 function keysFor(service, env = process.env) {
     if (blockedReason(service)) return [];
-    return envKeys(env).filter((k) => allowedFor(keyId(k), service));
+    return shareOf(envKeys(env)).filter((k) => allowedFor(keyId(k), service));
 }
 
 /** A service wanted Groq and found nothing it may use (off, over its limit, no key): shown as "blocked" on the page. */
@@ -194,4 +201,4 @@ function start() {
 const reset = () => { cfg = { assign: {}, limits: {} }; usage.clear(); pending.clear(); };
 const setConfig = (c) => { cfg = { assign: (c && c.assign) || {}, limits: (c && c.limits) || {} }; };
 
-module.exports = { SERVICES, envKeys, keyId, keysFor, noteBlocked, allowedFor, blockedReason, record, load, update, snapshot, history, start, flush, reset, setConfig };
+module.exports = { shareOf, SERVICES, envKeys, keyId, keysFor, noteBlocked, allowedFor, blockedReason, record, load, update, snapshot, history, start, flush, reset, setConfig };

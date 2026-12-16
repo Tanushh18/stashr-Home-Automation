@@ -23,10 +23,11 @@ const JobAutopilotSettings = require("../models/jobAutopilotSettings");
 const CandidateResume = require("../models/candidateResume");
 const home = require("../utils/home");
 
+const JobApplication = require("../models/jobApplication");
 const router = express.Router();
 const small = express.json({ limit: "200kb" });
 const big = express.json({ limit: "8mb" });         // the resume, as base64
-const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 8, message: "Too many tries. Wait a few minutes." });
+const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: "Too many tries. Wait a few minutes." });
 const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, message: "Too many changes. Slow down." });
 const secret = () => crypto.createHash("sha256").update(`friend-session:${process.env.SECRET_KEY || process.env.MONGO_URL || ""}`).digest("hex");
 const fail = (res, e, msg) => { console.log("[friend]", e.message); return res.status(e.status || 500).json({ error: e.status ? e.message : msg }); };
@@ -62,7 +63,7 @@ async function auth(req, res, next) {
 function ownData(req, res, next) {
     if (req.account.role !== "friend") return res.status(403).json({ error: "This belongs to the applicant's own login." });
     if (req.account.mustChange) return res.status(403).json({ error: "Set your own password first." });
-    tenant.asFriend(next);
+    tenant.as(req.account.username, next);
 }
 
 router.post("/friend/login", loginLimiter, small, async (req, res) => {
@@ -89,8 +90,10 @@ router.post("/friend/password", loginLimiter, small, auth, async (req, res) => {
 
 /** His settings, made on first use: applying switched off until he has a resume, roles and a tablet. */
 async function settingsFor(owner) {
-    await LiSettings.updateOne({ owner }, { $setOnInsert: { owner, enabled: false, submit: true, easyBrowse: true, tabletSearch: false, searches: [], searchesVersion: 7, dailyLimit: 30, from: "09:00", to: "21:00", gapMin: 1, gapMax: 3, profile: { flag: tenant.FLAG } } }, { upsert: true });
+    await LiSettings.updateOne({ owner }, { $setOnInsert: { owner, enabled: false, submit: true, easyBrowse: true, tabletSearch: false, searches: [], searchesVersion: 7, dailyLimit: 30, from: "09:00", to: "21:00", gapMin: 1, gapMax: 3, profile: { flag: tenant.current() } } }, { upsert: true });
     await JobAutopilotSettings.updateOne({ owner }, { $setOnInsert: { owner, companyOn: true, companyFrom: "09:00", companyTo: "21:00", "discovery.enabled": false } }, { upsert: true });
+    // His company forms are always submitted by themselves (no switch); the checks on what is filled still apply.
+    await JobAutopilotSettings.updateOne({ owner, $or: [{ mode: { $ne: "auto" } }, { autoSubmitEnabled: { $ne: true } }] }, { $set: { mode: "auto", autoSubmitEnabled: true } });
     return LiSettings.findOne({ owner }).lean();
 }
 
@@ -117,10 +120,12 @@ async function view(owner) {
         questions: asked.map((q) => ({ id: String(q._id), text: q.text, kind: q.kind, options: q.options || [], suggestion: q.suggestion || "",
             jobs: (q.jobs || []).map((id) => jobs.get(String(id))).filter(Boolean).slice(0, 4).map((j) => ({ title: j.title, company: j.company, location: j.location || "" })) })),
         basics: BASICS.map(([key, label, kind]) => ({ key, label, kind, value: profile[key] === undefined || profile[key] === null ? "" : profile[key] })),
+        waiting: (await JobApplication.find({ owner, status: "awaiting_approval", "approval.approvedAt": null }).sort({ updatedAt: -1 }).limit(20).lean())
+            .map((a) => ({ id: String(a._id), company: a.company, title: a.title, location: a.location || "", url: a.applyUrl || a.url, hash: (a.progress || {}).reviewHash || "" })),
         resume: resume ? { fileName: resume.fileName, skills: (((resume.parsed || {}).skills || {}).listed || []).slice(0, 40), at: resume.createdAt } : null,
         roles: (s.searches || []).filter((x) => x.on !== false).map((x) => x.keywords),
         suggestedRoles: profile.suggestedRoles || [],
-        settings: { enabled: s.enabled, from: s.from, to: s.to, dailyLimit: s.dailyLimit, autoSubmitCompany: Boolean(co && co.autoSubmitEnabled), lastStatus: s.lastStatus || "" },
+        settings: { enabled: s.enabled, from: s.from, to: s.to, dailyLimit: s.dailyLimit, lastStatus: s.lastStatus || "" },
         tablet: tablet ? { name: tablet.name, online: home.isOnline(tablet, Date.now()) } : null
     };
 }
@@ -129,12 +134,28 @@ router.get("/friend/me", auth, async (req, res) => {
     try {
         const a = req.account, base = { username: a.username, role: a.role, mustChange: a.mustChange };
         if (a.role === "admin") {
-            const him = await Account.findOne({ role: "friend" });
-            return res.json({ ...base, applicant: him ? { username: him.username, ...(await tenant.asFriend(async () => ({ counts: { today: await counts(him._id, new Date(Date.now() - 86400000)), lifetime: await counts(him._id) } }))) } : null });
+            const applicants = [];
+            for (const him of await Account.find({ role: "friend" }).sort({ username: 1 })) {
+                applicants.push({ username: him.username, ...(await tenant.as(him.username, async () => ({ counts: { today: await counts(him._id, new Date(Math.floor((Date.now() + 19800000) / 86400000) * 86400000 - 19800000)), lifetime: await counts(him._id) } }))) });
+            }
+            return res.json({ ...base, applicants });
         }
         if (a.mustChange) return res.json(base);
-        res.json({ ...base, ...(await tenant.asFriend(() => view(a._id))) });
+        res.json({ ...base, ...(await tenant.as(a.username, () => view(a._id))) });
     } catch (e) { fail(res, e, "Could not read your page."); }
+});
+
+/** The admin adds another applicant: their own tables, their own profile from their resume and answers. */
+router.post("/friend/admin/users", writeLimiter, small, auth, async (req, res) => {
+    try {
+        if (req.account.role !== "admin") return res.status(403).json({ error: "Admin only." });
+        const username = str((req.body || {}).username, 30).toLowerCase(), password = String((req.body || {}).password || "");
+        if (!/^[a-z0-9]{2,30}$/.test(username)) return res.status(400).json({ error: "User name: 2 to 30 small letters or numbers." });
+        if (password.length < 8) return res.status(400).json({ error: "Use a password of at least 8 characters." });
+        if (await Account.exists({ username: new RegExp(`^${username}$`, "i") })) return res.status(409).json({ error: "That name is taken." });
+        await Account.create({ username, passHash: await bcrypt.hash(password, 10), role: "friend", mustChange: true });
+        res.status(201).json({ ok: true });
+    } catch (e) { fail(res, e, "Could not add the user."); }
 });
 
 router.post("/friend/admin/reset", writeLimiter, small, auth, async (req, res) => {
@@ -142,7 +163,8 @@ router.post("/friend/admin/reset", writeLimiter, small, auth, async (req, res) =
         if (req.account.role !== "admin") return res.status(403).json({ error: "Admin only." });
         const password = String((req.body || {}).password || "");
         if (password.length < 8) return res.status(400).json({ error: "Use at least 8 characters." });
-        await Account.updateOne({ role: "friend" }, { $set: { passHash: await bcrypt.hash(password, 10), mustChange: true }, $inc: { version: 1 } });
+        const username = str((req.body || {}).username, 30);
+        await Account.updateOne({ role: "friend", username }, { $set: { passHash: await bcrypt.hash(password, 10), mustChange: true }, $inc: { version: 1 } });
         res.json({ ok: true });
     } catch (e) { fail(res, e, "Could not reset."); }
 });
@@ -159,6 +181,17 @@ async function suggestRoles(parsed, text) {
         if (Array.isArray(roles) && roles.length) return roles.map((x) => str(x, 60)).filter(Boolean).slice(0, 10);
     } catch (e) { console.log("[friend] role suggestion failed:", e.message); }
     return fallback.slice(0, 8);
+}
+
+/** "Why should we hire you", "why us", "about yourself": written once from their own resume, for their own forms. */
+async function writtenAnswers(text) {
+    try {
+        const r = await require("../utils/aiAssistant").complete(
+            "Write three job-application answers in the first person for the person with this resume. Use ONLY what the resume says: invent no employer, skill, number, certificate or project. Plain, natural, 50 to 80 words each. Reply as JSON: {\"whyMe\": \"why should we hire you\", \"whyUs\": \"why do you want to join, without naming a company\", \"about\": \"tell us about yourself\"}.",
+            String(text).slice(0, 7000), { maxTokens: 600, consumer: "linkedin" });
+        const d = JSON.parse((/\{[\s\S]*\}/.exec(String((r && r.text) || "")) || ["{}"])[0]);
+        return Object.fromEntries(["whyMe", "whyUs", "about"].filter((k) => typeof d[k] === "string" && d[k].trim()).map((k) => [k, d[k].trim().slice(0, 900)]));
+    } catch (e) { console.log("[friend] written answers failed:", e.message); return {}; }
 }
 
 router.post("/friend/resume", writeLimiter, big, auth, ownData, async (req, res) => {
@@ -180,13 +213,17 @@ router.post("/friend/resume", writeLimiter, big, auth, ownData, async (req, res)
         const [first, ...rest] = String(c.name || "").split(/\s+/);
         const found = { firstName: first, lastName: rest.join(" "), fullName: c.name, email: c.email, phone: c.phone, linkedin: c.linkedin, github: c.github, degree: edu.degree, university: edu.institution,
             currentTitle: ((parsed.experience || [])[0] || {}).title, currentCompany: ((parsed.experience || [])[0] || {}).company,
-            headline: parsed.headline, resumeSummary: parsed.summary, keySkills: ((parsed.skills || {}).listed || []).join(", "),
+            headline: parsed.headline, resumeSummary: parsed.summary, certifications: (parsed.certifications || []).map((x) => (typeof x === "string" ? x : x.name)).filter(Boolean), keySkills: ((parsed.skills || {}).listed || []).join(", "),
             skillYears: Object.fromEntries(((parsed.skills || {}).listed || []).map((k) => [String(k).toLowerCase().replace(/[.$]/g, ""), 1])) };
         const s = await LiSettings.findOne({ owner }).lean();
         const have = s.profile || {};
         const set = {};
         for (const [k, v] of Object.entries(found)) if (v && (have[k] === undefined || have[k] === null || have[k] === "")) set[`profile.${k}`] = v;
         set["profile.suggestedRoles"] = await suggestRoles(parsed, read.text);
+        // What the models answer from: this resume's own work and projects, and the written answers made from them.
+        set["profile.workHistory"] = (parsed.experience || []).map((e) => [e.title, e.company].filter(Boolean).join(" at ")).filter(Boolean).slice(0, 6).join("; ");
+        set["profile.projectList"] = (parsed.projects || []).map((x) => `${x.name}${x.stack ? ` (${x.stack})` : ""}: ${(x.bullets || [])[0] || ""}`).slice(0, 6).join(" | ").slice(0, 900);
+        set["profile.writtenAnswers"] = await writtenAnswers(read.text);
         await LiSettings.updateOne({ owner }, { $set: set });
         res.json(await view(owner));
     } catch (e) { fail(res, e, "Could not read the resume."); }
@@ -241,10 +278,9 @@ router.post("/friend/settings", writeLimiter, small, auth, ownData, async (req, 
         if (Number.isFinite(Number(b.dailyLimit))) set.dailyLimit = Math.min(50, Math.max(MIN_JOBS, Number(b.dailyLimit)));
         const bad = paceProblem(set.from || s.from, set.to || s.to, set.dailyLimit || s.dailyLimit);
         if (bad && (set.from || set.to || set.dailyLimit || b.enabled)) return res.status(400).json({ error: bad });
-        if (typeof b.autoSubmitCompany === "boolean") Object.assign(co, { mode: b.autoSubmitCompany ? "auto" : "assisted", autoSubmitEnabled: b.autoSubmitCompany });
         if (typeof b.enabled === "boolean") {
             if (b.enabled) {
-                const missing = [!await CandidateResume.exists({ owner }) && "upload a resume", !(s.searches || []).length && "pick job roles", !(s.profile || {}).phone && "answer the basic questions", !await HomeDevice.exists({ owner, kind: "hub" }) && "link your tablet"].filter(Boolean);
+                const missing = [!await CandidateResume.exists({ owner }) && "upload a resume", !(s.searches || []).length && "pick job roles", ["firstName", "email", "phone", "totalExperienceYears"].some((k) => [undefined, null, ""].includes((s.profile || {})[k])) && "answer the basic questions (name, email, phone, experience)", !await HomeDevice.exists({ owner, kind: "hub" }) && "link your tablet"].filter(Boolean);
                 if (missing.length) return res.status(400).json({ error: `First ${missing.join(", ")}.` });
             }
             set.enabled = b.enabled;
@@ -254,6 +290,17 @@ router.post("/friend/settings", writeLimiter, small, auth, ownData, async (req, 
         if (Object.keys(co).length) await JobAutopilotSettings.updateOne({ owner }, { $set: co });
         res.json(await view(owner));
     } catch (e) { fail(res, e, "Could not save."); }
+});
+
+router.post("/friend/applications/:id", writeLimiter, small, auth, ownData, async (req, res) => {
+    try {
+        const owner = req.account._id, b = req.body || {}, apps = require("../utils/jobs/applications");
+        if (!/^[a-f0-9]{24}$/.test(req.params.id)) return res.status(404).json({ error: "Unknown application." });
+        if (b.action === "submit") await apps.approve(owner, req.params.id, String(b.hash || ""), "web");
+        else if (b.action === "skip") await apps.setStatus(owner, req.params.id, "withdrawn", { note: "skipped on the jobs page" });
+        else return res.status(400).json({ error: "Choose submit or skip." });
+        res.json(await view(owner));
+    } catch (e) { if (e.status && e.status < 500) return res.status(e.status).json({ error: e.message }); fail(res, e, "Could not do that."); }
 });
 
 router.post("/friend/pair-code", writeLimiter, small, auth, ownData, async (req, res) => {
@@ -284,9 +331,10 @@ router.post("/home/agent/link", loginLimiter, small, async (req, res, next) => {
         const code = str((req.body || {}).code, 20).toUpperCase().replace(/[^A-Z0-9]/g, "");
         const a = code.length === 8 && await Account.findOne({ role: "friend", pairCode: code, pairExpires: { $gt: new Date() } });
         if (!a) return next();
-        const name = str((req.body || {}).name, 60) || "Tablet";
+        const name = str((req.body || {}).name, 60);
+        if (name.toLowerCase() !== a.username.toLowerCase()) return res.status(400).json({ error: "Type your user name, the one you sign in with, in the name box." });
         const token = home.newToken();
-        const device = await tenant.asFriend(async () => {
+        const device = await tenant.as(a.username, async () => {
             await HomeDevice.deleteMany({ owner: a._id, kind: "hub" });
             return HomeDevice.create({ owner: a._id, name, kind: "hub", tokenHash: home.hashToken(token), tokenHint: token.slice(-4) });
         });
@@ -307,22 +355,35 @@ router.get("/friend/apk", async (_req, res) => {
 router.get("/home/agent/friend/counts", async (req, res) => {
     try {
         const m = /^Bearer (sh_[a-f0-9]{48})$/.exec(req.headers.authorization || "");
-        await tenant.asFriend(async () => {
-            const d = m && await HomeDevice.findOne({ tokenHash: home.hashToken(m[1]) }).select("owner").lean();
-            if (!d) return res.status(401).json({ error: "Bad device token." });
+        const flag = m && await flagOfTablet(m[1]);
+        if (!flag) return res.status(401).json({ error: "Bad device token." });
+        await tenant.as(flag, async () => {
+            const d = await HomeDevice.findOne({ tokenHash: home.hashToken(m[1]) }).select("owner").lean();
             const midnight = new Date(Math.floor((Date.now() + 19800000) / 86400000) * 86400000 - 19800000);
             res.json({ today: await counts(d.owner, midnight), lifetime: await counts(d.owner) });
         });
     } catch (e) { fail(res, e, "Could not read the numbers."); }
 });
 
+/** Whose tablet holds this token: the applicant's flag, or "" (yours, or nobody's). */
+async function flagOfTablet(token) {
+    const tokenHash = home.hashToken(token);
+    for (const flag of await tenant.flags()) if (await tenant.as(flag, () => HomeDevice.exists({ tokenHash }))) return flag;
+    return "";
+}
+
+const TABLET_PATHS = /^(\/api)?\/(home\/agent\/(report|unlink|linkedin\/|tablet-queue\/summary|visual-form-tests\/event)|jobs\/worker\/)/;
+
 /** A request from his tablet runs on his tables from here on. */
 async function tabletTenant(req, res, next) {
     const m = /^Bearer (sh_[a-f0-9]{48})$/.exec(req.headers.authorization || "");
     if (!m) return next();
     try {
-        const his = await tenant.asFriend(() => HomeDevice.exists({ tokenHash: home.hashToken(m[1]) }));
-        return his ? tenant.asFriend(next) : next();
+        const flag = await flagOfTablet(m[1]);
+        if (!flag) return next();
+        // Their tablet may only do the jobs work: nothing of the home (dashboard, photos, map, camera, assistant …) is reachable.
+        if (!TABLET_PATHS.test(req.path)) return res.status(403).json({ error: "This tablet is for jobs only." });
+        return tenant.as(flag, next);
     } catch (e) { return fail(res, e, "Could not check the device."); }
 }
 

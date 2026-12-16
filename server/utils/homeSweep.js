@@ -8,12 +8,14 @@ const COMMAND_WAIT_MS = 10 * 60 * 1000;
 
 /** Marks devices that stopped reporting as offline, and gives up on commands nobody answered. */
 async function sweepOnce(now = Date.now()) {
+    const tenant = require("./tenant");
+    if (!tenant.isFriend()) await tenant.each(() => sweepOnce(now)).catch((e) => console.log("[home] other applicants:", e.message));
     const quiet = await HomeDevice.find({ online: true, kind: { $ne: "phone" }, lastSeen: { $lt: new Date(now - ONLINE_MS) } });
     const stale = quiet.filter((d) => !isOnline(d, now));            // a tablet on its battery (above 20%) is given longer
     for (const d of stale) {
         const res = await HomeDevice.updateOne({ _id: d._id, online: true }, { $set: { online: false } });
         if (res.modifiedCount) {
-            await record({ owner: d.owner, device: d._id, deviceName: d.name, kind: "offline", text: `⚠️ ${d.name} disconnected (no signal since ${new Date(d.lastSeen).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })})`, notify: true });
+            await record({ owner: d.owner, device: d._id, deviceName: d.name, kind: "offline", text: `⚠️ ${d.name} disconnected (no signal since ${new Date(d.lastSeen).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })})`, notify: !require("./tenant").isFriend() });
         }
     }
     const cut = new Date(now - COMMAND_WAIT_MS);
@@ -56,7 +58,7 @@ async function tabletPriorityTick() {
         await safePriorityStep("bill reminders", () => require("./billsWhatsapp").groupTick());
         await safePriorityStep("vehicle reminders", () => require("./vehiclesWhatsapp").groupTick());
         await safePriorityStep("LinkedIn", () => require("./linkedin").tickAll());
-        await safePriorityStep("Friend LinkedIn", () => require("./tenant").asFriend(() => require("./linkedin").tickAll()));
+        await safePriorityStep("Friend LinkedIn", () => require("./tenant").each(() => require("./linkedin").tickAll()));
         await safePriorityStep("Naukri", () => require("./naukri").tickAll());
         await safePriorityStep("WhatsApp sender", () => require("./waSender").tickAll());
         await safePriorityStep("lead WhatsApp sender", () => require("./leadWhatsApp").tickBatches());

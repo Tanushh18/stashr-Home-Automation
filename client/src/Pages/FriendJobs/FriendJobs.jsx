@@ -90,14 +90,24 @@ export default function FriendJobs() {
   }
   if (!me) return <div className="fj"><p>{msg || "Loading…"}</p></div>;
   if (me.role === "admin") {
-    const a = me.applicant;
     return (
       <div className="fj">
         <header><h1>Admin</h1><button onClick={signOut}>Sign out</button></header>
-        {a ? <><p>Applicant: {a.username}</p><div className="fj-counts"><Count title="Last 24 hours" c={a.counts.today} /><Count title="Lifetime" c={a.counts.lifetime} /></div></> : null}
-        <form onSubmit={async (e) => { e.preventDefault(); await act("admin/reset", form(e), "New password set. They must change it at sign in."); }}>
-          <input name="password" type="password" placeholder="New first password for the applicant" minLength={8} required />
-          <button>Reset their password</button>
+        {(me.applicants || []).map((a) => (
+          <section key={a.username}>
+            <h2>{a.username}</h2>
+            <div className="fj-counts"><Count title="Today" c={a.counts.today} /><Count title="Lifetime" c={a.counts.lifetime} /></div>
+            <form onSubmit={async (e) => { e.preventDefault(); await act("admin/reset", { ...form(e), username: a.username }, "New password set. They must change it at sign in."); }}>
+              <input name="password" type="password" placeholder={`New first password for ${a.username}`} minLength={8} required />
+              <button>Reset password</button>
+            </form>
+          </section>
+        ))}
+        <h2>Add a user</h2>
+        <form onSubmit={async (e) => { e.preventDefault(); const el = e.currentTarget; if (await act("admin/users", form(e), "User added. They change the password at first sign in.")) el.reset(); }}>
+          <input name="username" placeholder="User name (small letters, numbers)" pattern="[a-z0-9]{2,30}" required />
+          <input name="password" type="password" placeholder="First password (8 or more)" minLength={8} required />
+          <button>Add user</button>
         </form>
         <p>{msg}</p>
       </div>
@@ -128,6 +138,18 @@ export default function FriendJobs() {
     <div className="fj">
       <header><h1>Jobs auto apply</h1><button onClick={signOut}>Sign out</button></header>
       <p className="fj-msg">{msg}</p>
+      {(me.waiting || []).length > 0 && (
+        <section className="fj-wait">
+          <h2>Company forms waiting for you</h2>
+          {me.waiting.map((a) => (
+            <p key={a.id}>
+              <a href={a.url} target="_blank" rel="noreferrer">{a.title} at {a.company}</a> {a.location}{" "}
+              <button onClick={() => act(`applications/${a.id}`, { action: "submit", hash: a.hash }, "It will be submitted by your tablet.")}>Submit</button>{" "}
+              <button onClick={() => act(`applications/${a.id}`, { action: "skip" }, "Skipped.")}>Skip</button>
+            </p>
+          ))}
+        </section>
+      )}
       <label className="fj-switch">
         <input type="checkbox" role="switch" checked={me.settings.enabled} onChange={(e) => act("settings", { enabled: e.target.checked }, e.target.checked ? "Applying is on." : "Applying is off.")} />
         <span>Auto apply is {me.settings.enabled ? "ON" : "OFF"}</span>
@@ -180,7 +202,6 @@ export default function FriendJobs() {
           <label>LinkedIn applications a day<input name="dailyLimit" type="number" min="5" max="50" defaultValue={s.dailyLimit} /></label>
           <button>Save times</button>
         </form>
-        <label className="fj-row"><input type="checkbox" checked={s.autoSubmitCompany} onChange={(e) => act("settings", { autoSubmitCompany: e.target.checked })} /> Submit company-site forms automatically</label>
         <p>{s.lastStatus}</p>
       </section>
     </div>

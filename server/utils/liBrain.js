@@ -171,7 +171,7 @@ function careerLines(p, line) {
     return line("Notice period (days)", p.noticePeriodDays) + line("Serving notice now", yn(p.servingNotice)) + line("Currently employed", yn(p.currentlyEmployed)) +
         line("Willing to relocate", yn(p.willingToRelocate)) + line("Authorised to work in India", yn(p.authorisedToWorkInIndia)) +
         line("Needs visa sponsorship in India", yn(p.needsSponsorship)) + line("Graduation year", p.graduationYear) +
-        line("Master's degree or PhD", "none") + line("Work history", "backend developer since July 2026; two internships in 2025 (IT/ML, software development)");
+        line("Master's degree or PhD", p.mastersOrPhd) + line("Work history", p.workHistory) + line("Projects", p.projectList);
 }
 
 /** The compact facts the model sees (a small local model answers faster with a short prompt; the bank adds what you told it).

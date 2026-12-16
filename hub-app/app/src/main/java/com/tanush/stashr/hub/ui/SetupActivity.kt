@@ -31,7 +31,8 @@ class SetupActivity : Activity() {
         val code = ui.input("ABCD-2345", type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
         code.textSize = 22f; code.letterSpacing = 0.12f
         card.addView(code)
-        val tabletName = ui.input("Tablet name, e.g. Hall tablet", "Home tablet", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        val tabletName = if (friend) ui.input("Your user name (the one you sign in with)", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+            else ui.input("Tablet name, e.g. Hall tablet", "Home tablet", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
         card.addView(tabletName)
         val error = ui.text("", 13f, ui.c.danger).apply { visibility = View.GONE }
         card.addView(error)
@@ -47,6 +48,7 @@ class SetupActivity : Activity() {
         go.setOnClickListener {
             val typed = code.text.toString().trim()
             if (typed.replace("-", "").length != 8) { error.text = "Type all 8 letters of the code."; error.visibility = View.VISIBLE; return@setOnClickListener }
+            if (friend && tabletName.text.toString().trim().isEmpty()) { error.text = "Type your user name."; error.visibility = View.VISIBLE; return@setOnClickListener }
             go.isEnabled = false; go.text = "Joining…"; error.visibility = View.GONE
             prefs.server = server.text.toString().ifBlank { prefs.server }
             prefs.server2 = server2.text.toString().ifBlank { prefs.server2 }
@@ -54,7 +56,7 @@ class SetupActivity : Activity() {
                 try {
                     val nm = tabletName.text.toString().trim().ifEmpty { "Home tablet" }
                     // The fixed tablet code first; a one-time code from the old "Add a tablet or phone" form still works.
-                    val r = try { Api(this).linkTablet(typed, nm) } catch (e: ApiError) { if (e.status == 400) Api(this).pair(typed, nm) else throw e }
+                    val r = try { Api(this).linkTablet(typed, nm) } catch (e: ApiError) { if (e.status == 400 && !com.tanush.stashr.hub.BuildConfig.FRIEND) Api(this).pair(typed, nm) else throw e }
                     val device = r.getJSONObject("device")
                     prefs.token = r.getString("token")
                     prefs.role = device.optString("kind", "hub")

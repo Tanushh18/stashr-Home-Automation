@@ -240,7 +240,9 @@ function escapeRegExp(value) {
 /** Match title + listed requirements against the saved resume, not just matching job-title keywords. */
 function scoreJob(job, s) {
     const title = String(job.title || "").toLowerCase();
-    const bad = [...(s.avoid || []), ...(s.learnedAvoid || [])].find((word) => word
+    const roleText = require("./tenant").isFriend() ? (s.searches || []).map((x) => x.keywords).join(" ").toLowerCase() : "";
+    const own = roleText.split(/[^a-z0-9.+#-]+/).filter((w) => w.length > 1);
+    const bad = [...(s.avoid || []), ...(s.learnedAvoid || [])].find((word) => word && !roleText.includes(String(word).toLowerCase())
         && new RegExp("(^|[^a-z])" + escapeRegExp(word) + (String(word).endsWith(".") ? "" : "([^a-z]|$)"), "i").test(title))
         || (/\b(iii|iv|v)\b|\b[3-9]\/[3-9]\b|\b(sde|engineer|analyst|developer)[ -]?(3|4|5)\b/.test(title) ? "a senior level" : null);
     if (bad) return { score: 0, why: "title says " + bad };
@@ -249,7 +251,7 @@ function scoreJob(job, s) {
     if (/\b(mid[ -]?senior|mid[ -]?level|senior|director|executive)\b/i.test(level)) return { score: 0, why: "posting level is not fresher/associate" };
     const words = title.split(/[^a-z0-9.+#-]+/).filter(Boolean);
     if (!words.length) return { score: 0, why: "no title" };
-    const roleHits = words.filter((word) => TARGET.includes(word));
+    const roleHits = words.filter((word) => TARGET.includes(word) || own.includes(word));
     const profile = profileOf(s || {});
     const expMin = job.expMin !== undefined && job.expMin !== null && Number.isFinite(Number(job.expMin))
         ? Number(job.expMin) : expMinOf(job.experience);
@@ -712,7 +714,7 @@ async function consider(owner, { title = "", company = "", location = "", descri
     const key = keyOf(title, company);
     const had = await LiJob.findOne({ owner, key }).lean();
     if (had && (["applied", "applying", "needs_answer", "external"].includes(had.status) || (had.status === "failed" && had.attempts >= MAX_ATTEMPTS))) return no(`this job is ${had.status}`);
-    const sc = scoreJob({ title, description: String(description).slice(0, 20000), expMin: jdYears(description), easyApply: easy !== false }, s);
+    const sc = scoreJob({ title, description: String(description).slice(0, 20000), expMin: jdYears(description), easyApply: true }, s);   // a company-site job is opened too, for its link
     if (sc.score < Math.max(0.35, Number(s.minScore) || 0.35)) return no(sc.why);
     const commandId = `browse-${new mongoose.Types.ObjectId()}`;
     const job = await LiJob.findOneAndUpdate({ owner, key }, {

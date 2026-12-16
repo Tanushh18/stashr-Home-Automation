@@ -124,7 +124,8 @@ async function tickOnce(now) {
     if (!(await lease(now))) return { ...out, skipped: "lease" };
     // Your accounts, then the friend's (his own tables): the same work for both, never mixed.
     const tenant = require("../tenant");
-    for (const onTables of [(run) => run(), tenant.asFriend]) await onTables(async () => {
+    for (const onTables of [(run) => run(), ...(await tenant.flags()).map((flag) => (run) => tenant.as(flag, run))]) await onTables(async () => {
+        if (tenant.isFriend()) await apps.recover(now);        // your own tables were recovered above
         const accounts = await JobAutopilotSettings.find({}).lean();
         for (const s of accounts) {
             // Top up the company line to its full available capacity before dispatching the next application.
@@ -141,7 +142,7 @@ async function tickOnce(now) {
                 if (await require("../homeAutomation").claim(`jobs-retry-questions-15dec-b:${s.owner}`)) await require("../../models/liQuestion").updateMany({ owner: s.owner, status: "pending" }, { $set: { autoRetryAt: null, autoResolvingAt: null, askedAt: null } });
                 await apps.verifyQueue(s.owner).catch((e) => console.log("[jobs] model check queue:", e.message));
                 // Once, on your word (14 Dec 2026): privacy and consent boxes are accepted without asking. The switch on the Jobs page turns it off.
-                if (await require("../homeAutomation").claim(`jobs-consent-14dec:${s.owner}`)) { await require("../../models/jobAutopilotSettings").updateOne({ owner: s.owner }, { $set: { autoAcceptPrivacyConsent: true } }); s.autoAcceptPrivacyConsent = true; console.log("[jobs] privacy consents are accepted automatically"); }
+                if (!tenant.isFriend() && await require("../homeAutomation").claim(`jobs-consent-14dec:${s.owner}`)) { await require("../../models/jobAutopilotSettings").updateOne({ owner: s.owner }, { $set: { autoAcceptPrivacyConsent: true } }); s.autoAcceptPrivacyConsent = true; console.log("[jobs] privacy consents are accepted automatically"); }
                 // Once: the waiting line is built again with India first (14 Dec 2026).
                 if (await require("../homeAutomation").claim(`jobs-india-first-14dec:${s.owner}`)) console.log("[jobs] line emptied to put India first:", await apps.refreshLine(s.owner));
                 // Once, after the change of countries (14 Dec 2026): the waiting line is built again.

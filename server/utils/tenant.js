@@ -1,24 +1,40 @@
 /*
- * One server, one database, separate tables: work done for your friend (flag "yashasvi") reads and writes the `yashasvi_*`
- * collections, everything else reads and writes yours. The same code serves both; which tables it sees follows the request
- * (or the timer) it runs in.
+ * One server, one database, separate tables: work done for another applicant (flag = their user name, e.g. "yashasvi") reads and
+ * writes the `<name>_*` collections, everything else reads and writes yours. The same code serves all; which tables it sees
+ * follows the request (or the timer) it runs in.
  */
 const { AsyncLocalStorage } = require("async_hooks");
 const mongoose = require("mongoose");
 
-const FLAG = "yashasvi";
+const FLAG = "yashasvi";                       // the first of them
 const store = new AsyncLocalStorage();
 const current = () => store.getStore() || "";
-const isFriend = () => current() === FLAG;
-/** Runs fn (and everything it starts) on the friend's tables. */
-const asFriend = (fn) => store.run(FLAG, fn);
+const isFriend = () => current() !== "";
+/** Runs fn (and everything it starts) on that applicant's tables. */
+const as = (flag, fn) => {
+    if (!/^[a-z0-9]{2,30}$/.test(flag || "")) throw new Error("Unknown applicant.");
+    return store.run(flag, fn);
+};
+const asFriend = (fn) => as(FLAG, fn);
+/** Every other applicant's flag (their accounts live in one shared list). */
+async function flags() {
+    const rows = await require("../models/friendAccount").find({ role: "friend" }).select("username").lean();
+    return rows.map((r) => r.username).filter((u) => /^[a-z0-9]{2,30}$/.test(u));
+}
+/** Runs fn once on each applicant's tables, one after another. */
+async function each(fn) {
+    for (const flag of await flags()) await as(flag, fn);
+}
 
-/** A mongoose model that is your collection, or `yashasvi_<collection>` inside asFriend(). */
+/** A mongoose model that is your collection, or `<flag>_<collection>` inside as(flag, …). */
 function model(name, schema) {
     const own = mongoose.models[name] || mongoose.model(name, schema);
-    const other = `${FLAG}_${name}`;
-    const friends = () => mongoose.models[other] || mongoose.model(other, schema, `${FLAG}_${own.collection.collectionName}`);
-    const pick = () => (isFriend() ? friends() : own);
+    const pick = () => {
+        const flag = current();
+        if (!flag) return own;
+        const other = `${flag}_${name}`;
+        return mongoose.models[other] || mongoose.model(other, schema, `${flag}_${own.collection.collectionName}`);
+    };
     return new Proxy(own, {
         get(_, key) {
             const m = pick();
@@ -29,4 +45,4 @@ function model(name, schema) {
     });
 }
 
-module.exports = { FLAG, current, isFriend, asFriend, model };
+module.exports = { FLAG, current, isFriend, asFriend, as, each, flags, model };

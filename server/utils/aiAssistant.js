@@ -18,6 +18,7 @@ const PROVIDERS = [
 ];
 // The friend's answers never come from a model tuned on your answers: a plain one.
 const friendModel = () => process.env.FRIEND_LOCAL_MODEL || "qwen2.5:3b-instruct";
+const ANSWER_TIMEOUT = 45000;      // a form answer: a local model slower than this hands the question to Groq
 const LOCAL_TIMEOUT = 240000;      // a small model on the server's CPU is slower than the cloud ones
 
 let localTagsCache = { at: 0, base: "", models: [] };
@@ -163,7 +164,7 @@ async function complete(system, prompt, {
                 try {
                     let text = "";
                     if (p.id === "local") {
-                        text = await ollamaChat(fetchImpl, system, prompt, { model: modelName, maxTokens, json: true });
+                        text = await ollamaChat(fetchImpl, system, prompt, { model: modelName, maxTokens, json: true, timeoutMs: ANSWER_TIMEOUT });
                     } else if (p.id === "claude") {
                         const j = await postJson(fetchImpl, "https://api.anthropic.com/v1/messages", { "x-api-key": key, "anthropic-version": "2023-06-01" }, { model: p.model, max_tokens: maxTokens, system, messages: [{ role: "user", content: prompt }] });
                         text = (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
@@ -188,6 +189,8 @@ async function complete(system, prompt, {
             }
         }
     }
+    // Asked of the local model alone and it timed out or failed: Groq answers. (Not for a second opinion: that needs two models.)
+    if (!collectAll && only === "local" && exclude !== "groq") return complete(system, prompt, { maxTokens, fetchImpl, only: "groq", consumer });
     return collectAll ? results : null;
 }
 
