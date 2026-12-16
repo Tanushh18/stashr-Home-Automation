@@ -495,7 +495,6 @@ object LinkedInRunner {
 
     /** ⋮ → Share → Copy link on the open job, then the copied text. Returns a LinkedIn job link, or null. Never applies. */
     private suspend fun captureLink(ctx: Context): String? {
-        val linkRe = Regex("https://(?:www\\.)?linkedin\\.com/jobs/view/\\d{6,15}[^\\s\"<>]*")
         return try {
             val more = LiScreen.everything().firstOrNull { LiScreen.desc(it).matches(Regex("(?i)more( options| actions)?")) || LiScreen.txt(it).matches(Regex("(?i)more( options| actions)?")) } ?: return null
             LiScreen.press(more); delay(1_200)
