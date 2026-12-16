@@ -486,6 +486,13 @@ router.post("/linkedin/learn", authenticate, writeLimiter, async (req, res) => {
 router.post("/home/agent/linkedin/jobs", agentLimiter, agentAuth, async (req, res) => {
     try { res.json(await li.saveFound(req.device.owner, { ...(req.body || {}), source: "tablet" })); } catch (e) { fail(res, e, "Could not save the jobs."); }
 });
+// Easy Apply from the search: is this open job one to apply to, and what became of it.
+router.post("/home/agent/linkedin/consider", agentLimiter, agentAuth, async (req, res) => {
+    try { res.json(await li.consider(req.device.owner, req.body || {})); } catch (e) { fail(res, e, "Could not check the job."); }
+});
+router.post("/home/agent/linkedin/outcome", agentLimiter, agentAuth, async (req, res) => {
+    try { res.json({ ok: await li.outcome(req.device.owner, req.body || {}) }); } catch (e) { fail(res, e, "Could not keep the result."); }
+});
 // The tablet's detailed lines for one run (sent at its end).
 router.post("/home/agent/linkedin/log", agentLimiter, agentAuth, async (req, res) => {
     try { res.json({ kept: await li.tabletLog(req.device.owner, (req.body || {}).jobId, (req.body || {}).lines) }); } catch (e) { fail(res, e, "Could not keep the log."); }

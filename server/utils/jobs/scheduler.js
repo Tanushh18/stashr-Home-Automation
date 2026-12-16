@@ -64,7 +64,7 @@ async function autoQueue(owner, settings, now = Date.now()) {
     const urgent = inLine <= URGENT_LINE;
     if (hours.open && !urgent) return 0;
     const dayRoom = Math.max(0, Math.min((settings.companyDailyLimit || apps.DAILY_SUBMITS) - sent, apps.DAILY_SUBMITS - pressed));
-    const room = hours.open ? Math.min(dayRoom, BATCH, LINE_MAX - inLine) : Math.max(0, LINE_MAX - inLine);
+    const room = hours.open ? Math.max(0, Math.min(dayRoom - inLine, BATCH, LINE_MAX - inLine)) : Math.max(0, LINE_MAX - inLine);
     if (!room) return 0;
     // LinkedIn jobs that apply on the company site first (they came from your own LinkedIn searches; LinkedIn's match is kept as
     // sourceScore because the tablet sees no description there), then the company boards' best matches.

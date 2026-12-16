@@ -56,7 +56,64 @@ object LinkedInRunner {
     private val DAILY_LIMIT = Regex("(reached|hit) (today.s|your daily|the daily) Easy Apply limit", RegexOption.IGNORE_CASE)
     internal class Stop(val result: String) : Exception(result)
 
-    suspend fun search(ctx: Context, args: JSONObject, backend: Backend): String = run(ctx) {
+    /**
+     * Easy Apply without a queue: search one role, open each opening, send its title, company and description to Stashr, and apply at once
+     * to those that match. Stops before the run's time is up; the next run carries on (Stashr skips what was already handled).
+     */
+    private suspend fun browse(ctx: Context, args: JSONObject, backend: Backend): String = run(ctx) {
+        val keywords = args.optString("keywords").trim()
+        val location = args.optString("location").trim()
+        val window = args.optString("window").let { if (it == "day" || it == "week") it else "" }
+        val submit = args.optBoolean("submit", false)
+        val started = System.currentTimeMillis()
+        openSearch(ctx, keywords, location, window, true)
+        val seen = HashSet<String>()
+        var opened = 0; var applied = 0; var still = 0
+        fun key(c: LiScreen.Card) = c.title + "|" + c.company
+        fun texts() = LiScreen.everything().filter { it.isVisibleToUser }.map { LiScreen.txt(it) }.filter { it.isNotEmpty() }
+        // A new job is not started in the last minutes: a form takes up to two, and the run has RUN_MS in all.
+        while (System.currentTimeMillis() - started < RUN_MS - 3 * 60_000L && applied < 3 && opened < 20) {
+            checkYield()
+            val card = LiScreen.cards().firstOrNull { key(it) !in seen }
+            if (card == null) {
+                if (++still > 2) break
+                LiScreen.scrollDown(); delay(1_800); continue
+            }
+            still = 0
+            seen.add(key(card))
+            if (!card.easyApply && !LiScreen.cards().any { it.easyApply }) continue
+            if (!LiScreen.press(card.titleNode)) { lw("browse: card press failed: ${card.title}"); continue }
+            delay(3_000)
+            opened++
+            val jd = LinkedHashSet<String>(texts())
+            LiScreen.scrollDown(); delay(1_200)
+            jd.addAll(texts())
+            val verdict = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/consider", JSONObject().put("title", card.title).put("company", card.company)
+                .put("location", card.location).put("keywords", keywords).put("submit", submit).put("description", jd.joinToString("\n").take(12_000))) }
+            if (verdict.optBoolean("apply")) {
+                LiScreen.scrollToTop(); delay(800)
+                val jobId = verdict.optString("jobId")
+                runLines.clear(); runStep = "start"
+                val one = JSONObject().put("jobId", jobId).put("title", card.title).put("company", card.company).put("submit", submit).put("opened", true).put("url", "-")
+                val result = applyRun(ctx, one, backend, inRun = true)
+                sendLog(backend, jobId, result)
+                withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/outcome", JSONObject().put("jobId", jobId).put("message", result).put("submit", submit)) }
+                if (result.startsWith("applied") || result.startsWith("ready")) applied++
+                if (result.startsWith("limit")) break
+                delay(2_000)
+            } else {
+                li("browse: ${card.title} @ ${card.company}: ${verdict.optString("why")}")
+                if (verdict.optBoolean("stop")) break
+            }
+            // Back to the results; when they do not come back, the search is opened again.
+            if (LiScreen.cards().isEmpty()) { LiScreen.svc()?.back(); delay(1_500) }
+            if (LiScreen.cards().isEmpty()) openSearch(ctx, keywords, location, window, true)
+        }
+        sendLog(backend, "", "browse $keywords: opened $opened, applied $applied")
+        "Browsed “$keywords”: opened $opened, ${if (submit) "applied" else "filled (not submitted)"} $applied"
+    }
+
+    suspend fun search(ctx: Context, args: JSONObject, backend: Backend): String = if (args.optBoolean("browse", false)) browse(ctx, args, backend) else run(ctx) {
         val keywords = args.optString("keywords").trim()
         val location = args.optString("location").trim()
         // "day": posted in the last 24 hours (newest first); "week": the last 7 days. The server picks it per search.
@@ -127,7 +184,8 @@ object LinkedInRunner {
         return result
     }
 
-    private suspend fun applyRun(ctx: Context, args: JSONObject, backend: Backend): String = run(ctx) {
+    private suspend fun applyRun(ctx: Context, args: JSONObject, backend: Backend, inRun: Boolean = false): String {
+        val steps: suspend () -> String = steps@{
         val jobId = args.optString("jobId")
         val title = args.optString("title"); val company = args.optString("company")
         val submit = args.optBoolean("submit", false)
@@ -137,8 +195,9 @@ object LinkedInRunner {
         try {
             // 1. Find the job again: search its title (and then title + company), then the card with this company.
             var card: LiScreen.Card? = null
+            val already = args.optBoolean("opened", false)   // browse: the job is on screen already
             // The job's own page first: a search often no longer lists it a few hours later (54 "not found" in one night, 16 Dec 2026).
-            val direct = openJobPage(ctx, args.optString("url"), title, company)
+            val direct = already || openJobPage(ctx, args.optString("url"), title, company)
             if (!direct) for (q in listOf(args.optString("search").ifEmpty { title }, "$title $company")) {
                 openSearch(ctx, q, args.optString("location"), easyOnly = easyOnly)
                 for (round in 0 until 6) {
@@ -200,7 +259,7 @@ object LinkedInRunner {
                     if (LiScreen.anyText(DAILY_LIMIT)) throw Stop("limit: LinkedIn's daily Easy Apply limit is reached")
                     throw Stop("failed: The form closed by itself (screen: ${LiScreen.summary()})")
                 }
-                if (LiScreen.anyText(LiScreen.SENT) && !LiScreen.formOpen()) return@run "applied: Application sent"
+                if (LiScreen.anyText(LiScreen.SENT) && !LiScreen.formOpen()) return@steps "applied: Application sent"
                 val page = LiScreen.formPage().ifEmpty { "page ${step + 1}" }
                 if (page == lastPage) { if (++samePage >= 2) throw Stop("failed: Stuck on $page: ${LiScreen.formError().ifEmpty { LiScreen.summary() }}") } else samePage = 0
                 lastPage = page
@@ -218,7 +277,7 @@ object LinkedInRunner {
                     if (waitFor(15_000) { LiScreen.anyText(LiScreen.SENT) || !LiScreen.formOpen() }) {
                         delay(1_500)
                         LiScreen.everything().firstOrNull { LiScreen.txt(it).equals("Done", true) || LiScreen.desc(it).equals("Dismiss", true) }?.let { LiScreen.press(it) }
-                        return@run "applied: Application sent ($page)"
+                        return@steps "applied: Application sent ($page)"
                     }
                     throw Stop("failed: Pressed Submit but LinkedIn did not confirm")
                 }
@@ -253,6 +312,8 @@ object LinkedInRunner {
             if (!e.result.startsWith("applied") && !args.optBoolean("keepOpen", false)) discardForm()   // keepOpen: adb debugging only
             e.result
         }
+        }
+        return if (inRun) steps() else run(ctx) { steps() }
     }
 
     private class NeedsAnswer(msg: String) : Exception(msg)

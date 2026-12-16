@@ -520,9 +520,21 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     // One after another: a WhatsApp message that is due goes before the next application.
     if ((await require("./waSender").tickOwner(owner, now)).did === "queued") return { idle: "a WhatsApp message goes first" };
 
+    // Easy Apply without a queue: the tablet searches and applies there and then. Every third turn a LinkedIn company-site card
+    // goes instead, while company forms are few.
+    let easyFilter = easyOnly;
+    if (s.easyBrowse && !full) {
+        const card = companyOn && (Number(s.searchIndex) || 0) % 3 === 2
+            && await LiJob.exists({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] }, easyApply: false })
+            && await require("../models/jobApplication").countDocuments({ owner, status: "ready_to_apply" }) < COMPANY_LOW;
+        if (!card) return inGap ? { idle: "waiting for the gap" } : browseStep(owner, s, tablet, now);
+        easyFilter = { easyApply: false };
+        await LiSettings.updateOne({ owner }, { $inc: { searchIndex: 1 } });
+    }
+
     const LI = { platform: { $ne: "naukri" } };
     const candidates = await LiJob.find({
-        owner, ...LI, ...easyOnly,
+        owner, ...LI, ...easyFilter,
         $or: [{ status: "queued" }, { status: "found", score: { $gte: minScore } }]
     }).sort({ postedAt: -1, score: -1, createdAt: -1 }).limit(300).lean();
     // A role already applied to (any city, either side) leaves the line.
@@ -604,13 +616,26 @@ async function searchesFor(owner, s) {
 async function easyShortOf(owner, s, now) {
     const easy = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] }, easyApply: { $ne: false } });
     const paused = s.guestPausedUntil && new Date(s.guestPausedUntil).getTime() > now;
-    return easy <= LOW_LINE || Boolean(paused && easy < EASY_LINE);
+    // At night (outside the apply window) the tablet fills up to the full line too, beside the server.
+    const night = !inWindow(s, automation.localParts(now, s.timezone).minutes);
+    return easy <= LOW_LINE || Boolean((paused || night) && easy < EASY_LINE);
+}
+
+/** In the apply window, with what is in line already covering what today's limit still allows, nothing more is searched for. */
+async function limitCovered(owner, s, now) {
+    const local = automation.localParts(now, s.timezone);
+    if (!inWindow(s, local.minutes) || (s.applyPausedUntil && new Date(s.applyPausedUntil).getTime() > now)) return false;
+    const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
+    const left = Math.max(0, Math.max(1, Number(s.dailyLimit) || 15) - done);
+    const easy = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] }, easyApply: { $ne: false } });
+    return left > 0 && easy >= left;
 }
 
 async function searchStep(owner, s, tablet, now, every) {
+    if (await limitCovered(owner, s, now)) return { idle: "the line already covers today's limit" };
     // Server searching: the tablet searches (the old way, title + company) only when Easy Apply runs low, or, while LinkedIn
     // has the server paused, until the Easy Apply line is full.
-    const easyShort = s.serverSearch ? await easyShortOf(owner, s, now) : false;
+    const easyShort = s.serverSearch && !s.easyBrowse ? await easyShortOf(owner, s, now) : false;
     if (s.serverSearch && !easyShort) return { idle: "jobs are searched by the server" };
     const searches = await searchesFor(owner, s);
     if (!searches.length) return { idle: "no searches set" };
@@ -648,7 +673,7 @@ async function serverFill(owner, now = now0(), { force = false, fetchImpl } = {}
     if (!await automation.claim(`li-guest:${owner}:${Math.floor(now / 60000)}`)) return null;
     const pick = pickSearch(s, searches, now);
     const window = windowFor(s, pick);
-    const easy = !easyFull && (Number(s.guestTurn) || 0) % 2 === 0;
+    const easy = !s.easyBrowse && !easyFull && (Number(s.guestTurn) || 0) % 2 === 0;
     const r = await require("./liGuest").search({ keywords: pick.keywords, location: pick.location || "India", window, easy }, { now, ...(fetchImpl ? { fetchImpl } : {}) });
     if (r.wait) return null;
     if (r.blocked) {
@@ -660,6 +685,66 @@ async function serverFill(owner, now = now0(), { force = false, fetchImpl } = {}
     await LiSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, guestAt: new Date(now), guestTurn: (Number(s.guestTurn) || 0) + 1, guestBackoff: 0, guestPausedUntil: null } });
     const saved = await saveFound(owner, { keywords: pick.keywords, location: pick.location || "India", window, companySite: !easy, source: "server", jobs: r.jobs.map((j) => ({ ...j, easyApply: easy })) });
     return { searched: pick.keywords, easy, ...saved };
+}
+
+/* ---------------- Easy Apply straight from the search (easyBrowse) ---------------- */
+
+/** The years a description asks for ("3+ years of experience"), or null. Pure. */
+function jdYears(text) {
+    const m = /(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d{1,2}\+?)?\s*(?:years?|yrs?)\b[^.\n]{0,40}?experience/i.exec(String(text || ""));
+    return m ? Number(m[1]) : null;
+}
+
+/** The tablet has a job open: apply to it now? Title, company and description decide. -> { apply, jobId } | { apply: false, why, stop? } */
+async function consider(owner, { title = "", company = "", location = "", description = "", keywords = "", submit = true } = {}, now = now0()) {
+    title = String(title).trim().slice(0, 200); company = String(company).trim().slice(0, 200);
+    if (!title || !company) return { apply: false, why: "no title or company" };
+    const s = await settingsOf(owner);
+    const no = (why, stop = false) => ({ apply: false, why, stop });
+    if (!s.enabled) return no("applying is off", true);
+    if (submit && s.applyPausedUntil && new Date(s.applyPausedUntil).getTime() > now) return no("applying is paused", true);
+    const local = automation.localParts(now, s.timezone);
+    const sent = await LiJob.find({ owner, platform: { $ne: "naukri" }, status: "applied", day: local.date }).select("company").lean();
+    if (submit && sent.length >= Math.max(1, Number(s.dailyLimit) || 15)) return no("today's limit is reached", true);
+    const jobsDone = require("./jobs/done");
+    if ((await jobsDone.doneKeys(owner)).has(jobsDone.keyFor(company, title))) return no("already applied to this role");
+    if (sent.filter((j) => String(j.company || "").toLowerCase() === company.toLowerCase()).length >= jobsDone.PER_COMPANY_DAY) return no("enough for this company today");
+    const key = keyOf(title, company);
+    const had = await LiJob.findOne({ owner, key }).lean();
+    if (had && (["applied", "applying", "needs_answer", "external"].includes(had.status) || (had.status === "failed" && had.attempts >= MAX_ATTEMPTS))) return no(`this job is ${had.status}`);
+    const sc = scoreJob({ title, description: String(description).slice(0, 20000), expMin: jdYears(description), easyApply: true }, s);
+    if (sc.score < Math.max(0.35, Number(s.minScore) || 0.35)) return no(sc.why);
+    const commandId = `browse-${new mongoose.Types.ObjectId()}`;
+    const job = await LiJob.findOneAndUpdate({ owner, key }, {
+        $setOnInsert: { owner, key, platform: "linkedin", source: "tablet", title, company, location: placeOf(location), search: String(keywords).slice(0, 120) },
+        $set: { status: "applying", commandId, score: sc.score, scoreWhy: sc.why, easyApply: true, lastSeenAt: new Date(now) },
+        $inc: { attempts: 1 },
+        $push: { events: { $each: [event("opened_from_search", `Matches (${sc.why}): applying from the search`)], $slice: -MAX_EVENTS } }
+    }, { upsert: true, returnDocument: "after" });
+    return { apply: true, jobId: String(job._id), why: sc.why };
+}
+
+/** What happened to a job applied from the search (the same words as a li_apply answer). */
+async function outcome(owner, { jobId, message = "", submit = true } = {}, now = now0()) {
+    if (!mongoose.isValidObjectId(jobId)) return false;
+    const job = await LiJob.findOne({ _id: jobId, owner, status: "applying" }).lean();
+    if (!job) return false;
+    await onAck({ owner, commands: [{ id: job.commandId, type: "li_apply", args: { submit } }] }, { id: job.commandId, ok: true, message: String(message).slice(0, 600) }, now);
+    const s = await settingsOf(owner);
+    if (/^applied:/.test(message)) await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + (Math.max(1, s.gapMin || 1) + Math.random() * Math.max(0, (s.gapMax || 2) - (s.gapMin || 1))) * 60000) } });
+    return true;
+}
+
+/** Sends the tablet to search the next role and apply to what matches. */
+async function browseStep(owner, s, tablet, now) {
+    const searches = await searchesFor(owner, s);
+    if (!searches.length) return { idle: "no searches set" };
+    const pick = pickSearch(s, searches, now);
+    if (!await automation.claim(`li-browse:${owner}:${Math.floor(now / 60000)}`)) return { idle: "another server searches" };
+    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "India", window: "week", browse: true, submit: s.submit === true });
+    if (!entry) return { idle: "the tablet's queue is full" };
+    await LiSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, lastSearchAt: new Date(now) } });
+    return { searching: pick.keywords };
 }
 
 /** "Search now" from the website: sends the next saved search to the tablet at once (no 25-minute wait), to see whether searching works. */
@@ -1331,4 +1416,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { serverFill, whatsappInLine, splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, dailyPaceBehind, dailyPaceGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, askNext, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { consider, outcome, jdYears, serverFill, whatsappInLine, splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, dailyPaceBehind, dailyPaceGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, askNext, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

@@ -53,6 +53,7 @@ const liSettingsSchema = new mongoose.Schema({
     nextAt: { type: Date, default: null },                // no new application before this (the random gap)
     lastSearchAt: { type: Date, default: null },
     applyPausedUntil: { type: Date, default: null },      // no application is started before this; the queues are still filled
+    easyBrowse: { type: Boolean, default: false },        // Easy Apply without a queue: the tablet searches a role and applies to each matching opening there and then
     serverSearch: { type: Boolean, default: false },      // true: the server fills the line from LinkedIn's public search (utils/liGuest.js); the tablet only applies
     guestAt: { type: Date, default: null },               // the server's last public search
     guestTurn: { type: Number, default: 0 },              // even: Easy Apply search, odd: all jobs (company sites too)
