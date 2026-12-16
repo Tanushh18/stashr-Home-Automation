@@ -85,7 +85,7 @@ object LinkedInRunner {
                 val t = System.currentTimeMillis()
                 if (!LiScreen.press(card.titleNode)) lw("link: card press failed: ${card.title}")
                 delay(2_500)
-                captureLink(ctx)?.let { links[k] = it }
+                captureLink(ctx, found[k]?.title.orEmpty())?.let { links[k] = it }
                 LiScreen.svc()?.back(); delay(1_800)
                 if (LiScreen.cards().isEmpty()) { LiScreen.svc()?.back(); delay(1_500) }
                 linkMs += System.currentTimeMillis() - t
@@ -501,10 +501,14 @@ object LinkedInRunner {
     }
 
     /** ⋮ → Share → Copy link on the open job, then the copied text. Returns a LinkedIn job link, or null. Never applies. */
-    /** Every window's nodes, not only LinkedIn's: Android's share sheet belongs to the system. */
+    /** Every window's nodes, not only LinkedIn's: the share sheet belongs to the system. */
     private fun allWindows(): List<AccessibilityNodeInfo> = LiScreen.svc()?.allRoots().orEmpty().flatMap { LiScreen.all(it) }
 
-    private suspend fun captureLink(ctx: Context): String? {
+    /**
+     * The link of the job on screen: ⋮ → Share → "Stashr Hub" (LinkShareActivity keeps the link LinkedIn sends with the job).
+     * [expect] is the job title on the card: the link is kept only when the shared title holds it, so a link is never paired with the wrong job.
+     */
+    private suspend fun captureLink(ctx: Context, expect: String = ""): String? {
         return try {
             // The job's own ⋮ and Share are the top-right ones on screen: a search list also has a ⋮ and Share per card, lower down.
             fun topRight(words: Regex): AccessibilityNodeInfo? = LiScreen.everything()
@@ -512,37 +516,41 @@ object LinkedInRunner {
                 .sortedWith(compareBy({ LiScreen.bounds(it).top }, { -LiScreen.bounds(it).right }))
                 .firstOrNull()
             val moreRe = Regex("(?i)more( options| actions)?")
-            val shareRe = Regex("(?i)share( job| this job)?")
             val more = topRight(moreRe)
             if (more == null) { lw("link: no ⋮ on screen; screen: ${LiScreen.summary(14)}"); return null }
             LiScreen.press(more); delay(1_200)
             // "Share" in the ⋮ menu is the one below the ⋮ button; a Share icon higher up on the job page is not the menu row.
+            val shareRe = Regex("(?i)share( job| this job)?")
             val share = LiScreen.everything()
                 .filter { it.isVisibleToUser && (shareRe.matches(LiScreen.desc(it)) || shareRe.matches(LiScreen.txt(it))) && LiScreen.bounds(it).top > LiScreen.bounds(more).bottom }
                 .minByOrNull { LiScreen.bounds(it).top }
             if (share == null) { lw("link: no Share in ⋮ menu; screen: ${LiScreen.summary(14)}"); LiScreen.svc()?.back(); return null }
-            // The menu row is often not clickable itself: tap its middle when the press does not open the sheet.
             if (!LiScreen.press(share)) LiScreen.svc()?.tapNode(share)
             delay(1_500)
-            // The share sheet shows the link at its top, but its text is not always in the accessibility tree. "Copy URL" puts it on the clipboard.
-            allWindows().firstOrNull { LiScreen.txt(it).equals("Copy URL", true) || LiScreen.desc(it).equals("Copy URL", true) }
-                ?.let { if (!LiScreen.press(it)) LiScreen.svc()?.tapNode(it); delay(800) }
-            // Read the link from the sheet text or from the clipboard, up to 8 s.
-            val idRe = Regex("linkedin\\.com/jobs/view/(\\d{6,15})")
-            var id: String? = null
-            val end = System.currentTimeMillis() + 8_000
-            while (id == null && System.currentTimeMillis() < end) {
-                val shown = allWindows().joinToString(" ") { LiScreen.txt(it) + " " + LiScreen.desc(it) }
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
-                id = idRe.find(shown)?.groupValues?.get(1) ?: idRe.find(clip)?.groupValues?.get(1)
-                if (id == null) delay(1_000)
+            // The share sheet: "Stashr Hub" row. The row may need a swipe to show up.
+            val hubRe = Regex("(?i)stashr hub")
+            var hub: AccessibilityNodeInfo? = null
+            for (k in 0 until 3) {
+                hub = allWindows().firstOrNull { hubRe.matches(LiScreen.txt(it)) || hubRe.matches(LiScreen.desc(it)) }
+                if (hub != null) break
+                LiScreen.svc()?.swipe(1700f, 900f, 300f, 900f, 400); delay(700)
             }
-            if (id == null) lw("link: share sheet had no job URL; screen: ${LiScreen.summary(14)}")
-            // Close the share sheet and go back to the job (Back from the sheet is enough; the job stays open under it).
-            LiScreen.svc()?.back(); delay(800)
-            if (allWindows().any { LiScreen.txt(it).equals("Copy URL", true) }) LiScreen.svc()?.back()
-            id?.let { "https://www.linkedin.com/jobs/view/$it/" }
+            if (hub == null) { lw("link: Stashr Hub not in share sheet; screen: ${LiScreen.summary(14)}"); LiScreen.svc()?.back(); return null }
+            val since = System.currentTimeMillis()
+            if (!LiScreen.press(hub)) LiScreen.svc()?.tapNode(hub)
+            // The receiver saves the link and returns at once; wait up to 6 s for the share that came after this tap.
+            val prefs = ctx.getSharedPreferences(LinkShareActivity.PREFS, Context.MODE_PRIVATE)
+            var url = ""; var title = ""
+            val end = System.currentTimeMillis() + 6_000
+            while (System.currentTimeMillis() < end) {
+                if (prefs.getLong("at", 0L) >= since) { url = prefs.getString("url", "").orEmpty(); title = prefs.getString("title", "").orEmpty(); break }
+                delay(300)
+            }
+            if (url.isEmpty()) { lw("link: Stashr Hub got no job link; text: ${prefs.getString("text", "")?.take(120)}"); return null }
+            if (expect.isNotEmpty() && !title.contains(expect, ignoreCase = true)) {
+                lw("link: shared title \"$title\" is not the job \"$expect\": link not kept"); return null
+            }
+            url
         } catch (_: Exception) { null }
     }
 
