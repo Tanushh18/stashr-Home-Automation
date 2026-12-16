@@ -40,6 +40,7 @@ const LOW_LINE = 7;                          // this many in line (or fewer): ur
 const BATCH_SIZE = 10;                       // an urgent refill goes on until this many more jobs joined the line
 const TOPUP_FROM = 0, TOPUP_TO = 24 * 60, TOPUP_LINE = 40, TOPUP_SEARCH_MS = 3 * 60 * 1000;   // any hour outside the apply window (the Hub keeps the screen at brightness 0 from 23:00 to 06:30): the idle tablet tops the line up in bulk
 const LOW_LINE_SEARCH_MS = 3 * 60 * 1000;
+const EASY_LINE = 30;                         // Easy Apply jobs in line the server fills to (the company-site queue has no limit)
 const GUEST_EVERY_MS = 30 * 60 * 1000, GUEST_LOW_EVERY_MS = 10 * 60 * 1000;   // server searches: one small page at a time, day and night
 const MIN_FRUITFUL_RESULTS = 4;
 const MIN_GOOD_QUEUE = 4;
@@ -621,14 +622,17 @@ async function serverFill(owner, now = now0(), { force = false, fetchImpl } = {}
     if (!s.serverSearch) return null;
     if (s.guestPausedUntil && new Date(s.guestPausedUntil).getTime() > now) return { idle: "LinkedIn search paused" };
     const waiting = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } });
+    // Easy Apply in line is held at EASY_LINE; company-site jobs have no cap, so their searches go on at the same pace.
+    const easyWaiting = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] }, easyApply: { $ne: false } });
+    const easyFull = easyWaiting >= EASY_LINE;
     const every = waiting <= LOW_LINE ? GUEST_LOW_EVERY_MS : GUEST_EVERY_MS;
-    if (!force && (waiting >= TOPUP_LINE || (s.guestAt && now - new Date(s.guestAt).getTime() < every))) return null;
+    if (!force && s.guestAt && now - new Date(s.guestAt).getTime() < every) return null;
     const searches = await searchesFor(owner, s);
     if (!searches.length) return { idle: "no searches set" };
     if (!await automation.claim(`li-guest:${owner}:${Math.floor(now / 60000)}`)) return null;
     const pick = pickSearch(s, searches, now);
     const window = windowFor(s, pick);
-    const easy = (Number(s.guestTurn) || 0) % 2 === 0;
+    const easy = !easyFull && (Number(s.guestTurn) || 0) % 2 === 0;
     const r = await require("./liGuest").search({ keywords: pick.keywords, location: pick.location || "India", window, easy }, { now, ...(fetchImpl ? { fetchImpl } : {}) });
     if (r.wait) return null;
     if (r.blocked) {
