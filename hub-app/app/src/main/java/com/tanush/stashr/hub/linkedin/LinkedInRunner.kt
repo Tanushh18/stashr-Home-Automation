@@ -112,7 +112,9 @@ object LinkedInRunner {
         try {
             // 1. Find the job again: search its title (and then title + company), then the card with this company.
             var card: LiScreen.Card? = null
-            for (q in listOf(args.optString("search").ifEmpty { title }, "$title $company")) {
+            // The job's own page first: a search often no longer lists it a few hours later (54 "not found" in one night, 16 Dec 2026).
+            val direct = openJobPage(ctx, args.optString("url"), title, company)
+            if (!direct) for (q in listOf(args.optString("search").ifEmpty { title }, "$title $company")) {
                 openSearch(ctx, q, args.optString("location"), easyOnly = easyOnly)
                 for (round in 0 until 6) {
                     checkYield()
@@ -122,7 +124,7 @@ object LinkedInRunner {
                 }
                 if (card != null) break
             }
-            if (card == null) {
+            if (!direct && card == null) {
                 // Last try: the company's own name with the title, without the Easy Apply filter's sort (older postings).
                 openSearch(ctx, "$company $title", "", easyOnly = easyOnly)
                 for (round in 0 until 6) {
@@ -131,8 +133,10 @@ object LinkedInRunner {
                     LiScreen.scrollDown(); delay(1_500)
                 }
             }
-            if (card == null) throw Stop("not_found: The job was not in LinkedIn's search any more")
-            LiScreen.press(card.titleNode); delay(3_000)
+            if (!direct) {
+                if (card == null) throw Stop("not_found: The job was not in LinkedIn's search any more")
+                LiScreen.press(card.titleNode); delay(3_000)
+            }
             ev("opened", "Opened “$title” at $company")
 
             // 2. The job's sheet: Easy Apply, already applied, or the company's own website.
@@ -472,8 +476,22 @@ object LinkedInRunner {
         return link
     }
 
+    /** Opens the job by its link. True only when the page shows this title and company; anything else falls back to the search. */
+    private suspend fun openJobPage(ctx: Context, url: String, title: String, company: String): Boolean {
+        if (!url.startsWith("https://") || !url.contains("linkedin.com/jobs/view/")) return false
+        return try {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(LiScreen.PKG).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            val t = Regex(Regex.escape(title.trim().take(40)), RegexOption.IGNORE_CASE)
+            val c = Regex(Regex.escape(company.trim().take(30)), RegexOption.IGNORE_CASE)
+            val ok = waitFor(15_000) { LiScreen.anyText(t) && LiScreen.anyText(c) }
+            if (ok) delay(1_500)
+            ok
+        } catch (_: Exception) { false }
+    }
+
     private suspend fun openSearch(ctx: Context, keywords: String, location: String, window: String = "", easyOnly: Boolean = true) {
         val posted = when (window) { "day" -> "&f_TPR=r86400"; "week" -> "&f_TPR=r604800"; else -> "" }
+        if (LiScreen.anyText(Regex("^All filters$", RegexOption.IGNORE_CASE))) { LiScreen.svc()?.back(); delay(1_200) }
         val url = "https://www.linkedin.com/jobs/search/?keywords=" + Uri.encode(keywords) + (if (location.isNotEmpty()) "&location=" + Uri.encode(location) else "") + (if (easyOnly) "&f_AL=true" else "") + "&sortBy=DD" + posted
         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(LiScreen.PKG).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
         // LinkedIn's own error page ("Something went wrong on our end. Try refreshing the page.") is refreshed once.
