@@ -89,8 +89,23 @@ object LinkedInRunner {
             LiScreen.cards().forEach { found.putIfAbsent(it.title + "|" + it.company, it) }
             if (found.isEmpty()) { runLines.clear(); lw("search “$keywords” read no cards; screen: ${LiScreen.summary(14)}"); sendLog(backend, "", "search read no cards") }
         }
+        // Each new job's own link (⋮ → Share → Copy link), for the line: a later apply opens it directly, not by searching again.
+        // At most 15 jobs and 3 minutes per search; a job whose link is not found is sent without one.
+        val links = HashMap<String, String>()
+        val t0 = System.currentTimeMillis()
+        var taken = 0
+        for ((k, c) in found) {
+            if (taken >= 15 || System.currentTimeMillis() - t0 > 180_000) break
+            checkYield()
+            val card = LiScreen.cards().firstOrNull { it.title == c.title && it.company == c.company } ?: continue
+            LiScreen.press(card.titleNode); delay(2_500)
+            captureLink(ctx)?.let { links[k] = it }
+            taken++
+            LiScreen.svc()?.back(); delay(1_800)
+            if (LiScreen.cards().isEmpty()) { LiScreen.svc()?.back(); delay(1_500) }
+        }
         val list = JSONArray()
-        for (c in found.values) list.put(JSONObject().put("title", c.title).put("company", c.company).put("location", c.location).put("posted", c.posted).put("experience", c.experience).put("easyApply", c.easyApply))
+        for ((k, c) in found) list.put(JSONObject().put("url", links[k] ?: "").put("title", c.title).put("company", c.company).put("location", c.location).put("posted", c.posted).put("experience", c.experience).put("easyApply", c.easyApply))
         val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/jobs", JSONObject().put("keywords", keywords).put("location", location).put("window", window).put("companySite", companySite).put("jobs", list)) }
         "Found ${found.size} jobs for “$keywords”${if (window == "week") " (past week)" else if (window == "day") " (last 24 h)" else ""}, ${r.optInt("added")} new"
     }
