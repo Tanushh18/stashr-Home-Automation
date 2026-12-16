@@ -71,10 +71,31 @@ object LinkedInRunner {
         }
         val found = LinkedHashMap<String, LiScreen.Card>()
         var still = 0
+        // Each job's own link (⋮ → Share), taken while its card is on screen: after scrolling on, the upper cards are gone.
+        // At most 30 jobs and 4 minutes of link work per search; a job whose link is not found is sent without one.
+        val links = HashMap<String, String>()
+        val tried = HashSet<String>()
+        var linkMs = 0L
+        suspend fun linkVisible() {
+            while (tried.size < 30 && linkMs < 240_000) {
+                checkYield()
+                val card = LiScreen.cards().firstOrNull { it.title + "|" + it.company !in tried } ?: return
+                val k = card.title + "|" + card.company
+                tried.add(k); found.putIfAbsent(k, card)
+                val t = System.currentTimeMillis()
+                if (!LiScreen.press(card.titleNode)) lw("link: card press failed: ${card.title}")
+                delay(2_500)
+                captureLink(ctx)?.let { links[k] = it }
+                LiScreen.svc()?.back(); delay(1_800)
+                if (LiScreen.cards().isEmpty()) { LiScreen.svc()?.back(); delay(1_500) }
+                linkMs += System.currentTimeMillis() - t
+            }
+        }
         for (round in 0 until 16) {
             checkYield()
             val before = found.size
             LiScreen.cards().forEach { found.putIfAbsent(it.title + "|" + it.company, it) }
+            linkVisible()
             if (found.size >= 50) break
             // The end of the list: two scrolls in a row that show no new card.
             still = if (found.size == before && round > 0) still + 1 else 0
@@ -89,23 +110,7 @@ object LinkedInRunner {
             LiScreen.cards().forEach { found.putIfAbsent(it.title + "|" + it.company, it) }
             if (found.isEmpty()) { runLines.clear(); lw("search “$keywords” read no cards; screen: ${LiScreen.summary(14)}"); sendLog(backend, "", "search read no cards") }
         }
-        // Each new job's own link (⋮ → Share → Copy link), for the line: a later apply opens it directly, not by searching again.
-        // At most 15 jobs and 3 minutes per search; a job whose link is not found is sent without one.
-        val links = HashMap<String, String>()
-        val t0 = System.currentTimeMillis()
-        var taken = 0
-        for ((k, c) in found) {
-            if (taken >= 15 || System.currentTimeMillis() - t0 > 180_000) break
-            checkYield()
-            val card = LiScreen.cards().firstOrNull { it.title == c.title && it.company == c.company }
-            if (card == null) { lw("link: card not on screen: ${c.title}"); continue }
-            if (!LiScreen.press(card.titleNode)) lw("link: card press failed: ${c.title}")
-            delay(2_500)
-            captureLink(ctx)?.let { links[k] = it }
-            taken++
-            LiScreen.svc()?.back(); delay(1_800)
-            if (LiScreen.cards().isEmpty()) { LiScreen.svc()?.back(); delay(1_500) }
-        }
+        if (tried.isNotEmpty()) { li("links: ${links.size} of ${tried.size} jobs"); sendLog(backend, "", "search links ${links.size}/${tried.size}") }
         val list = JSONArray()
         for ((k, c) in found) list.put(JSONObject().put("url", links[k] ?: "").put("title", c.title).put("company", c.company).put("location", c.location).put("posted", c.posted).put("experience", c.experience).put("easyApply", c.easyApply))
         val r = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/jobs", JSONObject().put("keywords", keywords).put("location", location).put("window", window).put("companySite", companySite).put("jobs", list)) }
@@ -496,6 +501,9 @@ object LinkedInRunner {
     }
 
     /** ⋮ → Share → Copy link on the open job, then the copied text. Returns a LinkedIn job link, or null. Never applies. */
+    /** Every window's nodes, not only LinkedIn's: Android's share sheet belongs to the system. */
+    private fun allWindows(): List<AccessibilityNodeInfo> = LiScreen.svc()?.allRoots().orEmpty().flatMap { LiScreen.all(it) }
+
     private suspend fun captureLink(ctx: Context): String? {
         return try {
             // The job's own ⋮ and Share are the top-right ones on screen: a search list also has a ⋮ and Share per card, lower down.
@@ -516,7 +524,7 @@ object LinkedInRunner {
             var id: String? = null
             val end = System.currentTimeMillis() + 8_000
             while (id == null && System.currentTimeMillis() < end) {
-                val shown = LiScreen.everything().joinToString(" ") { LiScreen.txt(it) + " " + LiScreen.desc(it) }
+                val shown = allWindows().joinToString(" ") { LiScreen.txt(it) + " " + LiScreen.desc(it) }
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                 val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
                 id = idRe.find(shown)?.groupValues?.get(1) ?: idRe.find(clip)?.groupValues?.get(1)
@@ -525,7 +533,7 @@ object LinkedInRunner {
             if (id == null) lw("link: share sheet had no job URL; screen: ${LiScreen.summary(14)}")
             // Close the share sheet and go back to the job (Back from the sheet is enough; the job stays open under it).
             LiScreen.svc()?.back(); delay(800)
-            if (LiScreen.everything().any { LiScreen.txt(it).equals("Copy link", true) || LiScreen.txt(it).equals("Copy URL", true) }) LiScreen.svc()?.back()
+            if (allWindows().any { LiScreen.txt(it).equals("Copy URL", true) }) LiScreen.svc()?.back()
             id?.let { "https://www.linkedin.com/jobs/view/$it/" }
         } catch (_: Exception) { null }
     }
