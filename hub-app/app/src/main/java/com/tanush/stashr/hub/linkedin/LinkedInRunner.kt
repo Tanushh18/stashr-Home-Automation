@@ -516,7 +516,10 @@ object LinkedInRunner {
             val more = topRight(moreRe)
             if (more == null) { lw("link: no ⋮ on screen; screen: ${LiScreen.summary(14)}"); return null }
             LiScreen.press(more); delay(1_200)
-            val share = topRight(shareRe)
+            // "Share" in the ⋮ menu is the one below the ⋮ button; a Share icon higher up on the job page is not the menu row.
+            val share = LiScreen.everything()
+                .filter { it.isVisibleToUser && (shareRe.matches(LiScreen.desc(it)) || shareRe.matches(LiScreen.txt(it))) && LiScreen.bounds(it).top > LiScreen.bounds(more).bottom }
+                .minByOrNull { LiScreen.bounds(it).top }
             if (share == null) { lw("link: no Share in ⋮ menu; screen: ${LiScreen.summary(14)}"); LiScreen.svc()?.back(); return null }
             // The menu row is often not clickable itself: tap its middle when the press does not open the sheet.
             if (!LiScreen.press(share)) LiScreen.svc()?.tapNode(share)
