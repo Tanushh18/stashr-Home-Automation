@@ -45,8 +45,31 @@ const BASICS = [
     ["degree", "Degree", "text"], ["university", "College / university", "text"], ["graduationYear", "Graduation year", "number"], ["cgpa", "CGPA", "number"],
     ["linkedin", "LinkedIn profile link", "text"], ["github", "GitHub link", "text"], ["portfolio", "Portfolio link", "text"],
     ["gender", "Gender", "text"], ["birthDate", "Date of birth (YYYY-MM-DD)", "text"], ["hasDisability", "Do you have a disability?", "yesno"],
-    ["isVeteran", "Are you a military veteran?", "yesno"], ["hasCriminalRecord", "Any criminal record?", "yesno"]
+    ["isVeteran", "Are you a military veteran?", "yesno"], ["hasCriminalRecord", "Any criminal record?", "yesno"],
+    // What job forms ask that a resume does not say. All optional; the more are filled, the fewer questions come later.
+    ["fullTimeExperienceYears", "Full-time experience in years (without internships)", "number"], ["skillExperience", "Years with each main skill, e.g. Python 2, React 1, SQL 2", "text"],
+    ["currentlyEmployed", "Are you working right now?", "yesno"], ["servingNotice", "Are you serving a notice period now?", "yesno"],
+    ["lastWorkingDay", "Last working day, if serving notice (YYYY-MM-DD)", "text"], ["noticeNegotiable", "Can the notice period be shortened or bought out?", "yesno"],
+    ["offerInHand", "Do you have another offer in hand? (give CTC if yes)", "text"], ["currentCtcMonthly", "Current pay per month (₹)", "number"],
+    ["minimumCtcAnnual", "Lowest CTC per year you would accept (₹)", "number"], ["highestEducation", "Highest education (e.g. B.Tech)", "text"],
+    ["class12Percent", "Class 12 percentage", "number"], ["class10Percent", "Class 10 percentage", "number"],
+    ["activeBacklogs", "Any active backlogs?", "yesno"], ["educationGap", "Any gap in education or work? Why?", "text"],
+    ["headline", "One-line headline (e.g. Backend developer, Python and Node)", "text"], ["projectUrl", "Best project link", "text"],
+    ["bestProject", "Your best project: what you built and how", "text"], ["achievement", "An achievement you are proud of", "text"],
+    ["strengths", "Your main strengths", "text"], ["reasonForChange", "Why are you looking for a new job?", "text"],
+    ["careerGoal", "Where do you want to be in a few years?", "text"], ["motivation", "What matters most to you in a job?", "text"],
+    ["languages", "Languages you speak, with level", "text"], ["englishLevel", "English level (basic / professional / fluent)", "text"],
+    ["preferredLocations", "Preferred work cities", "text"], ["openToHybrid", "Open to hybrid work?", "yesno"],
+    ["nightShifts", "Willing to work night or rotational shifts?", "yesno"], ["weekendWork", "Willing to work some weekends?", "yesno"],
+    ["travel", "Willing to travel for work?", "yesno"], ["relocateAbroad", "Willing to move abroad?", "yesno"],
+    ["needsSponsorshipAbroad", "Need visa sponsorship to work abroad?", "yesno"], ["passport", "Do you have a valid passport?", "yesno"],
+    ["nationality", "Nationality", "text"], ["currentAddress", "Current address", "text"], ["pincode", "PIN code", "text"],
+    ["ownLaptop", "Do you have your own laptop and internet?", "yesno"], ["drivingLicence", "Do you have a driving licence?", "yesno"],
+    ["teamManaged", "Have you managed people? Team size", "text"], ["ageAbove18", "Are you 18 or older?", "yesno"],
+    ["interviewAvailability", "When can you take interviews?", "text"], ["certificationsText", "Certifications you hold", "text"]
 ];
+
+const MORE_FACTS = /^(lastWorkingDay|noticeNegotiable|offerInHand|minimumCtcAnnual|activeBacklogs|educationGap|bestProject|achievement|strengths|reasonForChange|careerGoal|motivation|englishLevel|preferredLocations|nightShifts|weekendWork|travel|relocateAbroad|needsSponsorshipAbroad|passport|ownLaptop|drivingLicence|teamManaged|ageAbove18|interviewAvailability)$/;
 
 const sign = (a) => jwt.sign({ id: String(a._id), v: a.version }, secret(), { expiresIn: "7d" });
 async function auth(req, res, next) {
@@ -241,9 +264,16 @@ router.post("/friend/profile", writeLimiter, small, auth, ownData, async (req, r
             else if (kind === "yesno") set[`profile.${key}`] = /^(yes|true)$/i.test(v) ? true : /^(no|false)$/i.test(v) ? false : null;
             else set[`profile.${key}`] = v || null;
         }
+        // "Python 2, React 1" becomes years per skill; the rest the form rules do not know is told to the model as it is.
+        if (b.skillExperience) for (const m of String(b.skillExperience).matchAll(/([A-Za-z][A-Za-z0-9+#. ]*?)\s*[:=-]?\s*(\d+(?:\.\d+)?)(?=\s*(?:years?|yrs?|y)?\s*(?:,|;|\n|$))/gi)) set[`profile.skillYears.${m[1].trim().toLowerCase().replace(/[.$]/g, "")}`] = Number(m[2]);
+        if (b.certificationsText) set["profile.certifications"] = String(b.certificationsText).split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).slice(0, 20);
         if (b.firstName || b.lastName) set["profile.fullName"] = `${str(b.firstName, 60)} ${str(b.lastName, 60)}`.trim();
         if (b.city) set["profile.homeArea"] = [str(b.city, 60).toLowerCase()];
         await LiSettings.updateOne({ owner }, { $set: set });
+        const saved = (await LiSettings.findOne({ owner }).lean()).profile || {};
+        const extra = BASICS.filter(([k]) => MORE_FACTS.test(k) && ![undefined, null, ""].includes(saved[k]))
+            .map(([k, label]) => `${label}: ${saved[k] === true ? "yes" : saved[k] === false ? "no" : saved[k]}`);
+        await LiSettings.updateOne({ owner }, { $set: { "profile.moreFacts": extra.join("\n").slice(0, 3000) } });
         res.json(await view(owner));
     } catch (e) { fail(res, e, "Could not save your answers."); }
 });

@@ -20,3 +20,4 @@
 .fj .fj-switch input { appearance: none; width: 52px; height: 28px; border-radius: 14px; padding: 0; background: #343a4b; position: relative; cursor: pointer; }
 .fj .fj-switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s; }
 .fj .fj-switch input:checked { background: #2f9e5b; } .fj .fj-switch input:checked::after { left: 27px; }
+.fj .fj-json { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; } .fj .fj-json textarea { font-family: monospace; font-size: 12px; width: 100%; }

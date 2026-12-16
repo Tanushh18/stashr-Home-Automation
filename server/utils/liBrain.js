@@ -171,7 +171,7 @@ function careerLines(p, line) {
     return line("Notice period (days)", p.noticePeriodDays) + line("Serving notice now", yn(p.servingNotice)) + line("Currently employed", yn(p.currentlyEmployed)) +
         line("Willing to relocate", yn(p.willingToRelocate)) + line("Authorised to work in India", yn(p.authorisedToWorkInIndia)) +
         line("Needs visa sponsorship in India", yn(p.needsSponsorship)) + line("Graduation year", p.graduationYear) +
-        line("Master's degree or PhD", p.mastersOrPhd) + line("Work history", p.workHistory) + line("Projects", p.projectList);
+        line("Master's degree or PhD", p.mastersOrPhd) + line("Work history", p.workHistory) + line("Projects", p.projectList) + (p.moreFacts ? p.moreFacts + "\n" : "");
 }
 
 /** The compact facts the model sees (a small local model answers faster with a short prompt; the bank adds what you told it).
@@ -189,13 +189,13 @@ function factsOf(p, { cloud = false } = {}) {
             line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
             line("Open to hybrid", p.openToHybrid === true ? "yes" : p.openToHybrid === false ? "no" : "") +
             line("Open to remote", p.openToRemote === true ? "yes" : p.openToRemote === false ? "no" : "") +
-            line("Languages", "English (professional), Hindi (native)") +
+            line("Languages", p.languages || (require("./tenant").isFriend() ? "" : "English (professional), Hindi (native)")) +
             line("Skills with years", skills) + line("Skills NOT on the resume", no) + line("Resume summary (identifiers removed)", summary);
     }
     return line("Name", p.fullName) + line("Location", [p.city, p.state, p.country].filter(Boolean).join(", ")) + line("Total experience (years)", p.totalExperienceYears) +
         line("Current company", p.currentCompany) + line("Current title", p.currentTitle) + line("Highest education", p.highestEducation) + line("Degree", p.degree) +
         careerLines(p, line) + line("Current CTC (INR per year)", p.currentCtcAnnual) + line("Expected CTC (INR per year)", p.expectedCtcAnnual) + line("Previous employers and internships", (p.employers || []).join("; ")) + line("University", p.university) + line("CGPA", p.cgpa) + line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
-        line("Open to remote", p.openToRemote === true ? "yes" : "") + line("Languages", "English (professional), Hindi (native)") +
+        line("Open to remote", p.openToRemote === true ? "yes" : "") + line("Languages", p.languages || (require("./tenant").isFriend() ? "" : "English (professional), Hindi (native)")) +
         line("Certifications", (p.certifications || []).join("; ")) + line("Skills with years", skills) + line("Skills NOT on the resume", no) + line("Summary", p.resumeSummary);
 }
 

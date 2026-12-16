@@ -34,6 +34,37 @@ export function FriendInstall() {
   );
 }
 
+/** The same questions as JSON: download or copy them, fill the "answer" fields (by hand or with any assistant), paste back. */
+function JsonAnswers({ basics, onSave }) {
+  const [text, setText] = useState("");
+  const [note, setNote] = useState("");
+  const json = () => JSON.stringify(basics.map((b) => ({ key: b.key, question: b.label, answer: b.value === true ? "yes" : b.value === false ? "no" : String(b.value ?? "") })), null, 2);
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([json()], { type: "application/json" }));
+    Object.assign(document.createElement("a"), { href: url, download: "job-questions.json" }).click();
+    URL.revokeObjectURL(url);
+  };
+  const apply = () => {
+    try {
+      const data = JSON.parse(text.replace(/^\s*```(json)?|```\s*$/g, ""));
+      const pairs = Array.isArray(data) ? data.map((x) => [x.key, x.answer]) : Object.entries(data);
+      const values = Object.fromEntries(pairs.filter(([k, v]) => basics.some((b) => b.key === k) && v !== "" && v !== null && v !== undefined).map(([k, v]) => [k, v === true ? "yes" : v === false ? "no" : String(v)]));
+      if (!Object.keys(values).length) return setNote("No answers found in that JSON.");
+      setNote(`${Object.keys(values).length} answers read.`);
+      onSave(values);
+    } catch { setNote("That is not valid JSON."); }
+  };
+  return (
+    <div className="fj-json">
+      <p>Fill everything at once:{" "}
+        <button type="button" onClick={download}>Download JSON</button>{" "}
+        <button type="button" onClick={() => navigator.clipboard.writeText(json()).then(() => setNote("Copied."), () => setNote("Could not copy: use Download."))}>Copy JSON</button></p>
+      <textarea rows={6} placeholder="Paste the filled JSON here" value={text} onChange={(e) => setText(e.target.value)} />
+      <button type="button" onClick={apply}>Save pasted JSON</button> <span>{note}</span>
+    </div>
+  );
+}
+
 function Count({ title, c }) {
   return (
     <div className="fj-count">
@@ -176,6 +207,7 @@ export default function FriendJobs() {
       <section>
         <h2>3. Basic questions</h2>
         <form onSubmit={(e) => { e.preventDefault(); act("profile", { values }); }}>
+          <JsonAnswers basics={me.basics} onSave={(values) => act("profile", { values }, "Answers saved.")} />
           {me.basics.map((b) => (
             <label key={b.key}>{b.label}
               {b.kind === "yesno"

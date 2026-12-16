@@ -67,6 +67,10 @@ test("sign in, forced password change, code, tablet link; the two sides never se
         assert.equal(r.status, 200, JSON.stringify(r.body));
         assert.equal((await request(app).get("/home/agent/friend/counts").set(as(device))).body.lifetime.total, 0);
         const count = (n) => mongoose.connection.db.collection(n).countDocuments({});
+        r = await request(app).post("/api/friend/profile").set(as(token)).send({ values: { skillExperience: "Python 2, React 1.5 years; SQL: 3", nightShifts: "no", currentAddress: "12 Some Road" } });
+        const prof = (await mongoose.connection.db.collection("pal_lisettings").findOne({})).profile;
+        assert.deepEqual([prof.skillYears.python, prof.skillYears.react, prof.skillYears.sql], [2, 1.5, 3]);
+        assert.ok(prof.moreFacts.includes("night or rotational") && !prof.moreFacts.includes("Some Road"));
         for (const path of ["/home/agent/dashboard", "/home/agent/map", "/home/agent/slideshow", "/home/agent/today", "/home/agent/media"]) {
             assert.equal((await request(app).get(path).set(as(device))).status, 403, path);
         }
