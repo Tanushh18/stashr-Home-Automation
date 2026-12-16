@@ -70,6 +70,7 @@ object LinkedInRunner {
         val seen = HashSet<String>()
         var opened = 0; var applied = 0; var still = 0
         fun key(c: LiScreen.Card) = c.title + "|" + c.company
+        var nextApplyAt = 0L   // 1 to 2 minutes, at random, between two applications
         fun texts() = LiScreen.everything().filter { it.isVisibleToUser }.map { LiScreen.txt(it) }.filter { it.isNotEmpty() }
         // A new job is not started in the last minutes: a form takes up to two, and the run has RUN_MS in all.
         while (System.currentTimeMillis() - started < RUN_MS - 3 * 60_000L && applied < 3 && opened < 20) {
@@ -91,6 +92,7 @@ object LinkedInRunner {
             val verdict = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/consider", JSONObject().put("title", card.title).put("company", card.company)
                 .put("location", card.location).put("keywords", keywords).put("submit", submit).put("description", jd.joinToString("\n").take(12_000))) }
             if (verdict.optBoolean("apply")) {
+                while (System.currentTimeMillis() < nextApplyAt) { checkYield(); delay(2_000) }
                 LiScreen.scrollToTop(); delay(800)
                 val jobId = verdict.optString("jobId")
                 runLines.clear(); runStep = "start"
@@ -98,7 +100,7 @@ object LinkedInRunner {
                 val result = applyRun(ctx, one, backend, inRun = true)
                 sendLog(backend, jobId, result)
                 withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/outcome", JSONObject().put("jobId", jobId).put("message", result).put("submit", submit)) }
-                if (result.startsWith("applied") || result.startsWith("ready")) applied++
+                if (result.startsWith("applied") || result.startsWith("ready")) { applied++; nextApplyAt = System.currentTimeMillis() + 60_000L + (Math.random() * 60_000).toLong() }
                 if (result.startsWith("limit")) break
                 delay(2_000)
             } else {

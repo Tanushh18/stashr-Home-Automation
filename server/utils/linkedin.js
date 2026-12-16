@@ -296,7 +296,7 @@ function tabletBusy(tablet, now = now0()) {
         if (!TABLET_TYPES.includes(c.type) || !["pending", "sent"].includes(c.status)) return false;
         if (c.status === "pending" && home.priorityOfCommand(c) >= 2) return false;
         const started = c.sentAt || c.createdAt;
-        return started && now - new Date(started).getTime() < APPLY_TIMEOUT_MS;
+        return started && now - new Date(started).getTime() < APPLY_TIMEOUT_MS;   // a browse run (li_search) may take 8 minutes, inside this
     });
 }
 
