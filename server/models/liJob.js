@@ -11,6 +11,7 @@ const liJobSchema = new mongoose.Schema({
     company: { type: String, default: "" },
     location: { type: String, default: "" },
     posted: { type: String, default: "" },
+    about: { type: String, default: "" },                 // the job's own description, shown with its questions
     postedAt: { type: Date, default: null, index: true },
     search: { type: String, default: "" },                // the keywords that found it (used again to open it)
     searchLocation: { type: String, default: "" },

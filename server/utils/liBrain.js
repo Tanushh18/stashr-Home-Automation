@@ -68,7 +68,7 @@ function pickOption(answer, options) {
     const contains = a.length >= 2 ? opts.find((o) => word.test(o)) : null;
     if (contains) return contains;
     // Nothing fits: an "Other"/"Others" option takes a real answer (a school not in the list), never a yes/no.
-    if (!/^(yes|no)$/.test(a)) { const other = opts.find((o) => /^others?\b/i.test(o.trim())); if (other) return other; }
+    if (!/^(yes|no)$/.test(a)) { const other = opts.find((o) => /^others?\b|not listed/i.test(o.trim())); if (other) return other; }
     return null;
 }
 
@@ -208,7 +208,14 @@ function modelPrompt(field, profile, bank = [], { cloud = false } = {}) {
         .map((q) => ({ q, s: similarity(q.norm || norm(q.text), n) })).sort((a, b) => b.s - a.s).slice(0, 8)
         .map(({ q }) => `- ${cloud ? redactPrivateText(q.text, profile) : q.text} => ${cloud ? redactPrivateText(q.answer, profile) : q.answer}`).join("\n");
     return `Candidate facts:\n${factsOf(profile, { cloud })}\nSimilar questions already answered:\n${known || "(none)"}\n\nQuestion: ${field.label}\nType: ${field.kind}` +
-        (field.options && field.options.length ? `\nOptions: ${field.options.map((o) => JSON.stringify(o)).join(", ")}` : "");
+        (field.options && field.options.length ? `\nOptions: ${fewOptions(field.options, profile).map((o) => JSON.stringify(o)).join(", ")}` : "");
+}
+
+function fewOptions(options, profile = {}) {
+    if (options.length <= 60) return options;
+    const words = Object.values(profile).filter((v) => typeof v === "string").join(" ").toLowerCase().match(/[a-z]{4,}/g) || [];
+    const near = options.filter((o) => /^others?\b|not listed|^none/i.test(o) || words.some((w) => String(o).toLowerCase().includes(w)));
+    return [...new Set([...near.slice(0, 40), ...options])].slice(0, 60);
 }
 
 /** One model's reply -> { answer, provider }, or null. */
@@ -295,6 +302,7 @@ async function askModel(field, profile, bank, { complete = ai.complete, local = 
  * Answers one form field. -> { answer, source } when known, { pending: true, fact } when it must be asked.
  * `field`: { label, kind, options, required, value }. A field that already has a value and is not a question we know is left as it is.
  */
+const MAX_OPTIONS = 500;
 const CHOICE = new Set(["select", "choice", "multi", "check"]);
 /** Every model's grounded answer -> one: a choice needs more than half of those that answered; free text takes the first. Pure. */
 function vote(answers, kind) {
@@ -558,6 +566,11 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
             const source = mine.q.source === "llm" || mine.q.source === "learned" ? "learned" : mine.q.source || "bank";
             return { answer: mine.q.answer, source, questionId: mine.q._id };
         }
+        // A known fact (citizenship, languages, cities): the options that are exactly it.
+        const fact = (seed.seedAnswer(field.label, profile) || {}).answer;
+        const facts = [].concat(fact ?? []).flatMap((v) => String(v).split(/[,;]/)).map((v) => v.trim().toLowerCase()).filter(Boolean);
+        const exact = (field.options || []).filter((o) => facts.includes(String(o).trim().toLowerCase()));
+        if (exact.length) return { answer: exact.join("; "), source: "seed", rule: "multi_fact" };
         const picks = (field.options || []).filter((o) => {
             const hits = seed.skillsIn(profile, o);
             return hits.length && hits.some((x) => Number(x.yrs) > 0);
@@ -596,6 +609,7 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
 
     if (rule && rule.answer !== null && rule.answer !== undefined) {
         const values = Array.isArray(rule.answer) ? rule.answer : [rule.answer];
+        if (field.kind === "select" && (field.options || []).length >= MAX_OPTIONS && ["university", "degree"].includes(rule.key)) return { answer: String(values[0]), source: "seed", rule: rule.key };
         for (const value of values) {
             const answer = fit(value, field);
             if (answer !== null) return { answer, source: "seed", rule: rule.key };
@@ -652,7 +666,10 @@ async function suggest(field, profile, bank, { complete = ai.complete } = {}) {
 async function remember(owner, field, patch = {}) {
     const n = norm(field.label);
     const kind = field.kind || "text";
-    const set = { text: String(field.label).replace(/\*+\s*$/, "").trim().slice(0, 400), options: (field.options || []).slice(0, 30).map((o) => String(o).slice(0, 120)) };
+    const options = (field.options || []).slice(0, MAX_OPTIONS).map((o) => String(o).slice(0, 120));
+    const named = /select\s+["“'‘]([^"”'’]{3,80})["”'’]/i.exec(String(field.label));
+    if (named && options.length && !options.some((o) => o.toLowerCase() === named[1].toLowerCase())) options.push(named[1]);
+    const set = { text: String(field.label).replace(/\*+\s*$/, "").trim().slice(0, 400), options };
     return LiQuestion.findOneAndUpdate({ owner, norm: n, kind }, { $setOnInsert: { owner, norm: n, kind }, $set: { ...set, ...patch } }, { upsert: true, returnDocument: "after" });
 }
 

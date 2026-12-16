@@ -71,6 +71,8 @@ const BASICS = [
 
 const MORE_FACTS = /^(lastWorkingDay|noticeNegotiable|offerInHand|minimumCtcAnnual|activeBacklogs|educationGap|bestProject|achievement|strengths|reasonForChange|careerGoal|motivation|englishLevel|preferredLocations|nightShifts|weekendWork|travel|relocateAbroad|needsSponsorshipAbroad|passport|ownLaptop|drivingLicence|teamManaged|ageAbove18|interviewAvailability)$/;
 
+const { jobContext } = require("../utils/jobs/questionContext");
+
 const sign = (a) => jwt.sign({ id: String(a._id), v: a.version }, secret(), { expiresIn: "7d" });
 async function auth(req, res, next) {
     try {
@@ -134,14 +136,14 @@ async function view(owner) {
     const co = await JobAutopilotSettings.findOne({ owner }).lean();
     const midnight = new Date(Math.floor((Date.now() + 19800000) / 86400000) * 86400000 - 19800000);   // today in India
     const asked = await LiQuestion.find({ owner, status: "pending" }).sort({ updatedAt: -1 }).limit(50).lean();
-    const jobs = new Map((await LiJob.find({ owner, _id: { $in: asked.flatMap((q) => q.jobs || []) } }).select("title company location").lean()).map((j) => [String(j._id), j]));
+    const jobs = new Map((await LiJob.find({ owner, _id: { $in: asked.flatMap((q) => q.jobs || []) } }).select("title company location jobUrl applyUrl about").lean()).map((j) => [String(j._id), j]));
     const resume = await CandidateResume.findOne({ owner, primary: true }).lean();
     const tablet = await HomeDevice.findOne({ owner, kind: "hub" }).lean();
     const profile = s.profile || {};
     return {
         counts: { today: await counts(owner, midnight), lifetime: await counts(owner) },
         questions: asked.map((q) => ({ id: String(q._id), text: q.text, kind: q.kind, options: q.options || [], suggestion: q.suggestion || "",
-            jobs: (q.jobs || []).map((id) => jobs.get(String(id))).filter(Boolean).slice(0, 4).map((j) => ({ title: j.title, company: j.company, location: j.location || "" })) })),
+            jobs: (q.jobs || []).map((id) => jobs.get(String(id))).filter(Boolean).slice(0, 4).map(jobContext) })),
         basics: BASICS.map(([key, label, kind]) => ({ key, label, kind, value: profile[key] === undefined || profile[key] === null ? "" : profile[key] })),
         waiting: (await JobApplication.find({ owner, status: "awaiting_approval", "approval.approvedAt": null }).sort({ updatedAt: -1 }).limit(20).lean())
             .map((a) => ({ id: String(a._id), company: a.company, title: a.title, location: a.location || "", url: a.applyUrl || a.url, hash: (a.progress || {}).reviewHash || "" })),

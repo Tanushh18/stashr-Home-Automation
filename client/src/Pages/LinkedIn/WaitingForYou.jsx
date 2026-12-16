@@ -61,7 +61,15 @@ function QuestionCard({ q, onChanged }) {
   return (
     <article className="job-ask">
       <header><small className="job-from">{q.from}</small><strong>{q.text}</strong></header>
-      {q.options.length ? (
+      {(q.about || []).map((j, i) => <span key={i} className="wa-muted">{j.title} · {j.company}{j.location ? ` · ${j.location}` : ""} · {j.pay || "pay not mentioned in the job"}{j.url ? <> · <a href={j.url} target="_blank" rel="noopener noreferrer">open job</a></> : null}</span>)}
+      {q.options.length && (q.kind === "multi" || q.options.length > 12) ? (
+        <form onSubmit={(e) => { e.preventDefault(); send(value); }}>
+          {q.kind === "multi"
+            ? <div style={{ maxHeight: 260, overflow: "auto" }}>{q.options.map((o) => <label key={o} style={{ display: "block" }}><input type="checkbox" checked={value.split("; ").includes(o)} onChange={(e) => setValue(q.options.filter((x) => (x === o ? e.target.checked : value.split("; ").includes(x))).join("; "))} /> {o}</label>)}</div>
+            : <select className="wa-input" value={value} onChange={(e) => setValue(e.target.value)}><option value="">Choose…</option>{q.options.map((o) => <option key={o}>{o}</option>)}</select>}
+          <button className="rd-btn rd-btn--primary" disabled={busy || !value}>Send</button>
+        </form>
+      ) : q.options.length ? (
         <footer>{q.options.map((o) => <button key={o} className="rd-btn" disabled={busy} onClick={() => send(o)}>{o}</button>)}</footer>
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); send(value); }}>

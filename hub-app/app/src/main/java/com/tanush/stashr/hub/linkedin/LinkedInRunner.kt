@@ -481,14 +481,12 @@ object LinkedInRunner {
                 fun find() = LiScreen.everything().firstOrNull { it.isVisibleToUser && (LiScreen.txt(it).equals(answer, true) || LiScreen.txt(it).startsWith("$answer (", true)) }
                 var opt = find()
                 var tries = 0
-                while (opt == null && tries++ < 25) {
-                    val list = LiScreen.everything().filter { it.isScrollable && it.isVisibleToUser }.maxByOrNull { LiScreen.bounds(it).height() } ?: break
-                    val before = LiScreen.screenSignature()
-                    if (!list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) { val r = LiScreen.bounds(list); LiScreen.svc()?.swipe(r.exactCenterX(), r.top + r.height() * 0.85f, r.exactCenterX(), r.top + r.height() * 0.2f, 300) }
-                    delay(500)
-                    if (LiScreen.screenSignature() == before) break
+                while (opt == null && tries++ < 60) {
+                    if (!scrollList()) break
                     opt = find()
                 }
+                if (opt == null && !Regex("^(yes|no)$", RegexOption.IGNORE_CASE).matches(answer))
+                    opt = LiScreen.everything().firstOrNull { it.isVisibleToUser && Regex("^others?\\b.*|.*not listed.*", RegexOption.IGNORE_CASE).matches(LiScreen.txt(it)) }
                 if (opt != null) LiScreen.press(opt) else LiScreen.svc()?.back()
                 delay(800)
             }
@@ -511,13 +509,28 @@ object LinkedInRunner {
         }
     }
 
+    /** Scrolls the open list one page; false at its end. */
+    private suspend fun scrollList(): Boolean {
+        val list = LiScreen.everything().filter { it.isScrollable && it.isVisibleToUser }.maxByOrNull { LiScreen.bounds(it).height() } ?: return false
+        val before = LiScreen.screenSignature()
+        if (!list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) { val r = LiScreen.bounds(list); LiScreen.svc()?.swipe(r.exactCenterX(), r.top + r.height() * 0.85f, r.exactCenterX(), r.top + r.height() * 0.2f, 300) }
+        delay(500)
+        return LiScreen.screenSignature() != before
+    }
+
     /** Opens a dropdown, reads its options, closes it. */
     private suspend fun readDropdown(node: AccessibilityNodeInfo): List<String> {
         val before = LiScreen.everything().map { LiScreen.txt(it) }.toSet()
         LiScreen.press(node); delay(1_200)
-        val opts = LiScreen.everything().filter { it.isVisibleToUser }.map { LiScreen.txt(it) }.filter { it.isNotEmpty() && it !in before && !it.equals("Select an option", true) }.distinct().take(30)
+        // Long lists (schools) show a few at a time: scrolled to the end, so "Other" and the rest are offered too.
+        val opts = LinkedHashSet<String>()
+        for (pass in 0 until 60) {
+            checkYield()
+            opts.addAll(LiScreen.everything().filter { it.isVisibleToUser }.map { LiScreen.txt(it) }.filter { it.isNotEmpty() && it !in before && !it.equals("Select an option", true) })
+            if (opts.size >= 500 || !scrollList()) break
+        }
         LiScreen.svc()?.back(); delay(700)
-        return opts
+        return opts.take(500)
     }
 
     /** A place box ("Location (city)") shows suggestions under it: the first one that holds what was typed is chosen. */

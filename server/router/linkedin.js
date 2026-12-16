@@ -39,6 +39,13 @@ const clampNum = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite
 const okTime = (t) => automation.okTime(t);
 
 const jobOut = (j) => ({ id: String(j._id), platform: j.platform || "linkedin", expMin: j.expMin ?? null, title: j.title, company: j.company, location: j.location, posted: j.posted, search: j.search, url: j.jobUrl || "", score: j.score, scoreWhy: j.scoreWhy, status: j.status, result: j.result, attempts: j.attempts, answers: j.answers || [], events: j.events || [], day: j.day, appliedAt: j.appliedAt || null, createdAt: j.createdAt, updatedAt: j.updatedAt });
+/** Each question with the jobs that wait on it (pay lines and link), so "the listed salary range" can be answered. */
+async function withJobs(owner, questions) {
+    const jobs = new Map((await LiJob.find({ owner, _id: { $in: questions.flatMap((q) => q.jobs || []) } }).select("title company location jobUrl applyUrl about").lean()).map((j) => [String(j._id), j]));
+    return questions.map((q) => ({ ...q, about: (q.jobs || []).map((id) => jobs.get(String(id))).filter(Boolean).slice(0, 4).map(jobContext) }));
+}
+
+const { jobContext } = require("../utils/jobs/questionContext");
 const qOut = (q) => ({ id: String(q._id), text: q.text, kind: q.kind, options: q.options || [], answer: q.answer, source: q.source, aiProvider: q.aiProvider || "", ignoredReason: q.ignoredReason || "", confidence: q.confidence, status: q.status, fact: q.fact, uses: q.uses || 0, sentUses: q.sentUses || 0, askedAt: q.askedAt || null, answeredAt: q.answeredAt || null, jobs: (q.jobs || []).length });
 
 router.get("/linkedin", authenticate, async (req, res) => {
@@ -126,7 +133,7 @@ router.get("/linkedin", authenticate, async (req, res) => {
         res.json({
             numbers: { total: easyDone + companyDone, easy: easyDone, company: companyDone, today: easyToday + companyToday, easyToday, companyToday, unconfirmed, easyQueue, companyQueue: forms.filter((a) => QUEUE_ORDER.includes(a.status)).length, queueTotal: easyQueue + forms.filter((a) => QUEUE_ORDER.includes(a.status)).length, errors: errorsToday, failedForms, countsSince }, coverage,
             errors, manual,
-            asking: (await LiQuestion.find({ owner, status: "pending" }).sort({ updatedAt: -1 }).limit(30).lean()).map((q) => ({ ...qOut(q), from: askedBy.has(String(q._id)) ? `Company site: ${askedBy.get(String(q._id))}` : "LinkedIn Easy Apply" })),
+            asking: (await withJobs(owner, await LiQuestion.find({ owner, status: "pending" }).sort({ updatedAt: -1 }).limit(30).lean())).map((q) => ({ ...qOut(q), about: q.about, from: askedBy.has(String(q._id)) ? `Company site: ${askedBy.get(String(q._id))}` : "LinkedIn Easy Apply" })),
             // Company forms in line, in the order they go to the tablet (what is being filled or waits for your ✅ first).
             companyQueue: forms.filter((a) => QUEUE_ORDER.includes(a.status)).sort((a, b) => QUEUE_ORDER.indexOf(a.status) - QUEUE_ORDER.indexOf(b.status) || new Date(a.updatedAt) - new Date(b.updatedAt))
                 .map((a) => ({ id: String(a._id), title: a.title, company: a.company, location: a.location || "", status: a.status, approved: Boolean(a.approval && a.approval.approvedAt), link: /^https:\/\//i.test(a.url || "") ? a.url : "" })),

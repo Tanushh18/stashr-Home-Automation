@@ -719,7 +719,7 @@ async function consider(owner, { title = "", company = "", location = "", descri
     const commandId = `browse-${new mongoose.Types.ObjectId()}`;
     const job = await LiJob.findOneAndUpdate({ owner, key }, {
         $setOnInsert: { owner, key, platform: "linkedin", source: "tablet", title, company, location: placeOf(location), search: String(keywords).slice(0, 120) },
-        $set: { status: "applying", commandId, score: sc.score, scoreWhy: sc.why, easyApply: easy !== false, lastSeenAt: new Date(now) },
+        $set: { ...(description ? { about: String(description).slice(0, 6000) } : {}), status: "applying", commandId, score: sc.score, scoreWhy: sc.why, easyApply: easy !== false, lastSeenAt: new Date(now) },
         $inc: { attempts: 1 },
         $push: { events: { $each: [event("opened_from_search", `Matches (${sc.why}): applying from the search`)], $slice: -MAX_EVENTS } }
     }, { upsert: true, returnDocument: "after" });
@@ -878,7 +878,7 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         const jobUrl = naukri ? "" : cleanJobUrl(raw.url);
         const r = await LiJob.updateOne({ owner, key }, {
             $setOnInsert: { owner, key, platform, source: ["server", "laptop", "tablet"].includes(source) ? source : "tablet", title, company, location: placeOf(raw.location), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), status: sc.score >= minScore ? "found" : "skipped", events: [event("found", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] },
-            $set: { score: sc.score, scoreWhy: sc.why, lastSeenAt: new Date(), easyApply: raw.easyApply !== false, expMin, posted, ...(postedAt ? { postedAt: new Date(postedAt) } : {}), ...(jobUrl ? { jobUrl } : {}) }
+            $set: { score: sc.score, scoreWhy: sc.why, lastSeenAt: new Date(), easyApply: raw.easyApply !== false, expMin, posted, ...(raw.description ? { about: String(raw.description).slice(0, 6000) } : {}), ...(postedAt ? { postedAt: new Date(postedAt) } : {}), ...(jobUrl ? { jobUrl } : {}) }
         }, { upsert: true });
         if (r.upsertedCount) { added++; if (sc.score >= minScore) fresh++; }
         else if (sc.score >= minScore && !naukri) {
@@ -958,7 +958,7 @@ async function answerPage(owner, jobId, { page = "", fields = [] } = {}, opts = 
     const answers = [], missing = [], waiting = [];
     // The questions of the page are answered together (4 at a time): a page of boxes the model must answer used to wait for each
     // call in turn (average 4.7 s, up to 28 s a page; the tablet gives up at 60 s). answerField only reads, so the order does not matter.
-    const prepared = fields.slice(0, 40).map((raw) => { const f = raw || {}; return { label: String(f.label || "").slice(0, 400), kind: ["text", "number", "choice", "select", "check", "multi"].includes(f.kind) ? f.kind : "text", options: Array.isArray(f.options) ? f.options.slice(0, 30).map(String) : [], required: f.required !== false, value: String(f.value || "").slice(0, 300) }; });
+    const prepared = fields.slice(0, 40).map((raw) => { const f = raw || {}; return { label: String(f.label || "").slice(0, 400), kind: ["text", "number", "choice", "select", "check", "multi"].includes(f.kind) ? f.kind : "text", options: Array.isArray(f.options) ? f.options.slice(0, 500).map(String) : [], required: f.required !== false, value: String(f.value || "").slice(0, 300) }; });
     // The form stays open on the tablet for 60 s: what the models (Groq, then the local one) have not answered by ANSWER_WAIT_MS is
     // left pending, the job waits in line, and it is applied again (found by title and company) once the answer is there.
     const until = Date.now() + (opts.waitMs || ANSWER_WAIT_MS);

@@ -77,10 +77,12 @@ function Count({ title, c }) {
 function Question({ q, onSave }) {
   const [v, setV] = useState(q.suggestion || "");
   return (
-    <form className="fj-q" onSubmit={(e) => { e.preventDefault(); onSave(q.id, v); }}>
+    <form className="fj-q" onSubmit={(e) => { e.preventDefault(); if (v) onSave(q.id, v); }}>
       <p>{q.text}</p>
-      {q.jobs.map((j, i) => <small key={i}>{j.title} · {j.company}{j.location ? ` · ${j.location}` : ""}</small>)}
-      {q.options.length
+      {q.jobs.map((j, i) => <small key={i}>{j.title} · {j.company}{j.location ? ` · ${j.location}` : ""} · {j.pay || "pay not mentioned in the job"}{j.url ? <> · <a href={j.url} target="_blank" rel="noreferrer">open job</a></> : null}</small>)}
+      {q.kind === "multi" && q.options.length
+        ? <div className="fj-multi">{q.options.map((o) => <label key={o}><input type="checkbox" checked={v.split("; ").includes(o)} onChange={(e) => setV(q.options.filter((x) => (x === o ? e.target.checked : v.split("; ").includes(x))).join("; "))} /> {o}</label>)}</div>
+        : q.options.length
         ? <select value={v} onChange={(e) => setV(e.target.value)} required><option value="">Choose…</option>{q.options.map((o) => <option key={o}>{o}</option>)}</select>
         : <input value={v} onChange={(e) => setV(e.target.value)} required />}
       <button>Save</button>
