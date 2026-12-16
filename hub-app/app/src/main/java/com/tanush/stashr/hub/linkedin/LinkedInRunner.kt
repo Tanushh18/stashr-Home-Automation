@@ -547,7 +547,8 @@ object LinkedInRunner {
                 delay(300)
             }
             if (url.isEmpty()) { lw("link: Stashr Hub got no job link; text: ${prefs.getString("text", "")?.take(120)}"); return null }
-            if (expect.isNotEmpty() && !title.contains(expect, ignoreCase = true)) {
+            // LinkedIn sends the link without the title on some jobs: then the link is kept, paired by the share made just now.
+            if (expect.isNotEmpty() && title.isNotEmpty() && !title.contains(expect, ignoreCase = true)) {
                 lw("link: shared title \"$title\" is not the job \"$expect\": link not kept"); return null
             }
             url
