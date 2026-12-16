@@ -45,4 +45,4 @@ jobPostingSchema.index({ owner: 1, dupOf: 1, closedAt: 1, matchScore: -1 });
 jobPostingSchema.index({ owner: 1, discoveredAt: -1 });
 jobPostingSchema.index({ title: "text", company: "text", location: "text" });
 
-module.exports = mongoose.models.JobPosting || mongoose.model("JobPosting", jobPostingSchema);
+module.exports = require("../utils/tenant").model("JobPosting", jobPostingSchema);

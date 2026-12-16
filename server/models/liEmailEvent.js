@@ -18,4 +18,4 @@ const liEmailEventSchema = new mongoose.Schema({
 liEmailEventSchema.index({ owner: 1, messageId: 1 }, { unique: true });
 liEmailEventSchema.index({ owner: 1, resolvedAt: 1, receivedAt: -1 });
 
-module.exports = mongoose.models.LiEmailEvent || mongoose.model("LiEmailEvent", liEmailEventSchema);
+module.exports = require("../utils/tenant").model("LiEmailEvent", liEmailEventSchema);

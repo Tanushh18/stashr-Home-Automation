@@ -1,3 +1,4 @@
+require("./fixtures/me");
 const { describe, test, before: beforeAll, after: afterAll, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { MongoMemoryServer } = require("mongodb-memory-server");
@@ -129,16 +130,16 @@ describe("learning from job outcomes", () => {
 describe("what leaves the server for a cloud model", () => {
     const bank = [
         { status: "answered", answer: "800000", text: "What is your expected CTC?", norm: "expected ctc" },
-        { status: "answered", answer: "CashKaro", text: "Current company", norm: "current company" },
+        { status: "answered", answer: "Acme Pay", text: "Current company", norm: "current company" },
         { status: "answered", answer: "Yes", text: "Have you worked with Python?", norm: "have you worked with python" },
-        { status: "answered", answer: "I shipped backend APIs at CashKaro.", text: "Tell us about a backend project", norm: "tell us about a backend project" }
+        { status: "answered", answer: "I shipped backend APIs at Acme Pay.", text: "Tell us about a backend project", norm: "tell us about a backend project" }
     ];
     const field = { label: "Do you know SQL?", kind: "choice", options: ["Yes", "No"] };
     test("the cloud prompt has skills, but not your name, employer, school, city, contacts or personal answers", () => {
         const cloud = brain.modelPrompt(field, P, bank, { cloud: true });
         assert.match(cloud, /Skills with years: .*python/);
         assert.match(cloud, /Have you worked with Python\? => Yes/);
-        for (const secret of [P.fullName, P.firstName, P.currentCompany, P.university, String(P.cgpa), P.city, P.email, P.phone, "800000", "CashKaro"]) assert.ok(!cloud.includes(secret), `leaked: ${secret}`);
+        for (const secret of [P.fullName, P.firstName, P.currentCompany, P.university, String(P.cgpa), P.city, P.email, P.phone, "800000", "Acme Pay"]) assert.ok(!cloud.includes(secret), `leaked: ${secret}`);
     });
     test("the local model still sees the full facts, and so does the training data", () => {
         const local = brain.modelPrompt(field, P, bank);
@@ -156,8 +157,8 @@ describe("what leaves the server for a cloud model", () => {
 
 describe("your saved written answers", () => {
     test("an essay question close to one you answered before gets your answer", async () => {
-        const r = await brain.answerField({ label: "Why do you want to join us?", kind: "text", required: true }, { profile: P, bank: [], complete: noModel });
-        assert.equal(r.answer, seed.SEED_QA.find((x) => x.text === "why do you want to join").answer);
+        const r = await brain.answerField({ label: "Why do you want to join us?", kind: "text", required: true }, { profile: require("./fixtures/me"), bank: [], complete: noModel });
+        assert.equal(r.answer, require("./fixtures/me").seedAnswers.find((x) => x.text === "why do you want to join").answer);
     });
 });
 
@@ -776,7 +777,7 @@ describe("run log", () => {
         assert.equal(await li.tabletLog(owner, String(job._id), [{ level: "warn", step: "fill", msg: "did not stick: X" }, { msg: "page read: ..." }]), 2);
         await li.answerPage(owner, job._id, { page: "1/3", fields: [{ label: "Email address", kind: "text" }] }, { complete: noModel });
         const lines = await LiLog.find({ job: job._id }).lean();
-        assert.ok(lines.some((l) => l.src === "server" && l.step === "page" && l.data.fields[0].answer === "tanushchawla16@gmail.com"));
+        assert.ok(lines.some((l) => l.src === "server" && l.step === "page" && l.data.fields[0].answer === "testa@example.com"));
         assert.ok(lines.some((l) => l.src === "tablet" && l.level === "warn"));
         await LiJob.updateOne({ _id: job._id }, { $set: { status: "failed", result: "failed: Could not fill “Big Data” on 3/4 pages" } });
         const sum = await li.logSummary(owner, 7);

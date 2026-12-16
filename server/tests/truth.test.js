@@ -1,3 +1,4 @@
+require("./fixtures/me");
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
 const truth = require("../utils/truth");
@@ -39,7 +40,7 @@ describe("truth guard", () => {
         wrong("What will be your notice period?", "What will be your notice period? *. Select an option");
         wrong("Who is your current or previous employer?", "[redacted]");
         wrong("Strong implementation and enhancement experience in ServiceNow HRSD.", "yes", "No");
-        fine("Have you previously worked at CashKaro?", "Yes");
+        fine("Have you previously worked at Acme Pay?", "Yes");
         fine("Have you worked with ERP applications or workflow automation?", "Yes");
         fine("I certify that the information in this application is true", "Yes");
         fine("What is your notice period?", "15 days");
@@ -64,7 +65,7 @@ describe("truth guard", () => {
     });
     test("receipts and adverts are not alerts; a real invitation is", () => {
         const { classify } = require("../utils/liGmailMonitor");
-        assert.equal(classify("Tanush, your application was sent to Acme", "Next steps: complete your profile", ""), "");
+        assert.equal(classify("Testa, your application was sent to Acme", "Next steps: complete your profile", ""), "");
         assert.equal(classify("What if your internship was just the beginning?", "Hear how an interview changed it all", ""), "");
         assert.equal(classify("Your candidature has been shortlisted for the EMBA program", "", "schedule your interview"), "");
         assert.equal(classify("Next step: Complete your Software Engineer application", "", ""), "action");

@@ -63,4 +63,4 @@ const jobAutopilotSettingsSchema = new mongoose.Schema({
     }
 }, { timestamps: true, minimize: false });
 
-module.exports = mongoose.models.JobAutopilotSettings || mongoose.model("JobAutopilotSettings", jobAutopilotSettingsSchema);
+module.exports = require("../utils/tenant").model("JobAutopilotSettings", jobAutopilotSettingsSchema);

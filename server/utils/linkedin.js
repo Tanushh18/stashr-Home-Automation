@@ -160,11 +160,11 @@ function factValue(key, v) {
     const s = typeof v === "string" ? v.trim() : v;
     const isYes = (x) => x === true || /^yes$/i.test(x), isNo = (x) => x === false || /^no$/i.test(x);
     const NUMERIC = /years|days|ctc|cgpa|percent|year$/i;
-    if (typeof base === "number" || (base === null && NUMERIC.test(key))) {
+    if (seed.NUMBER_FACTS.includes(key) || typeof base === "number" || (base === null && !seed.BOOLEAN_FACTS.includes(key) && NUMERIC.test(key))) {
         const n = typeof s === "number" ? s : Number(String(s).replace(/,/g, ""));
         return s !== "" && s !== null && typeof s !== "boolean" && Number.isFinite(n) ? n : undefined;
     }
-    if (typeof base === "boolean" || (base === null && /^(open|can|willing|needs|authori[sz]ed|is)/.test(key))) return isYes(s) ? true : isNo(s) ? false : undefined;
+    if (seed.BOOLEAN_FACTS.includes(key) || typeof base === "boolean" || (base === null && /^(open|can|willing|needs|authori[sz]ed|is)/.test(key))) return isYes(s) ? true : isNo(s) ? false : undefined;
     // A link fact only takes a link ("I do not use AI tools." once became the GitHub URL, from a question naming GitHub Copilot).
     if (seed.LINK_FACTS.test(key)) return seed.isLink(s) ? s : undefined;
     if (typeof s === "string" && s !== "") return s;
@@ -186,9 +186,8 @@ async function setFacts(owner, facts) {
 /** The resume profile with your saved facts on top; a saved value of the wrong kind (left by an older bug) is ignored. */
 const profileOf = (s) => {
     const saved = Object.fromEntries(Object.entries(s.profile || {}).filter(([k, v]) => k === "skillYears" || v === null || typeof v === "object" || factValue(k, v) !== undefined));
-    if (saved.portfolio && /ggnhome/i.test(saved.portfolio)) delete saved.portfolio;
     // Home town and where you stay now: a "do you live here?" question is Yes for both, even when an older saved list lacks one.
-    const homeArea = [...new Set([...(saved.homeArea || seed.DEFAULT_PROFILE.homeArea), ...seed.DEFAULT_PROFILE.homeArea])]
+    const homeArea = [...new Set([...(saved.homeArea || []), ...(seed.DEFAULT_PROFILE.homeArea || [])])]
         .filter((city) => !/\b(bengaluru|bangalore|karnataka)\b/i.test(String(city)));
     return { ...seed.DEFAULT_PROFILE, ...saved, homeArea, skillYears: { ...seed.DEFAULT_PROFILE.skillYears, ...(saved.skillYears || {}) } };
 };

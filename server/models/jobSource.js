@@ -30,4 +30,4 @@ const jobSourceSchema = new mongoose.Schema({
 }, { timestamps: true });
 jobSourceSchema.index({ owner: 1, type: 1, board: 1, url: 1 }, { unique: true });
 
-module.exports = mongoose.models.JobSource || mongoose.model("JobSource", jobSourceSchema);
+module.exports = require("../utils/tenant").model("JobSource", jobSourceSchema);

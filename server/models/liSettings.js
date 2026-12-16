@@ -71,6 +71,6 @@ const liSettingsSchema = new mongoose.Schema({
     lastStatusAt: Date
 }, { timestamps: true });
 
-const LiSettings = mongoose.models.LiSettings || mongoose.model("LiSettings", liSettingsSchema);
+const LiSettings = require("../utils/tenant").model("LiSettings", liSettingsSchema);
 LiSettings.DEFAULT_SEARCHES = DEFAULT_SEARCHES;
 module.exports = LiSettings;

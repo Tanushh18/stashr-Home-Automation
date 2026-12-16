@@ -76,7 +76,7 @@ function buildFor(source, job = {}) {
     const plainTitle = job.title && job.title.length <= 60 && !/\b(senior|sr\.?|lead|principal|staff|manager|director|head|architect|vp|chief|president|distinguished|fellow)\b/i.test(job.title);
     const tagline = (source.taglines && source.taglines[fam.id]) || (plainTitle ? job.title : fam.label);
     const bengaluruRole = /\b(bengaluru|bangalore)\b/i.test(String(job.location || ""));
-    const location = bengaluruRole ? "Bengaluru, Karnataka" : "Gurgaon, Haryana";
+    const location = (bengaluruRole && source.altLocation) || source.location || "";
     return {
         category: fam.id, matched,
         resume: { ...source, location, tagline, summary, experience, projects, skills: lead.map((r) => ({ label: r.label, items: r.items })), forJob: { title: job.title || "", company: job.company || "" } }

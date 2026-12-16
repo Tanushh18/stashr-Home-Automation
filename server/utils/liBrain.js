@@ -460,7 +460,8 @@ async function verifyAnswers(items, profile, { complete = ai.complete } = {}) {
 const BLR = /\b(bengaluru|bangalore|gurgaon|gurugram|delhi|ncr|noida|new delhi)\b/i;
 const BLR_ASK = /located|based|reside|resident|living|live in|commut|within .{0,30}distance|relocat|willing|available|comfortable|work(ing)? from (the )?office|on-?site|onsite|hybrid|in[- ]office|face[- ]to[- ]face|\bf2f\b|attend/i;
 /** A Bengaluru question ("located in Bangalore?", "commutable to the office?", "relocate?", "work from office?") -> Yes, for a yes/no field. */
-function bengaluruYes(field, job) {
+function bengaluruYes(field, job, profile = {}) {
+    if (!profile.bengaluruYes) return null;
     const q = String(field.label || "");
     const named = BLR.test(q), onBlrJob = job && BLR.test(String(job.location || ""));
     if (!BLR_ASK.test(q) || !(named || (onBlrJob && /commut|within .{0,30}distance|located|based|reside|relocat/i.test(q)))) return null;
@@ -474,7 +475,7 @@ function bengaluruYes(field, job) {
  * Identity and background questions, answered from the facts you gave on 15 Dec 2026: male, born 18 May 2005, no disability, not a veteran,
  * no criminal record, Hindu, Indian; caste is never given ("prefer not to say"). -> { answer, source, rule } or null. Pure.
  */
-function identityAnswer(field) {
+function identityAnswer(field, p = {}) {
     const q = String(field.label || "").toLowerCase().replace(/\s+/g, " ");
     const opts = (field.options || []).map(String).filter((o) => !/select an option\s*$/i.test(o));
     const pick = (re) => opts.find((o) => re.test(o.trim()));
@@ -482,13 +483,17 @@ function identityAnswer(field) {
     const no = () => (opts.length ? pick(/^no\b|^i (do not|don'?t|am not|have not|haven'?t)\b|not a (protected )?veteran|do not have|^none\b|^never\b/i) : "No");
     const done = (answer, rule) => (answer ? { answer, source: "seed", rule } : null);
     if (field.kind === "check" && !opts.length) return null;
-    if (/transgender/.test(q)) return done(no(), "identity_no");
+    // Every fact below is the applicant's own (from the database); a fact that is not saved is not guessed.
+    const flag = (v) => (v === false ? no() : null);
+    const esc = (t) => new RegExp(String(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    if (/transgender/.test(q)) return p.gender ? done(no(), "identity_no") : null;
     if (/sexual (orientation|identity)|lgbtq/.test(q)) return done(decline || (opts.length ? null : "Prefer not to say"), "identity_decline");
-    if (/\bpronouns?\b/.test(q)) return done(opts.length ? pick(/\bhe\b/i) : "He/Him", "identity_pronoun");
-    if (/\bgender\b|\bsex\b/.test(q)) return done(opts.length ? pick(/^(male|man)\b/i) : "Male", "identity_gender");
+    if (/\bpronouns?\b/.test(q)) return done(!p.gender ? null : /^f/i.test(p.gender) ? (opts.length ? pick(/\bshe\b/i) : "She/Her") : (opts.length ? pick(/\bhe\b/i) : "He/Him"), "identity_pronoun");
+    if (/\bgender\b|\bsex\b/.test(q)) return done(!p.gender ? null : opts.length ? pick(/^f/i.test(p.gender) ? /^(female|woman)\b/i : /^(male|man)\b/i) : p.gender, "identity_gender");
     if (/date of birth|\bdob\b|birth ?date/.test(q)) {
         const iso = field.kind === "date" || /yyyy[-/.]mm[-/.]dd|iso/.test(q), us = /mm[-/.]dd[-/.]yyyy/.test(q);
-        return done(iso ? "2005-05-18" : us ? "05/18/2005" : "18/05/2005", "identity_dob");
+        const [y, m, d] = String(p.birthDate || "").split("-");
+        return d ? done(iso ? `${y}-${m}-${d}` : us ? `${m}/${d}/${y}` : `${d}/${m}/${y}`, "identity_dob") : null;
     }
     if (/\b(over|above|at least|older than|minimum age)\b.*\b(1[5-9]|2[01])\b|\b(1[5-9]|2[01])\b.*\b(years|yrs)\b.*(old|age)/.test(q) && opts.length <= 3) return done(opts.length ? pick(/^yes\b/i) : "Yes", "identity_age");
     if (/\bage\b/.test(q) && field.kind !== "check") return done(opts.length ? null : "21", "identity_age");
@@ -524,11 +529,11 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
     const ignored = (bank || []).find((q) => q.status === "ignored" && q.kind === field.kind && similarity(q.norm || norm(q.text), n) >= MATCH);
     if (ignored) return { skip: true, ignored: true };
 
-    const who = identityAnswer(field);
+    const who = identityAnswer(field, profile);
     if (who) return who;
 
     // Bengaluru: you answer Yes to being there, being able to commute, working from that office and relocating (your instruction of 15 Dec 2026).
-    const here = bengaluruYes(field, job);
+    const here = bengaluruYes(field, job, profile);
     if (here) return here;
 
     // A job outside India: you need the company's visa sponsorship and have no work authorisation there, whatever an earlier India answer said.
@@ -561,7 +566,7 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
         return { skip: true, discard: true, reason: "No multi-select option is evidenced by the resume." };
     }
 
-    const seeded = seed.SEED_QA.map((x) => ({ _id: null, norm: norm(x.text), kind: "text", status: "answered", answer: x.answer, source: "seed" }));
+    const seeded = (Array.isArray((profile || {}).seedAnswers) ? profile.seedAnswers : []).map((x) => ({ _id: null, norm: norm(x.text), kind: "text", status: "answered", answer: x.answer, source: "seed" }));
     let rule = seed.seedAnswer(field.label, profile);
     // "Tell us about your experience working remotely" matches the remote rule, but a "Yes" is no description: the models write it.
     if (rule && /\b(summary|describe|elaborate|tell us|explain|what practices|what challenges)\b/i.test(field.label) && /^(\d+(\.\d+)?|yes|no)$/i.test(String(rule.answer ?? "yes"))) rule = null;

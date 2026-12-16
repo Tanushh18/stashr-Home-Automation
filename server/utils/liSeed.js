@@ -8,81 +8,60 @@
  * Nothing personal is ever guessed (money, notice period, relocation, visa, gender, disability...).
  */
 
-/** Facts read from the resume. Anything the resume does not say is null and is asked once in Telegram. */
+/*
+ * The shape of the profile facts. No person's values are written here: they are in the database (LiSettings.profile), yours in your
+ * tables and your friend's in his.
+ */
 const DEFAULT_PROFILE = {
-    firstName: "Tanush",
-    lastName: "Chawla",
-    fullName: "Tanush Chawla",
-    email: "tanushchawla16@gmail.com",
-    phone: "8130483894",
-    phoneCountry: "India (+91)",
-    city: "Gurugram",
-    state: "Haryana",
-    country: "India",
-    totalExperienceYears: 1,           // internships (Apr-Aug 2025) + CashKaro since July 2026
-    fullTimeExperienceYears: null,     // full-time only, without internships (CashKaro since July 2026): asked once
-    currentCompany: "CashKaro",
-    currentTitle: "Backend Developer",
-    currentCtcAnnual: 300000,          // stipend INR 25,000 a month (resume)
-    currentCtcMonthly: 25000,
-    expectedCtcAnnual: 800000,         // your answer, 28 Nov 2026 (8 LPA)
-    noticePeriodDays: 15,              // your answer, 28 Nov 2026
-    canJoinImmediately: false,
-    servingNotice: false,              // employed at CashKaro, not serving a notice period
-    willingToRelocate: true,           // your answer, 28 Nov 2026
-    openToOnsite: true,                // your Telegram answer, 28 Nov 2026 ("comfortable commuting to this job's location": Yes)
-    openToHybrid: true,
-    openToRemote: true,
-    needsSponsorship: false,           // your answers file (linkedin-apply/answers.json)
-    authorisedToWorkInIndia: true,
-    degree: "B.Tech in Computer Science and Engineering (AI & Machine Learning)",
-    university: "VIT Bhopal University",
-    cgpa: 8.59,
+    firstName: null,
+    lastName: null,
+    fullName: null,
+    email: null,
+    phone: null,
+    phoneCountry: null,
+    city: null,
+    state: null,
+    country: null,
+    totalExperienceYears: null,
+    fullTimeExperienceYears: null,
+    currentCompany: null,
+    currentTitle: null,
+    currentCtcAnnual: null,
+    currentCtcMonthly: null,
+    expectedCtcAnnual: null,
+    noticePeriodDays: null,
+    canJoinImmediately: null,
+    servingNotice: null,
+    willingToRelocate: null,
+    openToOnsite: null,
+    openToHybrid: null,
+    openToRemote: null,
+    needsSponsorship: null,
+    authorisedToWorkInIndia: null,
+    degree: null,
+    university: null,
+    cgpa: null,
     graduationYear: null,
-    class12Percent: 90,
-    class10Percent: 90,
-    linkedin: "https://www.linkedin.com/in/tanush-chawla-57478728a/",
-    github: "https://github.com/Tanushh18",
-    portfolio: "https://portfolio.tanush.qd.je/",
-    projectUrl: "https://www.ggnhome.com/",
+    class12Percent: null,
+    class10Percent: null,
+    linkedin: null,
+    github: null,
+    portfolio: null,
+    projectUrl: null,
     gender: null,
-    nationality: "Indian",
-    highestEducation: ["Bachelor's Degree", "B.Tech", "B.E. / B.Tech", "Bachelors", "Bachelor", "Graduate", "Undergraduate"],
-    currentlyEmployed: true,
-    headline: "Backend Developer @ CashKaro | AI/ML & Data Analytics | B.Tech CSE (AI & ML), VIT Bhopal | Microsoft AI-102 certified",
-    // Cities you are in or can commute to every day (a "based in X?" question is Yes for these).
-    homeArea: ["gurugram", "gurgaon", "delhi ncr", "ncr", "delhi", "new delhi", "haryana", "india", "noida", "faridabad"],
-    // Years of hands-on use per skill. A skill on the resume counts as 1 year (the resume's work and projects); one that is not is 0.
-    skillYears: {
-        python: 2, sql: 1, "machine learning": 2, ml: 2, ai: 1, "artificial intelligence": 1, "data analysis": 1, "data analytics": 1, eda: 1,
-        "scikit-learn": 1, sklearn: 1, pandas: 1, numpy: 1, matplotlib: 1, "power bi": 1, excel: 1, "node.js": 1, nodejs: 1, node: 1,
-        "express.js": 1, express: 1, "react.js": 1, react: 1, "rest api": 1, "rest apis": 1, api: 1, mongodb: 1, mysql: 1, postgresql: 1,
-        postgres: 1, git: 1, docker: 1, azure: 1, "microsoft azure": 1, jupyter: 1, langchain: 1, rag: 1, llm: 1, llms: 1, "generative ai": 1,
-        genai: 1, "gen ai": 1, nlp: 0, javascript: 1, "c++": 1, flask: 1, backend: 1, "backend development": 1, regression: 1,
-        classification: 1, clustering: 1, "deep learning": 0, tensorflow: 0, pytorch: 0, aws: 0, gcp: 0, kubernetes: 0, java: 0,
-        spark: 0, hadoop: 0, tableau: 0, django: 0, fastapi: 0, "computer vision": 0, statistics: 1, "data science": 1, "vector database": 1,
-        "web applications": 1, "web application": 1, "web development": 1, "web apps": 1, "full stack": 1, "rest": 1, "apis": 1,
-        "software development": 1, "data visualization": 1, "data visualisation": 1, "openai": 1, "chatbot": 1, "chatbots": 1,
-        "recommendation systems": 1, "html": 1, "css": 1, "typescript": 0, "golang": 0, "go": 0, "rust": 0, "kotlin": 0, "swift": 0,
-        "php": 0, "ruby": 0, "scala": 0, "c#": 0, ".net": 0, "angular": 0, "vue": 0, "redis": 0, "kafka": 0, "airflow": 0,
-        "snowflake": 0, "databricks": 0, "terraform": 0, "jenkins": 0, "linux": 1, "keras": 0, "opencv": 0, "hugging face": 0,
-        "mlops": 0, "big data": 0, "jira": 1, "data structures and algorithms": 1, "data structures": 1, "algorithms": 1, "dsa": 1,
-        "data analyst": 1, "data scientist": 1, "data manipulation": 1, "ai engineer": 1, "ml engineer": 2, "python developer": 2, "software developer": 1,
-        "asp.net": 0, "asp.net core": 0, "blazor": 0, "nestjs": 0, "prisma": 0, "entra id": 0, "azure ad": 0, "sql server": 0, "microsoft sql server": 0, "stored procedures": 0,
-        "celery": 0, "rabbitmq": 0, "sqs": 0, "lambda": 0, "aws lambda": 0, "ec2": 0, "s3": 0, "langgraph": 0, "fastapi": 0, "postman": 1, "agile": 1, "scrum": 1, "ci/cd": 1, "github": 1
-    },
-    certifications: ["Microsoft Azure AI Apps and Agents Developer Associate (AI-102)", "Microsoft Azure AI Fundamentals (AI-900)", "Microsoft Azure Fundamentals (AZ-900)", "Google IT Support Professional Certificate"],
-    employers: ["CashKaro", "Konverge Technologies", "Bluestock Fintech"],
-    keySkills: "Python, SQL, Machine Learning (scikit-learn, pandas, NumPy), Node.js, Express, React, MongoDB, MySQL, REST APIs, Docker, Microsoft Azure, LangChain, RAG, LLMs, Power BI, Git",
-    resumeSummary: "AI/ML and data analytics practitioner with production backend experience (REST APIs, Node.js, Python, SQL, MongoDB). B.Tech CSE (AI & ML), VIT Bhopal, CGPA 8.59. Backend Developer at CashKaro (Jul 2026-now), IT Intern at Konverge Technologies (ML ticket categorisation), SDE Intern at Bluestock Fintech. Projects: AI real-estate platform with recommendation engine, network intrusion detection (scikit-learn, Flask, Docker), RAG research agent (LangChain, vector DBs). Microsoft AI-102, AI-900, AZ-900 certified."
+    nationality: null,
+    highestEducation: [],
+    currentlyEmployed: null,
+    headline: null,
+    homeArea: [],
+    skillYears: {},
+    certifications: [],
+    employers: [],
+    keySkills: null,
+    resumeSummary: null
 };
-
-/** Written answers you saved for the older apply script (linkedin-apply/answers.json): matched to similar questions like the bank. */
-const SEED_QA = [
-    { text: "tell us about one ai feature or system you built", answer: "I built a chatbot using python and openai api. I used the openai api to generate responses to user questions. I used the python to build the chatbot and the openai api to generate the responses." },
-    { text: "if you had access to behavioral data", answer: "I had access to behavioral data. I used the data to build the chatbot. I used the data to generate the responses." },
-    { text: "why do you want to join", answer: "I want to join because I want to learn and grow. I want to work on challenging projects and I want to work with a team of experts." },
-];
+const NUMBER_FACTS = ["cgpa", "class10Percent", "class12Percent", "currentCtcAnnual", "currentCtcMonthly", "expectedCtcAnnual", "fullTimeExperienceYears", "graduationYear", "noticePeriodDays", "totalExperienceYears"];
+const BOOLEAN_FACTS = ["authorisedToWorkInIndia", "bengaluruYes", "canJoinImmediately", "currentlyEmployed", "hasCriminalRecord", "hasDisability", "isVeteran", "needsSponsorship", "openToHybrid", "openToOnsite", "openToRemote", "servingNotice", "willingToRelocate"];
 
 const yn = (v) => (v === true ? "Yes" : v === false ? "No" : null);
 
@@ -297,4 +276,4 @@ const LINK_FACTS = /^(github|linkedin|portfolio|projectUrl)$/;
 const OLD_SITE = /https?:\/\/ggnhome\.onrender\.com\/?/gi;
 const isLink = (v) => typeof v === "string" && /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i.test(v.trim());
 
-module.exports = { OLD_SITE, LINK_FACTS, isLink, SEED_QA, DEFAULT_PROFILE, RULES, TEXTS, seedAnswer, skillYears, skillsIn, money };
+module.exports = { OLD_SITE, LINK_FACTS, isLink, NUMBER_FACTS, BOOLEAN_FACTS, DEFAULT_PROFILE, RULES, TEXTS, seedAnswer, skillYears, skillsIn, money };

@@ -9,4 +9,4 @@ const schema = new mongoose.Schema({
     at: { type: Date, default: Date.now }
 }, { collection: "formfailures", versionKey: false });
 schema.index({ owner: 1, where: 1, label: 1 }, { unique: true });
-module.exports = mongoose.models.FormFailure || mongoose.model("FormFailure", schema);
+module.exports = require("../utils/tenant").model("FormFailure", schema);

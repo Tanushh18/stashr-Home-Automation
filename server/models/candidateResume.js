@@ -26,4 +26,4 @@ const candidateResumeSchema = new mongoose.Schema({
 }, { timestamps: true });
 candidateResumeSchema.index({ owner: 1, sha256: 1 }, { unique: true });
 
-module.exports = mongoose.models.CandidateResume || mongoose.model("CandidateResume", candidateResumeSchema);
+module.exports = require("../utils/tenant").model("CandidateResume", candidateResumeSchema);

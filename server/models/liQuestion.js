@@ -30,4 +30,4 @@ liQuestionSchema.index({ owner: 1, norm: 1, kind: 1 }, { unique: true });
 liQuestionSchema.index({ owner: 1, status: 1, source: 1 });
 liQuestionSchema.index({ owner: 1, status: 1, autoRetryAt: 1 });
 
-module.exports = mongoose.models.LiQuestion || mongoose.model("LiQuestion", liQuestionSchema);
+module.exports = require("../utils/tenant").model("LiQuestion", liQuestionSchema);

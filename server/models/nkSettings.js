@@ -31,4 +31,4 @@ const nkSettingsSchema = new mongoose.Schema({
     lastStatusAt: Date
 }, { timestamps: true });
 
-module.exports = mongoose.models.NkSettings || mongoose.model("NkSettings", nkSettingsSchema);
+module.exports = require("../utils/tenant").model("NkSettings", nkSettingsSchema);

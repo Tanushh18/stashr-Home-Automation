@@ -92,7 +92,9 @@ function identityAnswer(f, p) {
 /** The posting location chooses the city line; it is never a full street address. */
 function locationProfile(profile, job = {}) {
     const bengaluruRole = /\b(bengaluru|bangalore)\b/i.test(String(job.location || ""));
-    return { ...profile, city: bengaluruRole ? "Bengaluru" : "Gurgaon", state: bengaluruRole ? "Karnataka" : "Haryana" };
+    if (!profile.homeCity) return profile;
+    const alt = bengaluruRole && profile.bengaluruYes && profile.altCity;
+    return { ...profile, city: alt ? profile.altCity : profile.homeCity, state: alt ? profile.altState : profile.homeState };
 }
 
 /** Questions your saved facts settle by themselves, so they are never put to you or to a model. */
@@ -261,7 +263,7 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         if (factFit && factFit.ok) { answers.push(out(f, { value: String(factFit.value), source: "profile", confidence: 1, verified: true, category })); continue; }
 
         if (category === "eeo") {
-            const known = brain.identityAnswer({ label: f.label, kind: f.kind, options: f.options || [] });
+            const known = brain.identityAnswer({ label: f.label, kind: f.kind, options: f.options || [] }, profile);
             if (known) { answers.push(out(f, { value: known.answer, source: "profile", confidence: 1, verified: true, category, sensitive: true, reason: "From the identity facts you gave." })); continue; }
             const decline = f.options.find((o) => DECLINE.test(o));
             if (decline) answers.push(out(f, { value: decline, source: "policy", confidence: 1, verified: true, category, reason: "Voluntary self-identification: declined." }));

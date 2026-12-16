@@ -16,4 +16,4 @@ const schema = new mongoose.Schema({
     updatedAt: { type: Date, default: Date.now, expires: 600 }
 }, { versionKey: false });
 
-module.exports = mongoose.models.JobAssist || mongoose.model("JobAssist", schema);
+module.exports = require("../utils/tenant").model("JobAssist", schema);

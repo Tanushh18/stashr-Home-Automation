@@ -61,4 +61,4 @@ const homeDeviceSchema = new mongoose.Schema({
     createdAt: { type: Date, default: Date.now }
 }, { minimize: false });
 
-module.exports = mongoose.models.HomeDevice || mongoose.model("HomeDevice", homeDeviceSchema);
+module.exports = require("../utils/tenant").model("HomeDevice", homeDeviceSchema);

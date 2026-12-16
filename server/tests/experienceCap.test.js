@@ -1,3 +1,4 @@
+require("./fixtures/me");
 const test = require("node:test");
 const assert = require("node:assert");
 const brain = require("../utils/liBrain");

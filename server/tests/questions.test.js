@@ -1,3 +1,4 @@
+require("./fixtures/me");
 const { test, describe, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { MongoMemoryServer } = require("mongodb-memory-server");

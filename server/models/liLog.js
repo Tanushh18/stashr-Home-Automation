@@ -15,4 +15,4 @@ const liLogSchema = new mongoose.Schema({
 });
 liLogSchema.index({ at: 1 }, { expireAfterSeconds: 60 * 24 * 3600 });
 
-module.exports = mongoose.models.LiLog || mongoose.model("LiLog", liLogSchema);
+module.exports = require("../utils/tenant").model("LiLog", liLogSchema);

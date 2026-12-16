@@ -8,6 +8,7 @@ process.env.SECRET_KEY = "test-secret";
 process.env.CRYPTO_SECRET_KEY = "test-crypto-secret";
 process.env.RATE_LIMIT_MAX = "1000";
 
+require("./fixtures/me");
 const { describe, test, before: beforeAll, after: afterAll } = require("node:test");
 const assert = require("node:assert/strict");
 const zlib = require("zlib");
@@ -545,9 +546,9 @@ describe("only your countries and your roles", () => {
 describe("website and project links", () => {
     test("website fields take the portfolio, project links take GgnHome", () => {
         const li = require("../utils/linkedin"), seed = require("../utils/liSeed");
-        const p = li.profileOf({ profile: { portfolio: "https://ggnhome.onrender.com/" } });
-        assert.equal(p.portfolio, "https://portfolio.tanush.qd.je/");
-        assert.equal(seed.seedAnswer("Portfolio URL", p).answer, "https://portfolio.tanush.qd.je/");
+        const p = li.profileOf({ profile: {} });
+        assert.equal(p.portfolio, "https://testa.example.com/");
+        assert.equal(seed.seedAnswer("Portfolio URL", p).answer, "https://testa.example.com/");
         assert.equal(seed.seedAnswer("Please share a link to your project", p).answer, "https://www.ggnhome.com/");
         assert.notEqual(seed.seedAnswer("Links of open source projects you contributed to", p)?.answer, "https://www.ggnhome.com/");
     });
@@ -567,11 +568,11 @@ describe("the Telegram report", () => {
 describe("facts, model agreement and the served scripts", () => {
     test("saved facts answer residence, past employers and school", () => {
         const { factAnswer } = require("../utils/jobs/fieldAnswers");
-        const p = { country: "India", homeArea: ["gurugram"], employers: ["CashKaro"], university: "VIT" };
+        const p = { country: "India", homeArea: ["gurugram"], employers: ["Acme Pay"], university: "VIT" };
         assert.equal(factAnswer({ label: "Please select the country where you currently reside." }, p), "India");
         assert.equal(factAnswer({ label: "Are you currently living in Hyderabad?" }, p), "No");
         assert.equal(factAnswer({ label: "Have you ever been employed by Stripe or a Stripe affiliate?" }, p), "No");
-        assert.equal(factAnswer({ label: "Have you ever worked for CashKaro?" }, p), "Yes");
+        assert.equal(factAnswer({ label: "Have you ever worked for Acme Pay?" }, p), "Yes");
         assert.equal(factAnswer({ label: "School" }, p), "VIT");
     });
     test("a choice needs most models to agree", () => {
@@ -590,11 +591,11 @@ describe("job-specific resume tailoring", () => {
     test("Azure and infrastructure roles get a relevant heading without invented experience", () => {
         const builder = require("../utils/jobs/resumeBuilder");
         const source = {
-            name: "Tanush Chawla", tagline: "Backend Developer",
-            location: "A full street address that must not be copied",
+            name: "Testa Sample", tagline: "Backend Developer",
+            location: "Gurgaon, Haryana", altLocation: "Bengaluru, Karnataka",
             summary: "Backend developer building APIs with Node.js.",
             skills: [{ label: "Cloud", items: ["Azure", "Linux"] }, { label: "Backend", items: ["Node.js", "MongoDB"] }],
-            experience: [{ title: "Backend Developer", org: "CashKaro", bullets: ["Built REST APIs in Node.js."] }],
+            experience: [{ title: "Backend Developer", org: "Acme Pay", bullets: ["Built REST APIs in Node.js."] }],
             projects: [{ title: "Azure VM Lab", stack: "Microsoft Azure, Windows Server" }, { title: "API Service", stack: "Node.js, MongoDB" }]
         };
         const cloud = builder.buildFor(source, {
@@ -619,7 +620,7 @@ describe("what is filled is checked", () => {
         assert.equal(fa.validate("What will be your notice period? *. Select an option", { label: "What is your Notice period" }).ok, false);
         assert.equal(fa.validate("1", { label: "Please share a brief summary for your work experience" }).ok, false);
         assert.equal(fa.categoryOf({ label: "Are you subject to any employment agreements and/or post-employment restrictions?", kind: "select" }), "legal");
-        const b = apps.testBlockers([{ action: "fill", verified: true, label: "Do you have hands-on experience with Spark?", value: "Yes" }, { action: "fill", verified: false, label: "Current employer restriction", value: "CashKaro" }, { action: "fill", verified: false, label: "Why do you want to join us?", value: "Because the role matches the backend work I do today." }]);
+        const b = apps.testBlockers([{ action: "fill", verified: true, label: "Do you have hands-on experience with Spark?", value: "Yes" }, { action: "fill", verified: false, label: "Current employer restriction", value: "Acme Pay" }, { action: "fill", verified: false, label: "Why do you want to join us?", value: "Because the role matches the backend work I do today." }]);
         assert.equal(b.length, 2);
     });
 });
@@ -648,7 +649,7 @@ describe("a server restart does not use up an application", () => {
 describe("a link fact only takes a link", () => {
     test("an answer about AI tools never becomes the GitHub URL", () => {
         const li = require("../utils/linkedin");
-        assert.equal(li.profileOf({ profile: { github: "I do not use AI tools." } }).github, "https://github.com/Tanushh18");
+        assert.equal(li.profileOf({ profile: { github: "I do not use AI tools." } }).github, "https://github.com/testa");
         assert.equal(li.profileOf({ profile: { github: "https://github.com/someone" } }).github, "https://github.com/someone");
         const rule = require("../utils/liSeed").RULES.find((r) => r.key === "github");
         assert.equal(rule.re.test("how do you currently use ai tools such as github copilot, cursor"), false);
@@ -1613,14 +1614,15 @@ describe("Bengaluru questions are answered Yes", () => {
     const yn = (label) => ({ label, kind: "choice", options: ["Yes", "No"], required: true });
     test("located / commutable / relocate / office questions on Bangalore or a Bengaluru job", async () => {
         for (const label of ["Are you located in Bangalore and commutable to our office?", "Are you available to attend a face-to-face interview in Bangalore?", "Are you comfortable working from office 5 days a week? (Location - Koramangala, Bengaluru)"]) {
-            assert.equal((await brain.answerField(yn(label), { profile: {}, bank: [], job: { location: "Bengaluru, India" } })).answer, "Yes", label);
+            assert.equal((await brain.answerField(yn(label), { profile: require("./fixtures/me"), bank: [], job: { location: "Bengaluru, India" } })).answer, "Yes", label);
         }
-        assert.equal((await brain.answerField(yn("Are you within commuting distance of the office?"), { profile: {}, bank: [], job: { location: "Bengaluru, India" } })).answer, "Yes");
+        assert.equal((await brain.answerField(yn("Are you within commuting distance of the office?"), { profile: require("./fixtures/me"), bank: [], job: { location: "Bengaluru, India" } })).answer, "Yes");
     });
 });
 
 describe("identity questions (15 Dec 2026)", () => {
-    const { identityAnswer: id } = require("../utils/liBrain");
+    const { identityAnswer: rawId } = require("../utils/liBrain");
+    const id = (f) => rawId(f, require("./fixtures/me"));
     test("answered from the facts you gave; caste is never answered", () => {
         assert.equal(id({ label: "Gender", kind: "select", options: ["Male", "Female", "Decline to self-identify"] }).answer, "Male");
         assert.equal(id({ label: "Date of birth (DD/MM/YYYY)", kind: "text" }).answer, "18/05/2005");
@@ -1648,7 +1650,7 @@ describe("models read the answers before they go", () => {
 
 describe("questions answered from facts you gave (15 Dec 2026)", () => {
     const seed = require("../utils/liSeed");
-    const p = { firstName: "Tanush", lastName: "Chawla", fullName: "Tanush Chawla", totalExperienceYears: 1 };
+    const p = { firstName: "Testa", lastName: "Sample", fullName: "Testa Sample", totalExperienceYears: 1 };
     test("right to work abroad, citizenship, never worked there, SMS, names, years", () => {
         const a = (q) => (seed.seedAnswer(q, p) || {}).answer;
         assert.equal(a("Do you currently have the right to work in the UK?"), "No");
@@ -1656,7 +1658,7 @@ describe("questions answered from facts you gave (15 Dec 2026)", () => {
         assert.equal(a("Have you worked at DoorDash?"), "No");
         assert.equal(a("Have you previously applied to work at Point72?"), "No");
         assert.equal(a("Would you like to receive communications via SMS and/or WhatsApp?"), "No");
-        assert.equal(a("What is your Preferred First Name?"), "Tanush");
+        assert.equal(a("What is your Preferred First Name?"), "Testa");
         assert.equal(a("Years of relevant experience for the role you're applying to"), "1");
         assert.notEqual(a("Have you worked in Python?"), "No");
     });
@@ -1666,7 +1668,7 @@ describe("yes/no skill and city questions that used to fail the form", () => {
     test("Delhi/Gurgaon comfort and a SQL experience question are answered Yes", async () => {
         const brain = require("../utils/liBrain"), seed = require("../utils/liSeed");
         const yn = (label) => ({ label, kind: "choice", options: ["Yes", "No"], required: true });
-        assert.equal((await brain.answerField(yn("Are you comfortable for Delhi/Gurgaon Location?"), { profile: {}, bank: [] })).answer, "Yes");
+        assert.equal((await brain.answerField(yn("Are you comfortable for Delhi/Gurgaon Location?"), { profile: require("./fixtures/me"), bank: [] })).answer, "Yes");
         assert.equal((seed.seedAnswer("Have you written SQL against PostgreSQL or another relational database", { skillYears: { sql: 1, postgresql: 1 } }) || {}).answer, "Yes");
     });
 });

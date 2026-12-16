@@ -11,4 +11,4 @@ const schema = new mongoose.Schema({
 }, { collection: "jobsdone", versionKey: false });
 schema.index({ owner: 1, key: 1 }, { unique: true });
 schema.index({ owner: 1, via: 1, at: -1 });
-module.exports = mongoose.models.JobDone || mongoose.model("JobDone", schema);
+module.exports = require("../utils/tenant").model("JobDone", schema);

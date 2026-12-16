@@ -89,6 +89,6 @@ jobApplicationSchema.index({ owner: 1, idempotencyKey: 1 }, { unique: true });
 jobApplicationSchema.index({ owner: 1, status: 1, updatedAt: -1 });
 jobApplicationSchema.index({ status: 1, "lease.until": 1 });
 
-const JobApplication = mongoose.models.JobApplication || mongoose.model("JobApplication", jobApplicationSchema);
+const JobApplication = require("../utils/tenant").model("JobApplication", jobApplicationSchema);
 JobApplication.STATUSES = STATUSES;
 module.exports = JobApplication;
