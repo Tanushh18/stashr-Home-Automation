@@ -487,7 +487,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const inLineQuery = { owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] }, ...easyOnly };
     const inLine = await LiJob.countDocuments(inLineQuery);
     const goodInLine = await LiJob.countDocuments({ ...inLineQuery, score: { $gte: Math.max(minScore, GOOD_MATCH_SCORE) } });
-    const low = inLine <= LOW_LINE || goodInLine < MIN_GOOD_QUEUE;
+    const low = inLine <= LOW_LINE || goodInLine < MIN_GOOD_QUEUE || Boolean(s.serverSearch && await easyShortOf(owner, s, now));
 
     const tablet = await tabletOf(owner, now);
     if (!tablet) return { idle: "tablet offline" };
@@ -594,9 +594,17 @@ async function searchesFor(owner, s) {
     return [...mine, ...(s.searches || []).filter((x) => x.on !== false && x.keywords && !seen.has(searchKey(x)))];
 }
 
+async function easyShortOf(owner, s, now) {
+    const easy = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] }, easyApply: { $ne: false } });
+    const paused = s.guestPausedUntil && new Date(s.guestPausedUntil).getTime() > now;
+    return easy <= LOW_LINE || Boolean(paused && easy < EASY_LINE);
+}
+
 async function searchStep(owner, s, tablet, now, every) {
-    // Server searching: the tablet searches (the old way, title + company) only when the line is nearly empty.
-    if (s.serverSearch && await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } }) > LOW_LINE) return { idle: "jobs are searched by the server" };
+    // Server searching: the tablet searches (the old way, title + company) only when Easy Apply runs low, or, while LinkedIn
+    // has the server paused, until the Easy Apply line is full.
+    const easyShort = s.serverSearch ? await easyShortOf(owner, s, now) : false;
+    if (s.serverSearch && !easyShort) return { idle: "jobs are searched by the server" };
     const searches = await searchesFor(owner, s);
     if (!searches.length) return { idle: "no searches set" };
     if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < every) return { idle: "searched recently" };
@@ -610,7 +618,7 @@ async function searchStep(owner, s, tablet, now, every) {
     // With few company forms in line every search is one: its cards are both kinds, so Easy Apply is still fed.
     const forms = await require("../models/jobApplication").countDocuments({ owner, status: "ready_to_apply" });
     const companyOn = (await require("./jobs/tablet").companyState(owner, now)).on;
-    const companySite = companyOn && (forms < COMPANY_LOW || (Number(s.searchIndex) || 0) % 2 === 1);
+    const companySite = !easyShort && companyOn && (forms < COMPANY_LOW || (Number(s.searchIndex) || 0) % 2 === 1);   // Easy short: Easy Apply searches
     const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "India", window, companySite });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, lastSearchAt: new Date(now) } });
