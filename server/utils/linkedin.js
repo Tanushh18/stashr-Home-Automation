@@ -460,6 +460,10 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     }
     // Outside your hours the tablet is left alone: no applying and no searching ("Search now" on the website still searches).
     if (!inWindow(s, local.minutes)) {
+        // Company hours with a thin company line (the boards had nothing new): a LinkedIn company-site card is opened for its
+        // apply link, so company applying goes on. Nothing is sent on LinkedIn (submit false).
+        const card = await companyCardStep(owner, s, now);
+        if (card) return card;
         // Whenever the tablet is free (day or night) it searches back to back until about 40 jobs are waiting.
         if (local.minutes >= TOPUP_FROM && local.minutes < TOPUP_TO) {
             const waiting = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } });
@@ -580,6 +584,21 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", s.submit ? "Opening it on the tablet" : "Opening it on the tablet (dry run: it stops before Submit)")], $slice: -MAX_EVENTS } } });
     await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + dailyPaceGapMs(s, random, minutesLeft, applicationsLeft, done, local.minutes)) } });
+    return { applying: String(next._id) };
+}
+
+async function companyCardStep(owner, s, now) {
+    const jt = require("./jobs/tablet");
+    const c = await jt.companyState(owner, now);
+    if (!c.on || !c.open || !c.room || c.applyOn !== "tablet") return null;
+    if (await require("../models/jobApplication").countDocuments({ owner, status: "ready_to_apply" }) >= COMPANY_LOW) return null;
+    const tablet = await tabletOf(owner, now);
+    if (!tablet || tabletBusy(tablet, now) || await whatsappInLine(owner, now) || await whatsappDueSoon(owner, now)) return null;
+    const next = await LiJob.findOne({ owner, platform: { $ne: "naukri" }, easyApply: false, attempts: { $lt: MAX_ATTEMPTS }, $or: [{ status: "queued" }, { status: "found", score: { $gte: Math.max(0.35, Number(s.minScore) || 0.35) } }] }).sort({ postedAt: -1, score: -1 }).lean();
+    if (!next || !await automation.claim(`li-card:${owner}:${Math.floor(now / 120000)}`)) return null;   // one card in 2 minutes at most
+    const entry = await automation.queue(tablet, "li_apply", { jobId: String(next._id), title: next.title, company: next.company, search: searchToFind(next), location: next.searchLocation || "India", url: next.jobUrl || "", submit: false, companySite: true });
+    if (!entry) return null;
+    await LiJob.updateOne({ _id: next._id }, { $set: { status: "applying", commandId: entry.id }, $inc: { attempts: 1 }, $push: { events: { $each: [event("sent_to_tablet", "Opening it on the tablet for the company's apply link")], $slice: -MAX_EVENTS } } });
     return { applying: String(next._id) };
 }
 
