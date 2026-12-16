@@ -18,6 +18,10 @@ android {
         versionName = hubVersionName
         // A side-by-side test copy (e.g. -PhubIdSuffix=.litest) that can be installed next to the real, release-signed app.
         (project.findProperty("hubIdSuffix") as String?)?.let { applicationIdSuffix = it }
+        // The friend's copy (-PhubFriend=true): its own package, applies to jobs and shows the counts, nothing of the home.
+        val friend = (project.findProperty("hubFriend") as String?) == "true"
+        if (friend) applicationIdSuffix = ".jobs"
+        buildConfigField("boolean", "FRIEND", friend.toString())
         // Tablets are ARM: the wake word's ONNX Runtime ships for every CPU, which would make the app ~120 MB.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         // Local test build (e.g. -PlocalServer=http://127.0.0.1:8000 with `adb reverse tcp:8000 tcp:8000`): the Hub talks to that
@@ -27,6 +31,8 @@ android {
             buildConfigField("String", "DEFAULT_SERVER", "\"$localServer\"")
             buildConfigField("String", "DEFAULT_SERVER2", "\"$localServer\"")
             buildConfigField("String", "DEFAULT_SERVERS", "\"$localServer\"")
+        } else if (friend) {
+            for (n in listOf("DEFAULT_SERVER", "DEFAULT_SERVER2", "DEFAULT_SERVERS")) buildConfigField("String", n, "\"https://api.130-210-11-74.sslip.io\"")
         } else {
             buildConfigField("String", "DEFAULT_SERVER", "\"https://password-manager-server-xxdr.onrender.com\"")
             buildConfigField("String", "DEFAULT_SERVER2", "\"https://password-manager-server-g305.onrender.com\"")

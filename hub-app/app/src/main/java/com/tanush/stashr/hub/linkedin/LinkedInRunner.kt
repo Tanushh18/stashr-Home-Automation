@@ -66,7 +66,8 @@ object LinkedInRunner {
         val window = args.optString("window").let { if (it == "day" || it == "week") it else "" }
         val submit = args.optBoolean("submit", false)
         val started = System.currentTimeMillis()
-        openSearch(ctx, keywords, location, window, true)
+        val easyOnly = args.optBoolean("easyOnly", true)
+        openSearch(ctx, keywords, location, window, easyOnly)
         val seen = HashSet<String>()
         var opened = 0; var applied = 0; var still = 0
         fun key(c: LiScreen.Card) = c.title + "|" + c.company
@@ -81,7 +82,7 @@ object LinkedInRunner {
             }
             still = 0
             seen.add(key(card))
-            if (!card.easyApply && !LiScreen.cards().any { it.easyApply }) continue
+            if (easyOnly && !card.easyApply && !LiScreen.cards().any { it.easyApply }) continue
             if (!LiScreen.press(card.titleNode)) { lw("browse: card press failed: ${card.title}"); continue }
             delay(3_000)
             opened++
@@ -89,8 +90,16 @@ object LinkedInRunner {
             LiScreen.scrollDown(); delay(1_200)
             jd.addAll(texts())
             val verdict = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/consider", JSONObject().put("title", card.title).put("company", card.company)
-                .put("location", card.location).put("keywords", keywords).put("submit", submit).put("description", jd.joinToString("\n").take(12_000))) }
-            if (verdict.optBoolean("apply")) {
+                .put("location", card.location).put("keywords", keywords).put("submit", submit).put("easy", easyOnly || card.easyApply).put("description", jd.joinToString("\n").take(12_000))) }
+            val site = if (easyOnly) null else LiScreen.byDesc(Regex("Apply on company website"), LiScreen.everything())
+            if (verdict.optBoolean("apply") && site != null) {
+                // No Easy Apply: the company's link goes to Stashr, which fills that site's form next.
+                val link = companyLink(site)
+                withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/outcome", JSONObject().put("jobId", verdict.optString("jobId"))
+                    .put("message", "external: " + link.ifEmpty { "Applying is on the company's website" }).put("submit", submit)) }
+                if (link.isNotEmpty()) break
+                openSearch(ctx, keywords, location, window, easyOnly)
+            } else if (verdict.optBoolean("apply")) {
                 LiScreen.scrollToTop(); delay(800)
                 val jobId = verdict.optString("jobId")
                 runLines.clear(); runStep = "start"
@@ -107,7 +116,7 @@ object LinkedInRunner {
             }
             // Back to the results; when they do not come back, the search is opened again.
             if (LiScreen.cards().isEmpty()) { LiScreen.svc()?.back(); delay(1_500) }
-            if (LiScreen.cards().isEmpty()) openSearch(ctx, keywords, location, window, true)
+            if (LiScreen.cards().isEmpty()) openSearch(ctx, keywords, location, window, easyOnly)
         }
         sendLog(backend, "", "browse $keywords: opened $opened, applied $applied")
         "Browsed “$keywords”: opened $opened, ${if (submit) "applied" else "filled (not submitted)"} $applied"

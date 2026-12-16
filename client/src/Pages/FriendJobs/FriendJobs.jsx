@@ -1,0 +1,185 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { publicApiBase } from "../../api/client";
+import "./FriendJobs.css";
+
+/* The friend's own jobs page (/jobs/apply) and the app's download page (/hub/friends/install). No Stashr vault login here. */
+const KEY = "friend-jobs-token";
+
+async function call(path, body) {
+  const token = sessionStorage.getItem(KEY);
+  const r = await fetch(`${publicApiBase}/friend/${path}`, {
+    method: body ? "POST" : "GET",
+    headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.error || "Something went wrong."), { status: r.status });
+  if (data.token) sessionStorage.setItem(KEY, data.token);
+  return data;
+}
+
+export function FriendInstall() {
+  return (
+    <div className="fj">
+      <h1>Stashr Hub</h1>
+      <a className="fj-button" href={`${publicApiBase}/friend/apk`}>Download the Android app</a>
+      <ol>
+        <li>Install the downloaded file on your tablet (allow “unknown apps” when Android asks).</li>
+        <li>Install LinkedIn and sign in.</li>
+        <li>On <a href="/jobs/apply">/jobs/apply</a> make a tablet code and type it in the app.</li>
+        <li>In the app, open accessibility settings and switch Stashr Hub on.</li>
+        <li>Keep the tablet on, charging and online.</li>
+      </ol>
+    </div>
+  );
+}
+
+function Count({ title, c }) {
+  return (
+    <div className="fj-count">
+      <span>{title}</span><strong>{c.total}</strong>
+      <small>LinkedIn {c.easy} · Company sites {c.company}</small>
+    </div>
+  );
+}
+
+function Question({ q, onSave }) {
+  const [v, setV] = useState(q.suggestion || "");
+  return (
+    <form className="fj-q" onSubmit={(e) => { e.preventDefault(); onSave(q.id, v); }}>
+      <p>{q.text}</p>
+      {q.jobs.map((j, i) => <small key={i}>{j.title} · {j.company}{j.location ? ` · ${j.location}` : ""}</small>)}
+      {q.options.length
+        ? <select value={v} onChange={(e) => setV(e.target.value)} required><option value="">Choose…</option>{q.options.map((o) => <option key={o}>{o}</option>)}</select>
+        : <input value={v} onChange={(e) => setV(e.target.value)} required />}
+      <button>Save</button>
+    </form>
+  );
+}
+
+export default function FriendJobs() {
+  const [me, setMe] = useState(null);
+  const [signedIn, setSignedIn] = useState(Boolean(sessionStorage.getItem(KEY)));
+  const [msg, setMsg] = useState("");
+  const [values, setValues] = useState({});
+  const [role, setRole] = useState("");
+  const [code, setCode] = useState("");
+
+  const show = useCallback((d) => { setMe(d); if (d.basics) setValues(Object.fromEntries(d.basics.map((b) => [b.key, b.value === true ? "yes" : b.value === false ? "no" : b.value]))); }, []);
+  const load = useCallback(() => call("me").then(show).catch((e) => { if (e.status === 401) { sessionStorage.removeItem(KEY); setSignedIn(false); } else setMsg(e.message); }), [show]);
+  useEffect(() => { if (signedIn) load(); }, [signedIn, load]);
+  const act = async (path, body, done) => {
+    setMsg("Working…");
+    try { const d = await call(path, body); if (d.counts) show(d); setMsg(done || "Saved."); return d; } catch (e) { setMsg(e.message); return null; }
+  };
+  const signOut = () => { sessionStorage.removeItem(KEY); setSignedIn(false); setMe(null); };
+  const form = (e) => Object.fromEntries(new FormData(e.target));
+
+  if (!signedIn) {
+    return (
+      <div className="fj">
+        <h1>Jobs auto apply</h1>
+        <form onSubmit={async (e) => { e.preventDefault(); if (await act("login", form(e), " ")) setSignedIn(true); }}>
+          <input name="username" placeholder="Name" autoComplete="username" required />
+          <input name="password" type="password" placeholder="Password" autoComplete="current-password" required />
+          <button>Sign in</button>
+        </form>
+        <p>{msg}</p>
+      </div>
+    );
+  }
+  if (!me) return <div className="fj"><p>{msg || "Loading…"}</p></div>;
+  if (me.role === "admin") {
+    const a = me.applicant;
+    return (
+      <div className="fj">
+        <header><h1>Admin</h1><button onClick={signOut}>Sign out</button></header>
+        {a ? <><p>Applicant: {a.username}</p><div className="fj-counts"><Count title="Last 24 hours" c={a.counts.today} /><Count title="Lifetime" c={a.counts.lifetime} /></div></> : null}
+        <form onSubmit={async (e) => { e.preventDefault(); await act("admin/reset", form(e), "New password set. They must change it at sign in."); }}>
+          <input name="password" type="password" placeholder="New first password for the applicant" minLength={8} required />
+          <button>Reset their password</button>
+        </form>
+        <p>{msg}</p>
+      </div>
+    );
+  }
+  if (me.mustChange) {
+    return (
+      <div className="fj">
+        <h1>Set your own password</h1>
+        <form onSubmit={async (e) => { e.preventDefault(); if (await act("password", form(e), "Password changed.")) load(); }}>
+          <input name="current" type="password" placeholder="Current password" required />
+          <input name="password" type="password" placeholder="New password (8 characters or more)" minLength={8} required />
+          <button>Change password</button>
+        </form>
+        <p>{msg}</p>
+      </div>
+    );
+  }
+  const s = me.settings;
+  const upload = (file) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => act("resume", { fileName: file.name, data: String(reader.result).split(",")[1] }, "Resume read.");
+    reader.readAsDataURL(file);
+  };
+  const toggleRole = (r) => act("roles", { roles: me.roles.includes(r) ? me.roles.filter((x) => x !== r) : [...me.roles, r] });
+  return (
+    <div className="fj">
+      <header><h1>Jobs auto apply</h1><button onClick={signOut}>Sign out</button></header>
+      <p className="fj-msg">{msg}</p>
+      <div className="fj-counts"><Count title="Today" c={me.counts.today} /><Count title="Lifetime" c={me.counts.lifetime} /></div>
+
+      {me.questions.length ? <section><h2>Questions waiting for you ({me.questions.length})</h2>{me.questions.map((q) => <Question key={q.id} q={q} onSave={(id, answer) => act(`questions/${id}`, { answer })} />)}</section> : null}
+
+      <section>
+        <h2>1. Resume</h2>
+        <p>{me.resume ? `${me.resume.fileName} · skills: ${me.resume.skills.join(", ") || "none read"}` : "Upload your resume (PDF or DOCX, up to 5 MB). It is read on the server and by the Groq and local AI models."}</p>
+        <input type="file" accept=".pdf,.docx" onChange={(e) => upload(e.target.files[0])} />
+      </section>
+
+      <section>
+        <h2>2. Job roles</h2>
+        <div className="fj-chips">{[...new Set([...me.roles, ...me.suggestedRoles])].map((r) => <button key={r} className={me.roles.includes(r) ? "on" : ""} onClick={() => toggleRole(r)}>{r}</button>)}</div>
+        <form onSubmit={(e) => { e.preventDefault(); if (role.trim()) toggleRole(role.trim()); setRole(""); }}>
+          <input value={role} onChange={(e) => setRole(e.target.value)} placeholder="Add a role of your own" />
+          <button>Add</button>
+        </form>
+      </section>
+
+      <section>
+        <h2>3. Basic questions</h2>
+        <form onSubmit={(e) => { e.preventDefault(); act("profile", { values }); }}>
+          {me.basics.map((b) => (
+            <label key={b.key}>{b.label}
+              {b.kind === "yesno"
+                ? <select value={values[b.key] ?? ""} onChange={(e) => setValues({ ...values, [b.key]: e.target.value })}><option value="">—</option><option value="yes">Yes</option><option value="no">No</option></select>
+                : <input type={b.kind === "number" ? "number" : "text"} step="any" value={values[b.key] ?? ""} onChange={(e) => setValues({ ...values, [b.key]: e.target.value })} />}
+            </label>
+          ))}
+          <button>Save answers</button>
+        </form>
+      </section>
+
+      <section>
+        <h2>4. Tablet</h2>
+        <p>{me.tablet ? `${me.tablet.name}: ${me.tablet.online ? "online" : "offline"}` : "No tablet linked yet."} <a href="/hub/friends/install">Get the app</a></p>
+        <button onClick={async () => { const d = await act("pair-code", {}, "Code made."); if (d) setCode(d.code); }}>Make a code</button>
+        {code ? <p className="fj-code">{code}</p> : null}
+      </section>
+
+      <section>
+        <h2>5. Applying</h2>
+        <form key={`${s.from}${s.to}${s.dailyLimit}`} onSubmit={(e) => { e.preventDefault(); const f = form(e); act("settings", { from: f.from, to: f.to, dailyLimit: Number(f.dailyLimit) }); }}>
+          <label>From<input name="from" type="time" defaultValue={s.from} /></label>
+          <label>To<input name="to" type="time" defaultValue={s.to} /></label>
+          <label>LinkedIn applications a day<input name="dailyLimit" type="number" min="1" max="50" defaultValue={s.dailyLimit} /></label>
+          <button>Save times</button>
+        </form>
+        <label className="fj-row"><input type="checkbox" checked={s.autoSubmitCompany} onChange={(e) => act("settings", { autoSubmitCompany: e.target.checked })} /> Submit company-site forms automatically</label>
+        <button className={s.enabled ? "on" : ""} onClick={() => act("settings", { enabled: !s.enabled })}>{s.enabled ? "Stop applying" : "Start applying"}</button>
+        <p>{s.lastStatus}</p>
+      </section>
+    </div>
+  );
+}

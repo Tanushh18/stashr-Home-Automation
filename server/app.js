@@ -79,7 +79,12 @@ const STARTED_AT = new Date();
 
 // Stashr Chat carries photos and voice recordings, so it parses its own (larger) bodies before the 1 MB default below.
 app.use("/api/chat", require("./router/chat"));
+// The friend's jobs page and tablet pairing (his own tables); it parses its own bodies (a resume is larger than 1 MB).
+const friend = require("./router/friend");
+app.use("/api", friend);
+app.use(friend);
 app.use(express.json({ limit: "1mb" }));
+app.use(friend.tabletTenant);   // after the body is read, so the whole request stays on his tables
 
 // Request log for diagnosis: only failures (4xx/5xx) and slow requests, never bodies, cookies or query strings.
 app.use((req, res, next) =>

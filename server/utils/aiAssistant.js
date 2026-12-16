@@ -14,8 +14,10 @@ const PROVIDERS = [
     { id: "gemini", label: "Gemini", key: "GEMINI_API_KEY", model: () => process.env.GEMINI_MODEL || "gemini-2.0-flash" },
     // A model on this server through Ollama (OLLAMA_URL, e.g. http://127.0.0.1:11434): free and private. Tried first by callers that
     // prefer it (the LinkedIn form answers use a Qwen model fine-tuned on them); last for the general assistant.
-    { id: "local", label: "Local (Ollama)", key: "OLLAMA_URL", model: () => process.env.OLLAMA_MODEL || "stashr-qwen" }
+    { id: "local", label: "Local (Ollama)", key: "OLLAMA_URL", model: () => (require("./tenant").isFriend() ? friendModel() : process.env.OLLAMA_MODEL || "stashr-qwen") }
 ];
+// The friend's answers never come from a model tuned on your answers: a plain one.
+const friendModel = () => process.env.FRIEND_LOCAL_MODEL || "qwen2.5:3b-instruct";
 const LOCAL_TIMEOUT = 240000;      // a small model on the server's CPU is slower than the cloud ones
 
 let localTagsCache = { at: 0, base: "", models: [] };
@@ -23,6 +25,7 @@ let localTagsCache = { at: 0, base: "", models: [] };
 async function localModels({ fetchImpl = fetch, force = false } = {}) {
     const base = String(process.env.OLLAMA_URL || "").replace(/\/+$/, "");
     if (!base) return [];
+    if (require("./tenant").isFriend()) return [friendModel()];
     if (!force && localTagsCache.base === base && Date.now() - localTagsCache.at < 5 * 60 * 1000 && localTagsCache.models.length) return [...localTagsCache.models];
     const configured = [
         ...String(process.env.LI_ANSWER_LOCAL_MODELS || process.env.OLLAMA_MODELS || "").split(","),

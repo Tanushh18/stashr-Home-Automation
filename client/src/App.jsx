@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect } from "react";
+import FriendJobs, { FriendInstall } from "./Pages/FriendJobs/FriendJobs";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
@@ -184,6 +185,11 @@ export default function App() {
         </Routes>
       </BrowserRouter>
     );
+  }
+  // The friend's jobs page and app download: their own login, none of the vault's pages or notices around them.
+  if (typeof window !== "undefined" && /^\/(jobs\/apply|hub\/friends\/install)\/?$/.test(window.location.pathname)) {
+    const Page = window.location.pathname.startsWith("/jobs") ? FriendJobs : FriendInstall;
+    return <Page />;
   }
   if (typeof window !== "undefined" && window.location.pathname.startsWith("/leads-app")) {
     return (

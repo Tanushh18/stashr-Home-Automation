@@ -696,7 +696,7 @@ function jdYears(text) {
 }
 
 /** The tablet has a job open: apply to it now? Title, company and description decide. -> { apply, jobId } | { apply: false, why, stop? } */
-async function consider(owner, { title = "", company = "", location = "", description = "", keywords = "", submit = true } = {}, now = now0()) {
+async function consider(owner, { title = "", company = "", location = "", description = "", keywords = "", submit = true, easy = true } = {}, now = now0()) {
     title = String(title).trim().slice(0, 200); company = String(company).trim().slice(0, 200);
     if (!title || !company) return { apply: false, why: "no title or company" };
     const s = await settingsOf(owner);
@@ -712,12 +712,12 @@ async function consider(owner, { title = "", company = "", location = "", descri
     const key = keyOf(title, company);
     const had = await LiJob.findOne({ owner, key }).lean();
     if (had && (["applied", "applying", "needs_answer", "external"].includes(had.status) || (had.status === "failed" && had.attempts >= MAX_ATTEMPTS))) return no(`this job is ${had.status}`);
-    const sc = scoreJob({ title, description: String(description).slice(0, 20000), expMin: jdYears(description), easyApply: true }, s);
+    const sc = scoreJob({ title, description: String(description).slice(0, 20000), expMin: jdYears(description), easyApply: easy !== false }, s);
     if (sc.score < Math.max(0.35, Number(s.minScore) || 0.35)) return no(sc.why);
     const commandId = `browse-${new mongoose.Types.ObjectId()}`;
     const job = await LiJob.findOneAndUpdate({ owner, key }, {
         $setOnInsert: { owner, key, platform: "linkedin", source: "tablet", title, company, location: placeOf(location), search: String(keywords).slice(0, 120) },
-        $set: { status: "applying", commandId, score: sc.score, scoreWhy: sc.why, easyApply: true, lastSeenAt: new Date(now) },
+        $set: { status: "applying", commandId, score: sc.score, scoreWhy: sc.why, easyApply: easy !== false, lastSeenAt: new Date(now) },
         $inc: { attempts: 1 },
         $push: { events: { $each: [event("opened_from_search", `Matches (${sc.why}): applying from the search`)], $slice: -MAX_EVENTS } }
     }, { upsert: true, returnDocument: "after" });
@@ -754,7 +754,9 @@ async function browseStep(owner, s, tablet, now) {
     // Every role in turn, so each one is looked at; none is rested.
     const pick = searches[(Number(s.searchIndex) || 0) % searches.length];
     if (!await automation.claim(`li-browse:${owner}:${Math.floor(now / 60000)}`)) return { idle: "another server searches" };
-    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "India", window: "week", browse: true, submit: s.submit === true });
+    const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "India", window: "week", browse: true, submit: s.submit === true,
+        // For the friend every other turn searches all jobs, newest first: those without Easy Apply go to the company's own site.
+        easyOnly: !(require("./tenant").isFriend() && Math.floor((Number(s.searchIndex) || 0) / searches.length) % 2 === 1) });
     if (!entry) return { idle: "the tablet's queue is full" };
     await LiSettings.updateOne({ owner }, { $set: { searchIndex: (Number(s.searchIndex) || 0) + 1, lastSearchAt: new Date(now) } });
     return { searching: pick.keywords };
@@ -1368,6 +1370,7 @@ async function autoResolvePendingQuestions(owner, { limit = 5, complete } = {}) 
  * (ml/qwen/retrain.sh) pulls it, fine-tunes the model and puts it back only when it scores better. -> rows written
  */
 async function exportTraining(owner, profile, file = process.env.LI_TRAIN_FILE || require("path").join(require("os").homedir(), "stashr", "li-train.json")) {
+    if (require("./tenant").isFriend()) return 0;   // his answers never enter your training file
     const rows = (await LiQuestion.find({ owner, status: "answered", source: { $in: ["telegram", "web", "learned"] } }).lean())
         .map((q) => ({ q: q.text, kind: q.kind, options: q.options || [], label: q.answer, source: q.source }));
     // Also what company forms were sent with after the models checked them and the site took them: only forms that were really submitted.

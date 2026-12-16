@@ -122,7 +122,7 @@ class HubService : LifecycleService() {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(powerReceiver, powerFilter)
         }
-        CameraWatch.start(this)
+        if (!com.tanush.stashr.hub.BuildConfig.FRIEND) CameraWatch.start(this)
         val screenFilter = android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(screenReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
@@ -131,6 +131,7 @@ class HubService : LifecycleService() {
             registerReceiver(screenReceiver, screenFilter)
         }
         VoiceListener.screen(this, getSystemService(PowerManager::class.java)?.isInteractive != false)
+        if (com.tanush.stashr.hub.BuildConfig.FRIEND) return
         VoiceListener.start(this)
         LocalServer.ensureStarted(this)
     }
@@ -236,14 +237,14 @@ class HubService : LifecycleService() {
                 // goes every minute (Stashr marks the tablet offline after 150 s of silence) and carries the last scan.
                 val saving = Power.saving(this)
                 val withPorts = now - lastPortsAt > (if (saving) 2 * 3600_000L else 30 * 60_000L)
-                if (lastScan == null || now - lastScanAt >= Power.scanEveryMs(this)) {
+                if (!com.tanush.stashr.hub.BuildConfig.FRIEND && (lastScan == null || now - lastScanAt >= Power.scanEveryMs(this))) {
                     lastScan = withContext(Dispatchers.IO) { LanScanner.scan(this@HubService, withPorts) }
                     lastScanAt = now
                     if (withPorts) lastPortsAt = now
                     lastScan?.let { LocalMode.onScan(this@HubService, it) }
                 }
                 if (now - lastSpeedAt > (if (saving) 6 * 3600_000L else 60 * 60_000L)) runSpeedTest()
-                if (now - lastUpdateCheck > 6 * 3600_000) { lastUpdateCheck = now; lifecycleScope.launch { Updater.check(this@HubService, manual = false) } }
+                if (!com.tanush.stashr.hub.BuildConfig.FRIEND && now - lastUpdateCheck > 6 * 3600_000) { lastUpdateCheck = now; lifecycleScope.launch { Updater.check(this@HubService, manual = false) } }
                 val report = buildReport()
                 val sentEvents = report.optJSONArray("localEvents")?.length() ?: 0
                 val res = withContext(Dispatchers.IO) { api.report(report) }

@@ -18,4 +18,4 @@ const schema = new mongoose.Schema({
 }, { versionKey: false, collection: "ai_learning_examples" });
 
 schema.index({ scope: 1, status: 1, createdAt: -1 });
-module.exports = mongoose.models.AiLearningExample || mongoose.model("AiLearningExample", schema);
+module.exports = require("../utils/tenant").model("AiLearningExample", schema);

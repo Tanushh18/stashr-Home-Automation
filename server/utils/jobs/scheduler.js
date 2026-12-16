@@ -122,46 +122,50 @@ async function tickAll(now = Date.now()) {
 async function tickOnce(now) {
     const out = { recovered: await apps.recover(now) };
     if (!(await lease(now))) return { ...out, skipped: "lease" };
-    const accounts = await JobAutopilotSettings.find({}).lean();
-    for (const s of accounts) {
-        // Top up the company line to its full available capacity before dispatching the next application.
-        try { await tablet.importLinkedIn(s.owner, s, now); await autoQueue(s.owner, s, now); } catch (e) { console.log("[jobs] company queue top-up failed:", e.message); }
-        try { const r = await tablet.dispatch(s.owner, s, now); if (r.sent) out.sentToTablet = (out.sentToTablet || 0) + 1; } catch (e) { console.log("[jobs] tablet dispatch failed:", e.message); }
-        try { out.followUps = (out.followUps || 0) + await emailLink.followUps(s.owner, now); } catch (e) { console.log("[jobs] follow-ups failed:", e.message); }
-        try { await apps.dropUnwanted(s.owner, s, now); } catch (e) { console.log("[jobs] removing unwanted ones:", e.message); }
-        try { await apps.repairEmailStatus(s.owner, now); } catch (e) { console.log("[jobs] email status repair:", e.message); }
-        try {
-            const li = require("../linkedin");
-            if (await require("../homeAutomation").claim(`jobs-clear-waiting-14dec:${s.owner}`)) console.log("[jobs] waiting cleared:", JSON.stringify(await apps.clearWaiting(s.owner, now)));
-            if (await require("../homeAutomation").claim(`jobs-purge-14dec:${s.owner}`)) console.log("[jobs] old forms deleted:", await apps.purgeOld(s.owner, now));
-            await apps.reviveQuestions(s.owner);
-            if (await require("../homeAutomation").claim(`jobs-retry-questions-15dec-b:${s.owner}`)) await require("../../models/liQuestion").updateMany({ owner: s.owner, status: "pending" }, { $set: { autoRetryAt: null, autoResolvingAt: null, askedAt: null } });
-            await apps.verifyQueue(s.owner).catch((e) => console.log("[jobs] model check queue:", e.message));
-            // Once, on your word (14 Dec 2026): privacy and consent boxes are accepted without asking. The switch on the Jobs page turns it off.
-            if (await require("../homeAutomation").claim(`jobs-consent-14dec:${s.owner}`)) { await require("../../models/jobAutopilotSettings").updateOne({ owner: s.owner }, { $set: { autoAcceptPrivacyConsent: true } }); s.autoAcceptPrivacyConsent = true; console.log("[jobs] privacy consents are accepted automatically"); }
-            // Once: the waiting line is built again with India first (14 Dec 2026).
-            if (await require("../homeAutomation").claim(`jobs-india-first-14dec:${s.owner}`)) console.log("[jobs] line emptied to put India first:", await apps.refreshLine(s.owner));
-            // Once, after the change of countries (14 Dec 2026): the waiting line is built again.
-            if ((s.sourcesVersion || 0) >= 14 && await require("../homeAutomation").claim(`jobs-refresh-14dec:${s.owner}`)) console.log("[jobs] line emptied to fill again:", await apps.refreshLine(s.owner));
-            if (await require("../homeAutomation").claim(`jobs-revive-14dec:${s.owner}`)) console.log("[jobs] tried again:", await apps.reviveFailed(s.owner, now));
-            li.schedulePendingQuestionSweep(s.owner, now);   // the models keep trying, one question at a time, LinkedIn on or off
-            await li.askNext(s.owner);
-        } catch (e) { console.log("[jobs] waiting questions:", e.message); }
-        try {
-            // 15 Dec 2026, once: the errors counted so far were looked at and are cleared; then every night the database is tidied.
-            const auto = require("../homeAutomation"), cleanup = require("./cleanup");
-            if (await auto.claim(`jobs-reset-15dec:${s.owner}`)) console.log("[jobs] errors cleared, database tidied:", JSON.stringify(await cleanup.run(s.owner, now, { resetErrors: true })), JSON.stringify(await apps.reviveFailed(s.owner, now)));
-            // Once: forms already filled with "No" to a Bengaluru question are filled again with the new answer.
-            if (await auto.claim(`jobs-bengaluru-yes-15dec:${s.owner}`)) console.log("[jobs] Bengaluru answers cleared from forms in line:", (await require("../../models/jobApplication").updateMany({ owner: s.owner, status: { $in: ["needs_input", "ready_to_apply", "awaiting_approval"] }, "answerCache.label": /bengaluru|bangalore/i }, { $pull: { answerCache: { label: /bengaluru|bangalore/i } } })).modifiedCount);
-            // Once (15 Dec 2026): questions the models gave up on are tried again now that they may answer pay, employer and notice questions from your saved facts.
-            if (await auto.claim(`jobs-retry-questions-15dec:${s.owner}`)) console.log("[jobs] waiting questions given back to the models:", (await require("../../models/liQuestion").updateMany({ owner: s.owner, status: "pending" }, { $set: { autoRetryAt: null, autoResolvingAt: null, askedAt: null } })).modifiedCount);
-            const local = new Date(now + 19800000), hhmm = local.toISOString().slice(11, 16);
-            if (hhmm >= "02:00" && hhmm < "05:00" && await auto.claim(`jobs-cleanup:${s.owner}:${local.toISOString().slice(0, 10)}`)) console.log("[jobs] nightly cleanup:", JSON.stringify(await cleanup.run(s.owner, now)));
-        } catch (e) { console.log("[jobs] cleanup failed:", e.message); }
-        try { await require("./done").backfill(s.owner); } catch (e) { console.log("[jobs] applied register:", e.message); }
-        try { await apps.removeFailed(s.owner, now); } catch (e) { console.log("[jobs] removing failed ones:", e.message); }
-        // Job updates stay in Stashr. Telegram returns aggregate counts only when /jobs is requested.
-    }
+    // Your accounts, then the friend's (his own tables): the same work for both, never mixed.
+    const tenant = require("../tenant");
+    for (const onTables of [(run) => run(), tenant.asFriend]) await onTables(async () => {
+        const accounts = await JobAutopilotSettings.find({}).lean();
+        for (const s of accounts) {
+            // Top up the company line to its full available capacity before dispatching the next application.
+            try { await tablet.importLinkedIn(s.owner, s, now); await autoQueue(s.owner, s, now); } catch (e) { console.log("[jobs] company queue top-up failed:", e.message); }
+            try { const r = await tablet.dispatch(s.owner, s, now); if (r.sent) out.sentToTablet = (out.sentToTablet || 0) + 1; } catch (e) { console.log("[jobs] tablet dispatch failed:", e.message); }
+            try { out.followUps = (out.followUps || 0) + await emailLink.followUps(s.owner, now); } catch (e) { console.log("[jobs] follow-ups failed:", e.message); }
+            try { await apps.dropUnwanted(s.owner, s, now); } catch (e) { console.log("[jobs] removing unwanted ones:", e.message); }
+            try { await apps.repairEmailStatus(s.owner, now); } catch (e) { console.log("[jobs] email status repair:", e.message); }
+            try {
+                const li = require("../linkedin");
+                if (await require("../homeAutomation").claim(`jobs-clear-waiting-14dec:${s.owner}`)) console.log("[jobs] waiting cleared:", JSON.stringify(await apps.clearWaiting(s.owner, now)));
+                if (await require("../homeAutomation").claim(`jobs-purge-14dec:${s.owner}`)) console.log("[jobs] old forms deleted:", await apps.purgeOld(s.owner, now));
+                await apps.reviveQuestions(s.owner);
+                if (await require("../homeAutomation").claim(`jobs-retry-questions-15dec-b:${s.owner}`)) await require("../../models/liQuestion").updateMany({ owner: s.owner, status: "pending" }, { $set: { autoRetryAt: null, autoResolvingAt: null, askedAt: null } });
+                await apps.verifyQueue(s.owner).catch((e) => console.log("[jobs] model check queue:", e.message));
+                // Once, on your word (14 Dec 2026): privacy and consent boxes are accepted without asking. The switch on the Jobs page turns it off.
+                if (await require("../homeAutomation").claim(`jobs-consent-14dec:${s.owner}`)) { await require("../../models/jobAutopilotSettings").updateOne({ owner: s.owner }, { $set: { autoAcceptPrivacyConsent: true } }); s.autoAcceptPrivacyConsent = true; console.log("[jobs] privacy consents are accepted automatically"); }
+                // Once: the waiting line is built again with India first (14 Dec 2026).
+                if (await require("../homeAutomation").claim(`jobs-india-first-14dec:${s.owner}`)) console.log("[jobs] line emptied to put India first:", await apps.refreshLine(s.owner));
+                // Once, after the change of countries (14 Dec 2026): the waiting line is built again.
+                if ((s.sourcesVersion || 0) >= 14 && await require("../homeAutomation").claim(`jobs-refresh-14dec:${s.owner}`)) console.log("[jobs] line emptied to fill again:", await apps.refreshLine(s.owner));
+                if (await require("../homeAutomation").claim(`jobs-revive-14dec:${s.owner}`)) console.log("[jobs] tried again:", await apps.reviveFailed(s.owner, now));
+                li.schedulePendingQuestionSweep(s.owner, now);   // the models keep trying, one question at a time, LinkedIn on or off
+                await li.askNext(s.owner);
+            } catch (e) { console.log("[jobs] waiting questions:", e.message); }
+            try {
+                // 15 Dec 2026, once: the errors counted so far were looked at and are cleared; then every night the database is tidied.
+                const auto = require("../homeAutomation"), cleanup = require("./cleanup");
+                if (await auto.claim(`jobs-reset-15dec:${s.owner}`)) console.log("[jobs] errors cleared, database tidied:", JSON.stringify(await cleanup.run(s.owner, now, { resetErrors: true })), JSON.stringify(await apps.reviveFailed(s.owner, now)));
+                // Once: forms already filled with "No" to a Bengaluru question are filled again with the new answer.
+                if (await auto.claim(`jobs-bengaluru-yes-15dec:${s.owner}`)) console.log("[jobs] Bengaluru answers cleared from forms in line:", (await require("../../models/jobApplication").updateMany({ owner: s.owner, status: { $in: ["needs_input", "ready_to_apply", "awaiting_approval"] }, "answerCache.label": /bengaluru|bangalore/i }, { $pull: { answerCache: { label: /bengaluru|bangalore/i } } })).modifiedCount);
+                // Once (15 Dec 2026): questions the models gave up on are tried again now that they may answer pay, employer and notice questions from your saved facts.
+                if (await auto.claim(`jobs-retry-questions-15dec:${s.owner}`)) console.log("[jobs] waiting questions given back to the models:", (await require("../../models/liQuestion").updateMany({ owner: s.owner, status: "pending" }, { $set: { autoRetryAt: null, autoResolvingAt: null, askedAt: null } })).modifiedCount);
+                const local = new Date(now + 19800000), hhmm = local.toISOString().slice(11, 16);
+                if (hhmm >= "02:00" && hhmm < "05:00" && await auto.claim(`jobs-cleanup:${s.owner}:${local.toISOString().slice(0, 10)}`)) console.log("[jobs] nightly cleanup:", JSON.stringify(await cleanup.run(s.owner, now)));
+            } catch (e) { console.log("[jobs] cleanup failed:", e.message); }
+            try { await require("./done").backfill(s.owner); } catch (e) { console.log("[jobs] applied register:", e.message); }
+            try { await apps.removeFailed(s.owner, now); } catch (e) { console.log("[jobs] removing failed ones:", e.message); }
+            // Job updates stay in Stashr. Telegram returns aggregate counts only when /jobs is requested.
+        }
+    });
     if (!discovering) {
         discovering = true;
         (async () => {

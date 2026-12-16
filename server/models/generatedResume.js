@@ -21,4 +21,4 @@ const generatedResumeSchema = new mongoose.Schema({
 }, { timestamps: true });
 generatedResumeSchema.index({ owner: 1, application: 1 }, { unique: true });
 
-module.exports = mongoose.models.GeneratedResume || mongoose.model("GeneratedResume", generatedResumeSchema);
+module.exports = require("../utils/tenant").model("GeneratedResume", generatedResumeSchema);

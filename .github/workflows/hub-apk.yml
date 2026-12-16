@@ -92,6 +92,27 @@ jobs:
             -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
             -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
 
+      # The friend's copy: same signing key, its own package (com.tanush.stashr.hub.jobs). Built after the normal APK was copied.
+      - name: Build the friend's APK
+        shell: bash
+        env:
+          APP_VERSION: ${{ steps.release.outputs.app_version }}
+          VERSION_CODE: ${{ steps.release.outputs.version_code }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cp "$(find app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)" "$RUNNER_TEMP/home.apk"
+          ./gradlew assembleRelease --no-daemon -PhubFriend=true \
+            -PhubVersionName="$APP_VERSION" -PhubVersionCode="$VERSION_CODE" \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/stashr-upload.jks" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          cp "$(find app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)" stashr-hub-friend.apk
+          rm -f app/build/outputs/apk/release/*.apk
+          cp "$RUNNER_TEMP/home.apk" app/build/outputs/apk/release/app-release.apk
+
       - name: Create update manifest and verify APK
         id: manifest
         shell: bash
@@ -150,6 +171,7 @@ jobs:
             Download from Stashr /apps. Installed copies update themselves (Android asks for one tap).
           files: |
             hub-app/stashr-hub.apk
+            hub-app/stashr-hub-friend.apk
             hub-app/stashr-hub-update.json
           make_latest: "false"
           fail_on_unmatched_files: true

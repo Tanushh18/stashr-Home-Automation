@@ -29,4 +29,4 @@ tabletTaskSchema.index({ owner: 1, status: 1, createdAt: -1 });
 tabletTaskSchema.index({ owner: 1, status: 1, priority: 1, createdAt: 1 });
 tabletTaskSchema.index({ createdAt: 1 }, { expireAfterSeconds: 60 * 24 * 3600 });
 
-module.exports = mongoose.models.TabletTask || mongoose.model("TabletTask", tabletTaskSchema);
+module.exports = require("../utils/tenant").model("TabletTask", tabletTaskSchema);

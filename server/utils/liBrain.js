@@ -472,8 +472,7 @@ function bengaluruYes(field, job, profile = {}) {
 }
 
 /**
- * Identity and background questions, answered from the facts you gave on 15 Dec 2026: male, born 18 May 2005, no disability, not a veteran,
- * no criminal record, Hindu, Indian; caste is never given ("prefer not to say"). -> { answer, source, rule } or null. Pure.
+ * Identity and background questions, answered from the applicant's own saved facts; caste is never given ("prefer not to say"). -> { answer, source, rule } or null. Pure.
  */
 function identityAnswer(field, p = {}) {
     const q = String(field.label || "").toLowerCase().replace(/\s+/g, " ");
@@ -497,13 +496,13 @@ function identityAnswer(field, p = {}) {
     }
     if (/\b(over|above|at least|older than|minimum age)\b.*\b(1[5-9]|2[01])\b|\b(1[5-9]|2[01])\b.*\b(years|yrs)\b.*(old|age)/.test(q) && opts.length <= 3) return done(opts.length ? pick(/^yes\b/i) : "Yes", "identity_age");
     if (/\bage\b/.test(q) && field.kind !== "check") return done(opts.length ? null : "21", "identity_age");
-    if (/disabilit|disabled/.test(q)) return done(no(), "identity_no");
-    if (/veteran|military|armed forces/.test(q)) return done(no(), "identity_no");
-    if (/criminal|convict|felony|misdemeanor|offen[cs]e/.test(q)) return done(no(), "identity_no");
+    if (/disabilit|disabled/.test(q)) return done(flag(p.hasDisability), "identity_no");
+    if (/veteran|military|armed forces/.test(q)) return done(flag(p.isVeteran), "identity_no");
+    if (/criminal|convict|felony|misdemeanor|offen[cs]e/.test(q)) return done(flag(p.hasCriminalRecord), "identity_no");
     if (/sanction|export control|government official|non[- ]?compete|security clearance|employment agreement/.test(q)) return done(no(), "identity_no");
-    if (/religio/.test(q)) return done(opts.length ? pick(/hindu/i) : "Hindu", "identity_religion");
+    if (/religio/.test(q)) return p.religion ? done(opts.length ? pick(esc(p.religion)) : p.religion, "identity_religion") : null;
     if (/\bcaste\b|community category|reservation category/.test(q)) return done(decline || (opts.length ? null : "Prefer not to say"), "identity_decline");
-    if (/\brace\b|ethnic/.test(q)) return done(opts.length ? pick(/asian|indian/i) || decline : "Asian (Indian)", "identity_ethnicity");
+    if (/\brace\b|ethnic/.test(q)) return done(opts.length ? (p.ethnicity ? pick(/asian|indian/i) : null) || decline : p.ethnicity || null, "identity_ethnicity");
     return null;
 }
 

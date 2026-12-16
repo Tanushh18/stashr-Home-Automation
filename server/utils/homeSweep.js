@@ -56,6 +56,7 @@ async function tabletPriorityTick() {
         await safePriorityStep("bill reminders", () => require("./billsWhatsapp").groupTick());
         await safePriorityStep("vehicle reminders", () => require("./vehiclesWhatsapp").groupTick());
         await safePriorityStep("LinkedIn", () => require("./linkedin").tickAll());
+        await safePriorityStep("Friend LinkedIn", () => require("./tenant").asFriend(() => require("./linkedin").tickAll()));
         await safePriorityStep("Naukri", () => require("./naukri").tickAll());
         await safePriorityStep("WhatsApp sender", () => require("./waSender").tickAll());
         await safePriorityStep("lead WhatsApp sender", () => require("./leadWhatsApp").tickBatches());

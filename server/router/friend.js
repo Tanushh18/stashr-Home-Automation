@@ -1,0 +1,316 @@
+/*
+ * The friend's jobs system (flag "yashasvi"): his page /jobs/apply and his tablet. Same server, same database, his own
+ * `yashasvi_*` collections (utils/tenant). Everything here runs inside asFriend().
+ *
+ *   POST /api/friend/login | /password          GET  /api/friend/me
+ *   POST /api/friend/resume | /profile | /roles | /settings | /pair-code
+ *   POST /api/friend/questions/:id              (his answer; kept and used again)
+ *   POST /api/friend/admin/reset                (admin: a new first password for him)
+ */
+const express = require("express");
+const bcrypt = require("bcrypt");
+const crypto = require("crypto");
+const jwt = require("jsonwebtoken");
+const rateLimit = require("../middlewares/rateLimit");
+const tenant = require("../utils/tenant");
+const Account = require("../models/friendAccount");
+const LiSettings = require("../models/liSettings");
+const LiJob = require("../models/liJob");
+const LiQuestion = require("../models/liQuestion");
+const JobDone = require("../models/jobDone");
+const HomeDevice = require("../models/homeDevice");
+const JobAutopilotSettings = require("../models/jobAutopilotSettings");
+const CandidateResume = require("../models/candidateResume");
+const home = require("../utils/home");
+
+const router = express.Router();
+const small = express.json({ limit: "200kb" });
+const big = express.json({ limit: "8mb" });         // the resume, as base64
+const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 8, message: "Too many tries. Wait a few minutes." });
+const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, message: "Too many changes. Slow down." });
+const secret = () => crypto.createHash("sha256").update(`friend-session:${process.env.SECRET_KEY || process.env.MONGO_URL || ""}`).digest("hex");
+const fail = (res, e, msg) => { console.log("[friend]", e.message); return res.status(e.status || 500).json({ error: e.status ? e.message : msg }); };
+const str = (v, n) => String(v === undefined || v === null ? "" : v).trim().slice(0, n);
+
+// The basic questions asked on the page; each is one profile fact used to fill forms.
+const BASICS = [
+    ["firstName", "First name", "text"], ["lastName", "Last name", "text"], ["email", "Email", "text"], ["phone", "Mobile number (10 digits)", "text"],
+    ["city", "City you live in", "text"], ["state", "State", "text"], ["totalExperienceYears", "Total experience in years (internships included)", "number"],
+    ["currentCompany", "Current company", "text"], ["currentTitle", "Current job title", "text"], ["currentCtcAnnual", "Current CTC per year (₹)", "number"],
+    ["expectedCtcAnnual", "Expected CTC per year (₹)", "number"], ["noticePeriodDays", "Notice period in days", "number"],
+    ["canJoinImmediately", "Can you join immediately?", "yesno"], ["willingToRelocate", "Willing to relocate?", "yesno"],
+    ["openToOnsite", "Open to work from office?", "yesno"], ["openToRemote", "Open to remote?", "yesno"],
+    ["authorisedToWorkInIndia", "Authorised to work in India?", "yesno"], ["needsSponsorship", "Need visa sponsorship in India?", "yesno"],
+    ["degree", "Degree", "text"], ["university", "College / university", "text"], ["graduationYear", "Graduation year", "number"], ["cgpa", "CGPA", "number"],
+    ["linkedin", "LinkedIn profile link", "text"], ["github", "GitHub link", "text"], ["portfolio", "Portfolio link", "text"],
+    ["gender", "Gender", "text"], ["birthDate", "Date of birth (YYYY-MM-DD)", "text"], ["hasDisability", "Do you have a disability?", "yesno"],
+    ["isVeteran", "Are you a military veteran?", "yesno"], ["hasCriminalRecord", "Any criminal record?", "yesno"]
+];
+
+const sign = (a) => jwt.sign({ id: String(a._id), v: a.version }, secret(), { expiresIn: "7d" });
+async function auth(req, res, next) {
+    try {
+        const t = /^Bearer (.+)$/.exec(req.headers.authorization || "");
+        const p = t && jwt.verify(t[1], secret());
+        const a = p && await Account.findById(p.id);
+        if (!a || a.version !== p.v) return res.status(401).json({ error: "Sign in again." });
+        req.account = a;
+        next();
+    } catch { return res.status(401).json({ error: "Sign in again." }); }
+}
+/** Only him, and only once his own password is set: the admin login never sees his questions or resume. */
+function ownData(req, res, next) {
+    if (req.account.role !== "friend") return res.status(403).json({ error: "This belongs to the applicant's own login." });
+    if (req.account.mustChange) return res.status(403).json({ error: "Set your own password first." });
+    tenant.asFriend(next);
+}
+
+router.post("/friend/login", loginLimiter, small, async (req, res) => {
+    try {
+        const a = await Account.findOne({ username: str((req.body || {}).username, 40) });
+        if (!a || !await bcrypt.compare(String((req.body || {}).password || ""), a.passHash)) return res.status(401).json({ error: "Wrong name or password." });
+        res.json({ token: sign(a), role: a.role, mustChange: a.mustChange, username: a.username });
+    } catch (e) { fail(res, e, "Could not sign in."); }
+});
+
+router.post("/friend/password", loginLimiter, small, auth, async (req, res) => {
+    try {
+        if (req.account.role !== "friend") return res.status(403).json({ error: "The admin password is not changed here." });
+        const { current, password } = req.body || {};
+        if (!await bcrypt.compare(String(current || ""), req.account.passHash)) return res.status(400).json({ error: "The current password is wrong." });
+        if (String(password || "").length < 8 || password === current) return res.status(400).json({ error: "Use a new password of at least 8 characters." });
+        req.account.passHash = await bcrypt.hash(String(password), 10);
+        req.account.mustChange = false;
+        req.account.version += 1;
+        await req.account.save();
+        res.json({ token: sign(req.account), role: req.account.role, mustChange: false, username: req.account.username });
+    } catch (e) { fail(res, e, "Could not change the password."); }
+});
+
+/** His settings, made on first use: applying switched off until he has a resume, roles and a tablet. */
+async function settingsFor(owner) {
+    await LiSettings.updateOne({ owner }, { $setOnInsert: { owner, enabled: false, submit: true, easyBrowse: true, tabletSearch: false, searches: [], searchesVersion: 7, dailyLimit: 30, from: "09:00", to: "21:00", gapMin: 1, gapMax: 3, profile: { flag: tenant.FLAG } } }, { upsert: true });
+    await JobAutopilotSettings.updateOne({ owner }, { $setOnInsert: { owner, companyOn: true, companyFrom: "09:00", companyTo: "21:00", "discovery.enabled": false } }, { upsert: true });
+    return LiSettings.findOne({ owner }).lean();
+}
+
+async function counts(owner, since) {
+    const q = since ? { owner, at: { $gte: since } } : { owner };
+    const [easy, company] = await Promise.all([
+        JobDone.countDocuments({ ...q, via: { $in: ["linkedin", "naukri"] } }),
+        JobDone.countDocuments({ ...q, via: { $in: ["company", "you"] }, confirmed: { $ne: false } })
+    ]);
+    return { easy, company, total: easy + company };
+}
+
+async function view(owner) {
+    const s = await settingsFor(owner);
+    const co = await JobAutopilotSettings.findOne({ owner }).lean();
+    const midnight = new Date(Math.floor((Date.now() + 19800000) / 86400000) * 86400000 - 19800000);   // today in India
+    const asked = await LiQuestion.find({ owner, status: "pending" }).sort({ updatedAt: -1 }).limit(50).lean();
+    const jobs = new Map((await LiJob.find({ owner, _id: { $in: asked.flatMap((q) => q.jobs || []) } }).select("title company location").lean()).map((j) => [String(j._id), j]));
+    const resume = await CandidateResume.findOne({ owner, primary: true }).lean();
+    const tablet = await HomeDevice.findOne({ owner, kind: "hub" }).lean();
+    const profile = s.profile || {};
+    return {
+        counts: { today: await counts(owner, midnight), lifetime: await counts(owner) },
+        questions: asked.map((q) => ({ id: String(q._id), text: q.text, kind: q.kind, options: q.options || [], suggestion: q.suggestion || "",
+            jobs: (q.jobs || []).map((id) => jobs.get(String(id))).filter(Boolean).slice(0, 4).map((j) => ({ title: j.title, company: j.company, location: j.location || "" })) })),
+        basics: BASICS.map(([key, label, kind]) => ({ key, label, kind, value: profile[key] === undefined || profile[key] === null ? "" : profile[key] })),
+        resume: resume ? { fileName: resume.fileName, skills: (((resume.parsed || {}).skills || {}).listed || []).slice(0, 40), at: resume.createdAt } : null,
+        roles: (s.searches || []).filter((x) => x.on !== false).map((x) => x.keywords),
+        suggestedRoles: profile.suggestedRoles || [],
+        settings: { enabled: s.enabled, from: s.from, to: s.to, dailyLimit: s.dailyLimit, autoSubmitCompany: Boolean(co && co.autoSubmitEnabled), lastStatus: s.lastStatus || "" },
+        tablet: tablet ? { name: tablet.name, online: home.isOnline(tablet, Date.now()) } : null
+    };
+}
+
+router.get("/friend/me", auth, async (req, res) => {
+    try {
+        const a = req.account, base = { username: a.username, role: a.role, mustChange: a.mustChange };
+        if (a.role === "admin") {
+            const him = await Account.findOne({ role: "friend" });
+            return res.json({ ...base, applicant: him ? { username: him.username, ...(await tenant.asFriend(async () => ({ counts: { today: await counts(him._id, new Date(Date.now() - 86400000)), lifetime: await counts(him._id) } }))) } : null });
+        }
+        if (a.mustChange) return res.json(base);
+        res.json({ ...base, ...(await tenant.asFriend(() => view(a._id))) });
+    } catch (e) { fail(res, e, "Could not read your page."); }
+});
+
+router.post("/friend/admin/reset", writeLimiter, small, auth, async (req, res) => {
+    try {
+        if (req.account.role !== "admin") return res.status(403).json({ error: "Admin only." });
+        const password = String((req.body || {}).password || "");
+        if (password.length < 8) return res.status(400).json({ error: "Use at least 8 characters." });
+        await Account.updateOne({ role: "friend" }, { $set: { passHash: await bcrypt.hash(password, 10), mustChange: true }, $inc: { version: 1 } });
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, "Could not reset."); }
+});
+
+/** Job roles that fit a resume: the models' list, else what the resume itself says. */
+async function suggestRoles(parsed, text) {
+    const fallback = [...new Set([...(parsed.experience || []).map((e) => e.title), parsed.headline].filter(Boolean).map((x) => String(x).slice(0, 60)))];
+    try {
+        const r = await require("../utils/aiAssistant").complete(
+            "From this resume, list 8 job titles this person should search for. Reply as JSON: {\"roles\": [\"...\"]}. Only titles the resume supports.",
+            String(text).slice(0, 6000), { maxTokens: 300, consumer: "linkedin" });
+        const m = /\{[\s\S]*\}/.exec(String((r && r.text) || ""));
+        const roles = m ? JSON.parse(m[0]).roles : null;
+        if (Array.isArray(roles) && roles.length) return roles.map((x) => str(x, 60)).filter(Boolean).slice(0, 10);
+    } catch (e) { console.log("[friend] role suggestion failed:", e.message); }
+    return fallback.slice(0, 8);
+}
+
+router.post("/friend/resume", writeLimiter, big, auth, ownData, async (req, res) => {
+    try {
+        const owner = req.account._id;
+        const fileName = str((req.body || {}).fileName, 160);
+        const buf = Buffer.from(String((req.body || {}).data || ""), "base64");
+        const { readResume, parseResume } = require("../utils/jobs/resumeParse");
+        let read;
+        try { read = readResume(buf, fileName); } catch (e) { return res.status(400).json({ error: e.message }); }
+        const parsed = parseResume(read.text);
+        const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+        await settingsFor(owner);
+        await CandidateResume.updateMany({ owner }, { $set: { primary: false } });
+        await CandidateResume.updateOne({ owner, sha256 }, { $set: { owner, sha256, fileName, data: buf, size: buf.length, kind: read.kind, primary: true, enabled: true, text: read.text.slice(0, 60000), parsed, parsedAt: new Date(),
+            mime: read.kind === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document" } }, { upsert: true });
+        // Facts the resume states fill the empty answers only; what he typed himself is never overwritten.
+        const c = parsed.contact || {}, edu = (parsed.education || [])[0] || {};
+        const [first, ...rest] = String(c.name || "").split(/\s+/);
+        const found = { firstName: first, lastName: rest.join(" "), fullName: c.name, email: c.email, phone: c.phone, linkedin: c.linkedin, github: c.github, degree: edu.degree, university: edu.institution,
+            currentTitle: ((parsed.experience || [])[0] || {}).title, currentCompany: ((parsed.experience || [])[0] || {}).company,
+            headline: parsed.headline, resumeSummary: parsed.summary, keySkills: ((parsed.skills || {}).listed || []).join(", "),
+            skillYears: Object.fromEntries(((parsed.skills || {}).listed || []).map((k) => [String(k).toLowerCase().replace(/[.$]/g, ""), 1])) };
+        const s = await LiSettings.findOne({ owner }).lean();
+        const have = s.profile || {};
+        const set = {};
+        for (const [k, v] of Object.entries(found)) if (v && (have[k] === undefined || have[k] === null || have[k] === "")) set[`profile.${k}`] = v;
+        set["profile.suggestedRoles"] = await suggestRoles(parsed, read.text);
+        await LiSettings.updateOne({ owner }, { $set: set });
+        res.json(await view(owner));
+    } catch (e) { fail(res, e, "Could not read the resume."); }
+});
+
+router.post("/friend/profile", writeLimiter, small, auth, ownData, async (req, res) => {
+    try {
+        const owner = req.account._id, b = (req.body || {}).values || {};
+        await settingsFor(owner);
+        const set = {};
+        for (const [key, , kind] of BASICS) {
+            if (b[key] === undefined) continue;
+            const v = str(b[key], 200);
+            if (kind === "number") set[`profile.${key}`] = v === "" || !Number.isFinite(Number(v)) ? null : Number(v);
+            else if (kind === "yesno") set[`profile.${key}`] = /^(yes|true)$/i.test(v) ? true : /^(no|false)$/i.test(v) ? false : null;
+            else set[`profile.${key}`] = v || null;
+        }
+        if (b.firstName || b.lastName) set["profile.fullName"] = `${str(b.firstName, 60)} ${str(b.lastName, 60)}`.trim();
+        if (b.city) set["profile.homeArea"] = [str(b.city, 60).toLowerCase()];
+        await LiSettings.updateOne({ owner }, { $set: set });
+        res.json(await view(owner));
+    } catch (e) { fail(res, e, "Could not save your answers."); }
+});
+
+router.post("/friend/roles", writeLimiter, small, auth, ownData, async (req, res) => {
+    try {
+        const owner = req.account._id;
+        const roles = [...new Set((Array.isArray((req.body || {}).roles) ? req.body.roles : []).map((x) => str(x, 60)).filter(Boolean))].slice(0, 40);
+        await settingsFor(owner);
+        await LiSettings.updateOne({ owner }, { $set: { searches: roles.map((keywords) => ({ keywords, location: "India", on: true })), searchIndex: 0 } });
+        res.json(await view(owner));
+    } catch (e) { fail(res, e, "Could not save the roles."); }
+});
+
+router.post("/friend/settings", writeLimiter, small, auth, ownData, async (req, res) => {
+    try {
+        const owner = req.account._id, b = req.body || {}, set = {}, co = {};
+        const s = await settingsFor(owner);
+        for (const k of ["from", "to"]) if (/^([01]\d|2[0-3]):[0-5]\d$/.test(b[k] || "")) { set[k] = b[k]; co[k === "from" ? "companyFrom" : "companyTo"] = b[k]; }
+        if (Number.isFinite(Number(b.dailyLimit))) set.dailyLimit = Math.min(50, Math.max(1, Number(b.dailyLimit)));
+        if (typeof b.autoSubmitCompany === "boolean") Object.assign(co, { mode: b.autoSubmitCompany ? "auto" : "assisted", autoSubmitEnabled: b.autoSubmitCompany });
+        if (typeof b.enabled === "boolean") {
+            if (b.enabled) {
+                const missing = [!await CandidateResume.exists({ owner }) && "upload a resume", !(s.searches || []).length && "pick job roles", !(s.profile || {}).phone && "answer the basic questions", !await HomeDevice.exists({ owner, kind: "hub" }) && "link your tablet"].filter(Boolean);
+                if (missing.length) return res.status(400).json({ error: `First ${missing.join(", ")}.` });
+            }
+            set.enabled = b.enabled;
+        }
+        await LiSettings.updateOne({ owner }, { $set: set });
+        if (Object.keys(co).length) await JobAutopilotSettings.updateOne({ owner }, { $set: co });
+        res.json(await view(owner));
+    } catch (e) { fail(res, e, "Could not save."); }
+});
+
+router.post("/friend/pair-code", writeLimiter, small, auth, ownData, async (req, res) => {
+    try {
+        const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        const code = Array.from({ length: 8 }, () => abc[crypto.randomInt(abc.length)]).join("");
+        req.account.pairCode = code;
+        req.account.pairExpires = new Date(Date.now() + 30 * 60 * 1000);
+        await req.account.save();
+        res.json({ code, minutes: 30 });
+    } catch (e) { fail(res, e, "Could not make a code."); }
+});
+
+router.post("/friend/questions/:id", writeLimiter, small, auth, ownData, async (req, res) => {
+    try {
+        const owner = req.account._id;
+        const r = await require("../utils/liBrain").teach(owner, req.params.id, str((req.body || {}).answer, 1500), "web");
+        if (!r) return res.status(404).json({ error: "That question is gone." });
+        if (r.error) return res.status(400).json({ error: r.error });
+        await require("../utils/linkedin").releaseAnswered(owner);
+        res.json(await view(owner));
+    } catch (e) { fail(res, e, "Could not save the answer."); }
+});
+
+/** His tablet types the code from his page: a device of his is made and given its token. Another code falls through to yours. */
+router.post("/home/agent/link", loginLimiter, small, async (req, res, next) => {
+    try {
+        const code = str((req.body || {}).code, 20).toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const a = code.length === 8 && await Account.findOne({ role: "friend", pairCode: code, pairExpires: { $gt: new Date() } });
+        if (!a) return next();
+        const name = str((req.body || {}).name, 60) || "Tablet";
+        const token = home.newToken();
+        const device = await tenant.asFriend(async () => {
+            await HomeDevice.deleteMany({ owner: a._id, kind: "hub" });
+            return HomeDevice.create({ owner: a._id, name, kind: "hub", tokenHash: home.hashToken(token), tokenHint: token.slice(-4) });
+        });
+        a.pairCode = ""; a.pairExpires = null; await a.save();
+        res.status(201).json({ token, deviceId: String(device._id), name, device: { id: String(device._id), name, kind: "hub" } });
+    } catch (e) { fail(res, e, "Could not link."); }
+});
+
+/** The newest build of the friend's app: the same releases as the Hub's, its own file. */
+router.get("/friend/apk", async (_req, res) => {
+    try {
+        const r = await require("./mobileUpdates")._latest.side("hub");
+        res.redirect(302, `https://github.com/${process.env.STASHR_UPDATE_REPOSITORY || "Tanushh18/stashr-Home-Automation"}/releases/download/${encodeURIComponent(r.tagName)}/stashr-hub-friend.apk`);
+    } catch (e) { fail(res, e, "The app is not available yet."); }
+});
+
+/** The two numbers his app shows. */
+router.get("/home/agent/friend/counts", async (req, res) => {
+    try {
+        const m = /^Bearer (sh_[a-f0-9]{48})$/.exec(req.headers.authorization || "");
+        await tenant.asFriend(async () => {
+            const d = m && await HomeDevice.findOne({ tokenHash: home.hashToken(m[1]) }).select("owner").lean();
+            if (!d) return res.status(401).json({ error: "Bad device token." });
+            const midnight = new Date(Math.floor((Date.now() + 19800000) / 86400000) * 86400000 - 19800000);
+            res.json({ today: await counts(d.owner, midnight), lifetime: await counts(d.owner) });
+        });
+    } catch (e) { fail(res, e, "Could not read the numbers."); }
+});
+
+/** A request from his tablet runs on his tables from here on. */
+async function tabletTenant(req, res, next) {
+    const m = /^Bearer (sh_[a-f0-9]{48})$/.exec(req.headers.authorization || "");
+    if (!m) return next();
+    try {
+        const his = await tenant.asFriend(() => HomeDevice.exists({ tokenHash: home.hashToken(m[1]) }));
+        return his ? tenant.asFriend(next) : next();
+    } catch (e) { return fail(res, e, "Could not check the device."); }
+}
+
+module.exports = router;
+module.exports.tabletTenant = tabletTenant;
+module.exports.BASICS = BASICS;

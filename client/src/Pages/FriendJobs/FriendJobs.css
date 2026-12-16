@@ -1,0 +1,18 @@
+.fj { max-width: 760px; margin: 0 auto; padding: 24px 16px 80px; color: #e8eaf0; font: 15px/1.5 system-ui, sans-serif; }
+.fj header { display: flex; justify-content: space-between; align-items: center; }
+.fj section { background: #171a23; border: 1px solid #2a2f3d; border-radius: 14px; padding: 16px; margin-top: 16px; }
+.fj h1 { font-size: 26px; } .fj h2 { font-size: 17px; margin-top: 0; }
+.fj form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.fj label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #aab1c2; }
+.fj label.fj-row { flex-direction: row; align-items: center; margin: 10px 0; }
+.fj input, .fj select { background: #0f1118; color: inherit; border: 1px solid #343a4b; border-radius: 8px; padding: 9px 10px; font: inherit; }
+.fj button, .fj .fj-button { display: inline-block; background: #2b3040; color: #fff; border: 1px solid #3c4357; border-radius: 8px; padding: 9px 14px; cursor: pointer; font: inherit; text-decoration: none; }
+.fj button.on, .fj .fj-button { background: #2f6fed; border-color: #2f6fed; }
+.fj a { color: #8fb4ff; } .fj a.fj-button { color: #fff; }
+.fj-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.fj-count { background: #171a23; border: 1px solid #2a2f3d; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; }
+.fj-count strong { font-size: 34px; } .fj-count small { color: #aab1c2; }
+.fj-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.fj-q { border-top: 1px solid #2a2f3d; padding-top: 10px; } .fj-q p { margin: 0; } .fj-q small { color: #aab1c2; }
+.fj-code { font: 700 28px ui-monospace, monospace; letter-spacing: .2em; }
+.fj-msg { min-height: 1.5em; color: #9fd8a5; }

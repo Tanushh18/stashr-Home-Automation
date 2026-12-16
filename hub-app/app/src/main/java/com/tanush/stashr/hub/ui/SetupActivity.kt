@@ -23,8 +23,9 @@ class SetupActivity : Activity() {
         val prefs = Prefs(this)
         val (root, col) = ui.page()
         col.addView(ui.eyebrow("Stashr Hub"))
-        col.addView(ui.h1("Join your Stashr home"))
-        col.addView(ui.dim("On Stashr open Smart home → Devices → “Link the home tablet”. Type the tablet code shown there and give this tablet a name. Family phones use the separate Stashr Location app instead."))
+        val friend = com.tanush.stashr.hub.BuildConfig.FRIEND
+        col.addView(ui.h1(if (friend) "Link your tablet" else "Join your Stashr home"))
+        col.addView(ui.dim(if (friend) "On stashr.tanush.qd.je/jobs/apply press “Make a code”. Type it here within 30 minutes." else "On Stashr open Smart home → Devices → “Link the home tablet”. Type the tablet code shown there and give this tablet a name. Family phones use the separate Stashr Location app instead."))
 
         val card = ui.card("Tablet code", "8 letters, the same until you make a new one on the website")
         val code = ui.input("ABCD-2345", type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
@@ -70,7 +71,7 @@ class SetupActivity : Activity() {
         val what = ui.card("What this app is for")
         what.addView(ui.body("🏠  On the always-on home tablet: it watches the Wi-Fi and finds device names, tests the internet, runs the camera, listens for “Hey Stashr”, shows a home dashboard and a photo slideshow."))
         what.addView(ui.body("📱  Family phones: use the Stashr Location app (location only). Hub on a phone only reports battery and storage, with an old one-time code."))
-        col.addView(what)
+        if (!friend) col.addView(what)
         col.addView(ui.quiet("Server address…") { advanced.visibility = if (advanced.visibility == View.GONE) View.VISIBLE else View.GONE })
         col.addView(advanced)
         setContentView(root)

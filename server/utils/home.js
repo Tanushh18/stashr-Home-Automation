@@ -114,7 +114,7 @@ const COMMANDS = {
             };
         },
         // LinkedIn (utils/linkedin.js): search jobs in the LinkedIn app, or open one job and fill its Easy Apply form.
-        li_search: (a) => (okText(a.keywords, 120) ? { ...(a.browse === true ? { browse: true, submit: a.submit === true } : {}), keywords: a.keywords.trim(), location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "", ...(a.window === "day" || a.window === "week" ? { window: a.window } : {}), ...(a.companySite === true ? { companySite: true } : {}) } : null),
+        li_search: (a) => (okText(a.keywords, 120) ? { ...(a.browse === true ? { browse: true, submit: a.submit === true, easyOnly: a.easyOnly !== false } : {}), keywords: a.keywords.trim(), location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "", ...(a.window === "day" || a.window === "week" ? { window: a.window } : {}), ...(a.companySite === true ? { companySite: true } : {}) } : null),
         li_apply: (a) => {
             if (!/^[a-f0-9]{24}$/.test(String(a.jobId || ""))) return null;
             if (!okText(a.title, 200) || !okText(a.company, 200)) return null;
