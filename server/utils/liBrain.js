@@ -226,6 +226,30 @@ function payRange(rupees, options) {
     return spans.length ? spans[0].o : null;
 }
 
+/**
+ * What the resume does not show is answered as not having it (your instruction of 16 Dec 2026: answer these yourself):
+ * "No", 0 years, or the list's "none / beginner" entry. Under-claiming only, never a skill the resume names.
+ * Willingness to travel, relocate or work in shifts is Yes; "were you referred / did you work here before" is No.
+ */
+function notInResume(field, profile) {
+    const q = String(field.label || "").replace(/^\s*\d+[.)]\s*/, "").trim();
+    const options = (field.options || []).map(String);
+    const say = (v) => { const a = fit(v, field); return a === null ? null : { answer: a, source: "seed", rule: "not_in_resume" }; };
+    const yesNo = options.length === 2 && options.every((o) => /^(yes|no)$/i.test(o.trim()));
+    if (yesNo && /referred (to|by|for)|were you referred|previously (worked|been employed|applied)|(worked|interviewed|applied) (for|at|with|to) .+ (before|previously)|reasonable adjustment/i.test(q)) return say("No");
+    if (/^(are|would|will) you\b.{0,20}\b(open|willing|comfortable|ok|okay|amenable|able)\b.*\b(travel|relocat|shift|hybrid|office|work from)/i.test(q)) return say("Yes");
+    if (!/experience|worked (on|with|in)|hands.?on|exposure|familiar with|how comfortable/i.test(q)) return null;
+    if (/summar|describe|elaborate|tell us|explain|share|what (technologies|have you)|provide/i.test(q) || seed.skillsIn(profile, q).length) return null;
+    if (/total|overall/i.test(q)) return null;
+    if (yesNo) return say("No");
+    if (options.length) {
+        const low = options.find((o) => /^(no\b|none|beginner|fewer than|less than|0\b|0\s*-)/i.test(o.trim()));
+        return low ? { answer: low, source: "seed", rule: "not_in_resume" } : null;
+    }
+    if (/how (many|long)|years? of|\(years\)|in years/i.test(q)) return say("0");
+    return /^(have|do) you\b/i.test(q) ? say("No") : null;
+}
+
 function fewOptions(options, profile = {}) {
     if (options.length <= 60) return options;
     const words = Object.values(profile).filter((v) => typeof v === "string").join(" ").toLowerCase().match(/[a-z]{4,}/g) || [];
@@ -651,6 +675,8 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
     const experienceQuestion = /(?:years?|duration|how many).{0,55}(?:experience|proficien|hands.?on)|(?:experience|proficien).{0,55}\b(?:years?|with|in|using)\b/i.test(field.label) && !/\b(summary|describe|elaborate|brief|tell us about)\b/i.test(field.label);
     const skillHits = seed.skillsIn(profile, field.label);
     if (experienceQuestion && !rule?.answer && !skillHits.length && !/total|overall|professional experience/i.test(field.label)) {
+        const none = notInResume(field, profile);
+        if (none) return none;
         return { skip: true, discard: true, reason: "The requested skill or duration is not evidenced by the resume; no experience was invented." };
     }
 
@@ -658,6 +684,8 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
         // LinkedIn's page waits less than a company form, so its local check is shorter.
         const one = await askAll(field, profile, bank || [], { localMs: consensus ? 150000 : 90000 });
         if (one) return { answer: one.answer, source: "llm", provider: one.provider };
+        const none = notInResume(field, profile);
+        if (none) return none;
         if (!field.required) return { skip: true };
         return { skip: true, discard: true, reason: "No model gave an answer the resume supports (or the two disagreed); the field was left for you." };
     }
@@ -668,6 +696,8 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
     const cloud = await askModel(field, profile, bank || [], { complete });
     if (cloud) return { answer: cloud.answer, source: "llm", provider: cloud.provider };
 
+    const none = notInResume(field, profile);
+    if (none) return none;
     if (!field.required) return { skip: true };
     return { skip: true, discard: true, reason: "No configured AI model produced a resume-grounded answer; the field was left blank instead of guessing." };
 }

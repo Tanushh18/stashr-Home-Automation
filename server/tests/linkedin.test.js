@@ -519,7 +519,7 @@ describe("the dispatcher shares the tablet", () => {
         assert.equal(await LiQuestion.countDocuments({ owner, status: "pending" }), 0);
     });
 
-    test("an unsupported old resume-rule experience value is discarded instead of repeatedly asking", async () => {
+    test("an unsupported old resume-rule experience value becomes 0 instead of repeatedly asking", async () => {
         await setup();
         const label = "How many years of work experience do you have with Software Engineering Practices?";
         await LiQuestion.create({ owner, norm: require("../utils/liBrain").norm(label), kind: "number", text: label, status: "answered", answer: "1", source: "seed" });
@@ -527,8 +527,7 @@ describe("the dispatcher shares the tablet", () => {
         const r = await li.answerPage(owner, job._id, { page: "3/4", fields: [{ label, kind: "number" }] }, { complete: noModel });
         assert.deepEqual(r.missing, []);
         const q = await LiQuestion.findOne({ owner, text: label }).lean();
-        assert.equal(q.status, "ignored");
-        assert.match(q.ignoredReason, /not evidenced/i);
+        assert.equal(q.answer, "0");
         assert.equal((await LiJob.findById(job._id)).status, "applying");
     });
 
@@ -620,7 +619,7 @@ describe("skills the resume does not name", () => {
         const label = "How many years of work experience do you have with Machine Tools?";
         const old = [{ _id: "x", norm: brainM.norm(label), kind: "number", status: "answered", answer: "1", source: "seed" }];
         const r = await brainM.answerField({ label, kind: "number", required: true }, { profile: p, bank: old, complete: async () => null });
-        assert.equal(r.discard, true, JSON.stringify(r));
+        assert.equal(r.answer, "0", JSON.stringify(r));
         const mine = [{ ...old[0], answer: "0", source: "telegram" }];
         assert.equal((await brainM.answerField({ label, kind: "number", required: true }, { profile: p, bank: mine })).answer, "0");
     });

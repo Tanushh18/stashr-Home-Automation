@@ -31,3 +31,13 @@ test("notice limits and pay ranges are answered from your figures", async () => 
     assert.equal(await ask("what is your expected CTC?", ["Within 20 L", "20 - 28 L", "40 LPA+"], p), "Within 20 L");
     assert.equal(await ask("How many years of experience you have overall?", [], p, "number"), "1");
 });
+
+test("what the resume does not show is answered No or 0, a skill it names never", async () => {
+    const p = { skillYears: { python: 1 }, totalExperienceYears: 1 };
+    assert.equal(await ask("Do you have experience in Capital or Investment Banking?", ["Yes", "No"], p, "select"), "No");
+    assert.equal(await ask("How many years of experience do you have in Avaloq core banking?", [], p, "number"), "0");
+    assert.equal(await ask("How many Years of Experience you have into Banking Domain ?", ["0-2 yr", "2-4 yr"], p, "select"), "0-2 yr");
+    assert.equal(await ask("Are you open to domestic and international travel 25% of the time?", ["Yes", "No"], p, "select"), "Yes");
+    assert.equal(await ask("Were you referred to this role by a current Capco Employee?", ["Yes", "No"], p, "select"), "No");
+    assert.notEqual(await ask("How many years of experience do you have with Python?", [], p, "number"), "0");
+});
