@@ -221,12 +221,26 @@ router.post("/friend/roles", writeLimiter, small, auth, ownData, async (req, res
     } catch (e) { fail(res, e, "Could not save the roles."); }
 });
 
+// Nobody can really apply to ten jobs in a minute: at least 1 hour, 5 jobs a day, and 3 minutes of the window for each job
+// (an Easy Apply takes about a minute, 9 in 10 within 95 s, and the search before it about another).
+const MIN_JOBS = 5, MIN_WINDOW = 60, MINUTES_A_JOB = 3;
+function paceProblem(from, to, limit) {
+    const at = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+    const minutes = (at(to) - at(from) + 1440) % 1440;
+    if (minutes < MIN_WINDOW) return "Keep at least 1 hour between the start and end times.";
+    if (limit < MIN_JOBS) return `Apply to at least ${MIN_JOBS} jobs a day.`;
+    if (minutes < limit * MINUTES_A_JOB) return `${limit} jobs need at least ${limit * MINUTES_A_JOB} minutes. Make the window longer or the number smaller.`;
+    return "";
+}
+
 router.post("/friend/settings", writeLimiter, small, auth, ownData, async (req, res) => {
     try {
         const owner = req.account._id, b = req.body || {}, set = {}, co = {};
         const s = await settingsFor(owner);
         for (const k of ["from", "to"]) if (/^([01]\d|2[0-3]):[0-5]\d$/.test(b[k] || "")) { set[k] = b[k]; co[k === "from" ? "companyFrom" : "companyTo"] = b[k]; }
-        if (Number.isFinite(Number(b.dailyLimit))) set.dailyLimit = Math.min(50, Math.max(1, Number(b.dailyLimit)));
+        if (Number.isFinite(Number(b.dailyLimit))) set.dailyLimit = Math.min(50, Math.max(MIN_JOBS, Number(b.dailyLimit)));
+        const bad = paceProblem(set.from || s.from, set.to || s.to, set.dailyLimit || s.dailyLimit);
+        if (bad && (set.from || set.to || set.dailyLimit || b.enabled)) return res.status(400).json({ error: bad });
         if (typeof b.autoSubmitCompany === "boolean") Object.assign(co, { mode: b.autoSubmitCompany ? "auto" : "assisted", autoSubmitEnabled: b.autoSubmitCompany });
         if (typeof b.enabled === "boolean") {
             if (b.enabled) {
@@ -234,6 +248,7 @@ router.post("/friend/settings", writeLimiter, small, auth, ownData, async (req, 
                 if (missing.length) return res.status(400).json({ error: `First ${missing.join(", ")}.` });
             }
             set.enabled = b.enabled;
+            co.companyOn = b.enabled;          // off stops both: Easy Apply and the company-site forms
         }
         await LiSettings.updateOne({ owner }, { $set: set });
         if (Object.keys(co).length) await JobAutopilotSettings.updateOne({ owner }, { $set: co });

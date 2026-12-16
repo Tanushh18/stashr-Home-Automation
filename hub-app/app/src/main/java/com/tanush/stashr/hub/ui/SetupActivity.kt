@@ -27,7 +27,7 @@ class SetupActivity : Activity() {
         col.addView(ui.h1(if (friend) "Link your tablet" else "Join your Stashr home"))
         col.addView(ui.dim(if (friend) "On stashr.tanush.qd.je/jobs/apply press “Make a code”. Type it here within 30 minutes." else "On Stashr open Smart home → Devices → “Link the home tablet”. Type the tablet code shown there and give this tablet a name. Family phones use the separate Stashr Location app instead."))
 
-        val card = ui.card("Tablet code", "8 letters, the same until you make a new one on the website")
+        val card = ui.card("Tablet code", "8 letters")
         val code = ui.input("ABCD-2345", type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
         code.textSize = 22f; code.letterSpacing = 0.12f
         card.addView(code)

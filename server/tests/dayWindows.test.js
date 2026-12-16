@@ -14,5 +14,5 @@ test("the gap shares the time left over the applications left, at random", () =>
     assert.strictEqual(li.browseGap(270, 30, 1, () => 0.5), 9);
     assert.strictEqual(li.browseGap(270, 30, 1, () => 0), 4.5);
     assert.strictEqual(li.browseGap(5, 30, 1, () => 0), 1);
-    assert.strictEqual(li.browseGap(600, 2, 1, () => 0.9), 30);
+    assert.strictEqual(li.browseGap(600, 2, 1, () => 0.5), 300);
 });

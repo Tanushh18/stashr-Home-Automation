@@ -170,7 +170,7 @@ async function tickOnce(now) {
         discovering = true;
         (async () => {
             try {
-                for (const s of accounts) {
+                for (const s of await JobAutopilotSettings.find({}).lean()) {     // your accounts only: the friend has no company boards
                     if (!s.discovery || !s.discovery.enabled) continue;
                     // Refresh known company feeds first: probing new company names can make several slow ATS requests
                     // and must never delay jobs already available from the configured sources.

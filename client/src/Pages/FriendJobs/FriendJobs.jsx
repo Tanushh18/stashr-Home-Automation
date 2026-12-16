@@ -128,6 +128,10 @@ export default function FriendJobs() {
     <div className="fj">
       <header><h1>Jobs auto apply</h1><button onClick={signOut}>Sign out</button></header>
       <p className="fj-msg">{msg}</p>
+      <label className="fj-switch">
+        <input type="checkbox" role="switch" checked={me.settings.enabled} onChange={(e) => act("settings", { enabled: e.target.checked }, e.target.checked ? "Applying is on." : "Applying is off.")} />
+        <span>Auto apply is {me.settings.enabled ? "ON" : "OFF"}</span>
+      </label>
       <div className="fj-counts"><Count title="Today" c={me.counts.today} /><Count title="Lifetime" c={me.counts.lifetime} /></div>
 
       {me.questions.length ? <section><h2>Questions waiting for you ({me.questions.length})</h2>{me.questions.map((q) => <Question key={q.id} q={q} onSave={(id, answer) => act(`questions/${id}`, { answer })} />)}</section> : null}
@@ -173,11 +177,10 @@ export default function FriendJobs() {
         <form key={`${s.from}${s.to}${s.dailyLimit}`} onSubmit={(e) => { e.preventDefault(); const f = form(e); act("settings", { from: f.from, to: f.to, dailyLimit: Number(f.dailyLimit) }); }}>
           <label>From<input name="from" type="time" defaultValue={s.from} /></label>
           <label>To<input name="to" type="time" defaultValue={s.to} /></label>
-          <label>LinkedIn applications a day<input name="dailyLimit" type="number" min="1" max="50" defaultValue={s.dailyLimit} /></label>
+          <label>LinkedIn applications a day<input name="dailyLimit" type="number" min="5" max="50" defaultValue={s.dailyLimit} /></label>
           <button>Save times</button>
         </form>
         <label className="fj-row"><input type="checkbox" checked={s.autoSubmitCompany} onChange={(e) => act("settings", { autoSubmitCompany: e.target.checked })} /> Submit company-site forms automatically</label>
-        <button className={s.enabled ? "on" : ""} onClick={() => act("settings", { enabled: !s.enabled })}>{s.enabled ? "Stop applying" : "Start applying"}</button>
         <p>{s.lastStatus}</p>
       </section>
     </div>

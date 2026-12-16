@@ -525,7 +525,9 @@ async function rawAnswer(field, { profile, bank, complete, consensus = false, jo
     if (!n) return { skip: true };
 
     // Previously dismissed unsupported/personal fields stay out of Telegram and do not block later applications.
-    const ignored = (bank || []).find((q) => q.status === "ignored" && q.kind === field.kind && similarity(q.norm || norm(q.text), n) >= MATCH);
+    // One the models gave up on by themselves (source "profile") is tried again: a required box left empty fails the whole form.
+    const gaveUp = (q) => q.source === "profile" && !/not a real question/i.test(q.ignoredReason || "");
+    const ignored = (bank || []).find((q) => q.status === "ignored" && !gaveUp(q) && q.kind === field.kind && similarity(q.norm || norm(q.text), n) >= MATCH);
     if (ignored) return { skip: true, ignored: true };
 
     const who = identityAnswer(field, profile);

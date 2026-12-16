@@ -16,3 +16,7 @@
 .fj-q { border-top: 1px solid #2a2f3d; padding-top: 10px; } .fj-q p { margin: 0; } .fj-q small { color: #aab1c2; }
 .fj-code { font: 700 28px ui-monospace, monospace; letter-spacing: .2em; }
 .fj-msg { min-height: 1.5em; color: #9fd8a5; }
+.fj label.fj-switch { flex-direction: row; align-items: center; gap: 12px; font-size: 17px; color: #e8eaf0; background: #171a23; border: 1px solid #2a2f3d; border-radius: 14px; padding: 12px 16px; margin-bottom: 12px; cursor: pointer; }
+.fj .fj-switch input { appearance: none; width: 52px; height: 28px; border-radius: 14px; padding: 0; background: #343a4b; position: relative; cursor: pointer; }
+.fj .fj-switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s; }
+.fj .fj-switch input:checked { background: #2f9e5b; } .fj .fj-switch input:checked::after { left: 27px; }

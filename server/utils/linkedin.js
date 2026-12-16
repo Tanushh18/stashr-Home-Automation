@@ -741,10 +741,10 @@ async function outcome(owner, { jobId, message = "", submit = true } = {}, now =
 }
 
 /** Minutes to the next application: the time left shared over the applications left, then 50% to 150% of that at random, so no two
- *  gaps are alike. At least gapMin (1) and at most 30 minutes. */
+ *  gaps are alike. At least gapMin (1); no upper limit, so a few applications spread over the whole window. */
 function browseGap(minutesLeft, applicationsLeft, gapMin = 1, random = Math.random) {
     const share = Math.max(0, minutesLeft) / Math.max(1, applicationsLeft);
-    return Math.min(30, Math.max(Math.max(1, Number(gapMin) || 1), share * (0.5 + random())));
+    return Math.max(Math.max(1, Number(gapMin) || 1), share * (0.5 + random()));
 }
 
 /** Sends the tablet to search the next role and apply to what matches. */
