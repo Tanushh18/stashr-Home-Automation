@@ -361,6 +361,12 @@ async function answerField(field, opts = {}) {
     const r = await rawAnswer(field, opts);
     const given = r && !r.skip && r.answer !== undefined && r.answer !== null ? r.answer : r && r.skip && !r.discard && !r.ignored ? field.value : null;
     if (given === null || given === undefined || !String(given).trim()) return r;
+    // No experience answer above your total (your instruction of 16 Dec 2026): a saved skill's 2 years goes out as 1.
+    const total = Number((opts.profile || {}).totalExperienceYears);
+    if (total > 0 && /experience/i.test(field.label) && /years?|\byrs\b/i.test(field.label) && /^\s*\d+(\.\d+)?\s*$/.test(String(given)) && Number(given) > total) {
+        const capped = fit(String(total), field);
+        return capped !== null ? { ...r, answer: capped, rule: "experience_cap" } : { skip: true, discard: true, reason: `Not sent: more than your ${total} year of experience.` };
+    }
     const g = truth.check(field.label, given, opts.profile || {}, r.source || "");
     if (g.ok) return r;
     const fixed = g.fix === undefined ? null : fit(g.fix, field);

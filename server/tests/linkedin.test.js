@@ -509,7 +509,7 @@ describe("the dispatcher shares the tablet", () => {
             { label: "How many years of work experience do you have with Python?", kind: "number" },
             { label: "What is your expected CTC?", kind: "number" }
         ] }, { complete: noModel });
-        assert.deepEqual(r.answers.map((a) => a.answer), ["2"]);
+        assert.deepEqual(r.answers.map((a) => a.answer), ["1"]);   // capped at the total experience (1 year): no form gets more
         assert.deepEqual(r.missing, []);
         assert.equal((await LiJob.findById(job._id)).status, "applying");
         const q = await LiQuestion.findOne({ owner, text: "What is your expected CTC?" }).lean();
