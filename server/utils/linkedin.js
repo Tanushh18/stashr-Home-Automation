@@ -595,7 +595,8 @@ async function searchesFor(owner, s) {
 }
 
 async function searchStep(owner, s, tablet, now, every) {
-    if (s.serverSearch) return { idle: "jobs are searched by the server" };
+    // Server searching: the tablet searches (the old way, title + company) only when the line is nearly empty.
+    if (s.serverSearch && await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: { $in: ["found", "queued"] } }) > LOW_LINE) return { idle: "jobs are searched by the server" };
     const searches = await searchesFor(owner, s);
     if (!searches.length) return { idle: "no searches set" };
     if (s.lastSearchAt && now - new Date(s.lastSearchAt).getTime() < every) return { idle: "searched recently" };
@@ -642,7 +643,7 @@ async function serverFill(owner, now = now0(), { force = false, fetchImpl } = {}
         return { blocked: r.blocked, minutes };
     }
     await LiSettings.updateOne({ owner }, { $set: { searchIndex: Math.max(0, searches.indexOf(pick)) + 1, guestAt: new Date(now), guestTurn: (Number(s.guestTurn) || 0) + 1, guestBackoff: 0, guestPausedUntil: null } });
-    const saved = await saveFound(owner, { keywords: pick.keywords, location: pick.location || "India", window, companySite: !easy, jobs: r.jobs.map((j) => ({ ...j, easyApply: easy })) });
+    const saved = await saveFound(owner, { keywords: pick.keywords, location: pick.location || "India", window, companySite: !easy, source: "server", jobs: r.jobs.map((j) => ({ ...j, easyApply: easy })) });
     return { searched: pick.keywords, easy, ...saved };
 }
 
@@ -735,7 +736,7 @@ async function logSummary(owner, days = 7, now = now0()) {
 /** "0-2 Yrs", "3-6 years" -> the lower bound, or null. Pure. */
 function expMinOf(v) { const m = /(\d+)\s*(?:-|to|–)\s*\d+\s*y|(\d+)\+?\s*y/i.exec(String(v || "")); return m ? Number(m[1] || m[2]) : null; }
 
-async function saveFound(owner, { keywords = "", location = "", jobs = [], platform = "linkedin", window = "", companySite = false } = {}) {
+async function saveFound(owner, { keywords = "", location = "", jobs = [], platform = "linkedin", window = "", companySite = false, source = "tablet" } = {}) {
     const s = await settingsOf(owner);
     const naukri = platform === "naukri";
     const minScore = naukri ? Math.max(0.35, Number((await require("./naukri").settingsOf(owner)).minScore ?? 0.35)) : Math.max(0.35, Number(s.minScore) || 0.35);
@@ -759,7 +760,7 @@ async function saveFound(owner, { keywords = "", location = "", jobs = [], platf
         const postedAt = postedAtOf(posted);
         const jobUrl = naukri ? "" : cleanJobUrl(raw.url);
         const r = await LiJob.updateOne({ owner, key }, {
-            $setOnInsert: { owner, key, platform, title, company, location: placeOf(raw.location), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), status: sc.score >= minScore ? "found" : "skipped", events: [event("found", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] },
+            $setOnInsert: { owner, key, platform, source: ["server", "laptop", "tablet"].includes(source) ? source : "tablet", title, company, location: placeOf(raw.location), search: String(keywords).slice(0, 120), searchLocation: String(location).slice(0, 120), status: sc.score >= minScore ? "found" : "skipped", events: [event("found", `${naukri ? "Naukri" : "LinkedIn"} search “${keywords}” in ${location || "any place"}: ${sc.why} (score ${sc.score})`)] },
             $set: { score: sc.score, scoreWhy: sc.why, lastSeenAt: new Date(), easyApply: raw.easyApply !== false, expMin, posted, ...(postedAt ? { postedAt: new Date(postedAt) } : {}), ...(jobUrl ? { jobUrl } : {}) }
         }, { upsert: true });
         if (r.upsertedCount) { added++; if (sc.score >= minScore) fresh++; }

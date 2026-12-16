@@ -4,6 +4,7 @@ const mongoose = require("mongoose");
 const liJobSchema = new mongoose.Schema({
     owner: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
     platform: { type: String, enum: ["linkedin", "naukri"], default: "linkedin", index: true },
+    source: { type: String, enum: ["", "server", "laptop", "tablet"], default: "", index: true },   // who put the job in line: the server, the laptop (LinkedIn public search) or the tablet
     expMin: { type: Number, default: null },              // Naukri's "0-2 Yrs": the least experience the job asks for
     key: { type: String, required: true },                // title + company, lower-cased: the same posting found twice is one job
     title: { type: String, default: "" },

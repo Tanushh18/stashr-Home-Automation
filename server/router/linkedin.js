@@ -484,7 +484,7 @@ router.post("/linkedin/learn", authenticate, writeLimiter, async (req, res) => {
 /* ---------------- the tablet ---------------- */
 
 router.post("/home/agent/linkedin/jobs", agentLimiter, agentAuth, async (req, res) => {
-    try { res.json(await li.saveFound(req.device.owner, req.body || {})); } catch (e) { fail(res, e, "Could not save the jobs."); }
+    try { res.json(await li.saveFound(req.device.owner, { ...(req.body || {}), source: "tablet" })); } catch (e) { fail(res, e, "Could not save the jobs."); }
 });
 // The tablet's detailed lines for one run (sent at its end).
 router.post("/home/agent/linkedin/log", agentLimiter, agentAuth, async (req, res) => {
