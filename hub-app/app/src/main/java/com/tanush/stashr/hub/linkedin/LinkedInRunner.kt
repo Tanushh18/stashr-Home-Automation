@@ -74,6 +74,7 @@ object LinkedInRunner {
         // Each job's own link (⋮ → Share), taken while its card is on screen: after scrolling on, the upper cards are gone.
         // At most 30 jobs and 4 minutes of link work per search; a job whose link is not found is sent without one.
         val links = HashMap<String, String>()
+        val linkSeen = HashSet<String>()
         val tried = HashSet<String>()
         var linkMs = 0L
         suspend fun linkVisible() {
@@ -85,7 +86,9 @@ object LinkedInRunner {
                 val t = System.currentTimeMillis()
                 if (!LiScreen.press(card.titleNode)) lw("link: card press failed: ${card.title}")
                 delay(2_500)
-                captureLink(ctx, found[k]?.title.orEmpty())?.let { links[k] = it }
+                captureLink(ctx, found[k]?.title.orEmpty())?.let { u ->
+                    if (linkSeen.add(u)) links[k] = u else lw("link: same URL as another job, dropped: ${found[k]?.title}")
+                }
                 LiScreen.svc()?.back(); delay(1_800)
                 if (LiScreen.cards().isEmpty()) { LiScreen.svc()?.back(); delay(1_500) }
                 linkMs += System.currentTimeMillis() - t
@@ -515,6 +518,10 @@ object LinkedInRunner {
                 .filter { it.isVisibleToUser && (words.matches(LiScreen.desc(it)) || words.matches(LiScreen.txt(it))) }
                 .sortedWith(compareBy({ LiScreen.bounds(it).top }, { -LiScreen.bounds(it).right }))
                 .firstOrNull()
+            // The job page must show this job's title before its link is taken: a link is paired with the job on screen, never with another one.
+            if (expect.isNotEmpty() && LiScreen.everything().none { LiScreen.txt(it).equals(expect, ignoreCase = true) }) {
+                lw("link: job page does not show \"$expect\"; screen: ${LiScreen.summary(8)}"); return null
+            }
             val moreRe = Regex("(?i)more( options| actions)?")
             val more = topRight(moreRe)
             if (more == null) { lw("link: no ⋮ on screen; screen: ${LiScreen.summary(14)}"); return null }
@@ -536,10 +543,12 @@ object LinkedInRunner {
                 LiScreen.svc()?.swipe(1700f, 900f, 300f, 900f, 400); delay(700)
             }
             if (hub == null) { lw("link: Stashr Hub not in share sheet; screen: ${LiScreen.summary(14)}"); LiScreen.svc()?.back(); return null }
+            // Only the share made now counts: the old saved link is cleared first, so a stale link is never paired with this job.
+            val prefs = ctx.getSharedPreferences(LinkShareActivity.PREFS, Context.MODE_PRIVATE)
+            prefs.edit().clear().commit()
             val since = System.currentTimeMillis()
             if (!LiScreen.press(hub)) LiScreen.svc()?.tapNode(hub)
             // The receiver saves the link and returns at once; wait up to 6 s for the share that came after this tap.
-            val prefs = ctx.getSharedPreferences(LinkShareActivity.PREFS, Context.MODE_PRIVATE)
             var url = ""; var title = ""
             val end = System.currentTimeMillis() + 6_000
             while (System.currentTimeMillis() < end) {
