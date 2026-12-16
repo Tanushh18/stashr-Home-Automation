@@ -501,15 +501,21 @@ object LinkedInRunner {
             LiScreen.press(more); delay(1_200)
             val share = LiScreen.everything().firstOrNull { LiScreen.desc(it).matches(Regex("(?i)share( job| this job)?")) || LiScreen.txt(it).matches(Regex("(?i)share( job| this job)?")) } ?: return null
             LiScreen.press(share); delay(1_500)
-            val copy = LiScreen.everything().firstOrNull { LiScreen.desc(it).matches(Regex("(?i)copy link")) || LiScreen.txt(it).matches(Regex("(?i)copy link")) }
-            if (copy != null) { LiScreen.press(copy); delay(1_000) }
-            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
-            val onScreen = LiScreen.everything().map { LiScreen.txt(it) + " " + LiScreen.desc(it) }.joinToString(" ")
-            val found = linkRe.find(clip) ?: linkRe.find(onScreen)
-            // Close a sheet that is still open (never back out of the job itself: the sheet is the only thing above it).
+            // Android's share sheet shows the link at its top (sometimes only after a moment): read it there, up to 8 s.
+            val idRe = Regex("linkedin\\.com/jobs/view/(\\d{6,15})")
+            var id: String? = null
+            val end = System.currentTimeMillis() + 8_000
+            while (id == null && System.currentTimeMillis() < end) {
+                val shown = LiScreen.everything().joinToString(" ") { LiScreen.txt(it) + " " + LiScreen.desc(it) }
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+                id = idRe.find(shown)?.groupValues?.get(1) ?: idRe.find(clip)?.groupValues?.get(1)
+                if (id == null) delay(1_000)
+            }
+            // Close the share sheet and go back to the job (Back from the sheet is enough; the job stays open under it).
+            LiScreen.svc()?.back(); delay(800)
             if (LiScreen.everything().any { LiScreen.txt(it).equals("Copy link", true) }) LiScreen.svc()?.back()
-            found?.value?.let { Regex("/jobs/view/(\\d{6,15})").find(it)?.groupValues?.get(1) }?.let { "https://www.linkedin.com/jobs/view/$it/" }
+            id?.let { "https://www.linkedin.com/jobs/view/$it/" }
         } catch (_: Exception) { null }
     }
 
