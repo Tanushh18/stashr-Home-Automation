@@ -253,6 +253,9 @@ async function runSource(owner, src, { candidate, settings, fetchImpl, now = Dat
     return { source: String(src._id), type: src.type, board: src.board || src.url, ok: true, found: list.length, kept, added, updated, closed: closed.modifiedCount || 0, skipped, ms };
 }
 
+const WORKDAY_GAP_MS = 10 * 60 * 1000;
+// Boards are never read all together: a scheduled pass takes a few (longest unread first) with a pause between them.
+const PASS_LIMIT = 5, SOURCE_GAP_MS = 3000, WORKDAY_FORCE_GAP_MS = 30 * 1000;
 async function runDueUnlocked(owner, { force = false, fetchImpl, now = Date.now(), only = null, staleMin = null } = {}) {
     const settings = await settingsOf(owner);
     const candidate = await candidateOf(owner);
@@ -260,13 +263,26 @@ async function runDueUnlocked(owner, { force = false, fetchImpl, now = Date.now(
     if (only) q._id = only;
     const sources = await JobSource.find(q).sort({ _id: 1 }).lean();      // oldest source first: the canonical copy of a duplicate is stable
     const out = [];
+    // Workday answers 429 to many boards read back to back (11 of 12 were failing, 16 Dec 2026): one Workday board per
+    // WORKDAY_GAP_MS, the one read longest ago first; a board that was refused waits its full 6 hours.
+    const last = (x) => (x.lastRunAt ? new Date(x.lastRunAt).getTime() : 0);
+    const due = (x) => force || !x.lastRunAt || now - last(x) >= (x.lastErrorCode === "rate_limited" ? 360 : Math.max(30, staleMin || x.everyMin || 360)) * 60000;
+    const workdays = sources.filter((x) => x.type === "workday");
+    const resting = !force && !only && workdays.some((x) => now - last(x) < WORKDAY_GAP_MS);
+    const nextWorkday = resting ? null : workdays.filter(due).sort((a, b) => last(a) - last(b))[0];
+    const batch = new Set(sources.filter((x) => x.type !== "workday" && due(x)).sort((a, b) => last(a) - last(b))
+        .slice(0, nextWorkday ? PASS_LIMIT - 1 : PASS_LIMIT).map((x) => String(x._id)));
+    if (nextWorkday) batch.add(String(nextWorkday._id));
     for (const src of sources) {
+        if (!force && !only && !batch.has(String(src._id))) continue;
         const requestedEvery = staleMin || src.everyMin || settings.discovery.everyMin || 360;
         const everyMinutes = src.type === "remotive"
             ? Math.max(360, Number(src.everyMin) || 360, Number(staleMin) || 0)
             : Math.max(requestedEvery, 30);
         const every = everyMinutes * 60000;
         if (!force && src.lastRunAt && now - new Date(src.lastRunAt).getTime() < every) continue;
+        // A forced run reads every board, but still one after another with a pause (longer between Workday boards).
+        if (out.length && !fetchImpl) await new Promise((done) => setTimeout(done, src.type === "workday" ? WORKDAY_FORCE_GAP_MS : SOURCE_GAP_MS));
         out.push(await runSource(owner, src, { candidate, settings, fetchImpl, now }));
     }
     await JobAutopilotSettings.updateOne({ owner }, { $set: { "discovery.lastRunAt": new Date(now) } });
