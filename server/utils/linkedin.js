@@ -632,6 +632,7 @@ async function limitCovered(owner, s, now) {
 }
 
 async function searchStep(owner, s, tablet, now, every) {
+    if (s.tabletSearch === false) return { idle: "the tablet does not fill the queue (your switch)" };
     if (await limitCovered(owner, s, now)) return { idle: "the line already covers today's limit" };
     // Server searching: the tablet searches (the old way, title + company) only when Easy Apply runs low, or, while LinkedIn
     // has the server paused, until the Easy Apply line is full.
