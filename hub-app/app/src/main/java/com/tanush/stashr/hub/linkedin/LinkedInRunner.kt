@@ -519,7 +519,10 @@ object LinkedInRunner {
             val share = topRight(shareRe)
             if (share == null) { lw("link: no Share in ⋮ menu; screen: ${LiScreen.summary(14)}"); LiScreen.svc()?.back(); return null }
             LiScreen.press(share); delay(1_500)
-            // Android's share sheet shows the link at its top (sometimes only after a moment): read it there, up to 8 s.
+            // The share sheet shows the link at its top, but its text is not always in the accessibility tree. "Copy URL" puts it on the clipboard.
+            allWindows().firstOrNull { LiScreen.txt(it).equals("Copy URL", true) || LiScreen.desc(it).equals("Copy URL", true) }
+                ?.let { LiScreen.press(it); delay(800) }
+            // Read the link from the sheet text or from the clipboard, up to 8 s.
             val idRe = Regex("linkedin\\.com/jobs/view/(\\d{6,15})")
             var id: String? = null
             val end = System.currentTimeMillis() + 8_000
