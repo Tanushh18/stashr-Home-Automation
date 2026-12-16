@@ -476,6 +476,7 @@ async function release(owner, id, worker, { reason = "" } = {}) {
 
 /** Expired leases go back in line; an interrupted submit is never retried. Questions you answered release their applications. */
 const MAX_INPUT_LOOPS = 3;
+const UNANSWERED_MS = 12 * 3600 * 1000;
 const LOOP_NOTE = "Its answers arrived 3 times and the form still asked again: check the answers or fill it yourself";
 async function recover(now = Date.now()) {
     const expired = new Date(now);
@@ -505,7 +506,22 @@ async function recover(now = Date.now()) {
         if (answered >= ids.length && (a.inputLoops || 0) >= MAX_INPUT_LOOPS) { await JobApplication.updateOne({ _id: a._id, nextAction: { $ne: LOOP_NOTE } }, { $set: { nextAction: LOOP_NOTE } }); continue; }
         if (answered >= ids.length) { await move(a.owner, a._id, "ready_to_apply", "system", { from: "needs_input", extra: { pendingQuestions: [], attempts: 0, inputLoops: (a.inputLoops || 0) + 1, nextAction: "Waiting for its turn" }, note: "your answers arrived" }).catch(() => {}); released++; }
     }
-    return { submitInterrupted: stuckSubmit.length, requeued: stuck.length, released };
+    // A form nobody can answer does not wait for ever (your instruction of 16 Dec 2026): after UNANSWERED_MS it is left out (kept, marked
+    // withdrawn, never sent) when nothing can release it: no question to answer, the same questions again and again, or the models tried
+    // and could not. Forms held for your codes (waitsForYou) and forms already sent are not touched.
+    const old = await JobApplication.find({ status: "needs_input", "submission.intentAt": null, waitsForYou: { $in: ["", null] }, statusAt: { $lt: new Date(now - UNANSWERED_MS) } }).select("_id pendingQuestions inputLoops").lean();
+    let leftOut = 0;
+    for (const a of old) {
+        const ids = (a.pendingQuestions || []).map((q) => q.questionId).filter(Boolean);
+        const stuckFor = !ids.length || (a.inputLoops || 0) >= MAX_INPUT_LOOPS
+            || await LiQuestion.exists({ _id: { $in: ids }, $or: [{ status: "ignored" }, { status: "pending", autoResolveAttempts: { $gte: 1 } }] });
+        if (!stuckFor) continue;
+        const r = await JobApplication.updateOne({ _id: a._id, status: "needs_input" }, {
+            $set: { status: "withdrawn", statusAt: new Date(now), nextAction: "Left out automatically: it needs an answer that could not be given" }
+        });
+        leftOut += r.modifiedCount;
+    }
+    return { submitInterrupted: stuckSubmit.length, requeued: stuck.length, released, leftOut };
 }
 
 async function setStatus(owner, id, to, { note = "" } = {}) {

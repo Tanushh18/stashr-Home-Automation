@@ -174,6 +174,8 @@ async function dispatch(owner, settings, now = Date.now()) {
 
 async function dispatchInner(owner, settings, now) {
     if ((settings.applyOn || "tablet") !== "tablet") return { idle: "the laptop fills company-site forms" };
+    const paused = await require("../../models/jobAutopilotSettings").findOne({ owner }).select("applyPausedUntil").lean();
+    if (paused && paused.applyPausedUntil && new Date(paused.applyPausedUntil).getTime() > now) return { idle: "applying is paused" };
     const company = await companyState(owner, now);
     if (!company.on) return { idle: "company applications are switched off" };
     if (!company.open) return { idle: `outside the company hours ${company.from}–${company.to}` };

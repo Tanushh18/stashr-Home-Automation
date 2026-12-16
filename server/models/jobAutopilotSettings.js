@@ -17,6 +17,7 @@ const jobAutopilotSettingsSchema = new mongoose.Schema({
     assistUntil: { type: Date, default: null },   // you are at the Jobs page to type codes until then
     autoAcceptPrivacyConsent: { type: Boolean, default: false },  // may an application's privacy / data-processing box be ticked without review
     dailyLimit: { type: Number, default: 10, min: 0, max: 60 },
+    applyPausedUntil: { type: Date, default: null },              // no company form is sent to the tablet before this; the line still fills
     companyOn: { type: Boolean, default: true },                  // your switch on the Jobs page: company career-site forms at all
     companyDailyLimit: { type: Number, default: 100, min: 1, max: 100 },   // company applications sent in one day, at most
     minScore: { type: Number, default: 55, min: 0, max: 100 },    // a job below this is not queued automatically

@@ -52,6 +52,7 @@ const liSettingsSchema = new mongoose.Schema({
     profile: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },   // facts that answer questions (liSeed.DEFAULT_PROFILE merged with yours)
     nextAt: { type: Date, default: null },                // no new application before this (the random gap)
     lastSearchAt: { type: Date, default: null },
+    applyPausedUntil: { type: Date, default: null },      // no application is started before this; the queues are still filled
     serverSearch: { type: Boolean, default: false },      // true: the server fills the line from LinkedIn's public search (utils/liGuest.js); the tablet only applies
     guestAt: { type: Date, default: null },               // the server's last public search
     guestTurn: { type: Number, default: 0 },              // even: Easy Apply search, odd: all jobs (company sites too)

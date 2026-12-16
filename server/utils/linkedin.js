@@ -450,6 +450,13 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     if (now >= COUNT_FROM) await LiJob.updateMany({ owner, platform: { $ne: "naukri" }, status: "found", lastSeenAt: null, createdAt: { $lt: COUNT_FROM } },
         { $set: { status: "skipped", result: `${PUT_ASIDE}an old search result, cleared; searching fresh` } });
     if (!s.enabled) return { idle: "off" };
+    if (s.applyPausedUntil && new Date(s.applyPausedUntil).getTime() > now) {
+        // Applying is paused: only the queue is filled, by the tablet's own search when Easy Apply is short.
+        const free = await tabletOf(owner, now);
+        if (!free || tabletBusy(free, now) || await whatsappInLine(owner, now) || await whatsappDueSoon(owner, now)) return { idle: "applying is paused" };
+        const r = await searchStep(owner, s, free, now, TOPUP_SEARCH_MS);
+        return r.searching ? r : { idle: "applying is paused" };
+    }
     // Outside your hours the tablet is left alone: no applying and no searching ("Search now" on the website still searches).
     if (!inWindow(s, local.minutes)) {
         // Whenever the tablet is free (day or night) it searches back to back until about 40 jobs are waiting.
