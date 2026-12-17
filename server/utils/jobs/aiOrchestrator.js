@@ -35,7 +35,7 @@ const TASKS = {
     screening_answer: { chain: ["local", "groq"], maxTokens: 400, timeoutMs: 240000, retries: 2, localOnly: false },
     cover_letter: { chain: ["local", "groq"], maxTokens: 900, timeoutMs: 300000, retries: 2, localOnly: false },
     // Its own, smaller Groq model: Groq counts tokens per model, so resume tailoring never eats the LinkedIn answers' daily allowance on the 120b model.
-    tailor_resume: { chain: ["groq", "local"], groqModel: "llama-3.1-8b-instant", maxTokens: 700, timeoutMs: 40000, retries: 1, localOnly: false },
+    tailor_resume: { chain: ["groq", "local"], groqModel: "llama-3.1-8b-instant", maxTokens: 700, timeoutMs: 40000, localTimeoutMs: 15000, retries: 1, localOnly: false },
     pick_option: { chain: ["groq", "local"], maxTokens: 60, timeoutMs: 12000, retries: 0, localOnly: false },
     pick_button: { chain: ["local", "groq"], maxTokens: 120, timeoutMs: 25000, retries: 1, localOnly: false },
     health: { chain: ["local", "groq"], maxTokens: 20, timeoutMs: 30000, retries: 0, localOnly: false }
@@ -100,6 +100,14 @@ async function callLocal({ system, prompt, maxTokens, timeoutMs, model, fetchImp
     return { text: (j.message && j.message.content) || "", tokensIn: j.prompt_eval_count || estTokens(prompt), tokensOut: j.eval_count || 0, model };
 }
 
+// A key that answered 429 rests until Groq says it is free again (at least a minute): one 429 used to be repeated for every model variant
+// of every key (up to 40 requests for one call) and every later call tried the same keys again at once.
+const resting = new Map();   // key -> until (ms)
+const restOf = (key) => (resting.get(key) || 0) > Date.now();
+function rest(key, retryAfter) {
+    const sec = Math.min(600, Math.max(60, Number(retryAfter) || 60));
+    resting.set(key, Date.now() + sec * 1000);
+}
 async function callGroq({ system, prompt, maxTokens, timeoutMs, fetchImpl, keysFor, model = "" }) {
     const keys = keysFor("jobs");
     if (!keys.length) throw Object.assign(new Error("No Groq key is assigned to the jobs service (or it is over its limit)"), { code: "unavailable" });
@@ -114,6 +122,7 @@ async function callGroq({ system, prompt, maxTokens, timeoutMs, fetchImpl, keysF
     for (const key of keys) {
         let stop = false;
         for (const v of variants) {
+            if (restOf(key)) { last = last || Object.assign(new Error("Groq key resting after a 429"), { code: "rate_limited" }); break; }
             const body = { model: v.model, max_tokens: maxTokens, temperature: 0, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] };
             if (v.json) body.response_format = { type: "json_object" };
             const r = await fetchImpl("https://api.groq.com/openai/v1/chat/completions", {
@@ -127,6 +136,7 @@ async function callGroq({ system, prompt, maxTokens, timeoutMs, fetchImpl, keysF
             }
             const why = String((j && j.error && j.error.message) || "").replace(/\s+/g, " ").slice(0, 120);
             last = Object.assign(new Error(`Groq answered ${r.status}${why ? `: ${why}` : ""}`), { code: r.status === 429 ? "rate_limited" : "http_error" });
+            if (r.status === 429) { rest(key, r.headers && r.headers.get && r.headers.get("retry-after")); break; }
             if (r.status !== 400 && r.status !== 404) { stop = r.status !== 429 && r.status < 500; break; }
         }
         if (stop) break;
@@ -158,7 +168,7 @@ async function run(task, { system = "", input = "", untrusted = "", validate = (
             let rec = { task, provider, model: "", ok: false, ms: 0, error: "", tokensIn: 0, tokensOut: 0, truncated };
             try {
                 const res = provider === "local"
-                    ? await callLocal({ system: sys, prompt, maxTokens: policy.maxTokens, timeoutMs: policy.timeoutMs, model: task === "cover_letter" ? LOCAL_BIG_MODEL() : LOCAL_MODEL(), fetchImpl })
+                    ? await callLocal({ system: sys, prompt, maxTokens: policy.maxTokens, timeoutMs: policy.localTimeoutMs || policy.timeoutMs, model: task === "cover_letter" ? LOCAL_BIG_MODEL() : LOCAL_MODEL(), fetchImpl })
                     : await callGroq({ system: sys, prompt, maxTokens: policy.maxTokens, timeoutMs: policy.timeoutMs, fetchImpl, keysFor, model: policy.groqModel ? (process.env.JOBS_GROQ_TAILOR_MODEL || policy.groqModel) : "" });
                 rec = { ...rec, model: res.model, ms: Date.now() - started, tokensIn: res.tokensIn, tokensOut: res.tokensOut };
                 const data = parseJsonLoose(res.text);

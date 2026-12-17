@@ -25,3 +25,17 @@ test("the LinkedIn test says why it cannot start", async () => {
     assert.equal(typeof li.testView, "function");
     assert.equal(li.browseGap(300, 20, 1, () => 0.5, 2), 1.5);
 });
+
+test("orchestrator Groq: a 429 rests the key, later calls make no request", async () => {
+    const orch = require("../utils/jobs/aiOrchestrator");
+    let calls = 0;
+    const fetchImpl = async () => { calls++; return { ok: false, status: 429, headers: { get: () => "120" }, json: async () => ({ error: { message: "rate" } }) }; };
+    const keysFor = () => ["k-test-1"];
+    const r1 = await orch.run("pick_option", { system: "x", input: "y", fetchImpl, keysFor, chain: ["groq"], persist: false });
+    const after1 = calls;
+    const r2 = await orch.run("pick_option", { system: "x", input: "y", fetchImpl, keysFor, chain: ["groq"], persist: false });
+    assert.equal(r1.ok, false);
+    assert.equal(r2.ok, false);
+    assert.equal(after1, 1);       // one request, not one per model variant
+    assert.equal(calls, 1);        // the key rests: nothing more is sent
+});
