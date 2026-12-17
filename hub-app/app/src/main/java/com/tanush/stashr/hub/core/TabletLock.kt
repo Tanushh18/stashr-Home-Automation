@@ -42,7 +42,8 @@ object TabletLock {
     @Synchronized fun tryLinkedIn(whatsappBusy: Boolean): Boolean {
         if (linkedInActive || whatsappWaiting > 0 || whatsappBusy) return false
         linkedInActive = true
+        ScreenKeeper.on(com.tanush.stashr.hub.whatsapp.WhatsAppAccessibility.instance)
         return true
     }
-    @Synchronized fun releaseLinkedIn() { linkedInActive = false; formHeld = false }
+    @Synchronized fun releaseLinkedIn() { linkedInActive = false; formHeld = false; ScreenKeeper.off(com.tanush.stashr.hub.whatsapp.WhatsAppAccessibility.instance) }
 }
