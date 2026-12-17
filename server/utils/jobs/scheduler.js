@@ -104,8 +104,9 @@ async function autoQueue(owner, settings, now = Date.now()) {
         // Never a place outside your countries or a title that is none of your roles, however it was found.
         if (await apps.notWanted({ owner, title: p.title, location: p.location, source: p.source, description: p.description || "" }, settings)) { await JobPosting.updateOne({ _id: p._id }, { $set: { status: "dismissed" } }); continue; }
         if ((p.match && p.match.flags || []).some((f) => ["seniority", "avoided_title", "prompt_injection"].includes(f.kind))) continue;   // abroad is wanted too: its visa question is answered Yes (needs sponsorship)
-        try { const r = await apps.create(owner, p._id, { mode: settings.mode === "auto" && settings.autoSubmitEnabled ? "auto" : "assisted", categories: settings.resumeCategories }); if (r.created) { n++; today.set(key(p.company), (today.get(key(p.company)) || 0) + 1); } }
+        try { const r = await apps.create(owner, p._id, { mode: settings.mode === "auto" && settings.autoSubmitEnabled ? "auto" : "assisted", categories: settings.resumeCategories }); if (r.created) { n++; today.set(key(p.company), (today.get(key(p.company)) || 0) + 1); } else console.log("[jobs] queue skipped", p.company, "-", String(r.reason || r.code || JSON.stringify(r)).slice(0, 120)); }
         catch (e) {
+            if (!["duplicate", "site_left_alone"].includes(e.code)) console.log("[jobs] queue refused", p.company, "-", e.code || "", String(e.message).slice(0, 140));
             if (e.code === "duplicate") await JobPosting.updateOne({ _id: p._id }, { $set: { status: "applied" } });
             else if (e.code === "site_left_alone") await JobPosting.updateOne({ _id: p._id }, { $set: { status: "dismissed", leftAlone: true } });   // CAPTCHA / sign-in site: left for you
         }
