@@ -135,7 +135,16 @@ async function buildForAI(source, job = {}, { run = null, chain = ["groq", "loca
     const base = buildFor(source, job);
     try {
         const call = run || require("./aiOrchestrator").run;
-        const facts = { summaries: source.summaries || { default: source.summary || "" }, skills: (source.skills || []).map((r) => ({ label: r.label, items: r.items })), projects: (source.projects || []).map((p) => ({ title: p.title || p.name, stack: p.stack, bullets: p.bullets })), experience: (source.experience || []).map((e) => ({ title: e.title, org: e.org, bullets: e.bullets })), education: source.education && source.education.title };
+        // What leaves the server: skills, project titles and stacks, the wording of the summary and of the experience bullets, with every
+        // identifying value removed (name, e-mail, phone, links, place, employers, schools). No employer, school, contact or place is sent.
+        const priv = [source.name, source.email, source.phone, source.location, source.altLocation, ...Object.values(source.links || {}).flat?.() || [], ...(source.experience || []).flatMap((e) => [e.org, e.company, e.title]), source.education && source.education.title, source.education && source.education.school, source.education && source.education.institute]
+            .flatMap((v) => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).filter((x) => typeof x === "string") : [])).flatMap((v) => [v, ...v.split(/[,\n]| {2,}/), ...(v === source.name ? v.split(/\s+/) : [])]).map((v) => v.trim()).filter((v) => v.length >= 3 && !/^(india|the|and|for)$/i.test(v)).sort((x, y) => y.length - x.length);
+        const scrub = (t) => {
+            let out = String(t == null ? "" : t);
+            for (const v of priv) out = out.split(v).join("").split(v.toLowerCase()).join("");
+            return out.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "").replace(/\b(?:\+?\d[\d ()-]{8,}\d)\b/g, "").replace(/https?:\/\/\S+/gi, "").replace(/\s{2,}/g, " ").trim();
+        };
+        const facts = { summaries: Object.fromEntries(Object.entries(source.summaries || { default: source.summary || "" }).map(([k, v]) => [k, scrub(v)])), skills: (source.skills || []).map((r) => ({ label: r.label, items: r.items })), projects: (source.projects || []).map((p) => ({ title: p.title || p.name, stack: p.stack, bullets: (p.bullets || []).map(scrub) })), experience: (source.experience || []).map((e) => ({ bullets: (e.bullets || []).map(scrub) })) };
         const r = await call("tailor_resume", {
             system: "You tailor a resume to one job posting WITHOUT inventing anything. Use ONLY the candidate facts given. Return JSON {\"summary\": string (2-3 sentences, at most 420 characters, third person without pronouns, mention only skills, tools, projects and numbers that appear in the facts), \"skills\": {\"<row label>\": [skill names from that row, the ones the posting wants first]}, \"projects\": [project titles, most relevant first]}. Never add a skill, employer, number, degree, title or years of experience that is not in the facts.",
             input: `Candidate facts (trusted): ${JSON.stringify(facts)}\nJob title: ${job.title || ""}\nCompany: ${job.company || ""}`,

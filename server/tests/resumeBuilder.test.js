@@ -48,3 +48,17 @@ test("the headline is the posting's role name only, never a level you do not hol
     assert.equal(head("AI Engineer (m/w/d)"), "AI Engineer");
     assert.notEqual(head("Senior Backend Engineer"), "Senior Backend Engineer");
 });
+
+test("what is sent to a cloud model for tailoring holds no name, contact, place, employer or school", async () => {
+    const rb = require("../utils/jobs/resumeBuilder");
+    const src = {
+        name: "Asha Verma", email: "asha.verma@example.com", phone: "+91 90000 00000", location: "Pune, India", links: { linkedin: "https://linkedin.com/in/asha-verma" },
+        summaries: { default: "Asha Verma builds data tools in Python; reach asha.verma@example.com." }, skills: [{ label: "Languages", items: ["Python", "SQL"] }],
+        projects: [{ title: "Sales dashboard", stack: "Power BI", bullets: ["Built for Zentrix Labs in Pune"] }],
+        experience: [{ title: "Data Intern", org: "Zentrix Labs", bullets: ["Worked at Zentrix Labs on SQL reports"] }], education: { title: "B.Tech at Orion Institute" }
+    };
+    let sent = "";
+    await rb.buildForAI(src, { title: "Data Analyst", company: "Acme", description: "SQL" }, { run: async (_t, o) => { sent = JSON.stringify(o); return { ok: false }; } });
+    for (const secret of ["Asha", "Verma", "asha.verma@example.com", "90000", "Pune", "Zentrix", "Orion", "linkedin.com"]) assert.ok(!sent.includes(secret), `${secret} must not be sent`);
+    assert.ok(sent.includes("Python") && sent.includes("Power BI"));
+});

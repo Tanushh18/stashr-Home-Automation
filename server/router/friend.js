@@ -201,7 +201,7 @@ async function suggestRoles(parsed, text) {
     try {
         const r = await require("../utils/aiAssistant").complete(
             "From this resume, list 8 job titles this person should search for. Reply as JSON: {\"roles\": [\"...\"]}. Only titles the resume supports.",
-            String(text).slice(0, 6000), { maxTokens: 300, consumer: "linkedin" });
+            String(text).slice(0, 6000), { maxTokens: 300, consumer: "linkedin", only: "local" });   // the resume text holds name, phone, e-mail: never a cloud model
         const m = /\{[\s\S]*\}/.exec(String((r && r.text) || ""));
         const roles = m ? JSON.parse(m[0]).roles : null;
         if (Array.isArray(roles) && roles.length) return roles.map((x) => str(x, 60)).filter(Boolean).slice(0, 10);
@@ -214,7 +214,7 @@ async function writtenAnswers(text) {
     try {
         const r = await require("../utils/aiAssistant").complete(
             "Write three job-application answers in the first person for the person with this resume. Use ONLY what the resume says: invent no employer, skill, number, certificate or project. Plain, natural, 50 to 80 words each. Reply as JSON: {\"whyMe\": \"why should we hire you\", \"whyUs\": \"why do you want to join, without naming a company\", \"about\": \"tell us about yourself\"}.",
-            String(text).slice(0, 7000), { maxTokens: 600, consumer: "linkedin" });
+            String(text).slice(0, 7000), { maxTokens: 600, consumer: "linkedin", only: "local" });
         const d = JSON.parse((/\{[\s\S]*\}/.exec(String((r && r.text) || "")) || ["{}"])[0]);
         return Object.fromEntries(["whyMe", "whyUs", "about"].filter((k) => typeof d[k] === "string" && d[k].trim()).map((k) => [k, d[k].trim().slice(0, 900)]));
     } catch (e) { console.log("[friend] written answers failed:", e.message); return {}; }

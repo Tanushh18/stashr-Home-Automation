@@ -183,14 +183,15 @@ function factsOf(p, { cloud = false } = {}) {
     if (cloud) {
         // Send career facts without identifying contact, employer, university, or location details.
         const summary = redactPrivateText(p.resumeSummary, p);
-        return line("Total experience (years)", p.totalExperienceYears) +
+        // Everything below is scrubbed once more (names, e-mail, phone, links, employers, school, city): work history and project lines can carry them.
+        return redactPrivateText(line("Total experience (years)", p.totalExperienceYears) +
             line("Degree", p.degree) + careerLines(p, line) +
             line("Certifications", (p.certifications || []).join("; ")) +
             line("Open to on-site", p.openToOnsite === true ? "yes" : p.openToOnsite === false ? "no" : "") +
             line("Open to hybrid", p.openToHybrid === true ? "yes" : p.openToHybrid === false ? "no" : "") +
             line("Open to remote", p.openToRemote === true ? "yes" : p.openToRemote === false ? "no" : "") +
             line("Languages", p.languages || (require("./tenant").isFriend() ? "" : "English (professional), Hindi (native)")) +
-            line("Skills with years", skills) + line("Skills NOT on the resume", no) + line("Resume summary (identifiers removed)", summary);
+            line("Skills with years", skills) + line("Skills NOT on the resume", no) + line("Resume summary (identifiers removed)", summary), p);
     }
     return line("Name", p.fullName) + line("Location", [p.city, p.state, p.country].filter(Boolean).join(", ")) + line("Total experience (years)", p.totalExperienceYears) +
         line("Current company", p.currentCompany) + line("Current title", p.currentTitle) + line("Highest education", p.highestEducation) + line("Degree", p.degree) +
