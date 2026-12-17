@@ -328,7 +328,7 @@ async function reachedReview(owner, id, worker, { fields = [], answerBlockers = 
             clearTimeout(timer);
             if (v.checked && v.bad.length) {
                 await JobApplication.updateOne({ _id: id }, { $set: { "progress.reviewHash": hash, "progress.verifiedHash": hash, "progress.verifyHash": "" } });
-                await move(owner, id, "needs_input", "system", { from: was, extra: { nextAction: `The models doubt: ${v.bad.slice(0, 3).join("; ").slice(0, 200)}`, "lease.until": null, "lease.worker": "" }, note: `The models doubted ${v.bad.length} answer(s): ${v.bad.join("; ").slice(0, 300)}` });
+                await move(owner, id, "needs_input", "worker", { from: was, extra: { nextAction: `The models doubt: ${v.bad.slice(0, 3).join("; ").slice(0, 200)}`, "lease.until": null, "lease.worker": "" }, note: `The models doubted ${v.bad.length} answer(s): ${v.bad.join("; ").slice(0, 300)}` });
                 return { action: "needs_input", hash, blockers: v.bad.map((x) => `Doubted: ${x}`) };
             }
             if (v.checked) {
