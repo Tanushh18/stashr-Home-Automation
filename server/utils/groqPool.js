@@ -39,7 +39,7 @@ function envKeys(env = process.env) {
 }
 const keyId = (key) => `…${String(key).slice(-4)}`;
 
-let cfg = { assign: {}, limits: {} };
+let cfg = { assign: {}, limits: {}, friendPercent: 30 };
 const usage = new Map();                        // "date|service" -> { requests, tokens, blocked }
 const today = (ms = Date.now()) => new Date(ms).toISOString().slice(0, 10);
 const bucket = (service, date = today()) => { const k = `${date}|${service}`; if (!usage.has(k)) usage.set(k, { requests: 0, tokens: 0, blocked: 0 }); return usage.get(k); };
@@ -65,10 +65,13 @@ function blockedReason(service) {
     return "";
 }
 
-/** 3 keys in every 10 are the friend's (the last ones), the rest yours; with fewer than 6 keys both share them. */
+/** The friend's share of the keys a service may use (percent, set on the Groq page; 30 = 3 keys in every 10): the last ones are the friend's,
+ *  the rest yours; with fewer than 6 keys both share them. */
+const friendPercent = () => { const v = Number(cfg.friendPercent); return Number.isFinite(v) ? Math.min(90, Math.max(5, v)) : 30; };
+function friendCount(total, percent = friendPercent()) { return Math.min(total - 1, Math.max(1, Math.round(total * percent / 100))); }
 function shareOf(keys, friend = require("./tenant").isFriend()) {
     if (keys.length < 6) return keys;
-    const n = Math.max(1, Math.round(keys.length * 0.3));
+    const n = friendCount(keys.length);
     return friend ? keys.slice(-n) : keys.slice(0, -n);
 }
 
@@ -92,7 +95,10 @@ function noteBlocked(service) { bucket(service).blocked++; persist(service, { bl
 function record(service, { requests = 1, tokens = 0 } = {}) {
     const u = bucket(service);
     u.requests += requests; u.tokens += tokens;
-    persist(service, { requests, tokens });
+    let friend = false;
+    try { friend = require("./tenant").isFriend(); } catch { /* no tenant: yours */ }
+    if (friend) { u.friendRequests = (u.friendRequests || 0) + requests; u.friendTokens = (u.friendTokens || 0) + tokens; }
+    persist(service, { requests, tokens, friendRequests: friend ? requests : 0, friendTokens: friend ? tokens : 0 });
 }
 
 // ---- persistence (all best effort: the pool keeps working from memory when the database is away)
@@ -100,8 +106,9 @@ const pending = new Map();
 let flushing = null;
 function persist(service, inc) {
     const k = `${today()}|${service}`;
-    const p = pending.get(k) || { requests: 0, tokens: 0, blocked: 0 };
+    const p = pending.get(k) || { requests: 0, tokens: 0, blocked: 0, friendRequests: 0, friendTokens: 0 };
     p.requests += inc.requests || 0; p.tokens += inc.tokens || 0; p.blocked += inc.blocked || 0;
+    p.friendRequests += inc.friendRequests || 0; p.friendTokens += inc.friendTokens || 0;
     pending.set(k, p);
     if (!flushing) flushing = setTimeout(flush, 2000);
     if (flushing && flushing.unref) flushing.unref();
@@ -125,11 +132,12 @@ async function load() {
     try {
         const { GroqPoolConfig, GroqPoolUsage } = require("../models/groqPool");
         const doc = await GroqPoolConfig.findById("main").lean();
-        cfg = { assign: (doc && doc.assign) || {}, limits: (doc && doc.limits) || {} };
+        cfg = { assign: (doc && doc.assign) || {}, limits: (doc && doc.limits) || {}, friendPercent: doc && Number.isFinite(doc.friendPercent) ? doc.friendPercent : 30 };
         const d = today();
         for (const row of await GroqPoolUsage.find({ date: d }).lean()) {
             const u = bucket(row.service, d);
             u.requests = Math.max(u.requests, row.requests || 0); u.tokens = Math.max(u.tokens, row.tokens || 0); u.blocked = Math.max(u.blocked, row.blocked || 0);
+            u.friendRequests = Math.max(u.friendRequests || 0, row.friendRequests || 0); u.friendTokens = Math.max(u.friendTokens || 0, row.friendTokens || 0);
         }
     } catch { /* keep what is in memory */ }
 }
@@ -137,9 +145,14 @@ async function load() {
 const num = (v, max) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(n, max) : 0; };
 
 /** Validate and save a change: { assign: { keyId: value }, limits: { service: { enabled, requestsPerDay, tokensPerDay } } }. Throws a 400-style error on bad input. */
-async function update({ assign, limits } = {}, env = process.env) {
+async function update({ assign, limits, friendPercent: fp } = {}, env = process.env) {
     const known = new Set(envKeys(env).map(keyId));
-    const next = { assign: { ...(cfg.assign || {}) }, limits: { ...(cfg.limits || {}) } };
+    const next = { assign: { ...(cfg.assign || {}) }, limits: { ...(cfg.limits || {}) }, friendPercent: friendPercent() };
+    if (fp !== undefined) {
+        const v = Number(fp);
+        if (!Number.isFinite(v) || v < 5 || v > 90) throw Object.assign(new Error("The friend's share must be between 5 and 90 percent."), { status: 400 });
+        next.friendPercent = Math.round(v);
+    }
     if (assign) {
         for (const [id, v] of Object.entries(assign)) {
             if (!known.has(id)) throw Object.assign(new Error(`Unknown key ${id}.`), { status: 400 });
@@ -161,7 +174,7 @@ async function update({ assign, limits } = {}, env = process.env) {
     cfg = next;
     try {
         const { GroqPoolConfig } = require("../models/groqPool");
-        await GroqPoolConfig.updateOne({ _id: "main" }, { $set: { assign: next.assign, limits: next.limits, updatedAt: new Date() } }, { upsert: true });
+        await GroqPoolConfig.updateOne({ _id: "main" }, { $set: { assign: next.assign, limits: next.limits, friendPercent: next.friendPercent, updatedAt: new Date() } }, { upsert: true });
     } catch { /* kept in memory; the next save retries */ }
     return snapshot(env);
 }
@@ -171,6 +184,7 @@ function snapshot(env = process.env) {
     const keys = envKeys(env).map((k) => ({ id: keyId(k), assign: (cfg.assign || {})[keyId(k)] || "shared" }));
     return {
         envKeyCount: keys.length,
+        friendPercent: friendPercent(),
         keys,
         services: SERVICES.map((s) => {
             const l = limitsOf(s.id), u = bucket(s.id), allowed = keys.filter((k) => allowedFor(k.id, s.id)).map((k) => k.id);

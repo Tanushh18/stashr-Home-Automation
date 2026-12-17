@@ -15,6 +15,7 @@ const KIND = { RPD: "requests per day", RPM: "requests per minute", TPD: "tokens
 /** May this key be used by this service, for an assignment value (the same rule as the server's groqPool.allowedFor). */
 const allowed = (assign, service, group) => !assign || assign === "shared" || assign === service || (assign === "stashr" && group === "stashr");
 const fromServer = (pool) => ({
+  friendPercent: pool.friendPercent ?? 30,
   assign: Object.fromEntries(pool.keys.map((k) => [k.id, k.assign])),
   limits: Object.fromEntries(pool.services.map((s) => [s.id, { enabled: s.limits.enabled !== false, requestsPerDay: s.limits.requestsPerDay || 0, tokensPerDay: s.limits.tokensPerDay || 0 }])),
 });
@@ -27,6 +28,43 @@ function Meter({ value, limit, tone }) {
 function Status({ s }) {
   const tone = s === "ok" ? "is-ok" : s === "off" ? "is-muted" : s === "no keys" ? "is-warn" : "is-bad";
   return <span className={`gp-chip ${tone}`}>{s === "ok" ? "ready" : s}</span>;
+}
+
+
+/** Split by percent: Deal Radar / Stashr / shared keys, and the friend's share of what Stashr tasks may use (mirrors the server's groqPool.shareOf). */
+function RatioCard({ pool, draft, setDraft, keyIds }) {
+  const count = keyIds.length;
+  const [dr, setDr] = useState(() => Math.round((keyIds.filter((id) => draft.assign[id] === "dealradar").length / Math.max(1, count)) * 100));
+  const [st, setSt] = useState(() => Math.round((keyIds.filter((id) => draft.assign[id] === "stashr").length / Math.max(1, count)) * 100));
+  const fp = draft.friendPercent ?? 30;
+  const drN = Math.min(count, Math.round((count * dr) / 100)), stN = Math.min(count - drN, Math.round((count * st) / 100)), shN = count - drN - stN;
+  const stashrPool = stN + shN;
+  const friendN = stashrPool < 6 ? 0 : Math.min(stashrPool - 1, Math.max(1, Math.round((stashrPool * fp) / 100)));
+  const apply = () => setDraft((d) => ({ ...d, assign: Object.fromEntries(keyIds.map((id, i) => [id, i < drN ? "dealradar" : i < drN + stN ? "stashr" : "shared"])) }));
+  const group = (g) => pool.services.filter((s) => s.group === g);
+  const sum = (list, f) => list.reduce((t, s) => t + (s.today[f] || 0), 0);
+  const total = Math.max(1, sum(pool.services, "requests"));
+  const drReq = sum(group("dealradar"), "requests"), stReq = sum(group("stashr"), "requests"), friendReq = sum(group("stashr"), "friendRequests");
+  const pct = (v) => `${Math.round((v / total) * 100)}%`;
+  return (
+    <section className="gp-card">
+      <h2>Ratio</h2>
+      <div className="gp-row gp-wrap">
+        <label>Deal Radar <input type="number" min="0" max="100" value={dr} onChange={(e) => setDr(Math.max(0, Math.min(100, Number(e.target.value) || 0)))} /> %</label>
+        <label>Stashr tasks <input type="number" min="0" max="100" value={st} onChange={(e) => setSt(Math.max(0, Math.min(100, Number(e.target.value) || 0)))} /> %</label>
+        <span className="gp-dim">shared (anyone): {shN} key{shN === 1 ? "" : "s"}</span>
+        <label>Friend gets <input type="number" min="5" max="90" value={fp} onChange={(e) => setDraft((d) => ({ ...d, friendPercent: Math.max(5, Math.min(90, Number(e.target.value) || 30)) }))} /> % of what Stashr tasks may use</label>
+        <button type="button" className="gp-btn" onClick={apply} disabled={!count || dr + st > 100}>Apply ratio</button>
+      </div>
+      <p className="gp-dim">
+        Of {count} keys: Deal Radar {drN}, Stashr tasks {stN}, shared {shN}. Stashr tasks may use {stashrPool}: {friendN ? `you ${stashrPool - friendN}, friend ${friendN}` : "you and the friend share them all (fewer than 6)"}.
+        {dr + st > 100 && " Deal Radar and Stashr add up to more than 100 %."}
+      </p>
+      <p className="gp-dim">
+        Today's requests: Deal Radar {count ? pct(drReq) : "–"} ({n(drReq)}), Stashr tasks {pct(stReq)} ({n(stReq)}) of which the friend {n(friendReq)}. Applying only fills the tables below; nothing changes until you press Save.
+      </p>
+    </section>
+  );
 }
 
 // ------------------------------------------------------------------ tab 1: who uses which key, and the limits per service
@@ -50,6 +88,8 @@ function ServicesTab({ pool, lim, draft, setDraft, dirty, onSave, saving, onRese
         <div><span>Tokens today</span><b>{n(totals.k)}</b><small>as Groq counted them</small></div>
         <div><span>Services needing a look</span><b className={totals.problems ? "gp-bad" : ""}>{totals.problems}</b><small>over their limit or without a key</small></div>
       </section>
+
+      <RatioCard pool={pool} draft={draft} setDraft={setDraft} keyIds={keyIds} />
 
       <section className="gp-card">
         <h2>Quick split</h2>
@@ -267,7 +307,9 @@ export default function GroqPool() {
     const assign = Object.fromEntries(Object.entries(draft.assign).filter(([id, v]) => cur.assign[id] !== v));
     const limits = Object.fromEntries(Object.entries(draft.limits).filter(([s, v]) => JSON.stringify(v) !== JSON.stringify(cur.limits[s])));
     setSaving(true);
-    try { const p = await saveGroqPool({ assign, limits }); setPool(p); const next = fromServer(p); base.current = JSON.stringify(next); setDraft(next); toast.success("Saved: the new split is in use now"); }
+    const body = { assign, limits };
+    if (draft.friendPercent !== cur.friendPercent) body.friendPercent = draft.friendPercent;
+    try { const p = await saveGroqPool(body); setPool(p); const next = fromServer(p); base.current = JSON.stringify(next); setDraft(next); toast.success("Saved: the new split is in use now"); }
     catch (e) { toast.error(e?.response?.data?.error || "Could not save."); }
     setSaving(false);
   };

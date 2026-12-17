@@ -211,3 +211,15 @@ describe("the Groq pool API", () =>
         expect((await request(app).get("/groq-pool").set({ Authorization: `Bearer ${bob}` })).status).toBe(403);
     });
 });
+
+test("the friend's share of the keys follows the percent set on the page (default 30)", async () => {
+    const assert = require("node:assert/strict");
+    const env = {}; for (let i = 1; i <= 10; i++) env[`GROQ_API_KEY_${i}`] = `gsk_test_key_number_${i}_abcd${i}`;
+    assert.equal(pool.snapshot(env).friendPercent, 30);
+    await pool.update({ friendPercent: 50 }, env);
+    assert.equal(pool.snapshot(env).friendPercent, 50);
+    const mine = pool.keysFor("linkedin", env).length;
+    await assert.rejects(() => pool.update({ friendPercent: 99 }, env), /between 5 and 90/);
+    await pool.update({ friendPercent: 30 }, env);
+    assert.ok(pool.keysFor("linkedin", env).length > mine);
+});
