@@ -35,7 +35,7 @@ const TASKS = {
     screening_answer: { chain: ["local", "groq"], maxTokens: 400, timeoutMs: 240000, retries: 2, localOnly: false },
     cover_letter: { chain: ["local", "groq"], maxTokens: 900, timeoutMs: 300000, retries: 2, localOnly: false },
     // Its own, smaller Groq model: Groq counts tokens per model, so resume tailoring never eats the LinkedIn answers' daily allowance on the 120b model.
-    tailor_resume: { chain: ["groq", "local"], groqModel: "llama-3.1-8b-instant", maxTokens: 700, timeoutMs: 40000, localTimeoutMs: 15000, retries: 1, localOnly: false },
+    tailor_resume: { chain: ["groq", "local"], groqModel: "openai/gpt-oss-20b", maxTokens: 1500, timeoutMs: 40000, localTimeoutMs: 15000, retries: 1, localOnly: false },
     pick_option: { chain: ["groq", "local"], maxTokens: 60, timeoutMs: 12000, retries: 0, localOnly: false },
     pick_button: { chain: ["local", "groq"], maxTokens: 120, timeoutMs: 25000, retries: 1, localOnly: false },
     health: { chain: ["local", "groq"], maxTokens: 20, timeoutMs: 30000, retries: 0, localOnly: false }
@@ -125,6 +125,7 @@ async function callGroq({ system, prompt, maxTokens, timeoutMs, fetchImpl, keysF
             if (restOf(key)) { last = last || Object.assign(new Error("Groq key resting after a 429"), { code: "rate_limited" }); break; }
             const body = { model: v.model, max_tokens: maxTokens, temperature: 0, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] };
             if (v.json) body.response_format = { type: "json_object" };
+            if (/gpt-oss/i.test(v.model)) body.reasoning_effort = "low";   // a reasoning model spends its token budget thinking: the answer came back empty (17 Dec 2026)
             const r = await fetchImpl("https://api.groq.com/openai/v1/chat/completions", {
                 method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(timeoutMs),
                 body: JSON.stringify(body)
