@@ -52,3 +52,10 @@ test("verifyAnswers: fixed-rule questions (visa sponsorship) are not sent to the
     assert.ok(!/sponsor/i.test(asked.split("Form:")[1]));
     assert.ok(/First Name/.test(asked));
 });
+
+test("an apply-limit refusal text gives the days to wait", () => {
+    const { APPLY_CAP } = require("../utils/jobs/applications");
+    const m = APPLY_CAP.exec("We couldn't submit your application Please Note: we have set up limits for applications across roles. Candidates may not apply more than 5 times in any 180 day span. Please submit again once 180 days have passed since submitting your 5th most recent application.");
+    assert.equal(m[1], "180");
+    assert.equal(APPLY_CAP.exec("Thanks, your application was received"), null);
+});

@@ -91,11 +91,13 @@ async function autoQueue(owner, settings, now = Date.now()) {
     const resumes = await profile.resumeList(owner);
     // At most a few forms per company per day, counting those already in line.
     const { PER_COMPANY_DAY } = require("./done");
+    const waiting = new Set((await JobApplication.find({ owner, retryAt: { $gt: new Date(now) } }).select("company").lean()).map((x) => key(x.company)));
     const today = new Map();
     for (const a of await JobApplication.find({ owner, $or: [{ "submission.intentAt": { $gte: start } }, { status: { $in: ["ready_to_apply", "filling", "submitting", "awaiting_approval"] } }] }).select("company").lean()) today.set(key(a.company), (today.get(key(a.company)) || 0) + 1);
     let n = 0;
     for (const p of best) {
         if (n >= room) break;
+        if (waiting.has(key(p.company))) continue;                       // the company refused for its apply limit: its timer is running
         if ((today.get(key(p.company)) || 0) >= PER_COMPANY_DAY) continue;
         // Only places one of your resumes is sent to.
         if (resumes.length && !profile.pickResume(resumes, p, settings.resumeCategories)) continue;

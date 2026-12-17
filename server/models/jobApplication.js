@@ -49,6 +49,7 @@ const jobApplicationSchema = new mongoose.Schema({
     resume: { type: mongoose.Schema.Types.ObjectId, ref: "CandidateResume", default: null },
     resumeFileName: { type: String, default: "" },
     generatedResume: { type: mongoose.Schema.Types.ObjectId, ref: "GeneratedResume", default: null },   // the resume written for this job (what was sent)
+    retryAt: { type: Date, default: null },            // a company that allows only N applications in D days refused this one: it is filled again at this date
     resumeByModel: { type: Boolean, default: false },   // the resume wording came from a model (checked against the resume); false: rules only
     lease: { worker: { type: String, default: "" }, until: { type: Date, default: null } },
     attempts: { type: Number, default: 0 },

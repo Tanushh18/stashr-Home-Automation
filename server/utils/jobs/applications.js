@@ -419,9 +419,13 @@ async function submitted(owner, id, worker, { evidence = {}, confirmed = true } 
     const ev = { kind: String(evidence.kind || ""), url: String(evidence.url || "").slice(0, 500), text: String(evidence.text || "").slice(0, 400), applicationId: String(evidence.applicationId || "").slice(0, 80), screenshot: String(evidence.screenshot || "").slice(0, 300) };
     const to = confirmed && (ev.text || ev.applicationId || ev.kind === "url") ? "submitted" : "submission_unconfirmed";
     const coded = to !== "submitted" && CODE_TEXT.test(ev.text);
+    // "Candidates may not apply more than 5 times in any 180 day span": the company will take it again after that time; it is saved with a timer.
+    const cap = to !== "submitted" && APPLY_CAP.exec(ev.text);
+    const waitDays = cap ? Math.min(400, Math.max(1, Number(cap[2] || cap[3]) || 180)) : 0;
+    const retryAt = waitDays ? new Date(Date.now() + waitDays * 86400e3) : null;
     // Never confirmed and stopped at a check only you can pass: it waits to be filled again while you are there.
     const held = coded ? "email_code" : "";
-    const res = await move(owner, id, to, "worker", { from: "submitting", extra: { waitsForYou: held, ...(coded ? { error: { category: "email_code", message: ev.text, at: new Date() } } : {}), "submission.clickedAt": new Date(), "submission.confirmedAt": to === "submitted" ? new Date() : null, "submission.evidence": ev, "submission.outcome": to === "submitted" ? "confirmed" : "unconfirmed", appliedAt: new Date(), followUpAt: new Date(Date.now() + 7 * 86400000), nextAction: to === "submitted" ? "Wait for a reply (follow up in 7 days)" : held ? "Not submitted: waits for you. Press the button on the Jobs page to type the code." : "Check the company site or your email: confirmation was not seen", "lease.worker": "", "lease.until": null }, note: to === "submitted" ? `confirmed by ${ev.kind}` : "no confirmation evidence" });
+    const res = await move(owner, id, to, "worker", { from: "submitting", extra: { waitsForYou: held, ...(retryAt ? { retryAt, error: { category: "apply_limit", message: ev.text, at: new Date() }, nextAction: `The company allows only a few applications in ${waitDays} days: this one is filled again on ${retryAt.toISOString().slice(0, 10)}` } : {}), ...(coded ? { error: { category: "email_code", message: ev.text, at: new Date() } } : {}), "submission.clickedAt": new Date(), "submission.confirmedAt": to === "submitted" ? new Date() : null, "submission.evidence": ev, "submission.outcome": to === "submitted" ? "confirmed" : "unconfirmed", appliedAt: new Date(), followUpAt: new Date(Date.now() + 7 * 86400000), nextAction: to === "submitted" ? "Wait for a reply (follow up in 7 days)" : held ? "Not submitted: waits for you. Press the button on the Jobs page to type the code." : "Check the company site or your email: confirmation was not seen", "lease.worker": "", "lease.until": null }, note: to === "submitted" ? `confirmed by ${ev.kind}` : "no confirmation evidence" });
     if (to === "submitted") {
         await done.remember(owner, { company: app.company, title: app.title, location: app.location, url: app.url, ref: app._id });
         await JobApplication.updateOne({ _id: app._id }, { $set: { waitsForYou: "" } });
@@ -501,9 +505,17 @@ async function release(owner, id, worker, { reason = "" } = {}) {
 /** Expired leases go back in line; an interrupted submit is never retried. Questions you answered release their applications. */
 const MAX_INPUT_LOOPS = 3;
 const UNANSWERED_MS = 12 * 3600 * 1000;
+const APPLY_CAP = /(?:more than|over)\s+\d+\s+times\s+in\s+any\s+(\d+)[- ]day|(\d+)\s+days?\s+have\s+passed\s+since\s+submitting/i;
+/** Applications a company refused for its apply limit whose waiting time is over: back in line, filled and checked again. */
+async function retryDue(now = Date.now()) {
+    const due = await JobApplication.updateMany({ status: "submission_unconfirmed", "error.category": "apply_limit", retryAt: { $lte: new Date(now) } },
+        { $set: { status: "ready_to_apply", statusAt: new Date(now), retryAt: null, attempts: 0, appliedAt: null, "submission.intentAt": null, "submission.outcome": "", nextAction: "", "lease.worker": "", "lease.until": null, "progress.reviewHash": "", "progress.verifiedHash": "", "progress.autoGrantedHash": "" }, $unset: { error: "" } });
+    return due.modifiedCount || 0;
+}
 const LOOP_NOTE = "Its answers arrived 3 times and the form still asked again: check the answers or fill it yourself";
 async function recover(now = Date.now()) {
     const expired = new Date(now);
+    await retryDue(now).catch(() => 0);
     // Refused forms saved earlier as "unconfirmed": they were never sent.
     await JobApplication.updateMany({ status: "submission_unconfirmed", "error.category": "rejected_on_submit" }, { $set: { status: "failed", statusAt: expired, "submission.intentAt": null, "submission.outcome": "rejected", appliedAt: null, nextAction: NEXT_STEP.rejected_on_submit } });
     await require("./done").refuse((await JobApplication.find({ status: { $in: ["failed", "withdrawn"] }, "error.category": "rejected_on_submit" }).select("_id").lean()).map((a) => a._id));
@@ -770,4 +782,4 @@ async function verifyQueue(owner, { limit = 3, complete } = {}) {
     return n;
 }
 
-module.exports = { verifyQueue, startAssist, waitingForYou, purgeOld, clearWaiting, refreshLine, reviveFailed, reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
+module.exports = { retryDue, APPLY_CAP, verifyQueue, startAssist, waitingForYou, purgeOld, clearWaiting, refreshLine, reviveFailed, reviveQuestions, wrongFacts, repairEmailStatus, notWanted, dropUnwanted, editAnswers, removeFailed, reassignResumes, NO_APPROVAL_TEST, testBlockers, DAILY_SUBMITS, MOVES, ACTIVE, DONE, LEASE_MS, MAX_ATTEMPTS, canMove, move, create, claim, heartbeat, leased, progress, reachedReview, autoSubmitBlockers, keepAnswers, approve, submitIntent, submitted, fail, release, recover, setStatus, duplicateOf, reviewHash, maskValue, log };
