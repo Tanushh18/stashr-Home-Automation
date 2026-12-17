@@ -428,10 +428,19 @@ object JobFormRunner {
         suspend fun combobox(f: Field, value: String): R {
             if (f.widget == "datalist") { val shown = str("setText", f.key, value); return R(norm(shown) == norm(value), shown, "") }
             if (f.widget == "lever-location") {
-                val head = value.split(",")[0].trim(); val tail = value.split(",").drop(1).joinToString(",").trim()
+                var head = value.split(",")[0].trim(); val tail = value.split(",").drop(1).joinToString(",").trim()
                 keysInto(f, head.take(40), tab = false)
                 var texts = emptyList<String>()
                 for (t in 0 until 30) { texts = list("leverItems", f.key); if (texts.any { norm(it).startsWith(norm(head)) }) break; delay(500) }
+                // The list may know the city by its new name ("Gurgaon" is "Gurugram" there, and Bangalore is Bengaluru): type the other name once.
+                if (texts.none { norm(it).startsWith(norm(head)) }) {
+                    val other = mapOf("gurgaon" to "Gurugram", "gurugram" to "Gurgaon", "bangalore" to "Bengaluru", "bengaluru" to "Bangalore", "bombay" to "Mumbai", "madras" to "Chennai")[head.lowercase()]
+                    if (other != null) {
+                        head = other
+                        keysInto(f, head.take(40), tab = false)
+                        for (t in 0 until 30) { texts = list("leverItems", f.key); if (texts.any { norm(it).startsWith(norm(head)) }) break; delay(500) }
+                    }
+                }
                 val country = if (Regex("india", RegexOption.IGNORE_CASE).containsMatchIn(tail)) Regex("(\\bind|india)\\s*$", RegexOption.IGNORE_CASE) else if (tail.isNotEmpty()) Regex(Regex.escape(tail), RegexOption.IGNORE_CASE) else null
                 var i = texts.indexOfFirst { norm(it).startsWith("${norm(head)},") && (country == null || country.containsMatchIn(it)) }
                 if (i < 0 && country == null) i = texts.indexOfFirst { norm(it).startsWith(norm(head)) }
