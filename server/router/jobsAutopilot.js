@@ -75,12 +75,8 @@ async function resumeForApp(owner, a) {
         if (!s.resumeSource || !s.resumeSource.name) throw Object.assign(new Error("no source"), { quiet: true });
         const p = a.posting ? await JobPosting.findById(a.posting).select("description location country").lean() : null;
         const job = { title: a.title, company: a.company, location: (p && p.location) || a.location || "", description: (p && p.description) || "" };
-        // The tablet waits 20 s for this answer: a model slower than 10 s is left out and the resume goes as it is.
-        let late;
-        const built = await Promise.race([
-            resumeBuilder.buildForAI(s.resumeSource, job),
-            new Promise((done) => { late = setTimeout(() => done({ ...resumeBuilder.buildFor(s.resumeSource, job), ai: false }), 10000); })
-        ]).finally(() => clearTimeout(late));
+        // One resume for every company; only the headline at the top follows the posting's role (rules, no model: instant, no Groq).
+        const built = resumeBuilder.buildFor(s.resumeSource, job);
         const data = await resumeBuilder.renderPdf(built.resume);
         const doc = await GeneratedResume.findOneAndUpdate({ owner, application: a._id }, { $setOnInsert: { owner, application: a._id, company: a.company, title: a.title, category: built.category, matched: built.matched, fileName: resumeBuilder.fileNameFor(built.resume, { company: a.company }), mime: "application/pdf", kind: "pdf", size: data.length, sha256: fileSha(data), data, latex: resumeBuilder.renderLatex(built.resume) } }, { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }).select("+data fileName mime sha256 size kind").lean();
         await JobApplication.updateOne({ _id: a._id, owner }, { $set: { generatedResume: doc._id, resumeFileName: doc.fileName } });

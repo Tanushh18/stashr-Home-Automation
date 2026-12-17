@@ -17,7 +17,7 @@ const source = {
 test("a job gets the summary of its role family and the skills it names first, never skills you lack", () => {
     const ai = rb.buildFor(source, { title: "Generative AI Engineer", company: "X", description: "We use LLMs, LangChain and Rust." });
     assert.equal(ai.category, "ai-ml");
-    assert.equal(ai.resume.tagline, "AI/ML Engineer");
+    assert.equal(ai.resume.tagline, "Generative AI Engineer");
     assert.deepEqual(ai.resume.skills[0].label, "ML / AI");           // the row with hits leads
     assert.deepEqual(ai.resume.skills[0].items.slice(0, 2), ["LangChain", "LLMs"]);
     assert.ok(!JSON.stringify(ai.resume).includes("Rust"));          // a skill that is not yours is never added
@@ -37,4 +37,14 @@ test("renders a one-page PDF and LaTeX with escaped characters", async () => {
     const tex = rb.renderLatex(resume);
     assert.ok(tex.includes("Cert \\& Co") && tex.includes("\\end{document}") && tex.includes("2026 -- Present"));
     assert.equal(rb.fileNameFor(resume, { company: "Acme Corp!" }), "Asha_Verma.pdf");   // the name only: portals never see the company
+});
+
+test("the headline is the posting's role name only, never a level you do not hold", () => {
+    const rb = require("../utils/jobs/resumeBuilder");
+    const src = { name: "A", tagline: "Engineer", taglines: { backend: "Backend Developer" }, skills: [], projects: [], experience: [], summaries: {} };
+    const head = (title) => rb.buildFor(src, { title, company: "X", description: "python api" }).resume.tagline;
+    assert.equal(head("Software Engineer, Consumer Health"), "Software Engineer");
+    assert.equal(head("Data Analyst | United Kingdom | Remote"), "Data Analyst");
+    assert.equal(head("AI Engineer (m/w/d)"), "AI Engineer");
+    assert.notEqual(head("Senior Backend Engineer"), "Senior Backend Engineer");
 });

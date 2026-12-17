@@ -73,8 +73,10 @@ function buildFor(source, job = {}) {
     if (!summary && relevantProjects.length) summary = "Related projects already listed on this resume: " + relevantProjects.join(", ") + ".";
     const lead = skillRows.filter((r) => r.hits).sort((a, b) => b.hits - a.hits).concat(skillRows.filter((r) => !r.hits));
     // The headline may take the posting's title only when it claims no level you do not hold (never senior / lead / manager ...); else your own tagline for the role family.
-    const plainTitle = job.title && job.title.length <= 60 && !/\b(senior|sr\.?|lead|principal|staff|manager|director|head|architect|vp|chief|president|distinguished|fellow)\b/i.test(job.title);
-    const tagline = (source.taglines && source.taglines[fam.id]) || (plainTitle ? job.title : fam.label);
+    // The posting's role name only: "Software Engineer, Consumer Health" / "Analyst | UK | Remote" / "Engineer (m/w/d)" -> "Software Engineer" / "Analyst" / "Engineer".
+    const roleName = String(job.title || "").split(/\s*[|,;:–—]\s*|\s+-\s+/)[0].replace(/\s*[([].*$/, "").replace(/\s+/g, " ").trim();
+    const plainTitle = roleName && roleName.length >= 4 && roleName.length <= 60 && !/\b(senior|sr\.?|lead|principal|staff|manager|director|head|architect|vp|chief|president|distinguished|fellow|intern(ship)?)\b/i.test(roleName);
+    const tagline = plainTitle ? roleName : ((source.taglines && source.taglines[fam.id]) || fam.label);
     const bengaluruRole = /\b(bengaluru|bangalore)\b/i.test(String(job.location || ""));
     const location = (bengaluruRole && source.altLocation) || source.location || "";
     return {
