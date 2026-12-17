@@ -39,3 +39,16 @@ test("orchestrator Groq: a 429 rests the key, later calls make no request", asyn
     assert.equal(after1, 1);       // one request, not one per model variant
     assert.equal(calls, 1);        // the key rests: nothing more is sent
 });
+
+test("verifyAnswers: fixed-rule questions (visa sponsorship) are not sent to the models", async () => {
+    const { verifyAnswers } = require("../utils/liBrain");
+    let asked = "";
+    const complete = async (sys, prompt) => { asked = prompt; return [{ text: '{"bad":[]}' }]; };
+    const r = await verifyAnswers([
+        { label: "Will you need us to sponsor a visa for you to start work in the UK?", value: "Yes, I will need sponsorship from day 1" },
+        { label: "First Name", value: "Tanush" }
+    ], {}, { complete });
+    assert.equal(r.checked, true);
+    assert.ok(!/sponsor/i.test(asked.split("Form:")[1]));
+    assert.ok(/First Name/.test(asked));
+});
