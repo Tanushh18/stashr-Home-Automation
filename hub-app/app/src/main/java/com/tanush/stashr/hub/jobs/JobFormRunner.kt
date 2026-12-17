@@ -444,7 +444,7 @@ object JobFormRunner {
                 val country = if (Regex("india", RegexOption.IGNORE_CASE).containsMatchIn(tail)) Regex("(\\bind|india)\\s*$", RegexOption.IGNORE_CASE) else if (tail.isNotEmpty()) Regex(Regex.escape(tail), RegexOption.IGNORE_CASE) else null
                 var i = texts.indexOfFirst { norm(it).startsWith("${norm(head)},") && (country == null || country.containsMatchIn(it)) }
                 if (i < 0 && country == null) i = texts.indexOfFirst { norm(it).startsWith(norm(head)) }
-                if (i < 0) { key(KeyEvent.KEYCODE_ESCAPE); return R(false, "", "no location result for \"$value\"") }
+                if (i < 0) { key(KeyEvent.KEYCODE_ESCAPE); return R(false, "", "no location result for \"$value\" (searched \"$head\", the list showed ${texts.size}: ${texts.take(4).joinToString(" | ") { it.take(40) }})") }
                 tap("[data-sja-loc=\"$i\"]")
                 delay(300)
                 val p = obj("leverPicked", f.key)
