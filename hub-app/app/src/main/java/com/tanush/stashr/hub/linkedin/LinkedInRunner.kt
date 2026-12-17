@@ -403,11 +403,13 @@ object LinkedInRunner {
         val matched = HashSet<String>(); var lastShown = emptyList<String>()
         for (pass in 0 until 2) {
             if (todo.isEmpty()) break
+            if (pass > 0) lw("second pass: ${todo.size} left, screen now: ${LiScreen.summary(10)}")
             LiScreen.scrollToTop()
             for (screen in 0 until 14) {
                 checkYield()
                 val visible = LiScreen.fields()
                 lastShown = visible.map { "${it.kind}:${it.label.take(40)}" }
+                if (todo.isNotEmpty() && todo.none { t -> visible.any { it.label == t.first.label || LiScreen.sameLabel(it.label, t.first.label) } }) lw("pass $pass screen $screen: still to fill ${todo.size}, on screen: ${lastShown.joinToString(" | ").take(220)}")
                 for ((f, answer) in todo.toList()) {
                     val here = visible.firstOrNull { it.label == f.label } ?: visible.firstOrNull { LiScreen.sameLabel(it.label, f.label) } ?: continue
                     matched.add(f.label)
