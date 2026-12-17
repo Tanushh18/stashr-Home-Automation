@@ -832,7 +832,8 @@ describe("applications", () => {
         await apps.claim(owner, "w1");
         const blocked = await apps.reachedReview(owner, application._id, "w1", { fields: [...fields, { key: "q", label: "Why us?", action: "fill", value: "AI text", verified: false }], resumeUploaded: true, settings: auto });
         assert.equal(blocked.action, "wait_approval");
-        assert.ok(blocked.blockers.some((b) => /AI model/.test(b)));
+        // An answer the AI model wrote no longer asks for you (17 Dec 2026): the models' check is the gate.
+        assert.ok(blocked.blockers.some((b) => /check queue/.test(b)));
         // The rules pass: the form goes to the models' check queue first. A model that doubts an answer holds it; a clean read lets it go.
         const queued = await apps.reachedReview(owner, application._id, "w1", { fields, resumeUploaded: true, settings: auto });
         assert.equal(queued.action, "wait_approval");

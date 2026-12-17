@@ -271,7 +271,8 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     if (off) b.push(off);
     // In the test run the review-only notes (consent boxes, AI wording) are replaced by testBlockers; anything else still stops it.
     for (const x of answerBlockers) if (!test || !/needs your review\)?$/.test(x)) b.push(x);
-    if (test) b.push(...testBlockers(fields));
+    // Not held for "an AI model answered this" any more (your word of 17 Dec 2026: Auto submit sends without asking): the models' own
+    // check of every answer against your facts (verifyQueue / the check inside reachedReview) is the gate.
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const sentToday = await JobApplication.countDocuments({ owner: app.owner, appliedAt: { $gte: today } });
     if (sentToday >= DAILY_SUBMITS) b.push(`Daily limit of ${DAILY_SUBMITS} reached.`);
@@ -282,7 +283,7 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
  * The worker reached the final review page with everything filled. -> { action: "submit" | "wait_approval" | "needs_input", hash, blockers }
  * The worker submits only on "submit"; otherwise it waits (assisted) or stops (needs_input).
  */
-async function reachedReview(owner, id, worker, { fields = [], answerBlockers = [], missingRequired = [], validationErrors = [], resumeUploaded = false, resumeSha = "", pendingQuestions = [], settings }) {
+async function reachedReview(owner, id, worker, { fields = [], answerBlockers = [], missingRequired = [], validationErrors = [], resumeUploaded = false, resumeSha = "", pendingQuestions = [], settings, waitMs = 0 }) {
     const app = await leased(owner, id, worker);
     const hash = reviewHash({ fields, resumeSha });
     // What each reviewed answer was (label and hashed value): the same list is the same form, even when the page gave a field a new
@@ -314,6 +315,28 @@ async function reachedReview(owner, id, worker, { fields = [], answerBlockers = 
         const mine = new Set((app.overrides || []).map((o) => String(o.label || "").replace(/\*/g, "").trim().toLowerCase()));
         const items = fields.filter((f) => f.action === "fill" && f.source !== "user" && String(f.value ?? "").trim() && !mine.has(String(f.label || "").replace(/\*/g, "").trim().toLowerCase())).map((f) => ({ label: String(f.label || "").slice(0, 200), value: String(f.value).slice(0, 300) }));
         const was = app.status;
+        // The tablet keeps the form open (a newer Hub says so): the models check it now and it is sent in this same run, instead of
+        // being filled a second time after hours in the check queue.
+        if (waitMs && items.length) {
+            const profile = require("../linkedin").profileOf(await require("../linkedin").settingsOf(owner));
+            const budget = Math.min(150000, Math.max(20000, waitMs - 40000));
+            let timer;
+            const v = await Promise.race([
+                require("../liBrain").verifyAnswers(items, profile),
+                new Promise((r) => { timer = setTimeout(() => r({ checked: false, bad: [] }), budget); })
+            ]).catch(() => ({ checked: false, bad: [] }));
+            clearTimeout(timer);
+            if (v.checked && v.bad.length) {
+                await JobApplication.updateOne({ _id: id }, { $set: { "progress.reviewHash": hash, "progress.verifiedHash": hash, "progress.verifyHash": "" } });
+                await move(owner, id, "needs_input", "system", { from: was, extra: { nextAction: `The models doubt: ${v.bad.slice(0, 3).join("; ").slice(0, 200)}`, "lease.until": null, "lease.worker": "" }, note: `The models doubted ${v.bad.length} answer(s): ${v.bad.join("; ").slice(0, 300)}` });
+                return { action: "needs_input", hash, blockers: v.bad.map((x) => `Doubted: ${x}`) };
+            }
+            if (v.checked) {
+                await JobApplication.updateOne({ _id: id }, { $set: { "progress.reviewHash": hash, "progress.verifiedHash": hash, "progress.autoGrantedHash": hash } });
+                await log(id, "info", "verify", "The models checked every answer: it goes (same run)");
+                return { action: "submit", hash, blockers: [], auto: true };
+            }
+        }
         if (was !== "awaiting_approval") await move(owner, id, "awaiting_approval", "worker", { from: was, extra: { "progress.reviewHash": hash, "approval.approvedAt": null, "approval.approvedHash": "", nextAction: "In the models' check queue" }, note: "Waiting for the models to check every answer" });
         await JobApplication.updateOne({ _id: id }, { $set: { "progress.reviewHash": hash, "progress.verifyHash": hash, "progress.verifyItems": items, "progress.verifyTries": 0 } });
         return { action: "wait_approval", hash, blockers: ["In the models' check queue"] };

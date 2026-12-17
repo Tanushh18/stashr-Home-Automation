@@ -299,7 +299,7 @@ object JobFormRunner {
         suspend fun post(path: String, body: JSONObject): JSONObject {
             moved()
             // /answers waits for the models (the page stays open); slow ones are parked by the server before this gives up.
-            val asking = path == "answers"
+            val asking = path == "answers" || path == "review"
             if (asking) { TabletLock.holdForm(); body.put("waitMs", ANSWER_WAIT_MS) }
             val r = coroutineScope {
                 val alive = launch { while (true) { delay(20_000); moved() } }      // waiting for a model is not a stuck form
