@@ -485,7 +485,9 @@ object JobFormRunner {
             val want0 = norm(value.split(",")[0])
             val partOfPicked = norm(shown).isNotEmpty() && (norm(pickedText).startsWith(norm(value)) || norm(pickedText).startsWith(want0)) && norm(pickedText).contains(norm(shown))
             val meant = norm(shown) == norm(pickedText) && (call("matchOption", value, listOf(pickedText), f.label) as? String) == pickedText
-            val ok = norm(shown) == norm(value) || (norm(shown).contains(norm(value)) && norm(value).length > 2) || partOfPicked || meant || (byModel != null && norm(shown) == norm(pickedText) && norm(pickedText) == norm(byModel!!))
+            // "Other (School Not Listed)" asked, the list's own "0 - Other" tapped: that is the answer.
+            val otherPick = norm(shown) == norm(pickedText) && Regex("other|not listed").containsMatchIn(norm(value)) && Regex("\\bother\\b|not listed").containsMatchIn(norm(pickedText))
+            val ok = otherPick || norm(shown) == norm(value) || (norm(shown).contains(norm(value)) && norm(value).length > 2) || partOfPicked || meant || (byModel != null && norm(shown) == norm(pickedText) && norm(pickedText) == norm(byModel!!))
             return R(ok, shown, if (ok) "" else "the dropdown shows \"$shown\"")
         }
 
