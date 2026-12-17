@@ -310,6 +310,11 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         try { r = await withinBudget(bf, { profile, bank, complete, consensus: true, job, stories: true }, deadline, longWait); }
         catch (e) { r = { skip: true, discard: true, reason: `Answer model failed: ${e.message}` }; }
         if (category === "legal" && r && !r.skip && !BANK_SOURCES.has(r.source)) r = { skip: true, discard: true, reason: "Legal declarations are answered only from your own saved answers." };
+        // A saved answer written for a text box ("I will move to Berlin at my own cost") does not fit a Yes / No button field of the same name:
+        // the saved answer is not used there; the models read the question against the options instead of the form waiting for you in a loop.
+        if (r && !r.skip && r.answer != null && (f.options || []).length && BANK_SOURCES.has(r.source) && !fitOptions(String(fitDate(r.answer, f)), f).ok) {
+            try { const again = await withinBudget(bf, { profile, bank: [], complete, consensus: true, job, stories: true }, deadline, longWait); if (again && !again.skip && again.answer != null) r = again; } catch { /* the first answer stands */ }
+        }
         if (r && !r.skip && r.answer !== undefined && r.answer !== null) {
             // The field's own option text ("1" → "0-1 years", "B.Tech" → "Bachelor's Degree"); no option meaning it → it goes to you.
             const fit = fitOptions(String(fitDate(r.answer, f)), f);
