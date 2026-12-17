@@ -50,6 +50,8 @@ const liSettingsSchema = new mongoose.Schema({
     searchStats: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },   // per search: { zero: runs in a row with nothing new in line, at }
     avoid: { type: [String], default: () => ["senior", "sr.", "lead", "principal", "manager", "director", "architect", "head of", "staff", "vp", "mid-senior", "mid level", "mid-level", "team lead", "tech lead"] },
     profile: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },   // facts that answer questions (liSeed.DEFAULT_PROFILE merged with yours)
+    testAt: { type: Date, default: null },                // the applicant's "test the LinkedIn flow" run (filled, never sent)
+    testRole: { type: String, default: "" }, testCount: { type: Number, default: 1 },
     nextAt: { type: Date, default: null },                // no new application before this (the random gap)
     lastSearchAt: { type: Date, default: null },
     applyPausedUntil: { type: Date, default: null },      // no application is started before this; the queues are still filled

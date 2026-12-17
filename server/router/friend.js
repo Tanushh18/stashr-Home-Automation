@@ -151,7 +151,8 @@ async function view(owner) {
         roles: (s.searches || []).filter((x) => x.on !== false).map((x) => x.keywords),
         suggestedRoles: profile.suggestedRoles || [],
         settings: { enabled: s.enabled, from: s.from, to: s.to, dailyLimit: s.dailyLimit, lastStatus: s.lastStatus || "" },
-        tablet: tablet ? { name: tablet.name, online: home.isOnline(tablet, Date.now()) } : null
+        tablet: tablet ? { name: tablet.name, online: home.isOnline(tablet, Date.now()) } : null,
+        test: await require("../utils/linkedin").testView(owner)
     };
 }
 
@@ -382,6 +383,28 @@ router.get("/friend/apk", async (_req, res) => {
         res.redirect(302, `https://github.com/${process.env.STASHR_UPDATE_REPOSITORY || "Tanushh18/stashr-Home-Automation"}/releases/download/${encodeURIComponent(r.tagName)}/stashr-hub-friend.apk`);
     } catch (e) { fail(res, e, "The app is not available yet."); }
 });
+
+/** Test the LinkedIn apply flow: one opening is found and its form filled to the end, never sent. */
+router.post("/friend/test-linkedin", writeLimiter, small, auth, ownData, async (req, res) => {
+    try { res.json(await tenant.as(req.account.username, () => require("../utils/linkedin").testRun(req.account._id, (req.body || {}).count))); }
+    catch (e) { fail(res, e, "Could not start the test."); }
+});
+
+/** The same test from his app (the tablet's own token). POST starts it, GET tells how it went. */
+const testOfTablet = (start) => async (req, res) => {
+    try {
+        const m = /^Bearer (sh_[a-f0-9]{48})$/.exec(req.headers.authorization || "");
+        const flag = m && await flagOfTablet(m[1]);
+        if (!flag) return res.status(401).json({ error: "Bad device token." });
+        await tenant.as(flag, async () => {
+            const d = await HomeDevice.findOne({ tokenHash: home.hashToken(m[1]) }).select("owner").lean();
+            const li = require("../utils/linkedin");
+            res.json(start ? await li.testRun(d.owner, (req.body || {}).count) : { test: await li.testView(d.owner) });
+        });
+    } catch (e) { fail(res, e, "Could not run the test."); }
+};
+router.post("/home/agent/friend/test", writeLimiter, small, testOfTablet(true));
+router.get("/home/agent/friend/test", testOfTablet(false));
 
 /** The two numbers his app shows. */
 router.get("/home/agent/friend/counts", async (req, res) => {

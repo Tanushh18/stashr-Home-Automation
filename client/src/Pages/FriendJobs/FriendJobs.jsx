@@ -97,10 +97,14 @@ export default function FriendJobs() {
   const [values, setValues] = useState({});
   const [role, setRole] = useState("");
   const [code, setCode] = useState("");
+  const [testCount, setTestCount] = useState(1);
 
   const show = useCallback((d) => { setMe(d); if (d.basics) setValues(Object.fromEntries(d.basics.map((b) => [b.key, b.value === true ? "yes" : b.value === false ? "no" : b.value]))); }, []);
   const load = useCallback(() => call("me").then(show).catch((e) => { if (e.status === 401) { sessionStorage.removeItem(KEY); setSignedIn(false); } else setMsg(e.message); }), [show]);
   useEffect(() => { if (signedIn) load(); }, [signedIn, load]);
+  // While the LinkedIn test runs the page follows it.
+  const testing = Boolean(me && me.test && me.test.running);
+  useEffect(() => { if (!testing) return undefined; const t = setInterval(load, 8000); return () => clearInterval(t); }, [testing, load]);
   const act = async (path, body, done) => {
     setMsg("Working…");
     try { const d = await call(path, body); if (d.counts) show(d); setMsg(done || "Saved."); return d; } catch (e) { setMsg(e.message); return null; }
@@ -226,6 +230,21 @@ export default function FriendJobs() {
         <p>{me.tablet ? `${me.tablet.name}: ${me.tablet.online ? "online" : "offline"}` : "No tablet linked yet."} <a href="/hub/friends/install">Get the app</a></p>
         <button onClick={async () => { const d = await act("pair-code", {}, "Code made."); if (d) setCode(d.code); }}>Make a code</button>
         {code ? <p className="fj-code">{code}</p> : null}
+      </section>
+
+      <section>
+        <h2>Test LinkedIn apply</h2>
+        <p>The tablet opens LinkedIn, finds one opening for your first role and fills its form to the end. Nothing is sent.</p>
+        <label>How many applications to fill{" "}
+          <select value={testCount} onChange={(e) => setTestCount(Number(e.target.value))}>{[1, 3, 5, 10].map((n) => <option key={n} value={n}>{n}</option>)}</select>
+        </label>{" "}
+        <button disabled={testing} onClick={async () => { const d = await act("test-linkedin", { count: testCount }, "The test started on your tablet."); if (d) load(); }}>{testing ? "Test running…" : "Test LinkedIn apply"}</button>
+        {me.test ? (
+          <div>
+            <p><b>{me.test.running ? "Running" : me.test.finished ? (me.test.ok ? "Done" : "Finished: no form was filled") : "No answer from the tablet"}</b> · filled {me.test.filled} of {me.test.asked}, failed {me.test.failed} · {Math.floor(me.test.seconds / 60)} min {me.test.seconds % 60} s{me.test.perApp ? ` · about ${me.test.perApp} s each` : ""}</p>
+            <pre className="fj-log">{(me.test.lines || []).map((l) => `${new Date(l.at).toLocaleTimeString()}  ${l.text}`).join("\n")}</pre>
+          </div>
+        ) : null}
       </section>
 
       <section>

@@ -22,3 +22,5 @@
 .fj .fj-switch input:checked { background: #2f9e5b; } .fj .fj-switch input:checked::after { left: 27px; }
 .fj .fj-json { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; } .fj .fj-json textarea { font-family: monospace; font-size: 12px; width: 100%; }
 .fj .fj-multi { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; } .fj .fj-multi input { width: auto; }
+
+.fj-log { white-space: pre-wrap; font-size: 12px; max-height: 260px; overflow: auto; background: rgba(127,127,127,.12); padding: 8px; border-radius: 6px; }

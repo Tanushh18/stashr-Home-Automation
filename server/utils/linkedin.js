@@ -755,7 +755,7 @@ async function outcome(owner, { jobId, message = "", submit = true } = {}, now =
     if (/^applied:/.test(message)) {
         const local = automation.localParts(now, s.timezone);
         const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: "applied" });
-        const gap = browseGap(windowRemainingMinutes(s, local.minutes), (Number(s.dailyLimit) || 15) - done, s.gapMin);
+        const gap = browseGap(windowRemainingMinutes(s, local.minutes), (Number(s.dailyLimit) || 15) - done, s.gapMin, Math.random, s.gapMax);
         await LiSettings.updateOne({ owner }, { $set: { nextAt: new Date(now + gap * 60000) } });
     }
     return true;
@@ -763,9 +763,57 @@ async function outcome(owner, { jobId, message = "", submit = true } = {}, now =
 
 /** Minutes to the next application: the time left shared over the applications left, then 50% to 150% of that at random, so no two
  *  gaps are alike. At least gapMin (1); no upper limit, so a few applications spread over the whole window. */
-function browseGap(minutesLeft, applicationsLeft, gapMin = 1, random = Math.random) {
-    const share = Math.max(0, minutesLeft) / Math.max(1, applicationsLeft);
-    return Math.max(Math.max(1, Number(gapMin) || 1), share * (0.5 + random()));
+function browseGap(minutesLeft, applicationsLeft, gapMin = 1, random = Math.random, gapMax = 0) {
+    // The gap you set (gapMin..gapMax, random), not the whole window shared over the limit (that made 6 to 20 minutes between
+    // applications: 12 in 4 hours, 17 Dec 2026).
+    const lo = Math.max(1, Number(gapMin) || 1), hi = Math.max(lo, Number(gapMax) || lo);
+    return lo + random() * (hi - lo);
+}
+
+/**
+ * A test of the whole LinkedIn apply flow (for an applicant's page and app): the tablet searches the first role, opens an opening that
+ * fits, and fills its Easy Apply form to the end WITHOUT sending it. -> { queued } or throws a message for the person.
+ */
+async function testRun(owner, count = 1, now = now0()) {
+    const s = await settingsOf(owner);
+    const tablet = await tabletOf(owner, now);
+    if (!tablet) { const e = new Error("Your tablet is not online. Open Stashr Hub on it and try again."); e.status = 409; throw e; }
+    if (tabletBusy(tablet, now)) { const e = new Error("The tablet is busy right now. Try again in a few minutes."); e.status = 409; throw e; }
+    // One search run fills one application; the roles take turns, as in real applying.
+    const want = Math.max(1, Math.min(10, Math.floor(Number(count)) || 1));
+    const roles = await searchesFor(owner, s);
+    let queued = 0, first = "";
+    for (let i = 0; i < want; i++) {
+        const pick = roles.length ? roles[i % roles.length] : { keywords: "software engineer", location: "India" };
+        const entry = await automation.queue(tablet, "li_search", { keywords: pick.keywords, location: pick.location || "India", window: "week", browse: true, submit: false, easyOnly: true });
+        if (!entry) break;
+        queued++; first = first || pick.keywords;
+    }
+    if (!queued) { const e = new Error("The tablet's queue is full. Try again in a minute."); e.status = 409; throw e; }
+    await LiSettings.updateOne({ owner }, { $set: { testAt: new Date(now), testRole: first, testCount: queued } });
+    await runLog(owner, null, "test", `Test started: ${queued} application${queued > 1 ? "s" : ""} to fill, none sent`, null);
+    return { queued, role: first };
+}
+
+const TEST_STEPS = { test: 1, opened: 1, easy_apply: 1, page: 1, next: 1, result: 1, search_result: 1, submitting: 1 };
+/** What the test did so far, in plain lines. */
+async function testView(owner, now = now0()) {
+    const s = await settingsOf(owner);
+    if (!s.testAt) return null;
+    const at = new Date(s.testAt);
+    const rows = await require("../models/liLog").find({ owner, at: { $gte: at } }).sort({ at: 1 }).limit(300).lean();
+    const lines = rows.filter((r) => TEST_STEPS[r.step]).map((r) => ({ at: r.at, level: r.level, text: String(r.msg || "").replace(/^(RESULT: )/, "").slice(0, 160) }))
+        .filter((l, i, a) => !/^page read:/.test(l.text) && !(i > 0 && a[i - 1].text === l.text)).slice(-30);
+    const asked = Math.max(1, Number(s.testCount) || 1);
+    const ran = rows.filter((r) => r.step === "search_result").length;
+    const results = rows.filter((r) => r.step === "result" && r.src === "server");
+    const filled = results.filter((r) => /^(ready|applied)/i.test(String(r.msg || ""))).length;
+    const failed = results.filter((r) => /^failed/i.test(String(r.msg || ""))).length;
+    const finished = ran >= asked;
+    const running = !finished && now - at.getTime() < Math.min(60, 10 * asked) * 60000;
+    const end = running || !rows.length ? now : new Date(rows[rows.length - 1].at).getTime();
+    const seconds = Math.max(0, Math.round((end - at.getTime()) / 1000));
+    return { at, role: s.testRole || "", asked, filled, failed, seconds, perApp: filled ? Math.round(seconds / filled) : null, running, finished, ok: finished ? filled > 0 : null, lines };
 }
 
 /** Sends the tablet to search the next role and apply to what matches. */
@@ -1464,4 +1512,4 @@ async function statusText(owner) {
     return lines.join("\n");
 }
 
-module.exports = { browseGap, consider, outcome, jdYears, serverFill, whatsappInLine, splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, dailyPaceBehind, dailyPaceGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, askNext, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };
+module.exports = { testRun, testView, browseGap, consider, outcome, jdYears, serverFill, whatsappInLine, splitSearches, isCombined, searchToFind, cleanJobUrl, tabletTrouble, QUICK_BUDGET, windowFor, LOW_LINE, LOW_LINE_SEARCH_MS, MIN_FRUITFUL_RESULTS, MIN_GOOD_QUEUE, GOOD_MATCH_SCORE, clearQuestionMessage, schedulePendingQuestionSweep, autoResolvePendingQuestions, pickSearch, searchKey, placeOf, expMinOf, postedAtOf, recencyTier, rankJobsForApply, tabletOf, whatsappDueSoon, runLog, tabletLog, logSummary, exportTraining, setFacts, factValue, statusText, settingsOf, profileOf, scoreJob, tabletBusy, inWindow, gapMs, windowRemainingMinutes, nextApplicationGapMs, dailyPaceBehind, dailyPaceGapMs, tickOwner, tickAll, searchNow, saveFound, answerPage, tabletEvent, onAck, askInTelegram, askNext, answerFromTelegram, learn, releaseAnswered, keyOf, TABLET_TYPES };

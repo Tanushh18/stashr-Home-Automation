@@ -342,7 +342,7 @@ object LinkedInRunner {
             for (f in LiScreen.fields()) {
                 val old = map[f.label]
                 if (old == null) {
-                    map[f.label] = if (f.kind == "select" && f.options.isEmpty()) LiScreen.Field(f.label, f.kind, readDropdown(f.node), f.required, f.value, f.node) else f
+                    map[f.label] = if (f.kind == "select" && f.options.isEmpty()) LiScreen.Field(f.label, f.kind, readDropdown(f.node, Regex("universit|school|college|institut|degree|field of study|qualification", RegexOption.IGNORE_CASE).containsMatchIn(f.label)), f.required, f.value, f.node) else f
                     grew = true
                 } else if (f.options.any { it !in old.options }) {
                     map[f.label] = LiScreen.Field(old.label, old.kind, (old.options + f.options).distinct(), old.required, old.value.ifEmpty { f.value }, old.node)
@@ -411,10 +411,12 @@ object LinkedInRunner {
                 for ((f, answer) in todo.toList()) {
                     val here = visible.firstOrNull { it.label == f.label } ?: visible.firstOrNull { LiScreen.sameLabel(it.label, f.label) } ?: continue
                     matched.add(f.label)
+                    tappedExact = false
                     setField(f, answer, page, here)
                     delay(humanPause())
                     val now = LiScreen.fields().let { v -> v.firstOrNull { it.label == f.label } ?: v.firstOrNull { LiScreen.sameLabel(it.label, f.label) } }
-                    if (now == null || done(f, answer, now.value)) todo.remove(Pair(f, answer))
+                    // A dropdown whose box does not show the chosen value back (it reads as the question itself): the tap on the exact option counts.
+                    if (now == null || done(f, answer, now.value) || (f.kind == "select" && tappedExact && now.value.isBlank())) todo.remove(Pair(f, answer))
                     else lw("did not stick: ${f.label.take(40)}→$answer (now “${now.value}”)" + if (f.kind == "select") " | ${LiScreen.describe(now.node)}" else "")
                 }
                 if (todo.isEmpty() || !LiScreen.scrollDownChecked()) break
@@ -436,6 +438,8 @@ object LinkedInRunner {
     private fun humanPause(): Long = 400L + (Math.random() * 800).toLong()
 
     /** Puts one answer into one question (found again on screen first). */
+    /** The last dropdown answer was tapped in the list exactly as asked (the box itself may not show the value back). */
+    @Volatile private var tappedExact = false
     private suspend fun setField(f: LiScreen.Field, answer: String, page: String, onScreen: LiScreen.Field? = null) {
         val fresh = onScreen ?: locate(f.label, if (f.kind == "choice") answer else null)
             ?: throw Stop("failed: Could not find “${f.label.take(60)}” on $page again")
@@ -488,6 +492,7 @@ object LinkedInRunner {
                     if (!scrollList()) break
                     opt = find()
                 }
+                tappedExact = opt != null
                 if (opt == null && !Regex("^(yes|no)$", RegexOption.IGNORE_CASE).matches(answer))
                     opt = LiScreen.everything().firstOrNull { it.isVisibleToUser && Regex("^others?\\b.*|.*not listed.*", RegexOption.IGNORE_CASE).matches(LiScreen.txt(it)) }
                 if (opt != null) LiScreen.press(opt) else LiScreen.svc()?.back()
@@ -522,7 +527,7 @@ object LinkedInRunner {
     }
 
     /** Opens a dropdown, reads its options, closes it. */
-    private suspend fun readDropdown(node: AccessibilityNodeInfo): List<String> {
+    private suspend fun readDropdown(node: AccessibilityNodeInfo, full: Boolean = false): List<String> {
         val before = LiScreen.everything().map { LiScreen.txt(it) }.toSet()
         LiScreen.press(node); delay(1_200)
         // Long lists (schools) show a few at a time: scrolled to the end, so "Other" and the rest are offered too.
@@ -530,7 +535,7 @@ object LinkedInRunner {
         for (pass in 0 until 60) {
             checkYield()
             opts.addAll(LiScreen.everything().filter { it.isVisibleToUser }.map { LiScreen.txt(it) }.filter { it.isNotEmpty() && it !in before && !it.equals("Select an option", true) })
-            if (opts.size >= 500 || !scrollList()) break
+            if (!full || opts.size >= 500 || !scrollList()) break
         }
         LiScreen.svc()?.back(); delay(700)
         return opts.take(500)

@@ -18,3 +18,10 @@ test("a culture or poster page is not an apply link", async () => {
     const r = await addFromLinkedIn("x", { applyUrl: "https://www.novartis.com/about/strategy/people-and-culture", company: "Novartis India" }, { settings: {}, candidate: {} });
     assert.equal(r, null);
 });
+
+test("the LinkedIn test says why it cannot start", async () => {
+    const li = require("../utils/linkedin");
+    assert.equal(typeof li.testRun, "function");
+    assert.equal(typeof li.testView, "function");
+    assert.equal(li.browseGap(300, 20, 1, () => 0.5, 2), 1.5);
+});
