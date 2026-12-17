@@ -131,7 +131,7 @@ function acceptTailoring(source, job, out) {
  * buildFor, then the model (Groq first, local second) picks the summary wording, skill order and project order for this posting.
  * Whatever it returns is checked against your resume (acceptTailoring); anything untrue is dropped and the rule-based choice stays.
  */
-async function buildForAI(source, job = {}, { run = null } = {}) {
+async function buildForAI(source, job = {}, { run = null, chain = ["groq", "local"] } = {}) {
     const base = buildFor(source, job);
     try {
         const call = run || require("./aiOrchestrator").run;
@@ -141,7 +141,7 @@ async function buildForAI(source, job = {}, { run = null } = {}) {
             input: `Candidate facts (trusted): ${JSON.stringify(facts)}\nJob title: ${job.title || ""}\nCompany: ${job.company || ""}`,
             untrusted: String(job.description || "").slice(0, 6000) || `${job.title || ""} at ${job.company || ""}`,
             validate: (d) => (d && (typeof d.summary === "string" || d.skills || d.projects) ? true : "no tailoring"),
-            chain: ["groq", "local"]
+            chain
         });
         if (!r.ok) return { ...base, ai: false };
         const ok = acceptTailoring(source, job, r.data);

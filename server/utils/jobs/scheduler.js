@@ -130,6 +130,8 @@ async function tickOnce(now) {
         for (const s of accounts) {
             // Top up the company line to its full available capacity before dispatching the next application.
             try { await tablet.importLinkedIn(s.owner, s, now); await autoQueue(s.owner, s, now); } catch (e) { console.log("[jobs] company queue top-up failed:", e.message); }
+            // Resumes written while the forms wait in line (a model never holds a submission): not awaited.
+            require("./resumePrep").prewarm(s.owner).catch((e) => console.log("[jobs] resume prewarm:", e.message));
             try { const r = await tablet.dispatch(s.owner, s, now); if (r.sent) out.sentToTablet = (out.sentToTablet || 0) + 1; } catch (e) { console.log("[jobs] tablet dispatch failed:", e.message); }
             try { out.followUps = (out.followUps || 0) + await emailLink.followUps(s.owner, now); } catch (e) { console.log("[jobs] follow-ups failed:", e.message); }
             try { await apps.dropUnwanted(s.owner, s, now); } catch (e) { console.log("[jobs] removing unwanted ones:", e.message); }

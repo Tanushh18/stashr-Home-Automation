@@ -69,22 +69,12 @@ async function workerResume(owner, id) {
  */
 async function resumeForApp(owner, a) {
     try {
-        const have = await GeneratedResume.findOne({ owner, application: a._id }).select("+data fileName mime sha256 size kind").lean();
-        if (have) return { ...have, data: bytesOf(have.data) };
-        const s = await discovery.settingsOf(owner);
-        if (!s.resumeSource || !s.resumeSource.name) throw Object.assign(new Error("no source"), { quiet: true });
-        const p = a.posting ? await JobPosting.findById(a.posting).select("description location country").lean() : null;
-        const job = { title: a.title, company: a.company, location: (p && p.location) || a.location || "", description: (p && p.description) || "" };
-        // One resume for every company; only the headline at the top follows the posting's role (rules, no model: instant, no Groq).
-        const built = resumeBuilder.buildFor(s.resumeSource, job);
-        const data = await resumeBuilder.renderPdf(built.resume);
-        const doc = await GeneratedResume.findOneAndUpdate({ owner, application: a._id }, { $setOnInsert: { owner, application: a._id, company: a.company, title: a.title, category: built.category, matched: built.matched, fileName: resumeBuilder.fileNameFor(built.resume, { company: a.company }), mime: "application/pdf", kind: "pdf", size: data.length, sha256: fileSha(data), data, latex: resumeBuilder.renderLatex(built.resume) } }, { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }).select("+data fileName mime sha256 size kind").lean();
-        await JobApplication.updateOne({ _id: a._id, owner }, { $set: { generatedResume: doc._id, resumeFileName: doc.fileName } });
-        return { ...doc, data: bytesOf(doc.data) };
+        const r = await require("../utils/jobs/resumePrep").forFill(owner, a);
+        if (r) return r;
     } catch (e) {
         if (!e.quiet) console.warn(`[jobs] tailored resume failed for ${a._id}: ${e.message}`);
-        return a.resume ? workerResume(owner, a.resume) : null;
     }
+    return a.resume ? workerResume(owner, a.resume) : null;
 }
 const li = require("../utils/linkedin");
 const brain = require("../utils/liBrain");
