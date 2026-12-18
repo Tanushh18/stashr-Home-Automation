@@ -1,8 +1,10 @@
 /**
- * Who has the tablet: Naukri, company forms and LinkedIn Easy Apply take turns, one turn each, in the order of who waited longest.
- * A system with nothing to do (off, outside its hours, limit reached, in its gap, no form waiting) is left out and does not hold a turn.
- * Stuck-safe: a system that was picked and did not start within 5 minutes is passed over for the next one.
- * Each system asks mine(owner, "naukri" | "company" | "easy") before it takes the tablet.
+ * Who has the tablet. Each system has its own hours (its slot). In a slot the system takes the tablet; two systems whose slots overlap
+ * take turns, the one that waited longest first. When the systems in their slot have no work (off, limit reached, in a gap, resting
+ * because its last searches found nothing good, no form waiting), another system whose slot is closed may run instead, so the tablet
+ * never idles. WhatsApp's hours are kept free of all of them.
+ * Stuck-safe: a system picked and not started within 5 minutes is passed over. Each system asks mine() before it takes the tablet,
+ * and grantedOutside() when its own hours are closed.
  */
 const LiJob = require("../models/liJob");
 
@@ -15,45 +17,56 @@ async function easyState(owner, now) {
     const li = require("./linkedin");
     const s = await li.settingsOf(owner);
     if (!s.enabled) return null;
+    if (s.dryUntil && ms(s.dryUntil) > now) return null;
     const local = require("./homeAutomation").localParts(now, s.timezone);
-    if (!li.inWindow(s, local.minutes)) return null;
     if (s.nextAt && ms(s.nextAt) > now) return null;
     const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: "applied" });
     if (done >= (Number(s.dailyLimit) || 30)) return null;
     const lastJob = await LiJob.findOne({ owner, platform: { $ne: "naukri" }, status: { $in: ["applied", "applying"] } }).sort({ updatedAt: -1 }).select("updatedAt").lean();
-    return { last: Math.max(ms(s.lastSearchAt), ms(lastJob && lastJob.updatedAt)) };
+    return { last: Math.max(ms(s.lastSearchAt), ms(lastJob && lastJob.updatedAt)), inSlot: li.inWindow(s, local.minutes) };
 }
 
-async function companyState(owner) {
+async function companyState(owner, now) {
     const jt = require("./jobs/tablet");
-    if (!await jt.formsWaiting(owner)) return null;
+    if (!await jt.formsWaiting(owner, { anyHour: true })) return null;
     const JobApplication = require("../models/jobApplication");
     const last = await JobApplication.findOne({ owner, tabletSentAt: { $ne: null } }).sort({ tabletSentAt: -1 }).select("tabletSentAt").lean();
-    return { last: ms(last && last.tabletSentAt) };
+    const c = await jt.companyState(owner, now);
+    return { last: ms(last && last.tabletSentAt), inSlot: c.open };
 }
 
-async function naukriState(owner, now) {
-    const nk = require("./naukri");
-    const r = await nk.canRun(owner, now);
-    return r ? { last: r.last } : null;
+async function whatsappHours(owner, now) {
+    const wa = await require("./waSender").settingsOf(owner);
+    const local = require("./homeAutomation").localParts(now, wa.timezone);
+    return Boolean(wa.from && wa.to && require("./linkedin").inWindow({ from: wa.from, to: wa.to }, local.minutes));
 }
 
-/** -> "naukri" | "company" | "easy" | null (nobody has work). */
+/** -> { who: "naukri" | "company" | "easy" | null, fallback: true when that system's own hours are closed }. */
 async function whoseTurn(owner, now = Date.now()) {
-    const [naukri, company, easy] = await Promise.all([naukriState(owner, now), companyState(owner), easyState(owner, now)]);
-    const all = [["naukri", naukri], ["company", company], ["easy", easy]].filter(([, v]) => v).sort((a, b) => a[1].last - b[1].last).map(([k]) => k);
-    if (!all.length) { picked.delete(String(owner)); return null; }
-    const key = String(owner), prev = picked.get(key);
-    let pick = all[0];
-    if (prev && prev.who === pick && now - prev.since > STUCK_MS && all.length > 1) pick = all[1];
-    if (!prev || prev.who !== pick) picked.set(key, { who: pick, since: now });
-    return pick;
+    if (await whatsappHours(owner, now)) return { who: null, fallback: false };
+    const [naukri, company, easy] = await Promise.all([require("./naukri").canRun(owner, now), companyState(owner, now), easyState(owner, now)]);
+    const all = [["naukri", naukri], ["company", company], ["easy", easy]].filter(([, v]) => v);
+    const key = String(owner);
+    if (!all.length) { picked.delete(key); return { who: null, fallback: false }; }
+    const inSlot = all.filter(([, v]) => v.inSlot);
+    const pool = (inSlot.length ? inSlot : all).sort((a, b) => a[1].last - b[1].last);
+    const prev = picked.get(key);
+    let pick = pool[0];
+    if (prev && prev.who === pick[0] && now - prev.since > STUCK_MS && pool.length > 1) pick = pool[1];
+    if (!prev || prev.who !== pick[0]) picked.set(key, { who: pick[0], since: now });
+    return { who: pick[0], fallback: !pick[1].inSlot };
 }
 
-/** May this system use the tablet now? True when it is its turn, or when nobody else has work. */
+/** May this system use the tablet now? True when it is its turn, or when nobody has work. */
 async function mine(owner, who, now = Date.now()) {
-    try { const t = await whoseTurn(owner, now); return !t || t === who; }
+    try { const t = await whoseTurn(owner, now); return !t.who || t.who === who; }
     catch (e) { console.log("[turns] failed:", e.message); return true; }
 }
 
-module.exports = { whoseTurn, mine };
+/** Its own hours are closed, but the systems in theirs have nothing good to do: this one goes. */
+async function grantedOutside(owner, who, now = Date.now()) {
+    try { const t = await whoseTurn(owner, now); return t.who === who && t.fallback; }
+    catch { return false; }
+}
+
+module.exports = { whoseTurn, mine, grantedOutside };

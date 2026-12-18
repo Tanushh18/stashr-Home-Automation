@@ -17,18 +17,22 @@ function clash(windows) {
     }
     return "";
 }
-/** The saved hours, with `change` ({ easy | company | whatsapp: { from?, to? } }) laid over them: the clash they would make, or "". */
+/**
+ * The saved hours, with `change` ({ easy | company | naukri | whatsapp: { from?, to? } }) laid over them: the clash they would make, or "".
+ * Easy Apply, company forms and Naukri share the day and take turns (utils/turns.js), so they may overlap each other; only WhatsApp's
+ * hours stay free of the others.
+ */
 async function clashAfter(owner, change) {
-    const [li, co, wa] = await Promise.all([
+    const [li, co, nk, wa] = await Promise.all([
         require("../models/liSettings").findOne({ owner }).select("from to").lean(),
         require("../models/jobAutopilotSettings").findOne({ owner }).select("companyFrom companyTo").lean(),
+        require("../models/nkSettings").findOne({ owner }).select("from to").lean(),
         require("./waSender").settingsOf(owner)
     ]);
     const given = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v));
-    return clash([
-        { name: "Easy Apply", from: (li || {}).from || "09:30", to: (li || {}).to || "21:30", ...given(change.easy) },
-        { name: "Company forms", from: (co || {}).companyFrom || "", to: (co || {}).companyTo || "", ...given(change.company) },
-        { name: "WhatsApp", from: wa.from, to: wa.to, ...given(change.whatsapp) }
-    ]);
+    const whatsapp = { name: "WhatsApp", from: wa.from, to: wa.to, ...given(change.whatsapp) };
+    return clash([{ name: "Easy Apply", from: (li || {}).from || "09:30", to: (li || {}).to || "21:30", ...given(change.easy) }, whatsapp])
+        || clash([{ name: "Company forms", from: (co || {}).companyFrom || "", to: (co || {}).companyTo || "", ...given(change.company) }, whatsapp])
+        || clash([{ name: "Naukri", from: (nk || {}).from || "", to: (nk || {}).to || "", ...given(change.naukri) }, whatsapp]);
 }
 module.exports = { clash, clashAfter };

@@ -54,6 +54,8 @@ const liSettingsSchema = new mongoose.Schema({
     testRole: { type: String, default: "" }, testCount: { type: Number, default: 1 },
     nextAt: { type: Date, default: null },                // no new application before this (the random gap)
     lastSearchAt: { type: Date, default: null },
+    dryUntil: { type: Date, default: null },                // its last searches found nothing good: it rests until then and the other systems get the tablet
+    emptyRuns: { type: Number, default: 0 },
     applyPausedUntil: { type: Date, default: null },      // no application is started before this; the queues are still filled
     tabletSearch: { type: Boolean, default: true },       // false: the tablet never searches just to fill the queue (the server does)
     easyBrowse: { type: Boolean, default: false },        // Easy Apply without a queue: the tablet searches a role and applies to each matching opening there and then

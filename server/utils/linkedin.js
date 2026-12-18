@@ -459,7 +459,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
         return r.searching ? r : { idle: "applying is paused" };
     }
     // Outside your hours the tablet is left alone: no applying and no searching ("Search now" on the website still searches).
-    if (!inWindow(s, local.minutes)) {
+    if (!inWindow(s, local.minutes) && !await require("./turns").grantedOutside(owner, "easy", now)) {
         // Company hours with a thin company line (the boards had nothing new): a LinkedIn company-site card is opened for its
         // apply link, so company applying goes on. Nothing is sent on LinkedIn (submit false).
         const card = await companyCardStep(owner, s, now);
@@ -1162,6 +1162,16 @@ async function tabletEvent(owner, jobId, { step, note } = {}) {
 /** A failure that is the tablet's, not the job's: LinkedIn's search did not open, nothing was on screen, the run timed out. Pure. */
 const tabletTrouble = (msg) => /did not open|\(screen:\s*\)|^failed: Took too long/i.test(String(msg || ""));
 
+/** Two searches in a row that brought nothing good (no job applied to, none worth applying to in line): Easy Apply rests 25 minutes and the other systems get the tablet. */
+async function noteEasySearch(owner, cmd, now) {
+    const s = await settingsOf(owner);
+    const since = new Date(new Date(cmd.sentAt || cmd.createdAt || now).getTime() - 60000);
+    const minScore = Math.max(0.35, Number(s.minScore) || 0.35);
+    const good = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, updatedAt: { $gte: since }, $or: [{ status: "applied" }, { status: { $in: ["found", "queued"] }, score: { $gte: minScore } }] });
+    const empty = good ? 0 : (Number(s.emptyRuns) || 0) + 1;
+    await LiSettings.updateOne({ owner }, { $set: empty >= 2 ? { emptyRuns: 0, dryUntil: new Date(now + 25 * 60000) } : { emptyRuns: empty } });
+}
+
 async function onAck(device, ack, now = now0()) {
     const cmd = (device.commands || []).find((c) => c.id === ack.id && ["li_apply", "li_search", "nk_apply", "nk_search"].includes(c.type));
     if (!cmd) return null;
@@ -1174,6 +1184,7 @@ async function onAck(device, ack, now = now0()) {
             await runLog(device.owner, null, "search_result", `${cmd.type === "nk_search" ? "Naukri" : "LinkedIn"} search${kw} on the tablet: ${ack.ok ? "" : "FAILED: "}${msg.slice(0, 400)}`, { ok: Boolean(ack.ok) }, ack.ok ? "info" : "warn");
         }
         if (cmd.type === "nk_search" && cmd.args && cmd.args.browse) await require("./naukri").noteBrowse(device.owner, msg, ack.ok, now);
+        if (cmd.type === "li_search") await noteEasySearch(device.owner, cmd, now);
         return { search: msg };
     }
     // Once per command: the tablet repeats its recent answers with every report, and each repeat had sent "Applied" to

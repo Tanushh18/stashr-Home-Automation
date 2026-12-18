@@ -143,6 +143,7 @@ router.get("/linkedin", authenticate, async (req, res) => {
             company: await require("../utils/jobs/tablet").companyState(owner),
             companyCounts,
             settings: { enabled: s.enabled, submit: s.submit, dailyLimit: s.dailyLimit, gapMin: s.gapMin, gapMax: s.gapMax, from: s.from, to: s.to, learnAt: s.learnAt, minScore: s.minScore, searches: s.searches, avoid: s.avoid, nextAt: s.nextAt, lastLearn: s.lastLearn, lastSearchAt: s.lastSearchAt || null, lastStatus: s.lastStatus || "", lastStatusAt: s.lastStatusAt || null },
+            applyAll: { on: Boolean(s.enabled || nk.enabled || (await require("../models/jobAutopilotSettings").findOne({ owner }).select("companyOn").lean() || {}).companyOn) },
             naukri: { enabled: nk.enabled, submit: nk.submit, dailyLimit: nk.dailyLimit, gapMin: nk.gapMin, gapMax: nk.gapMax, from: nk.from, to: nk.to, minScore: nk.minScore, searches: nk.searches, nextAt: nk.nextAt, lastSearchAt: nk.lastSearchAt || null, lastStatus: nk.lastStatus || "", lastStatusAt: nk.lastStatusAt || null, today: nkToday },
             profile: li.profileOf(s),
             // LinkedIn's own numbers (they used to include the Naukri jobs); Naukri's are separate.
@@ -290,10 +291,14 @@ router.put("/naukri/settings", authenticate, async (req, res) => {
     try {
         const b = req.body || {}, set = {};
         for (const k of ["enabled", "submit"]) if (typeof b[k] === "boolean") set[k] = b[k];
-        for (const [k, lo, hi] of [["dailyLimit", 0, 40], ["gapMin", 0, 120], ["gapMax", 0, 240], ["minScore", 0, 1]]) if (b[k] !== undefined && Number.isFinite(Number(b[k]))) set[k] = Math.min(hi, Math.max(lo, Number(b[k])));
+        for (const [k, lo, hi] of [["dailyLimit", 0, 100], ["gapMin", 0, 120], ["gapMax", 0, 240], ["minScore", 0, 1]]) if (b[k] !== undefined && Number.isFinite(Number(b[k]))) set[k] = Math.min(hi, Math.max(lo, Number(b[k])));
         for (const k of ["from", "to"]) if (typeof b[k] === "string" && /^\d{1,2}:\d{2}$/.test(b[k])) set[k] = b[k];
         // One job role per search, as for LinkedIn: a combined "A" OR "B" query is split here.
         if (Array.isArray(b.searches)) set.searches = li.splitSearches(b.searches.slice(0, 60).filter((x) => x && typeof x.keywords === "string" && x.keywords.trim()).map((x) => ({ keywords: x.keywords.trim().slice(0, 600), location: String(x.location || "").trim().slice(0, 80), on: x.on !== false }))).slice(0, 60);
+        if (set.from || set.to) {
+            const why = await require("../utils/dayWindows").clashAfter(req.rootUser._id, { naukri: { from: set.from, to: set.to } });
+            if (why) return res.status(400).json({ error: why });
+        }
         const NkSettings = require("../models/nkSettings");
         const before = await require("../utils/naukri").settingsOf(req.rootUser._id);
         await NkSettings.updateOne({ owner: req.rootUser._id }, { $set: set });
@@ -326,6 +331,35 @@ router.get("/linkedin/logs", authenticate, async (req, res) => {
 });
 router.get("/linkedin/logs/summary", authenticate, async (req, res) => {
     try { res.json(await li.logSummary(req.rootUser._id, Math.min(60, Math.max(1, Number(req.query.days) || 7)))); } catch (e) { fail(res, e, "Could not sum up the log."); }
+});
+
+/**
+ * One switch for all applying: PUT /jobs/apply-all { on }. Off stops Naukri, LinkedIn Easy Apply and company forms at once: nothing new is
+ * sent to the tablet, what waits in the tablet's queue is taken back, and a run in progress applies to nothing more (its next job is refused).
+ * On switches the three back on.
+ */
+const APPLY_COMMANDS = ["nk_search", "nk_apply", "li_search", "li_apply", "job_apply"];
+router.put("/jobs/apply-all", authenticate, writeLimiter, async (req, res) => {
+    try {
+        if (typeof (req.body || {}).on !== "boolean") return res.status(400).json({ error: "Say on: true or false." });
+        const owner = req.rootUser._id, on = req.body.on;
+        await Promise.all([
+            require("../models/liSettings").updateOne({ owner }, { $set: { enabled: on } }),
+            require("../models/nkSettings").updateOne({ owner }, { $set: { enabled: on } }),
+            require("../models/jobAutopilotSettings").updateOne({ owner }, { $set: { companyOn: on } }, { upsert: true })
+        ]);
+        let taken = 0;
+        if (!on) {
+            const HomeDevice = require("../models/homeDevice");
+            for (const d of await HomeDevice.find({ owner, kind: "hub" }).select("commands").lean()) {
+                const n = (d.commands || []).filter((c) => c.status === "pending" && APPLY_COMMANDS.includes(c.type)).length;
+                if (!n) continue;
+                await HomeDevice.updateOne({ _id: d._id }, { $pull: { commands: { status: "pending", type: { $in: APPLY_COMMANDS } } } });
+                taken += n;
+            }
+        }
+        res.json({ ok: true, on, taken });
+    } catch (e) { fail(res, e, "Could not switch applying."); }
 });
 
 // Company career sites: your on/off switch and how many may be sent in a day (1 to 100).

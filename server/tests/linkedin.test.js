@@ -847,7 +847,7 @@ describe("Naukri", () => {
         const jobs = await LiJob.find({ owner, platform: "naukri" }).lean();
         assert.equal(jobs.find((j) => j.company === "Legistify").status, "found");
         assert.equal(jobs.find((j) => j.company === "Bigco").status, "skipped");
-        assert.equal((await li.tickOwner(owner, NOW)).idle, "the other systems' turn");        // Naukri waited longer: LinkedIn gives way
+        assert.equal((await li.tickOwner(owner, NOW)).idle, "searched recently");        // LinkedIn has nothing of its own in line
         const r = await nk.tickOwner(owner, NOW, () => 1); // ask for the longest configured gap; the short window must cap it
         assert.ok(r.applying, JSON.stringify(r));
         const nkSettings = await NkSettings.findOne({ owner }).lean();

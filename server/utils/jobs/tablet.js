@@ -129,9 +129,9 @@ async function easyTurn(owner, now = Date.now()) {
 }
 
 /** Company forms in line or being filled: the tablet is kept for them (reminders still go first). */
-async function formsWaiting(owner) {
+async function formsWaiting(owner, { anyHour = false } = {}) {
     const c = await companyState(owner);
-    if (c.applyOn !== "tablet" || !c.on || !c.room || !c.open) return false;
+    if (c.applyOn !== "tablet" || !c.on || !c.room || (!c.open && !anyHour)) return false;
     return Boolean(await JobApplication.exists({ owner, $or: [
         { status: { $in: ["filling", "submitting"] } },
         { status: "ready_to_apply", attempts: { $lt: apps.MAX_ATTEMPTS } },
@@ -182,7 +182,7 @@ async function dispatchInner(owner, settings, now) {
     if (paused && paused.applyPausedUntil && new Date(paused.applyPausedUntil).getTime() > now) return { idle: "applying is paused" };
     const company = await companyState(owner, now);
     if (!company.on) return { idle: "company applications are switched off" };
-    if (!company.open) return { idle: `outside the company hours ${company.from}–${company.to}` };
+    if (!company.open && !await require("../turns").grantedOutside(owner, "company", now)) return { idle: `outside the company hours ${company.from}–${company.to}` };
     // While you are there to type codes, those jobs go ahead of Easy Apply's turn.
     const helping = settings.assistUntil && new Date(settings.assistUntil).getTime() > now && await JobApplication.exists({ owner, status: "ready_to_apply", waitsForYou: { $ne: "" }, attempts: { $lt: apps.MAX_ATTEMPTS } });
     if (!company.room) return { idle: `today's limit of ${company.limit} company applications is reached` };

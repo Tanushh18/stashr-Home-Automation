@@ -55,7 +55,7 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     }
     if (!s.enabled) return { idle: "off" };
     const local = automation.localParts(now, s.timezone);
-    if (!li.inWindow(s, local.minutes)) return { idle: "outside the time window" };
+    if (!li.inWindow(s, local.minutes) && !await require("./turns").grantedOutside(owner, "naukri", now)) return { idle: "outside the time window" };
     const done = await LiJob.countDocuments({ owner, ...NK, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
     const dailyLimit = Math.max(1, Number(s.dailyLimit) || 15);
     if (done >= dailyLimit) return { idle: "daily limit reached" };
@@ -160,10 +160,9 @@ async function canRun(owner, now = Date.now()) {
     if (s.dryUntil && new Date(s.dryUntil).getTime() > now) return null;
     if (s.nextAt && new Date(s.nextAt).getTime() > now) return null;
     const local = automation.localParts(now, s.timezone);
-    if (!li.inWindow(s, local.minutes)) return null;
     const done = await LiJob.countDocuments({ owner, ...NK, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
     if (done >= Math.max(1, Number(s.dailyLimit) || 15)) return null;
-    return { last: s.lastSearchAt ? new Date(s.lastSearchAt).getTime() : 0 };
+    return { last: s.lastSearchAt ? new Date(s.lastSearchAt).getTime() : 0, inSlot: li.inWindow(s, local.minutes) };
 }
 
 /** Company forms are in line and Naukri had the last turn: the forms go now (Naukri's tick gives way). Stuck-safe like wantsTurn. */
