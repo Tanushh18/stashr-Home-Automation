@@ -217,7 +217,7 @@ object NaukriRunner {
                     if (!click(again)) LiScreen.tap(again)
                     delay(4_000); continue
                 }
-                if (stuck >= 2 && nodes().none { APPLIED.containsMatchIn(text(it)) }) {
+                if (stuck >= (if (nodes().any { text(it).equals("Save", true) }) 2 else 5) && nodes().none { APPLIED.containsMatchIn(text(it)) }) {
                     LiScreen.svc()?.back(); delay(1_200)
                     (nodes().firstOrNull { text(it) == "YES" } ?: nodes().firstOrNull { text(it).equals("Yes", true) && (it.isClickable || clickableAbove(it)) })?.let { click(it) }
                     delay(1_500)
@@ -260,8 +260,11 @@ object NaukriRunner {
                 (it.className?.toString()?.substringAfterLast('.') ?: "") + "|c" + (if (it.isClickable) 1 else 0) + "k" + (if (it.isCheckable) 1 else 0) + "|" + text(it).take(40) + "|" + LiScreen.desc(it).take(30) })
             return false
         }
-        val question = all.filter { it.className?.toString() == "android.widget.TextView" && text(it).length > 8 && text(it).endsWith("?") || (text(it).length > 15 && LiScreen.bounds(it).bottom <= bottom) }
+        val question0 = all.filter { it.className?.toString() == "android.widget.TextView" && text(it).length > 8 && text(it).endsWith("?") || (text(it).length > 15 && LiScreen.bounds(it).bottom <= bottom) }
             .filter { LiScreen.bounds(it).bottom <= bottom && it !in buttons }.maxByOrNull { LiScreen.bounds(it).bottom }?.let { text(it) }.orEmpty()
+        var question = question0
+        // The question bubble can be scrolled out of the tree while its list shows: a list of education levels is "What is your highest level of education?".
+        if (question.isEmpty() && box == null && buttons.any { Regex("bachelor|master|b\\. ?tech|high school|doctorate", RegexOption.IGNORE_CASE).containsMatchIn(text(it)) }) question = "What is your highest level of education?"
         if (question.isEmpty()) { lw("chat: no question found (screen: ${summary()})"); return false }
         val kind = if (box != null) (if (Regex("year|month|days|ctc|salary|lpa|lakh|percent|cgpa|number", RegexOption.IGNORE_CASE).containsMatchIn(question)) "number" else "text") else if (Regex("select all|all that apply|one or more|multiple", RegexOption.IGNORE_CASE).containsMatchIn(question)) "multi" else "choice"
         val options = if (box == null) buttons.map { text(it) }.distinct().take(12) else emptyList()
