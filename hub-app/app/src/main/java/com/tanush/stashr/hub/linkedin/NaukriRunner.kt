@@ -166,6 +166,7 @@ object NaukriRunner {
         ev("applying", "Pressing $label")
         click(apply); delay(4_000)
         var stuck = 0
+        var pressAgain = 0
         for (round in 0 until 20) {
             LinkedInRunner.checkYield()
             val all = nodes()
@@ -208,6 +209,14 @@ object NaukriRunner {
             else {
                 delay(2_500); stuck++
                 // The same question twice with no answer of ours (nothing in the resume fits it): the chat is left, not guessed.
+                // Still on the job page (the Apply press did not open anything): press it again, twice at most, before giving up.
+                val again = byId("tvApply").firstOrNull()
+                if (stuck >= 2 && again != null && !APPLIED.containsMatchIn(text(again)) && nodes().none { it.className?.toString()?.contains("EditText") == true } && pressAgain < 2) {
+                    pressAgain++; stuck = 0
+                    li("Apply did not open a chat: pressing it again ($pressAgain)")
+                    if (!click(again)) LiScreen.tap(again)
+                    delay(4_000); continue
+                }
                 if (stuck >= 2 && nodes().none { APPLIED.containsMatchIn(text(it)) }) {
                     LiScreen.svc()?.back(); delay(1_200)
                     (nodes().firstOrNull { text(it) == "YES" } ?: nodes().firstOrNull { text(it).equals("Yes", true) && (it.isClickable || clickableAbove(it)) })?.let { click(it) }
