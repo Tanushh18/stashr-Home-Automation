@@ -578,7 +578,7 @@ object LinkedInRunner {
      * Presses the company-site Apply button and reads the address it opens: LinkedIn shows it in a Chrome tab, whose Share sheet
      * prints the full link. Nothing is filled or sent there; the tab is closed again. -> the https link, or "".
      */
-    private suspend fun companyLink(button: AccessibilityNodeInfo): String {
+    suspend fun companyLink(button: AccessibilityNodeInfo): String {
         val svc = LiScreen.svc() ?: return ""
         fun nodes() = svc.allRoots().filter { it.packageName?.toString() != LiScreen.PKG }.flatMap { LiScreen.all(it) }
         fun chrome() = svc.allRoots().any { it.packageName?.toString() == "com.android.chrome" }

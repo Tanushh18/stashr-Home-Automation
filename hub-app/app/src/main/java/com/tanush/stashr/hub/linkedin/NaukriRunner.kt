@@ -152,7 +152,12 @@ object NaukriRunner {
         if (apply == null && !appliedShown()) { for (i in 0 until 3) { scrollDown(); apply = byId("tvApply").firstOrNull(); if (apply != null || appliedShown()) break } }
         val label = text(apply)
         if (APPLIED.containsMatchIn(label) || (apply == null && appliedShown())) throw LinkedInRunner.Stop("applied_before: Naukri says you already applied")
-        if (EXTERNAL.containsMatchIn(label)) throw LinkedInRunner.Stop("external: Applying is on the company's website")
+        if (EXTERNAL.containsMatchIn(label)) {
+            // The company's own page: its link is read (Chrome opens, Share, link) and handed to the company-site applier; nothing is applied here.
+            val link = apply?.let { LinkedInRunner.companyLink(it) }.orEmpty()
+            ev("company_site", if (link.isEmpty()) "The company's link could not be read" else "Read the company's apply link")
+            throw LinkedInRunner.Stop("external: " + link.ifEmpty { "Applying is on the company's website" })
+        }
         if (apply == null) throw LinkedInRunner.Stop("failed: No Apply button (screen: ${summary()})")
         if (!submit) { ev("ready", "Job read; Apply not pressed (dry run)"); throw LinkedInRunner.Stop("ready: Read “$title” at $company; Apply not pressed (dry run)") }
 

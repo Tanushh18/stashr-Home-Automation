@@ -23,10 +23,10 @@ const IMPORT_DAYS = 7;
 const REFILL_TRIGGER = 8;                 // trigger when fewer than 8 company applications remain
 const refillTasks = new Map();             // one background refill per account at a time
 
-/** -> how many LinkedIn jobs became postings. */
+/** -> how many LinkedIn and Naukri jobs (whose apply is on the company's site) became postings. */
 async function importLinkedIn(owner, settings, now = Date.now()) {
     if (settings.importLinkedIn === false) return 0;
-    const jobs = await LiJob.find({ owner, platform: { $ne: "naukri" }, status: "external", applyUrl: { $nin: ["", null] }, posting: null, updatedAt: { $gt: new Date(now - IMPORT_DAYS * 86400e3) } }).sort({ updatedAt: -1 }).limit(40).lean();
+    const jobs = await LiJob.find({ owner, status: "external", applyUrl: { $nin: ["", null] }, posting: null, updatedAt: { $gt: new Date(now - IMPORT_DAYS * 86400e3) } }).sort({ updatedAt: -1 }).limit(40).lean();
     if (!jobs.length) return 0;
     const discovery = require("./discovery");
     const { candidateOf } = require("./profile");
