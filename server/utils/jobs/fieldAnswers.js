@@ -54,6 +54,8 @@ function brainKind(f) {
 function categoryOf(f) {
     const l = `${f.label || ""} ${f.section || ""}`;
     if (f.honeypot || HONEYPOT.test(l)) return "honeypot";
+    // "Citizen of Cuba / Iran / North Korea / Syria?": a plain fact (an Indian citizen: No), not a legal declaration.
+    if (/\b(citizen|national|resident)\b.*\b(cuba|iran|north korea|syria|crimea|sudan)\b/i.test(l) && !EEO.test(l)) return "general";
     if (f.kind === "file") return COVER.test(l) ? "cover_letter_file" : RESUME.test(l) || /attach|upload/i.test(l) && !/transcript|portfolio|certificate|photo|id proof/i.test(l) ? "resume" : "other_file";
     // An "I agree / acknowledge" box is consent even inside a "Voluntary Disclosures" section: judged by its own label first.
     if (f.kind === "checkbox" && CONSENT.test(f.label || "") && !EEO.test(f.label || "")) return "consent";

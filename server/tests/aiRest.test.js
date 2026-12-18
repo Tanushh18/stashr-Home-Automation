@@ -75,5 +75,6 @@ test("fact rules: sanctioned-country citizenship, future contact, work location,
     assert.equal(fa.factAnswer({ label: "Are you currently a citizen of any of these countries: Cuba, Iran, North Korea, Syria", options: ["Yes", "No"] }, p), "No");
     assert.equal(fa.factAnswer({ label: "Would you like to be contacted about future job opportunities that match your profile?", options: ["Yes", "No"] }, p), "Yes");
     assert.equal(fa.factAnswer({ label: "What is your current work location?", options: [] }, p), "Gurugram, Haryana");
+    assert.equal(fa.categoryOf({ label: "Are you currently a citizen of any of these countries: Cuba, Iran, North Korea, Syria", kind: "select", options: ["Yes", "No"] }), "general");
     assert.equal(fa.categoryOf({ label: "Are you authorized to lawfully work for Roku in the country to which you are applying?", kind: "select", options: ["Yes", "No"] }), "work_authorisation");
 });
