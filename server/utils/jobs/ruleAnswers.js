@@ -70,6 +70,10 @@ function ruleAnswer(f, p, job = {}) {
     const hay = haystack(p);
     let m;
 
+    // "Have you applied within 30 days?" (a recruiter's repeat-applicant check): not applied to them before today.
+    if (yesNo && /have you (already )?applied (to|with|at|for)?[^?]*(within|in the last|in the past|during the last) \d+ (days|months|weeks)/.test(l)) {
+        return options.find((o) => /^no\b/i.test(o.trim())) || "No";
+    }
     // "Which AI tools or coding assistants do you have hands-on experience using?": the owner's own list (given by the owner on 18 Dec 2026).
     if (!has && /\bai (tools?|assistants?|coding)|coding assistants?|(ai|llm|genai) tools?/.test(l) && /(which|what|list|name|experience|use|using)/.test(l)) {
         return "Claude Code, Claude, ChatGPT, GitHub Copilot, Cursor, Gemini, Perplexity and NotebookLM. I use them every day for coding, debugging, research and building automations.";
