@@ -4,12 +4,14 @@
  * because its last searches found nothing good, no form waiting), another system whose slot is closed may run instead, so the tablet
  * never idles, and one that waited a minute goes anyway (no system starves). WhatsApp's hours are kept free of all of them.
  * Stuck-safe: a system picked and not started within 5 minutes is passed over. Each system asks mine() before it takes the tablet,
- * and grantedOutside() when its own hours are closed.
+ * and grantedOutside() when its own hours are closed. A company queue with 10+ forms ready counts as having waited 4 minutes longer, so it gets more turns.
  */
 const LiJob = require("../models/liJob");
 
 const STUCK_MS = 5 * 60 * 1000;
 const STARVE_MS = 60 * 1000;   // a system with work whose slot is closed still gets the tablet when it has waited this long
+const FULL_QUEUE = 10;                 // this many company forms ready: the queue is full
+const FULL_BOOST_MS = 4 * 60 * 1000;   // a full company queue counts as having waited this much longer, so it takes more of the turns
 const picked = new Map();   // owner -> { who, since }
 
 const ms = (d) => (d ? new Date(d).getTime() : 0);
@@ -33,7 +35,8 @@ async function companyState(owner, now) {
     const JobApplication = require("../models/jobApplication");
     const last = await JobApplication.findOne({ owner, tabletSentAt: { $ne: null } }).sort({ tabletSentAt: -1 }).select("tabletSentAt").lean();
     const c = await jt.companyState(owner, now);
-    return { last: ms(last && last.tabletSentAt), inSlot: c.open };
+    const ready = await JobApplication.countDocuments({ owner, status: "ready_to_apply" });
+    return { last: ms(last && last.tabletSentAt) - (ready >= FULL_QUEUE ? FULL_BOOST_MS : 0), inSlot: c.open };
 }
 
 async function whatsappHours(owner, now) {
