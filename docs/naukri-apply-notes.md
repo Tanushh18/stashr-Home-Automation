@@ -15,3 +15,10 @@ What the code already does (`hub-app/.../linkedin/NaukriRunner.kt`, `server/util
 State in DB: NkSettings `enabled=false`, `submit=false`, 34 saved searches, daily limit 15; only 6 Naukri jobs ever found (1 applied). So Naukri is simply switched off, not broken.
 
 To make it a real second source: turn `enabled` and `submit` on, keep the single-role searches, give it its own window outside the LinkedIn Easy window, and apply from the list's **Apply** button (skips opening each job) while the recruiter chat is answered through the same answer pipeline (rules + facts + models). Questions like language ("Do you know Malayalam?") must be answered truthfully from the resume.
+
+## Local test, 18 Dec 2026 (driven from the laptop with adb, nothing enabled on the server)
+- In Naukri apply, 2 sent: "Python Backend Developer-Trainee" (job page → Apply now → chat "Please upload your resume" → I'll do it later → chat asks a 50+ character headline → Back, "Are you sure?" YES → "Applied successfully") and "IBM Maximo Trainee" (list Apply → one tap, card turns "Applied", no chat).
+- Company-site jobs seen: Infinite (opens a Skill India apprenticeship portal), Gramik (gramik.keka.com, a real company form), Futureacad. List Apply → sheet "You will be taken to the company's website" (Get job on email / Proceed) → Chrome custom tab.
+- Chrome's share sheet shows only a title and "Copy URL": the link is taken through "Stashr Hub" (Hub 1.26.12).
+- The post-apply chat (headline, resume upload) edits the Naukri profile: Hub 1.26.13 leaves it with Back + YES instead of answering.
+- Search box: typing gives autocomplete chips; the recent-search chip under "Search jobs" starts a search at once. A full-screen promo can open on Home (Back closes it).

@@ -179,6 +179,16 @@ object NaukriRunner {
                 if (appliedShown() || nodes().any { APPLIED.containsMatchIn(text(it)) }) return@run "applied: Application sent on Naukri"
                 continue
             }
+            // After the application is in, Naukri's chat asks for profile upkeep (a headline of 50+ characters, a resume upload). Those change
+            // the Naukri profile, so they are not answered: Back closes the chat ("Are you sure? ... exit" -> YES) and the page says "Applied successfully".
+            if (all.any { Regex("write a headline|resume headline|more than 50 characters|update your profile", RegexOption.IGNORE_CASE).containsMatchIn(text(it)) }) {
+                li("profile-upkeep chat after applying: leaving it")
+                LiScreen.svc()?.back(); delay(1_200)
+                if (nodes().none { it.isVisibleToUser && text(it).equals("Yes", true) }) { LiScreen.svc()?.back(); delay(1_200) }
+                nodes().firstOrNull { it.isVisibleToUser && text(it).equals("Yes", true) && (it.isClickable || true) }?.let { click(it) }
+                delay(2_500)
+                continue
+            }
             if (!chatRound(jobId, backend, round)) { delay(2_500); if (round > 3 && nodes().none { APPLIED.containsMatchIn(text(it)) }) break }
         }
         val after = nodes()
