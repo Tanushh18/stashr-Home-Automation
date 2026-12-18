@@ -262,11 +262,13 @@ object NaukriRunner {
                 val again = byId("tvApply").firstOrNull()
                 if (stuck >= 2 && again != null && !APPLIED.containsMatchIn(text(again)) && nodes().none { it.className?.toString()?.contains("EditText") == true } && pressAgain < 2) {
                     pressAgain++; stuck = 0
-                    li("Apply did not open a chat: pressing it again ($pressAgain)")
-                    if (!click(again)) LiScreen.tap(again)
+                    // Naukri's button sometimes takes the accessibility click without doing anything (a touch listener): a real finger tap goes first.
+                    val b = LiScreen.bounds(again)
+                    li("Apply did not open a chat: pressing it again ($pressAgain) with a finger tap · button \"${text(again)}\" at ${b.left},${b.top},${b.right},${b.bottom} enabled=${again.isEnabled} visible=${again.isVisibleToUser} window=${windowRect()}")
+                    if (pressAgain == 1) { LiScreen.tap(again) } else { if (!LiScreen.tap(again)) click(again) }
                     delay(4_000); continue
                 }
-                if (stuck >= (if (nodes().any { text(it).equals("Save", true) }) 2 else if (nodes().none { text(it).isNotEmpty() }) 14 else 5) && nodes().none { APPLIED.containsMatchIn(text(it)) }) {
+                if (stuck >= (if (nodes().any { text(it).equals("Save", true) }) 2 else if (nodes().none { text(it).isNotEmpty() }) 14 else if (pressAgain >= 2 && byId("tvApply").isNotEmpty()) 3 else 5) && nodes().none { APPLIED.containsMatchIn(text(it)) }) {
                     LiScreen.svc()?.back(); delay(1_200)
                     (nodes().firstOrNull { text(it) == "YES" } ?: nodes().firstOrNull { text(it).equals("Yes", true) && (it.isClickable || clickableAbove(it)) })?.let { click(it) }
                     delay(1_500)

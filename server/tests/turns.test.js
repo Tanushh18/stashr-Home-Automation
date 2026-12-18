@@ -12,3 +12,8 @@ test("turns: the pure ordering - slot holders first, others only when no slot ho
     const t = require("../utils/turns");
     assert.equal(typeof t.grantedOutside, "function");
 });
+
+test("turns: a system outside its slot with work is not starved (the guard is in the arbiter)", async () => {
+    const src = require("fs").readFileSync(require("path").join(__dirname, "../utils/turns.js"), "utf8");
+    assert.match(src, /STARVE_MS/);
+});

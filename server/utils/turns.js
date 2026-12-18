@@ -2,13 +2,14 @@
  * Who has the tablet. Each system has its own hours (its slot). In a slot the system takes the tablet; two systems whose slots overlap
  * take turns, the one that waited longest first. When the systems in their slot have no work (off, limit reached, in a gap, resting
  * because its last searches found nothing good, no form waiting), another system whose slot is closed may run instead, so the tablet
- * never idles. WhatsApp's hours are kept free of all of them.
+ * never idles, and one that waited 8 minutes goes anyway (no system starves). WhatsApp's hours are kept free of all of them.
  * Stuck-safe: a system picked and not started within 5 minutes is passed over. Each system asks mine() before it takes the tablet,
  * and grantedOutside() when its own hours are closed.
  */
 const LiJob = require("../models/liJob");
 
 const STUCK_MS = 5 * 60 * 1000;
+const STARVE_MS = 8 * 60 * 1000;   // a system with work whose slot is closed still gets the tablet when it has waited this long
 const picked = new Map();   // owner -> { who, since }
 
 const ms = (d) => (d ? new Date(d).getTime() : 0);
@@ -49,7 +50,9 @@ async function whoseTurn(owner, now = Date.now()) {
     const key = String(owner);
     if (!all.length) { picked.delete(key); return { who: null, fallback: false }; }
     const inSlot = all.filter(([, v]) => v.inSlot);
-    const pool = (inSlot.length ? inSlot : all).sort((a, b) => a[1].last - b[1].last);
+    // The slot holders have the tablet, but a system outside its slot that has waited STARVE_MS (the longest first) is not left waiting for ever.
+    const starved = inSlot.length ? all.filter(([, v]) => !v.inSlot && now - v.last > STARVE_MS).sort((a, b) => a[1].last - b[1].last) : [];
+    const pool = (starved.length ? [starved[0]] : inSlot.length ? inSlot : all).sort((a, b) => a[1].last - b[1].last);
     const prev = picked.get(key);
     let pick = pool[0];
     if (prev && prev.who === pick[0] && now - prev.since > STUCK_MS && pool.length > 1) pick = pool[1];
