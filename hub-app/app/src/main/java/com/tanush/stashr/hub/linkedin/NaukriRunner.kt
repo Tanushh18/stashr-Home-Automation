@@ -233,7 +233,7 @@ object NaukriRunner {
         // Yes / No rows of Naukri's chat are plain text next to a ring, not flagged clickable: the short lines under the last long message are the options (tapped by position).
         val lastLong = all.filter { it.className?.toString() == "android.widget.TextView" && text(it).length >= 40 }.maxOfOrNull { LiScreen.bounds(it).bottom }
         val buttons = if (box == null && clickable.isEmpty() && lastLong != null)
-            all.filter { it.isVisibleToUser && text(it).isNotEmpty() && text(it).length in 1..40 && LiScreen.bounds(it).top > lastLong && !notAnswer.matches(text(it)) && !text(it).endsWith("?") }.sortedBy { LiScreen.bounds(it).top }
+            all.filter { text(it).isNotEmpty() && text(it).length in 1..40 && LiScreen.bounds(it).top > lastLong && !notAnswer.matches(text(it)) && !text(it).endsWith("?") }.sortedBy { LiScreen.bounds(it).top }
         else clickable
         val bottom = (box ?: buttons.firstOrNull())?.let { LiScreen.bounds(it).top } ?: run {
             lw("chat: no answer box or buttons. Nodes: " + all.filter { text(it).isNotEmpty() || LiScreen.desc(it).isNotEmpty() }.take(30).joinToString(" ; ") {
@@ -258,14 +258,14 @@ object NaukriRunner {
             val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, answer) }
             box.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args); delay(700)
-            val send = nodes().firstOrNull { it.isVisibleToUser && (Regex("^(send|save|submit|next)$", RegexOption.IGNORE_CASE).matches(text(it)) || Regex("send", RegexOption.IGNORE_CASE).containsMatchIn(LiScreen.desc(it))) }
+            val send = nodes().firstOrNull { (Regex("^(send|save|submit|next)$", RegexOption.IGNORE_CASE).matches(text(it)) || Regex("send", RegexOption.IGNORE_CASE).containsMatchIn(LiScreen.desc(it))) }
             if (send == null || !click(send)) { lw("no send button after typing"); return false }
         } else {
             val b = buttons.firstOrNull { text(it).equals(answer, true) } ?: buttons.firstOrNull { text(it).startsWith(answer, true) } ?: run { lw("option “$answer” not on screen"); return false }
             if (!click(b)) LiScreen.tap(b)
             delay(800)
             // The chat keeps a choice until it is saved: "Save" / "Submit" / "Next" / "Send".
-            nodes().firstOrNull { it.isVisibleToUser && Regex("^(save|submit|next|send|done|continue)$", RegexOption.IGNORE_CASE).matches(text(it)) }?.let { click(it) }
+            nodes().firstOrNull { Regex("^(save|submit|next|send|done|continue)$", RegexOption.IGNORE_CASE).matches(text(it)) }?.let { click(it) }
         }
         li("answered: $answer")
         delay(2_200 + (Math.random() * 900).toLong())
