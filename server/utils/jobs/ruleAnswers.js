@@ -79,6 +79,21 @@ function ruleAnswer(f, p, job = {}) {
         return "Claude Code, Claude, ChatGPT, GitHub Copilot, Cursor, Gemini, Perplexity and NotebookLM. I use them every day for coding, debugging, research and building automations.";
     }
 
+    // Highest education as a list ("High School ... Bachelor's ... B. Tech ... Master's"): the option that names the saved degree, else the plain level.
+    if (has && !yesNo && /(highest|your|level of).*(education|qualification|degree)|education level/.test(l)) {
+        const deg = lower(`${p.degree || ""} ${p.highestEducation || ""}`);
+        const pick = (re) => options.find((o) => re.test(lower(o)));
+        const o = (/b\.?\s?tech|b\.?\s?e\b|bachelor of (engineering|technology)/.test(deg) && pick(/^b\.? ?tech|^b\.? ?e\b|bachelor/))
+            || (/\bbca\b|bachelor of computer app/.test(deg) && pick(/^bca$/)) || (/\bmca\b/.test(deg) && pick(/^mca$/))
+            || (/m\.?\s?tech|master/.test(deg) && pick(/^m\.? ?tech|master/)) || (/bachelor|graduat/.test(deg) && pick(/bachelor/));
+        if (o) return o;
+    }
+    // Current and expected pay typed as one number, in rupees a year (the saved facts; nothing guessed).
+    if (!has && (f.kind === "number" || /numeric|number|amount|in (inr|rupees|lpa)/.test(l) || f.kind === "text")) {
+        if (/(current|present|existing|last drawn).*(income|ctc|salary|compensation|pay)(?!.*variable)/.test(l) && !/variable|bonus/.test(l) && Number(p.currentCtcAnnual) > 0 && !/usd|gbp|eur|\$|£|€/.test(l)) return String(Math.round(Number(p.currentCtcAnnual)));
+        if ((/(expect|desired).*(ctc|salary|compensation|pay|income)/.test(l) || /(ctc|salary|compensation|pay) expectations?/.test(l)) && Number(p.expectedCtcAnnual) > 0 && !/usd|gbp|eur|\$|£|€/.test(l)) return String(Math.round(Number(p.expectedCtcAnnual)));
+    }
+
     // Languages: the ones the profile names get the best level; any other language the lowest.
     if ((m = l.match(/(?:how (?:good|well)|level of proficiency|proficiency|rate)[^?]*\b(english|hindi|german|french|spanish|arabic|japanese|mandarin|chinese|dutch|italian|portuguese)\b/)) && has) {
         const known = new RegExp(`\\b${m[1]}\\b`, "i").test(String(p.languages || (m[1] === "english" || m[1] === "hindi" ? "english hindi" : "")));
