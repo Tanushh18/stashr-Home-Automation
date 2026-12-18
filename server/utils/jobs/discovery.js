@@ -399,6 +399,8 @@ async function addFromLinkedIn(owner, j, { candidate, settings } = {}) {
     if (!clean) return null;
     const host = new URL(clean).hostname.toLowerCase();
     if (!isCareerPortal(host, j.company)) return null;
+    // Naukri's "company website" link is often only the careers home page (legistify.com/careers, clerrotech.com/careers/): no job to apply to there.
+    if (String(j.platform || "") === "naukri" && /^\/(careers?|jobs?|join-us|work-with-us|openings?|opportunities)\/?$/i.test(new URL(clean).pathname)) return null;
     // A link read off the company's page that is not a job there (an "Equal Opportunity" poster, a culture page).
     const { pathname, search } = new URL(clean);
     if (NOT_A_JOB.test(pathname) && !/job|position|opening|vacanc|requisition/i.test(pathname + search)) return null;
