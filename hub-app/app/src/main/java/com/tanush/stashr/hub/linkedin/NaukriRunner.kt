@@ -154,7 +154,8 @@ object NaukriRunner {
         if (APPLIED.containsMatchIn(label) || (apply == null && appliedShown())) throw LinkedInRunner.Stop("applied_before: Naukri says you already applied")
         if (EXTERNAL.containsMatchIn(label)) {
             // The company's own page: its link is read (Chrome opens, Share, link) and handed to the company-site applier; nothing is applied here.
-            val link = apply?.let { LinkedInRunner.companyLink(it) }.orEmpty()
+            // Naukri first asks "You will be taken to the company's website" (Get job on email / Proceed): Proceed opens the page in Chrome.
+            val link = apply?.let { LinkedInRunner.companyLink(it, proceed = { nodes().firstOrNull { n -> n.isVisibleToUser && text(n).equals("Proceed", true) } }) }.orEmpty()
             ev("company_site", if (link.isEmpty()) "The company's link could not be read" else "Read the company's apply link")
             throw LinkedInRunner.Stop("external: " + link.ifEmpty { "Applying is on the company's website" })
         }

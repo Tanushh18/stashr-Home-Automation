@@ -578,23 +578,33 @@ object LinkedInRunner {
      * Presses the company-site Apply button and reads the address it opens: LinkedIn shows it in a Chrome tab, whose Share sheet
      * prints the full link. Nothing is filled or sent there; the tab is closed again. -> the https link, or "".
      */
-    suspend fun companyLink(button: AccessibilityNodeInfo): String {
+    suspend fun companyLink(button: AccessibilityNodeInfo, proceed: (() -> AccessibilityNodeInfo?)? = null): String {
         val svc = LiScreen.svc() ?: return ""
         fun nodes() = svc.allRoots().filter { it.packageName?.toString() != LiScreen.PKG }.flatMap { LiScreen.all(it) }
         fun chrome() = svc.allRoots().any { it.packageName?.toString() == "com.android.chrome" }
         LiScreen.press(button)
+        if (proceed != null) { waitFor(6_000) { proceed() != null }; proceed()?.let { LiScreen.press(it) } }
         if (!waitFor(20_000) { chrome() }) { lw("company link: Chrome did not open; screen: ${LiScreen.summary(8)}"); return "" }
         delay(5_000)                                   // the employer's redirects settle on the job's own page
         var link = ""
+        var sheetGone = false                          // "Stashr Hub" in the share sheet closes the sheet itself
         fun shareButton() = nodes().firstOrNull { it.isClickable && LiScreen.desc(it).startsWith("Share", true) }
         waitFor(10_000) { shareButton() != null }      // a slow page draws its bar late
         val share = shareButton()
         if (share != null) {
+            val shareAt = System.currentTimeMillis()
             LiScreen.press(share)
             val url = Regex("https://[^\\s\"<>]+")
-            waitFor(10_000) { link = nodes().firstNotNullOfOrNull { url.matchEntire(LiScreen.txt(it))?.value }.orEmpty(); link.isNotEmpty() }
+            // Chrome's share sheet shows a title and "Copy URL", not the link: "Stashr Hub" in the sheet receives it (LinkShareActivity).
+            if (waitFor(8_000) { nodes().any { LiScreen.txt(it).equals("Stashr Hub", true) || LiScreen.desc(it).equals("Stashr Hub", true) } }) {
+                nodes().firstOrNull { LiScreen.txt(it).equals("Stashr Hub", true) || LiScreen.desc(it).equals("Stashr Hub", true) }?.let { LiScreen.press(it) }
+                val prefs = svc.getSharedPreferences(LinkShareActivity.PREFS, Context.MODE_PRIVATE)
+                waitFor(6_000) { prefs.getLong("at", 0) >= shareAt && prefs.getString("curl", "").orEmpty().isNotEmpty() }
+                if (prefs.getLong("at", 0) >= shareAt) { link = prefs.getString("curl", "").orEmpty(); sheetGone = true }
+            }
+            if (link.isEmpty()) waitFor(4_000) { link = nodes().firstNotNullOfOrNull { url.matchEntire(LiScreen.txt(it))?.value }.orEmpty(); link.isNotEmpty() }
             if (link.isEmpty()) lw("company link: Share opened but no link was found on screen: ${nodes().map { LiScreen.txt(it).ifEmpty { LiScreen.desc(it) } }.filter { it.length in 2..70 }.distinct().take(10)}")
-            svc.back(); delay(1_000)
+            if (!sheetGone) { svc.back(); delay(1_000) }
         } else lw("company link: no Share button on the company page: ${nodes().map { LiScreen.desc(it).ifEmpty { LiScreen.txt(it) } }.filter { it.length in 2..40 }.distinct().take(14)}")
         svc.back(); delay(1_500)
         if (chrome()) nodes().firstOrNull { LiScreen.desc(it).equals("Close tab", true) }?.let { LiScreen.press(it); delay(1_000) }

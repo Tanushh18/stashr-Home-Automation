@@ -17,6 +17,8 @@ class LinkShareActivity : Activity() {
         val url = Regex("https://(?:www\\.)?linkedin\\.com/jobs/view/\\d{6,15}/?").find(text)?.value.orEmpty()
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putString("url", url).putString("title", title).putString("text", text.take(400))
+            // Any link (a company's job page shared from Chrome): LinkedInRunner.companyLink reads it. The share sheet shows only a title and "Copy URL".
+            .putString("curl", Regex("https://[^\\s\"<>]+").find(text)?.value.orEmpty())
             .putLong("at", System.currentTimeMillis()).apply()
         finish()
     }
