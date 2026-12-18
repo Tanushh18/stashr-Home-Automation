@@ -155,7 +155,7 @@ object NaukriRunner {
         if (EXTERNAL.containsMatchIn(label)) {
             // The company's own page: its link is read (Chrome opens, Share, link) and handed to the company-site applier; nothing is applied here.
             // Naukri first asks "You will be taken to the company's website" (Get job on email / Proceed): Proceed opens the page in Chrome.
-            val link = apply?.let { LinkedInRunner.companyLink(it, proceed = { nodes().firstOrNull { n -> n.isVisibleToUser && text(n).equals("Proceed", true) } }) }.orEmpty()
+            val link = apply?.let { LinkedInRunner.companyLink(it, proceed = { nodes().firstOrNull { n -> text(n).equals("Proceed", true) } }) }.orEmpty()
             ev("company_site", if (link.isEmpty()) "The company's link could not be read" else "Read the company's apply link")
             throw LinkedInRunner.Stop("external: " + link.ifEmpty { "Applying is on the company's website" })
         }
@@ -173,14 +173,14 @@ object NaukriRunner {
             // "You will be taken to the company’s website": not an Easy-style apply; leave without pressing Proceed.
             if (all.any { EXTERNAL.containsMatchIn(text(it)) }) {
                 // The sheet came up after pressing Apply: Proceed opens the company's page, whose link is read and handed to the company-site applier.
-                val go = all.firstOrNull { n -> n.isVisibleToUser && text(n).equals("Proceed", true) }
+                val go = all.firstOrNull { n -> text(n).equals("Proceed", true) }
                 val link = go?.let { LinkedInRunner.companyLink(it) }.orEmpty()
                 ev("company_site", if (link.isEmpty()) "The company's link could not be read" else "Read the company's apply link")
                 if (link.isEmpty()) LiScreen.svc()?.back()
                 throw LinkedInRunner.Stop("external: " + link.ifEmpty { "Naukri sends this one to the company's website" })
             }
             // "Please upload your resume | Upload Resume | I'll do it later": Naukri's nudge after applying.
-            val later = all.firstOrNull { it.isVisibleToUser && Regex("^i.ll do it later$|^later$|^skip$|^not now$|^maybe later$", RegexOption.IGNORE_CASE).matches(text(it)) }
+            val later = all.firstOrNull { Regex("^i.ll do it later$|^later$|^skip$|^not now$|^maybe later$", RegexOption.IGNORE_CASE).matches(text(it)) }
             if (later != null) {
                 li("after-apply prompt: ${all.map { text(it) }.filter { it.length > 20 }.take(2).joinToString(" | ").take(200)}")
                 click(later); delay(2_000)
@@ -192,15 +192,15 @@ object NaukriRunner {
             if (all.any { Regex("write a headline|resume headline|more than 50 characters|update your profile", RegexOption.IGNORE_CASE).containsMatchIn(text(it)) }) {
                 li("profile-upkeep chat after applying: leaving it")
                 LiScreen.svc()?.back(); delay(1_200)
-                if (nodes().none { it.isVisibleToUser && text(it).equals("Yes", true) }) { LiScreen.svc()?.back(); delay(1_200) }
-                nodes().firstOrNull { it.isVisibleToUser && text(it).equals("Yes", true) && (it.isClickable || true) }?.let { click(it) }
+                if (nodes().none { text(it).equals("Yes", true) }) { LiScreen.svc()?.back(); delay(1_200) }
+                nodes().firstOrNull { text(it).equals("Yes", true) && (it.isClickable || true) }?.let { click(it) }
                 delay(2_500)
                 continue
             }
             // "The recruiter needs some profile information also ... Please upload": the application is held back until the profile is changed. Not done here.
             if (all.any { Regex("recruiter needs some profile information", RegexOption.IGNORE_CASE).containsMatchIn(text(it)) } && later == null) {
                 LiScreen.svc()?.back(); delay(1_200)
-                nodes().firstOrNull { it.isVisibleToUser && text(it).equals("Yes", true) }?.let { click(it) }
+                nodes().firstOrNull { text(it).equals("Yes", true) }?.let { click(it) }
                 delay(1_500)
                 throw LinkedInRunner.Stop("skipped: The recruiter wants profile details (resume / headline) that are not changed from here")
             }
