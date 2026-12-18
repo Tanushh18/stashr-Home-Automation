@@ -94,6 +94,15 @@ function ruleAnswer(f, p, job = {}) {
         if ((/(expect|desired).*(ctc|salary|compensation|pay|income)/.test(l) || /(ctc|salary|compensation|pay) expectations?/.test(l)) && Number(p.expectedCtcAnnual) > 0 && !/usd|gbp|eur|\$|£|€/.test(l)) return String(Math.round(Number(p.expectedCtcAnnual)));
     }
 
+    // Declarations and consents about the application itself (true and correct, I understand the terms, willing to take an assessment/test).
+    if ((yesNo || (has && options.some((o) => /^yes\b/i.test(o.trim())))) && /^(i |we )?(hereby )?(certify|declare|confirm|acknowledge|understand|agree|consent)\b|information (provided|given|furnished)[^?]*(true|correct|accurate)|willing to (undergo|take|attend|complete)[^?]*(assessment|test|interview|screening)/.test(l)) {
+        return options.find((o) => /^(yes|i agree|agree|i understand|i confirm|true)\b/i.test(o.trim())) || "Yes";
+    }
+    // "Total additional months of experience" next to a years field: the years carry everything, no extra months.
+    if (/additional months|extra months|months of experience \(/.test(l) && !yesNo) {
+        const zero = options.find((o) => /^0\b/.test(o.trim()));
+        return zero || (!has ? "0" : null);
+    }
     // Languages: the ones the profile names get the best level; any other language the lowest.
     if ((m = l.match(/(?:how (?:good|well)|level of proficiency|proficiency|rate)[^?]*\b(english|hindi|german|french|spanish|arabic|japanese|mandarin|chinese|dutch|italian|portuguese)\b/)) && has) {
         const known = new RegExp(`\\b${m[1]}\\b`, "i").test(String(p.languages || (m[1] === "english" || m[1] === "hindi" ? "english hindi" : "")));
