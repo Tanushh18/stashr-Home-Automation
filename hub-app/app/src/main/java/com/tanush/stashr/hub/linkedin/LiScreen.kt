@@ -95,6 +95,19 @@ object LiScreen {
         return lists.maxByOrNull { bounds(it).height() }
     }
 
+    /** The "Save this application?" sheet LinkedIn puts over a form when something closes it (a stray drag on the page, a tap outside). */
+    fun savePromptShown(): Boolean = everything().any { txt(it) == "Save this application?" }
+
+    /** Back closes only that sheet: the form is there again, with what was typed. -> true when it is gone. */
+    suspend fun closeSavePrompt(): Boolean {
+        for (i in 0 until 2) {
+            if (!savePromptShown()) return true
+            svc()?.global(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            kotlinx.coroutines.delay(800)
+        }
+        return !savePromptShown()
+    }
+
     /** Scrolls the results (or a form) one screen down. */
     fun scrollDown(): Boolean {
         val list = scrollList()
@@ -112,6 +125,8 @@ object LiScreen {
             kotlinx.coroutines.delay(450)
             if (screenSignature() != before) return true
         }
+        // No scrollable list found: a drag over the whole screen can land on the dimmed area behind the form and close it.
+        if (list == null && scrollList() == null && everything().any { txt(it).startsWith("Apply to ") || PAGES.matches(txt(it)) }) return false
         val r = (list ?: root())?.let { bounds(it) } ?: return false
         if (r.height() < 100) return false
         svc()?.swipe(r.exactCenterX(), r.top + r.height() * 0.8f, r.exactCenterX(), r.top + r.height() * 0.25f, 350) ?: return false

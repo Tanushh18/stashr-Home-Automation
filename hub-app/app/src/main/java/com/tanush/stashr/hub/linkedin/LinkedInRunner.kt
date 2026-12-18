@@ -404,9 +404,12 @@ object LinkedInRunner {
         for (pass in 0 until 2) {
             if (todo.isEmpty()) break
             if (pass > 0) lw("second pass: ${todo.size} left, screen now: ${LiScreen.summary(10)}")
+            if (LiScreen.savePromptShown()) { lw("the Save prompt came up over the form: Back closes it"); LiScreen.closeSavePrompt() }
             LiScreen.scrollToTop()
+            if (LiScreen.savePromptShown()) { lw("the Save prompt came up while going to the top: Back closes it"); LiScreen.closeSavePrompt() }
             for (screen in 0 until 14) {
                 checkYield()
+                if (LiScreen.savePromptShown()) { lw("the Save prompt came up on screen $screen: Back closes it"); LiScreen.closeSavePrompt() }
                 val visible = LiScreen.fields()
                 lastShown = visible.map { "${it.kind}:${it.label.take(40)}" }
                 if (todo.isNotEmpty() && todo.none { t -> visible.any { it.label == t.first.label || LiScreen.sameLabel(it.label, t.first.label) } }) lw("pass $pass screen $screen: still to fill ${todo.size}, on screen: ${lastShown.joinToString(" | ").take(220)}")
@@ -422,6 +425,7 @@ object LinkedInRunner {
                     else lw("did not stick: ${f.label.take(40)}→$answer (now “${now.value}”)" + if (f.kind == "select") " | ${LiScreen.describe(now.node)}" else "")
                 }
                 if (todo.isEmpty() || !LiScreen.scrollDownChecked()) break
+                if (LiScreen.savePromptShown()) { lw("the Save prompt came up after scrolling: Back closes it"); LiScreen.closeSavePrompt() }
                 delay(humanPause())
             }
         }
