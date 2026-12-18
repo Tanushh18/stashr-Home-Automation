@@ -47,6 +47,6 @@ async function backfill(owner) {
 }
 
 /** Applications to one company in a day, at most: the rest of the day goes to other companies. */
-const PER_COMPANY_DAY = 3;
+const PER_COMPANY_DAY = 5;   // raised from 3 on 18 Dec 2026 (the daily target): a company that limits applications is held by its own timer (retryAt)
 
 module.exports = { PER_COMPANY_DAY, COUNT_FROM, keyFor, remember, confirm, refuse, isDone, doneKeys, backfill };
