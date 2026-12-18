@@ -785,6 +785,12 @@ async function outcome(owner, { jobId, message = "", submit = true } = {}, now =
     if (!job) return false;
     await onAck({ owner, commands: [{ id: job.commandId, type: job.platform === "naukri" ? "nk_apply" : "li_apply", args: { submit } }] }, { id: job.commandId, ok: true, message: String(message).slice(0, 600) }, now);
     const s = await settingsOf(owner);
+    // Naukri says the day's apply quota is over: Naukri stops until the next day, the other systems carry on.
+    if (job.platform === "naukri" && /^limit/i.test(String(message))) {
+        const next = (Math.floor((now + 19800000) / 86400000) + 1) * 86400000 - 19800000 + 10 * 60000;   // 00:10 IST tomorrow
+        await require("../models/nkSettings").updateOne({ owner }, { $set: { dryUntil: new Date(next), lastStatus: "Naukri apply quota is over for today" } });
+        await LiJob.updateOne({ _id: job._id }, { $set: { status: "found" } });
+    }
     if (/^applied:/.test(message) && job.platform !== "naukri") {
         const local = automation.localParts(now, s.timezone);
         const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: "applied" });

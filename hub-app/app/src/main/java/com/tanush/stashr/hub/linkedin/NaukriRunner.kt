@@ -151,6 +151,8 @@ object NaukriRunner {
 
     /* ---------------- apply ---------------- */
     private val EXTERNAL = Regex("company.{0,3}s? (site|website)|taken to the company|redirect", RegexOption.IGNORE_CASE)
+    /** Naukri's "you have used your apply quota for today" notice (not a company name like "... PRIVATE LIMITED"). */
+    private val QUOTA = Regex("(daily|today|apply|application)s?.{0,40}\\b(limit|quota)\\b|\\b(limit|quota)\\b.{0,40}(reached|exceeded|over|exhausted|finished)|reached.{0,30}\\b(limit|maximum)\\b|maximum (number of )?(applies|applications)", RegexOption.IGNORE_CASE)
     private val APPLIED = Regex("applied successfully|successfully applied|application (sent|submitted)|you have applied|already applied|^applied$", RegexOption.IGNORE_CASE)
 
     suspend fun apply(ctx: Context, args: JSONObject, backend: LinkedInRunner.Backend): String {
@@ -219,6 +221,11 @@ object NaukriRunner {
         for (round in 0 until 20) {
             LinkedInRunner.checkYield()
             val all = nodes()
+            all.firstOrNull { QUOTA.containsMatchIn(text(it)) && !text(it).contains("limited", true) && text(it).length < 400 }?.let { q ->
+                lw("Naukri apply quota notice: ${text(q).take(200)}")
+                LiScreen.svc()?.back(); delay(800)
+                throw LinkedInRunner.Stop("limit: Naukri apply quota is over (${text(q).take(160)})")
+            }
             if (all.any { APPLIED.containsMatchIn(text(it)) } && all.none { (it.className?.toString()?.contains("EditText") == true || it.isEditable) && it.isVisibleToUser }) return@block "applied: Application sent on Naukri"
             // "You will be taken to the company’s website": not an Easy-style apply; leave without pressing Proceed.
             if (all.any { EXTERNAL.containsMatchIn(text(it)) }) {
