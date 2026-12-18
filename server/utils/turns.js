@@ -1,10 +1,8 @@
 /**
- * Who has the tablet. Each system has its own hours (its slot). In a slot the system takes the tablet; two systems whose slots overlap
- * take turns, the one that waited longest first. When the systems in their slot have no work (off, limit reached, in a gap, resting
- * because its last searches found nothing good, no form waiting), another system whose slot is closed may run instead, so the tablet
- * never idles, and one that waited a minute goes anyway (no system starves). WhatsApp's hours are kept free of all of them.
- * Stuck-safe: a system picked and not started within 5 minutes is passed over. Each system asks mine() before it takes the tablet,
- * and grantedOutside() when its own hours are closed. A company queue with 10+ forms ready counts as having waited 4 minutes longer, so it gets more turns.
+ * Who has the tablet. Time slots repeat every hour (IST minutes) in the ratio company 3 : Naukri 1 : Easy 1 (see SLOTS). The slot's owner has the
+ * tablet; when it has no work (off, limit reached, resting, no form waiting) the others that have work take turns, the one that waited longest
+ * first, so the tablet never idles. WhatsApp's hours are kept free of all of them. Stuck-safe: a system picked and not started within 5 minutes
+ * is passed over. Each system asks mine() before it takes the tablet, and grantedOutside() when its own hours are closed.
  */
 const LiJob = require("../models/liJob");
 
@@ -45,6 +43,13 @@ async function whatsappHours(owner, now) {
     return Boolean(wa.from && wa.to && require("./linkedin").inWindow({ from: wa.from, to: wa.to }, local.minutes));
 }
 
+const SLOTS = [["company", 18], ["naukri", 12], ["company", 18], ["easy", 12]];   // minutes of each hour, 3 : 1 : 1
+function slotOwner(now) {
+    let m = Math.floor((now + 19800000) / 60000) % 60;
+    for (const [who, len] of SLOTS) { if (m < len) return who; m -= len; }
+    return "company";
+}
+
 /** -> { who: "naukri" | "company" | "easy" | null, fallback: true when that system's own hours are closed }. */
 async function whoseTurn(owner, now = Date.now()) {
     if (await whatsappHours(owner, now)) return { who: null, fallback: false };
@@ -52,10 +57,11 @@ async function whoseTurn(owner, now = Date.now()) {
     const all = [["naukri", naukri], ["company", company], ["easy", easy]].filter(([, v]) => v);
     const key = String(owner);
     if (!all.length) { picked.delete(key); return { who: null, fallback: false }; }
-    const inSlot = all.filter(([, v]) => v.inSlot);
-    // The slot holders have the tablet, but a system outside its slot that has waited STARVE_MS (the longest first) is not left waiting for ever.
-    const starved = inSlot.length ? all.filter(([, v]) => !v.inSlot && now - v.last > STARVE_MS).sort((a, b) => a[1].last - b[1].last) : [];
-    const pool = (starved.length ? [starved[0]] : inSlot.length ? inSlot : all).sort((a, b) => a[1].last - b[1].last);
+    // Time slots in the ratio company 3 : Naukri 1 : Easy 1, repeating every hour (IST minutes): company 0-18, Naukri 18-30, company 30-48, Easy 48-60.
+    // The slot's owner has the tablet; when it has no work the others take turns (the one that waited longest first), so the tablet never idles.
+    const want = slotOwner(now);
+    const owner0 = all.find(([k]) => k === want);
+    const pool = (owner0 ? [owner0] : all).sort((a, b) => a[1].last - b[1].last);
     const prev = picked.get(key);
     let pick = pool[0];
     if (prev && prev.who === pick[0] && now - prev.since > STUCK_MS && pool.length > 1) pick = pool[1];
@@ -75,4 +81,4 @@ async function grantedOutside(owner, who, now = Date.now()) {
     catch { return false; }
 }
 
-module.exports = { whoseTurn, mine, grantedOutside };
+module.exports = { whoseTurn, mine, grantedOutside, slotOwner };
