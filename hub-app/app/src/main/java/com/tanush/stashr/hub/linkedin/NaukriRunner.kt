@@ -189,6 +189,13 @@ object NaukriRunner {
                 delay(2_500)
                 continue
             }
+            // "The recruiter needs some profile information also ... Please upload": the application is held back until the profile is changed. Not done here.
+            if (all.any { Regex("recruiter needs some profile information", RegexOption.IGNORE_CASE).containsMatchIn(text(it)) } && later == null) {
+                LiScreen.svc()?.back(); delay(1_200)
+                nodes().firstOrNull { it.isVisibleToUser && text(it).equals("Yes", true) }?.let { click(it) }
+                delay(1_500)
+                throw LinkedInRunner.Stop("skipped: The recruiter wants profile details (resume / headline) that are not changed from here")
+            }
             if (!chatRound(jobId, backend, round)) { delay(2_500); if (round > 3 && nodes().none { APPLIED.containsMatchIn(text(it)) }) break }
         }
         val after = nodes()
@@ -201,18 +208,25 @@ object NaukriRunner {
      * comes from Stashr (the same model as LinkedIn); nothing known -> the job waits for you in Telegram. -> true when a question
      * was answered.
      */
+    /** A Yes / No row in the chat is a text node inside a clickable row: the text itself is not clickable. */
+    private fun clickableAbove(n: AccessibilityNodeInfo): Boolean {
+        var cur = n.parent; var hops = 0
+        while (cur != null && hops < 3) { if (cur.isClickable || cur.isCheckable) return true; cur = cur.parent; hops++ }
+        return false
+    }
+
     private suspend fun chatRound(jobId: String, backend: LinkedInRunner.Backend, round: Int): Boolean {
         val all = nodes().filter { it.isVisibleToUser }
         val box = all.firstOrNull { it.className?.toString() == "android.widget.EditText" }
-        val buttons = all.filter { (it.isClickable || it.isCheckable) && text(it).isNotEmpty() && text(it).length < 60 && !Regex("^(back|skip|close|cancel|send|save|submit|next)$", RegexOption.IGNORE_CASE).matches(text(it)) }
+        val buttons = all.filter { (it.isClickable || it.isCheckable || clickableAbove(it)) && text(it).isNotEmpty() && text(it).length < 60 && !Regex("^(back|skip|close|cancel|send|save|submit|next)$", RegexOption.IGNORE_CASE).matches(text(it)) }
             .filter { b -> box == null || LiScreen.bounds(b).top > LiScreen.bounds(all.first()).top }
         val bottom = (box ?: buttons.firstOrNull())?.let { LiScreen.bounds(it).top } ?: return false
         val question = all.filter { it.className?.toString() == "android.widget.TextView" && text(it).length > 8 && text(it).endsWith("?") || (text(it).length > 15 && LiScreen.bounds(it).bottom <= bottom) }
             .filter { LiScreen.bounds(it).bottom <= bottom && it !in buttons }.maxByOrNull { LiScreen.bounds(it).bottom }?.let { text(it) }.orEmpty()
-        if (question.isEmpty()) return false
+        if (question.isEmpty()) { lw("chat: no question found (screen: ${summary()})"); return false }
         val kind = if (box != null) (if (Regex("year|month|days|ctc|salary|lpa|lakh|percent|cgpa|number", RegexOption.IGNORE_CASE).containsMatchIn(question)) "number" else "text") else "choice"
         val options = if (box == null) buttons.map { text(it) }.distinct().take(12) else emptyList()
-        if (box == null && options.isEmpty()) return false
+        if (box == null && options.isEmpty()) { lw("chat: no answer options found for “$question” (screen: ${summary()})"); return false }
         val field = JSONObject().put("label", question).put("kind", kind).put("options", JSONArray(options)).put("required", true).put("value", "")
         li("question ${round + 1}: $question ${if (options.isNotEmpty()) options.toString() else "($kind)"}")
         com.tanush.stashr.hub.core.TabletLock.holdForm()
