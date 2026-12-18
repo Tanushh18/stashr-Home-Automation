@@ -80,6 +80,12 @@
             return { sel: '[data-sja-nav="' + i + '"]', text: b.text };
         });
     };
+    /** Does the page ask for a resume or CV anywhere (a file box, an upload button, or the words)? A form that never mentions one has nothing to upload. */
+    S.mentionsResume = function () {
+        if (all("input[type=file]").length) return true;
+        var t = (document.body ? document.body.innerText : "") || "";
+        return /resume|\bcv\b|curriculum vitae|upload (your )?(file|document)|attach/i.test(t);
+    };
     /** Scrolls to a part of the page (0 top, 1 bottom), so what loads only when seen is there. */
     S.scrollPage = function (part) { window.scrollTo(0, Math.round((document.body ? document.body.scrollHeight : 0) * part)); return true; };
 

@@ -652,8 +652,11 @@ object JobFormRunner {
                 reviewFields.put(JSONObject().put("key", r.optString("key")).put("label", r.optString("label")).put("action", r.optString("action")).put("value", if (r.optString("action") == "upload_resume") resume.sha else r.optString("value")).put("verified", r.optBoolean("verified")))
             val pendingQs = JSONArray(); for (k in 0 until pending.length()) pending.optJSONObject(k)?.let { if (it.optString("questionId").isNotEmpty()) pendingQs.put(it) }
             if (submit == null && lastMissing.isEmpty() && pendingQs.length() == 0) failNow("no_submit_button", "The last page has no recognisable submit button.", false)
+            // A form that never asks for a resume or CV (no file box, the words nowhere on the page) has nothing to upload: that is not "resume not verified".
+            val resumeAsked = resumeUploaded || (try { call("mentionsResume") != false } catch (e: Exception) { true })
+            if (!resumeAsked) log("tablet", "the form does not ask for a resume")
             val review = post("review", JSONObject().put("fields", reviewFields).put("answerBlockers", answerBlockers).put("missingRequired", JSONArray(lastMissing)).put("validationErrors", JSONArray(lastErrors))
-                .put("resumeUploaded", resumeUploaded).put("resumeSha", resume.sha).put("pendingQuestions", pendingQs))
+                .put("resumeUploaded", resumeUploaded || !resumeAsked).put("resumeSha", resume.sha).put("pendingQuestions", pendingQs))
             val action = review.optString("action")
             val filled = all.count { it.optBoolean("ok") && it.optString("action") != "skip" }
             if (action == "needs_input") return "needs input: $filled fields filled, ${pendingQs.length() + lastMissing.size} question(s) for you"
