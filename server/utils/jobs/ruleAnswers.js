@@ -70,6 +70,11 @@ function ruleAnswer(f, p, job = {}) {
     const hay = haystack(p);
     let m;
 
+    // "Which AI tools or coding assistants do you have hands-on experience using?": the owner's own list (given by the owner on 18 Dec 2026).
+    if (!has && /\bai (tools?|assistants?|coding)|coding assistants?|(ai|llm|genai) tools?/.test(l) && /(which|what|list|name|experience|use|using)/.test(l)) {
+        return "Claude Code, Claude, ChatGPT, GitHub Copilot, Cursor, Gemini, Perplexity and NotebookLM. I use them every day for coding, debugging, research and building automations.";
+    }
+
     // Languages: the ones the profile names get the best level; any other language the lowest.
     if ((m = l.match(/(?:how (?:good|well)|level of proficiency|proficiency|rate)[^?]*\b(english|hindi|german|french|spanish|arabic|japanese|mandarin|chinese|dutch|italian|portuguese)\b/)) && has) {
         const known = new RegExp(`\\b${m[1]}\\b`, "i").test(String(p.languages || (m[1] === "english" || m[1] === "hindi" ? "english hindi" : "")));
