@@ -540,6 +540,10 @@ object JobFormRunner {
             var resumeUploaded = false; var resumeShown = ""
             var root = ""
             var lastMissing = emptyList<String>(); var lastErrors = emptyList<String>()
+            var submit: JSONObject? = null
+            var modelSubmit: JSONObject? = null
+            var openRound = 0
+            while (true) {
             for (step in 0 until 12) {
                 checkYield()
                 blockers()
@@ -617,9 +621,26 @@ object JobFormRunner {
             }
 
             // The last page: review on the server.
-            var submit = obj("buttons", ats, root)?.optJSONObject("submit")
-            var modelSubmit: JSONObject? = null
+            submit = obj("buttons", ats, root)?.optJSONObject("submit")
+            modelSubmit = null
             if (submit == null && lastMissing.isEmpty() && pending.length() == 0) { modelSubmit = askModel("submit"); submit = modelSubmit }
+            // A landing page: its "Apply Now" button opens the form, it does not send anything (no resume attached, hardly a field filled).
+            // The button is pressed and the real form is filled; once only.
+            val chosen = modelSubmit
+            if (openRound == 0 && chosen != null && !resumeUploaded && all.size <= 2 &&
+                Regex("^(apply|apply now|apply here|apply for (this )?(job|role|position)|start (your )?application|start application)$", RegexOption.IGNORE_CASE).matches(chosen.optString("text").trim())) {
+                openRound++
+                log("tablet", "\"${chosen.optString("text")}\" opens the form (landing page): pressing it and filling the real form")
+                tap(chosen.optString("sel")); waitLoad(12_000); delay(1_500); blockers()
+                ats = str("ats").ifEmpty { ats }; root = str("root", ats)
+                all.clear(); lastMissing = emptyList(); lastErrors = emptyList()
+                while (pending.length() > 0) pending.remove(0)
+                while (answerBlockers.length() > 0) answerBlockers.remove(0)
+                resumeUploaded = false; resumeShown = ""
+                continue
+            }
+            break
+            }
             val reviewFields = JSONArray()
             for (r in all) if (r.optString("action") == "fill" || r.optString("action") == "upload_resume")
                 reviewFields.put(JSONObject().put("key", r.optString("key")).put("label", r.optString("label")).put("action", r.optString("action")).put("value", if (r.optString("action") == "upload_resume") resume.sha else r.optString("value")).put("verified", r.optBoolean("verified")))
