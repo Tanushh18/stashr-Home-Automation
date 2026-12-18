@@ -266,7 +266,7 @@ object NaukriRunner {
                     if (!click(again)) LiScreen.tap(again)
                     delay(4_000); continue
                 }
-                if (stuck >= (if (nodes().any { text(it).equals("Save", true) }) 2 else 5) && nodes().none { APPLIED.containsMatchIn(text(it)) }) {
+                if (stuck >= (if (nodes().any { text(it).equals("Save", true) }) 2 else if (nodes().none { text(it).isNotEmpty() }) 14 else 5) && nodes().none { APPLIED.containsMatchIn(text(it)) }) {
                     LiScreen.svc()?.back(); delay(1_200)
                     (nodes().firstOrNull { text(it) == "YES" } ?: nodes().firstOrNull { text(it).equals("Yes", true) && (it.isClickable || clickableAbove(it)) })?.let { click(it) }
                     delay(1_500)
