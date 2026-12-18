@@ -170,7 +170,14 @@ object NaukriRunner {
             val all = nodes()
             if (all.any { APPLIED.containsMatchIn(text(it)) } && all.none { it.className?.toString() == "android.widget.EditText" && it.isVisibleToUser }) return@run "applied: Application sent on Naukri"
             // "You will be taken to the company’s website": not an Easy-style apply; leave without pressing Proceed.
-            if (all.any { EXTERNAL.containsMatchIn(text(it)) }) { LiScreen.svc()?.back(); throw LinkedInRunner.Stop("external: Naukri sends this one to the company's website") }
+            if (all.any { EXTERNAL.containsMatchIn(text(it)) }) {
+                // The sheet came up after pressing Apply: Proceed opens the company's page, whose link is read and handed to the company-site applier.
+                val go = all.firstOrNull { n -> n.isVisibleToUser && text(n).equals("Proceed", true) }
+                val link = go?.let { LinkedInRunner.companyLink(it) }.orEmpty()
+                ev("company_site", if (link.isEmpty()) "The company's link could not be read" else "Read the company's apply link")
+                if (link.isEmpty()) LiScreen.svc()?.back()
+                throw LinkedInRunner.Stop("external: " + link.ifEmpty { "Naukri sends this one to the company's website" })
+            }
             // "Please upload your resume | Upload Resume | I'll do it later": Naukri's nudge after applying.
             val later = all.firstOrNull { it.isVisibleToUser && Regex("^i.ll do it later$|^later$|^skip$|^not now$|^maybe later$", RegexOption.IGNORE_CASE).matches(text(it)) }
             if (later != null) {
@@ -220,7 +227,11 @@ object NaukriRunner {
         val box = all.firstOrNull { it.className?.toString() == "android.widget.EditText" }
         val buttons = all.filter { (it.isClickable || it.isCheckable || clickableAbove(it)) && text(it).isNotEmpty() && text(it).length < 60 && !Regex("^(back|skip|close|cancel|send|save|submit|next)$", RegexOption.IGNORE_CASE).matches(text(it)) }
             .filter { b -> box == null || LiScreen.bounds(b).top > LiScreen.bounds(all.first()).top }
-        val bottom = (box ?: buttons.firstOrNull())?.let { LiScreen.bounds(it).top } ?: return false
+        val bottom = (box ?: buttons.firstOrNull())?.let { LiScreen.bounds(it).top } ?: run {
+            lw("chat: no answer box or buttons. Nodes: " + all.filter { text(it).isNotEmpty() || LiScreen.desc(it).isNotEmpty() }.take(30).joinToString(" ; ") {
+                (it.className?.toString()?.substringAfterLast('.') ?: "") + "|c" + (if (it.isClickable) 1 else 0) + "k" + (if (it.isCheckable) 1 else 0) + "|" + text(it).take(40) + "|" + LiScreen.desc(it).take(30) })
+            return false
+        }
         val question = all.filter { it.className?.toString() == "android.widget.TextView" && text(it).length > 8 && text(it).endsWith("?") || (text(it).length > 15 && LiScreen.bounds(it).bottom <= bottom) }
             .filter { LiScreen.bounds(it).bottom <= bottom && it !in buttons }.maxByOrNull { LiScreen.bounds(it).bottom }?.let { text(it) }.orEmpty()
         if (question.isEmpty()) { lw("chat: no question found (screen: ${summary()})"); return false }
