@@ -243,7 +243,7 @@ object NaukriRunner {
         val question = all.filter { it.className?.toString() == "android.widget.TextView" && text(it).length > 8 && text(it).endsWith("?") || (text(it).length > 15 && LiScreen.bounds(it).bottom <= bottom) }
             .filter { LiScreen.bounds(it).bottom <= bottom && it !in buttons }.maxByOrNull { LiScreen.bounds(it).bottom }?.let { text(it) }.orEmpty()
         if (question.isEmpty()) { lw("chat: no question found (screen: ${summary()})"); return false }
-        val kind = if (box != null) (if (Regex("year|month|days|ctc|salary|lpa|lakh|percent|cgpa|number", RegexOption.IGNORE_CASE).containsMatchIn(question)) "number" else "text") else "choice"
+        val kind = if (box != null) (if (Regex("year|month|days|ctc|salary|lpa|lakh|percent|cgpa|number", RegexOption.IGNORE_CASE).containsMatchIn(question)) "number" else "text") else if (Regex("select all|all that apply|one or more|multiple", RegexOption.IGNORE_CASE).containsMatchIn(question)) "multi" else "choice"
         val options = if (box == null) buttons.map { text(it) }.distinct().take(12) else emptyList()
         if (box == null && options.isEmpty()) { lw("chat: no answer options found for “$question” (screen: ${summary()})"); return false }
         val field = JSONObject().put("label", question).put("kind", kind).put("options", JSONArray(options)).put("required", true).put("value", "")
@@ -253,7 +253,12 @@ object NaukriRunner {
         val missing = r.optJSONArray("missing")
         if (missing != null && missing.length() > 0) throw LinkedInRunner.Stop("needs_answer: ${missing.optString(0).take(160)}")
         val answer = r.optJSONArray("answers")?.optJSONObject(0)?.optString("answer").orEmpty()
-        if (answer.isEmpty()) return false
+        if (answer.isEmpty()) {
+            // An optional question ("Skip this question") with no answer of ours is skipped.
+            val skip = nodes().firstOrNull { text(it).startsWith("Skip this question", true) }
+            if (skip != null && (click(skip) || true)) { li("skipped an optional question: $question"); delay(1_800); return true }
+            return false
+        }
         if (box != null) {
             val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, answer) }
             box.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -261,6 +266,18 @@ object NaukriRunner {
             val send = nodes().firstOrNull { (Regex("^(send|save|submit|next)$", RegexOption.IGNORE_CASE).matches(text(it)) || Regex("send", RegexOption.IGNORE_CASE).containsMatchIn(LiScreen.desc(it))) }
             if (send == null || !click(send)) { lw("no send button after typing"); return false }
         } else {
+            if (kind == "multi") {
+                // Check boxes: every option named in the answer ("Python; SQL") is ticked.
+                for (w in answer.split(";").map { it.trim() }.filter { it.isNotEmpty() }) {
+                    val cb = nodes().firstOrNull { text(it).equals(w, true) && !it.isChecked } ?: continue
+                    if (!click(cb)) LiScreen.tap(cb)
+                    delay(700)
+                }
+                nodes().firstOrNull { Regex("^(save|submit|next|send|done|continue)$", RegexOption.IGNORE_CASE).matches(text(it)) }?.let { click(it) }
+                li("answered: $answer")
+                delay(2_200 + (Math.random() * 900).toLong())
+                return true
+            }
             val b = buttons.firstOrNull { text(it).equals(answer, true) } ?: buttons.firstOrNull { text(it).startsWith(answer, true) } ?: run { lw("option “$answer” not on screen"); return false }
             if (!click(b)) LiScreen.tap(b)
             delay(800)
