@@ -165,6 +165,7 @@ object NaukriRunner {
         // 3. Apply, then whatever Naukri asks.
         ev("applying", "Pressing $label")
         click(apply); delay(4_000)
+        var stuck = 0
         for (round in 0 until 20) {
             LinkedInRunner.checkYield()
             val all = nodes()
@@ -203,7 +204,17 @@ object NaukriRunner {
                 delay(1_500)
                 throw LinkedInRunner.Stop("skipped: The recruiter wants profile details (resume / headline) that are not changed from here")
             }
-            if (!chatRound(jobId, backend, round)) { delay(2_500); if (round > 3 && nodes().none { APPLIED.containsMatchIn(text(it)) }) break }
+            if (chatRound(jobId, backend, round)) stuck = 0
+            else {
+                delay(2_500); stuck++
+                // The same question twice with no answer of ours (nothing in the resume fits it): the chat is left, not guessed.
+                if (stuck >= 2 && nodes().none { APPLIED.containsMatchIn(text(it)) }) {
+                    LiScreen.svc()?.back(); delay(1_200)
+                    (nodes().firstOrNull { text(it) == "YES" } ?: nodes().firstOrNull { text(it).equals("Yes", true) && (it.isClickable || clickableAbove(it)) })?.let { click(it) }
+                    delay(1_500)
+                    throw LinkedInRunner.Stop("skipped: No truthful answer for the recruiter's question (${summary().take(160)})")
+                }
+            }
         }
         val after = nodes()
         if (after.any { APPLIED.containsMatchIn(text(it)) } || byId("tvApply").any { APPLIED.containsMatchIn(text(it)) }) return@run "applied: Application sent on Naukri"
