@@ -1,8 +1,8 @@
 /**
- * Who has the tablet. Time slots repeat every hour (IST minutes) in the ratio company 3 : Naukri 1 : Easy 1 (see SLOTS). The slot's owner has the
- * tablet; when it has no work (off, limit reached, resting, no form waiting) the others that have work take turns, the one that waited longest
- * first, so the tablet never idles. WhatsApp's hours are kept free of all of them. Stuck-safe: a system picked and not started within 5 minutes
- * is passed over. Each system asks mine() before it takes the tablet, and grantedOutside() when its own hours are closed.
+ * Who has the tablet. The day is split into slots (IST): company forms 21:00-11:00, Naukri 11:00-16:00, WhatsApp 16:00-17:30 (kept free of all of
+ * them), Easy 17:30-21:00 (see SLOTS). The slot's owner has the tablet; when it has no work (off, limit reached, resting, no form waiting) the others
+ * that have work take turns, the one that waited longest first, so the tablet never idles. Stuck-safe: a system picked and not started within
+ * 5 minutes is passed over. Each system asks mine() before it takes the tablet, and grantedOutside() when its own hours are closed.
  */
 const LiJob = require("../models/liJob");
 
@@ -43,11 +43,12 @@ async function whatsappHours(owner, now) {
     return Boolean(wa.from && wa.to && require("./linkedin").inWindow({ from: wa.from, to: wa.to }, local.minutes));
 }
 
-const SLOTS = [["company", 18], ["naukri", 12], ["company", 18], ["easy", 12]];   // minutes of each hour, 3 : 1 : 1
+// The day's slots (IST): company 21:00-11:00, Naukri 11:00-16:00, WhatsApp 16:00-17:30 (nobody else), Easy 17:30-21:00.
+const SLOTS = [[21 * 60, 24 * 60, "company"], [0, 11 * 60, "company"], [11 * 60, 16 * 60, "naukri"], [17 * 60 + 30, 21 * 60, "easy"]];
 function slotOwner(now) {
-    let m = Math.floor((now + 19800000) / 60000) % 60;
-    for (const [who, len] of SLOTS) { if (m < len) return who; m -= len; }
-    return "company";
+    const m = Math.floor((now + 19800000) / 60000) % 1440;
+    const hit = SLOTS.find(([from, to]) => m >= from && m < to);
+    return hit ? hit[2] : null;
 }
 
 /** -> { who: "naukri" | "company" | "easy" | null, fallback: true when that system's own hours are closed }. */
@@ -57,7 +58,7 @@ async function whoseTurn(owner, now = Date.now()) {
     const all = [["naukri", naukri], ["company", company], ["easy", easy]].filter(([, v]) => v);
     const key = String(owner);
     if (!all.length) { picked.delete(key); return { who: null, fallback: false }; }
-    // Time slots in the ratio company 3 : Naukri 1 : Easy 1, repeating every hour (IST minutes): company 0-18, Naukri 18-30, company 30-48, Easy 48-60.
+    // The slot of this time of day (SLOTS).
     // The slot's owner has the tablet; when it has no work the others take turns (the one that waited longest first), so the tablet never idles.
     const want = slotOwner(now);
     const owner0 = all.find(([k]) => k === want);
