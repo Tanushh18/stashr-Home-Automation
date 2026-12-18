@@ -75,6 +75,12 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     const soon = await li.whatsappDueSoon(owner, now);
     if (soon) return { idle: soon };
 
+    // Search and apply on the spot (like LinkedIn's Easy Apply): the tablet reads the results list and applies to the cards that fit,
+    // with no queue and no second search per job. Needs the Hub that has it (settings.browse is set once that Hub is installed).
+    if (s.browse === true) {
+        if (inGap) return { idle: "waiting for the gap" };
+        return browseStep(owner, s, tablet, now);
+    }
     const next = await LiJob.findOne({ owner, ...NK, status: "queued" }).sort({ updatedAt: 1 }).lean()
         || await LiJob.findOne({ owner, ...NK, status: "found", score: { $gte: minScore } }).sort({ score: -1, createdAt: 1 }).lean();
     // A gap with few jobs in line: search (every few minutes) instead of idling. Nothing to apply to: search, every 25 minutes.
@@ -84,6 +90,20 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     }
     if (!next) return searchStep(owner, s, tablet, now, low ? li.LOW_LINE_SEARCH_MS : SEARCH_EVERY_MS);
     return applyNext(owner, s, tablet, next, now, random, minutesLeft, applicationsLeft);
+}
+
+/** One browse turn: the next saved role is searched on the tablet, which applies to the cards that fit right there. */
+async function browseStep(owner, s, tablet, now) {
+    const searches = (s.searches || []).filter((x) => x.on !== false && x.keywords);
+    if (!searches.length) return { idle: "no searches set" };
+    const idx = Number(s.searchIndex) || 0;
+    const pick = searches[idx % searches.length];
+    if (!await automation.claim(`nk-browse:${owner}:${Math.floor(now / 60000)}`)) return { idle: "another server searches" };
+    const myYears = Number(li.profileOf(await li.settingsOf(owner)).totalExperienceYears) || 0;
+    const entry = await automation.queue(tablet, "nk_search", { keywords: pick.keywords, location: pick.location || "", browse: true, submit: s.submit === true, myYears });
+    if (!entry) return { idle: "the tablet's queue is full" };
+    await NkSettings.updateOne({ owner }, { $set: { searchIndex: idx + 1, lastSearchAt: new Date(now), nextAt: new Date(now + li.gapMs(s)) } });
+    return { searching: pick.keywords };
 }
 
 /** Sends the next Naukri search to the tablet, unless one was sent less than `every` ms ago. -> { searching } or { idle } */

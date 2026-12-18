@@ -717,7 +717,8 @@ function jdYears(text) {
 }
 
 /** The tablet has a job open: apply to it now? Title, company and description decide. -> { apply, jobId } | { apply: false, why, stop? } */
-async function consider(owner, { title = "", company = "", location = "", description = "", keywords = "", submit = true, easy = true } = {}, now = now0()) {
+async function consider(owner, { title = "", company = "", location = "", description = "", keywords = "", submit = true, easy = true, platform = "linkedin" } = {}, now = now0()) {
+    if (platform === "naukri") return considerNaukri(owner, { title, company, location, description, keywords, submit }, now);
     title = String(title).trim().slice(0, 200); company = String(company).trim().slice(0, 200);
     if (!title || !company) return { apply: false, why: "no title or company" };
     const s = await settingsOf(owner);
@@ -745,14 +746,42 @@ async function consider(owner, { title = "", company = "", location = "", descri
     return { apply: true, jobId: String(job._id), why: sc.why };
 }
 
+/** Naukri, applied from the results list: the same question ("is this job one to apply to?") with Naukri's own limit, settings and job rows. */
+async function considerNaukri(owner, { title, company, location, description, keywords, submit }, now) {
+    title = String(title).trim().slice(0, 200); company = String(company).trim().slice(0, 200);
+    if (!title || !company) return { apply: false, why: "no title or company" };
+    const no = (why, stop = false) => ({ apply: false, why, stop });
+    const nk = await require("./naukri").settingsOf(owner);
+    if (!nk.enabled) return no("Naukri applying is off", true);
+    const s = await settingsOf(owner);
+    const local = automation.localParts(now, nk.timezone || s.timezone);
+    const done = await LiJob.countDocuments({ owner, platform: "naukri", day: local.date, status: { $in: submit ? ["applied"] : ["applied", "ready"] } });
+    if (done >= Math.max(1, Number(nk.dailyLimit) || 15)) return no("today's Naukri limit is reached", true);
+    const jobsDone = require("./jobs/done");
+    if ((await jobsDone.doneKeys(owner)).has(jobsDone.keyFor(company, title))) return no("already applied to this role");
+    const key = keyOf(title, company);
+    const had = await LiJob.findOne({ owner, key }).lean();
+    if (had && (["applied", "applying", "needs_answer", "external", "skipped"].includes(had.status) || (had.status === "failed" && had.attempts >= MAX_ATTEMPTS))) return no(`this job is ${had.status}`);
+    const sc = scoreJob({ title, description: String(description).slice(0, 20000), expMin: jdYears(description), easyApply: true }, s);
+    if (sc.score < Math.max(0.35, Number(nk.minScore) || 0.35)) return no(sc.why);
+    const commandId = `browse-${new mongoose.Types.ObjectId()}`;
+    const job = await LiJob.findOneAndUpdate({ owner, key }, {
+        $setOnInsert: { owner, key, platform: "naukri", source: "tablet", title, company, location: placeOf(location), search: String(keywords).slice(0, 120) },
+        $set: { status: "applying", commandId, score: sc.score, scoreWhy: sc.why, easyApply: true, lastSeenAt: new Date(now) },
+        $inc: { attempts: 1 },
+        $push: { events: { $each: [event("opened_from_search", `Matches (${sc.why}): applying from the Naukri list`)], $slice: -MAX_EVENTS } }
+    }, { upsert: true, returnDocument: "after" });
+    return { apply: true, jobId: String(job._id), why: sc.why };
+}
+
 /** What happened to a job applied from the search (the same words as a li_apply answer). */
 async function outcome(owner, { jobId, message = "", submit = true } = {}, now = now0()) {
     if (!mongoose.isValidObjectId(jobId)) return false;
     const job = await LiJob.findOne({ _id: jobId, owner, status: "applying" }).lean();
     if (!job) return false;
-    await onAck({ owner, commands: [{ id: job.commandId, type: "li_apply", args: { submit } }] }, { id: job.commandId, ok: true, message: String(message).slice(0, 600) }, now);
+    await onAck({ owner, commands: [{ id: job.commandId, type: job.platform === "naukri" ? "nk_apply" : "li_apply", args: { submit } }] }, { id: job.commandId, ok: true, message: String(message).slice(0, 600) }, now);
     const s = await settingsOf(owner);
-    if (/^applied:/.test(message)) {
+    if (/^applied:/.test(message) && job.platform !== "naukri") {
         const local = automation.localParts(now, s.timezone);
         const done = await LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, day: local.date, status: "applied" });
         const gap = browseGap(windowRemainingMinutes(s, local.minutes), (Number(s.dailyLimit) || 15) - done, s.gapMin, Math.random, s.gapMax);

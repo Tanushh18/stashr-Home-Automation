@@ -124,7 +124,7 @@ const COMMANDS = {
             return { jobId: a.jobId, title: a.title.trim(), company: a.company.trim(), search, location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "", ...(url ? { url } : {}), ...(a.companySite === true ? { companySite: true } : {}), submit: a.submit === true };
         },
         // Naukri (utils/naukri.js): the same two steps in the Naukri app; its recruiter questions use the same answer model.
-        nk_search: (a) => (okText(a.keywords, 120) ? { keywords: a.keywords.trim(), location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "" } : null),
+        nk_search: (a) => (okText(a.keywords, 120) ? { keywords: a.keywords.trim(), location: typeof a.location === "string" ? a.location.trim().slice(0, 80) : "", ...(a.browse === true ? { browse: true, submit: a.submit === true, ...(Number.isFinite(Number(a.myYears)) ? { myYears: Number(a.myYears) } : {}) } : {}) } : null),
         // Jobs Autopilot (utils/jobs/tablet.js): fill one company-site application in the Hub's own browser. The Hub claims it from
         // /jobs/worker/claim and gets everything else (URL, answers, resume) from the server; it never submits without the server's fence.
         job_apply: (a) => (/^[a-f0-9]{24}$/.test(String(a.applicationId || "")) ? { applicationId: String(a.applicationId), company: okText(a.company, 200) ? a.company.trim() : "", title: okText(a.title, 200) ? a.title.trim() : "" } : null),

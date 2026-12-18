@@ -88,8 +88,53 @@ object NaukriRunner {
         delay(1_200)
     }
 
+    /* ---------------- browse: search and apply on the spot ---------------- */
+    private const val BROWSE_MS = 9 * 60_000L
+    private suspend fun browse(ctx: Context, args: JSONObject, backend: LinkedInRunner.Backend): String = LinkedInRunner.run(ctx) {
+        val kw = args.optString("keywords"); val loc = args.optString("location"); val submit = args.optBoolean("submit", false)
+        val started = System.currentTimeMillis()
+        openSearch(ctx, kw, loc)
+        val seen = HashSet<String>()
+        var opened = 0; var applied = 0; var external = 0; var still = 0
+        fun key(c: Card) = c.title + "|" + c.company
+        fun pageText() = nodes().filter { it.isVisibleToUser }.map { text(it) }.filter { it.isNotEmpty() }.distinct().joinToString("\n").take(12_000)
+        while (System.currentTimeMillis() - started < BROWSE_MS && opened < 25) {
+            LinkedInRunner.checkYield()
+            val card = cards().firstOrNull { key(it) !in seen }
+            if (card == null) { if (++still > 2 || !scrollDown()) break; delay(1_200); continue }
+            still = 0; seen.add(key(card))
+            click(card.node) || click(LiScreen.all(card.node).firstOrNull { id(it) == "tvDesignation" })
+            if (!LinkedInRunner.waitFor(12_000) { nodes().any { id(it) == "tv_title" || id(it) == "tvApply" } }) { lw("browse: ${card.title} did not open"); continue }
+            delay(1_200); opened++
+            val verdict = withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/consider", JSONObject().put("platform", "naukri").put("title", card.title).put("company", card.company)
+                .put("location", card.location).put("keywords", kw).put("submit", submit).put("description", pageText() + "\n" + card.experience)) }
+            if (verdict.optBoolean("apply")) {
+                val jobId = verdict.optString("jobId")
+                lines.clear(); step = "start"
+                val one = JSONObject().put("jobId", jobId).put("title", card.title).put("company", card.company).put("submit", submit).put("opened", true).put("myYears", args.optDouble("myYears", 1.0))
+                val result = try { applyRun(ctx, one, backend, inRun = true) } catch (e: LinkedInRunner.Yield) { throw e } catch (e: Exception) { "failed: ${e.message}" }
+                line(if (result.startsWith("applied") || result.startsWith("ready")) "info" else "warn", "RESULT: $result")
+                val arr = JSONArray(); synchronized(lines) { lines.forEach { arr.put(it) } }; lines.clear()
+                try { withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/log", JSONObject().put("jobId", jobId).put("lines", arr)) } } catch (e: Exception) { }
+                withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/outcome", JSONObject().put("jobId", jobId).put("message", result).put("submit", submit)) }
+                if (result.startsWith("applied") || result.startsWith("ready")) applied++
+                if (result.startsWith("external")) external++
+                if (result.startsWith("yield") || result.startsWith("limit")) break
+                delay(1_000)
+            } else {
+                li("browse: ${card.title} @ ${card.company}: ${verdict.optString("why")}")
+                if (verdict.optBoolean("stop")) break
+            }
+            // Back to the list; when it does not come back, the search is opened again.
+            if (cards().isEmpty()) { LiScreen.svc()?.back(); delay(1_200) }
+            if (cards().isEmpty()) openSearch(ctx, kw, loc)
+        }
+        val arr = JSONArray(); synchronized(lines) { lines.forEach { arr.put(it) } }
+        "Browsed “$kw”: opened $opened, applied $applied, company-site $external"
+    }
+
     /* ---------------- search ---------------- */
-    suspend fun search(ctx: Context, args: JSONObject, backend: LinkedInRunner.Backend): String = LinkedInRunner.run(ctx) {
+    suspend fun search(ctx: Context, args: JSONObject, backend: LinkedInRunner.Backend): String = if (args.optBoolean("browse", false)) browse(ctx, args, backend) else LinkedInRunner.run(ctx) {
         val kw = args.optString("keywords"); val loc = args.optString("location")
         openSearch(ctx, kw, loc)
         val seen = LinkedHashMap<String, Card>()
@@ -119,14 +164,16 @@ object NaukriRunner {
         return result
     }
 
-    private suspend fun applyRun(ctx: Context, args: JSONObject, backend: LinkedInRunner.Backend): String = LinkedInRunner.run(ctx) {
+    private suspend fun applyRun(ctx: Context, args: JSONObject, backend: LinkedInRunner.Backend, inRun: Boolean = false): String {
+        val block: suspend () -> String = block@{
         val jobId = args.optString("jobId"); val title = args.optString("title"); val company = args.optString("company")
         val submit = args.optBoolean("submit", false)
         suspend fun ev(s: String, note: String) { step = s; line("info", "$s: $note"); try { withContext(Dispatchers.IO) { backend.post("/home/agent/linkedin/event", JSONObject().put("jobId", jobId).put("step", s).put("note", note)) } } catch (e: Exception) { lw("event failed: ${e.message}") } }
 
         // 1. The job: search its title, then its title + company; its card is the one with this company.
+        val alreadyOpen = args.optBoolean("opened", false)   // browse: the job's page is on screen already
         var card: Card? = null
-        for (q in listOf(args.optString("search").ifBlank { title }, "$title $company")) {
+        if (!alreadyOpen) for (q in listOf(args.optString("search").ifBlank { title }, "$title $company")) {
             openSearch(ctx, q, args.optString("location"))
             for (screen in 0 until 6) {
                 LinkedInRunner.checkYield()
@@ -135,8 +182,10 @@ object NaukriRunner {
             }
             if (card != null) break
         }
+        if (!alreadyOpen) {
         val c = card ?: throw LinkedInRunner.Stop("not_found: The job was not in Naukri's search any more")
         click(c.node) || click(LiScreen.all(c.node).firstOrNull { id(it) == "tvDesignation" })
+        }
         if (!LinkedInRunner.waitFor(15_000) { nodes().any { id(it) == "tv_title" || id(it) == "tvApply" } }) throw LinkedInRunner.Stop("failed: The job did not open (screen: ${summary()})")
         delay(1_500)
         val years = byId("tv_years").firstOrNull()?.let { text(it) }.orEmpty()
@@ -170,7 +219,7 @@ object NaukriRunner {
         for (round in 0 until 20) {
             LinkedInRunner.checkYield()
             val all = nodes()
-            if (all.any { APPLIED.containsMatchIn(text(it)) } && all.none { (it.className?.toString()?.contains("EditText") == true || it.isEditable) && it.isVisibleToUser }) return@run "applied: Application sent on Naukri"
+            if (all.any { APPLIED.containsMatchIn(text(it)) } && all.none { (it.className?.toString()?.contains("EditText") == true || it.isEditable) && it.isVisibleToUser }) return@block "applied: Application sent on Naukri"
             // "You will be taken to the company’s website": not an Easy-style apply; leave without pressing Proceed.
             if (all.any { EXTERNAL.containsMatchIn(text(it)) }) {
                 // The sheet came up after pressing Apply: Proceed opens the company's page, whose link is read and handed to the company-site applier.
@@ -185,7 +234,7 @@ object NaukriRunner {
             if (later != null) {
                 li("after-apply prompt: ${all.map { text(it) }.filter { it.length > 20 }.take(2).joinToString(" | ").take(200)}")
                 click(later); delay(2_000)
-                if (appliedShown() || nodes().any { APPLIED.containsMatchIn(text(it)) }) return@run "applied: Application sent on Naukri"
+                if (appliedShown() || nodes().any { APPLIED.containsMatchIn(text(it)) }) return@block "applied: Application sent on Naukri"
                 continue
             }
             // After the application is in, Naukri's chat asks for profile upkeep (a headline of 50+ characters, a resume upload). Those change
@@ -226,8 +275,10 @@ object NaukriRunner {
             }
         }
         val after = nodes()
-        if (after.any { APPLIED.containsMatchIn(text(it)) } || byId("tvApply").any { APPLIED.containsMatchIn(text(it)) }) return@run "applied: Application sent on Naukri"
+        if (after.any { APPLIED.containsMatchIn(text(it)) } || byId("tvApply").any { APPLIED.containsMatchIn(text(it)) }) return@block "applied: Application sent on Naukri"
         throw LinkedInRunner.Stop("failed: Pressed Apply but Naukri did not confirm (screen: ${summary()})")
+        }
+        return if (inRun) try { block() } catch (e: LinkedInRunner.Stop) { e.result } else LinkedInRunner.run(ctx, block)
     }
 
     /**
@@ -261,7 +312,7 @@ object NaukriRunner {
             return false
         }
         val question0 = all.filter { it.className?.toString() == "android.widget.TextView" && text(it).length > 8 && text(it).endsWith("?") || (text(it).length > 15 && LiScreen.bounds(it).bottom <= bottom) }
-            .filter { LiScreen.bounds(it).bottom <= bottom && it !in buttons }.maxByOrNull { LiScreen.bounds(it).bottom }?.let { text(it) }.orEmpty()
+            .filter { LiScreen.bounds(it).bottom <= bottom && it !in buttons && !Regex("^(skip|save|send|back|close|cancel|type here).*", RegexOption.IGNORE_CASE).matches(text(it).trim()) }.maxByOrNull { LiScreen.bounds(it).bottom }?.let { text(it) }.orEmpty()
         var question = question0
         // The question bubble can be scrolled out of the tree while its list shows: a list of education levels is "What is your highest level of education?".
         if (question.isEmpty() && box == null && buttons.any { Regex("bachelor|master|b\\. ?tech|high school|doctorate", RegexOption.IGNORE_CASE).containsMatchIn(text(it)) }) question = "What is your highest level of education?"
