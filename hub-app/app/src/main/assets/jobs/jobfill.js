@@ -64,7 +64,16 @@
     /** Every button and link a person could press, top to bottom, for the model to choose from. -> [{sel, text}] */
     S.candidates = function () {
         all("[data-sja-nav]").forEach(function (x) { x.removeAttribute("data-sja-nav"); });
-        return all("button, input[type=submit], input[type=button], [role=button], a").filter(vis).map(function (b) {
+        // Buttons and links, and also what only looks like a button: a div or span with a click handler, a tab stop or a pointer cursor ("Apply Now" in a div).
+        var found = all("button, input[type=submit], input[type=button], [role=button], a, [onclick], [tabindex]:not([tabindex='-1'])").filter(vis);
+        all("div, span, li, p, h2, h3, h4, label").filter(vis).forEach(function (x) {
+            if (found.indexOf(x) >= 0 || x.children.length > 2) return;
+            var t = clean(textOf(x));
+            if (!t || t.length > 40 || !/apply|interested|submit|continue|next|proceed/i.test(t)) return;
+            var cs = window.getComputedStyle(x);
+            if (cs.cursor === "pointer") found.push(x);
+        });
+        return found.map(function (b) {
             return { el: b, text: clean(textOf(b) || b.value || b.getAttribute("aria-label") || "") };
         }).filter(function (b) { return b.text && b.text.length <= 80; }).slice(0, 60).map(function (b, i) {
             b.el.setAttribute("data-sja-nav", String(i));

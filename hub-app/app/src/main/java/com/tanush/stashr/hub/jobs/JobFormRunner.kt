@@ -526,6 +526,12 @@ object JobFormRunner {
             suspend fun askModel(kind: String): JSONObject? {
                 scrollThrough()
                 val buttons = call("candidates") as? JSONArray ?: return null
+                log("tablet", "page buttons seen: ${buttons.length()}" + (if (buttons.length() > 0) " (" + (0 until minOf(buttons.length(), 6)).joinToString(" | ") { buttons.getJSONObject(it).optString("text").take(24) } + ")" else ""))
+                // A plain "Apply" / "Apply now" / "Apply for this role" needs no model: it is pressed at once (the model call used to take 10-30 s, sometimes more).
+                if (kind == "open") {
+                    val plain = Regex("^\\s*(apply( now| here)?|apply for (this |the )?(job|role|position|opening)|i['’]?m interested)\\s*$", RegexOption.IGNORE_CASE)
+                    for (i in 0 until buttons.length()) { val b = buttons.getJSONObject(i); if (plain.matches(b.optString("text"))) { log("tablet", "pressing \"${b.optString("text")}\" to open the form"); return b } }
+                }
                 val r = try { post("navigate", JSONObject().put("kind", kind).put("title", str("stepName", ats)).put("buttons", buttons)) } catch (e: Exception) { return null }
                 val b = buttons.optJSONObject(r.optInt("i", -1)) ?: return null
                 log("tablet", "the model chose \"${b.optString("text")}\" to $kind the form")
