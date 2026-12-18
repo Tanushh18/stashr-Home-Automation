@@ -60,6 +60,7 @@ async function tabletPriorityTick() {
         await safePriorityStep("LinkedIn", () => require("./linkedin").tickAll());
         await safePriorityStep("Friend LinkedIn", () => require("./tenant").each(() => require("./linkedin").tickAll()));
         await safePriorityStep("Naukri", () => require("./naukri").tickAll());
+        await safePriorityStep("Job report", () => require("./jobReport").tickAll());
         await safePriorityStep("WhatsApp sender", () => require("./waSender").tickAll());
         await safePriorityStep("lead WhatsApp sender", () => require("./leadWhatsApp").tickBatches());
         return true;

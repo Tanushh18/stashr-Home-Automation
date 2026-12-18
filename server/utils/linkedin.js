@@ -34,7 +34,7 @@ const DREAM_COMPANIES = ["Google", "Amazon", "Microsoft", "Myntra", "Swiggy", "F
 const COMPANY_LOW = 8;                       // fewer company forms than this in line: company-site cards are opened first
 const MAX_ATTEMPTS = 3;
 const MAX_EVENTS = 80;
-const TARGET = ["machine", "learning", "ml", "ai", "artificial", "intelligence", "data", "analyst", "analytics", "scientist", "science", "backend", "back-end", "developer", "engineer", "python", "node", "node.js", "genai", "llm", "nlp", "software", "associate", "junior", "intern", "graduate", "trainee", "fresher", "entry", "cloud", "azure", "administrator", "support", "bi", "sql", "api", "mlops", "rag"];
+const TARGET = ["machine", "learning", "ml", "ai", "artificial", "intelligence", "data", "analyst", "analytics", "scientist", "science", "backend", "back-end", "developer", "engineer", "python", "node", "node.js", "genai", "llm", "nlp", "software", "associate", "junior", "intern", "graduate", "trainee", "fresher", "entry", "cloud", "security", "cybersecurity", "devsecops", "soc", "infosec", "azure", "administrator", "support", "bi", "sql", "api", "mlops", "rag"];
 
 const LOW_LINE = 7;                          // this many in line (or fewer): urgent, a whole batch of searches runs back to back (no application in between)
 const BATCH_SIZE = 10;                       // an urgent refill goes on until this many more jobs joined the line
@@ -763,6 +763,9 @@ async function considerNaukri(owner, { title, company, location, description, ke
     const key = keyOf(title, company);
     const had = await LiJob.findOne({ owner, key }).lean();
     if (had && (["applied", "applying", "needs_answer", "external", "skipped"].includes(had.status) || (had.status === "failed" && had.attempts >= MAX_ATTEMPTS))) return no(`this job is ${had.status}`);
+    // The title must be one of the roles searched ("Cashiering Analyst" and "Assistant Professor" are not).
+    const roles = (nk.searches || []).filter((x) => x.on !== false && x.keywords).map((x) => x.keywords);
+    if (!require("./jobs/discovery").roleFits(title, roles)) return no("not one of your roles");
     const sc = scoreJob({ title, description: String(description).slice(0, 20000), expMin: jdYears(description), easyApply: true }, s);
     if (sc.score < Math.max(0.35, Number(nk.minScore) || 0.35)) return no(sc.why);
     const commandId = `browse-${new mongoose.Types.ObjectId()}`;

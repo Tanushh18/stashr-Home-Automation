@@ -32,9 +32,13 @@ async function importLinkedIn(owner, settings, now = Date.now()) {
     const { candidateOf } = require("./profile");
     const candidate = await candidateOf(owner);
     let n = 0;
+    // Naukri's company-site jobs only when the title is one of the roles searched there (the same gate as the apply from the list).
+    const nkRoles = ((await require("../../models/nkSettings").findOne({ owner }).select("searches").lean()) || {}).searches || [];
+    const roleList = nkRoles.filter((x) => x.on !== false && x.keywords).map((x) => x.keywords);
     for (const j of jobs) {
         let p = null;
-        try { p = await discovery.addFromLinkedIn(owner, j, { candidate, settings }); } catch (e) { console.log("[jobs] LinkedIn import failed:", e.message); }
+        const offRole = j.platform === "naukri" && roleList.length && !discovery.roleFits(j.title, roleList);
+        try { p = offRole ? null : await discovery.addFromLinkedIn(owner, j, { candidate, settings }); } catch (e) { console.log("[jobs] LinkedIn import failed:", e.message); }
         // A LinkedIn link or a broken URL is marked too (with no posting), so it is not looked at every minute.
         await LiJob.updateOne({ _id: j._id }, { $set: { posting: p ? p._id : j._id }, $push: { events: { $each: [{ at: new Date(now), step: "to_company_site", note: p ? "Sent to the company-site applier (Jobs Autopilot)" : "The company-site link could not be used" }], $slice: -80 } } });
         if (p) n++;
