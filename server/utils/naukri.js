@@ -133,6 +133,23 @@ async function applyNext(owner, s, tablet, next, now, random, minutesLeft, appli
     return { applying: String(next._id) };
 }
 
+/**
+ * Fair turns on the one tablet: LinkedIn Easy Apply runs back to back and left Naukri no free moment. Easy gives way when Naukri
+ * is ready and its last turn is older than Easy's last one. Safe against a stuck Naukri: after 8 minutes Easy goes on regardless.
+ */
+async function wantsTurn(owner, now, easyLastAt) {
+    const s = await settingsOf(owner);
+    if (!s.enabled || s.browse !== true) return false;
+    const last = easyLastAt ? new Date(easyLastAt).getTime() : 0;
+    if (!last || now - last > 8 * 60 * 1000) return false;
+    if ((s.lastSearchAt ? new Date(s.lastSearchAt).getTime() : 0) > last) return false;     // Naukri went after Easy's last turn
+    if (s.nextAt && new Date(s.nextAt).getTime() > now) return false;
+    const local = automation.localParts(now, s.timezone);
+    if (!li.inWindow(s, local.minutes)) return false;
+    const done = await LiJob.countDocuments({ owner, ...NK, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
+    return done < Math.max(1, Number(s.dailyLimit) || 15);
+}
+
 const lastStatus = new Map();
 async function tickAll(now = Date.now()) {
     for (const owner of await NkSettings.distinct("owner", { enabled: true })) {
@@ -147,4 +164,4 @@ async function tickAll(now = Date.now()) {
     }
 }
 
-module.exports = { settingsOf, tickOwner, tickAll };
+module.exports = { settingsOf, tickOwner, tickAll, wantsTurn };
