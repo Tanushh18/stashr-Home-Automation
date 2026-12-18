@@ -168,7 +168,7 @@ object NaukriRunner {
         for (round in 0 until 20) {
             LinkedInRunner.checkYield()
             val all = nodes()
-            if (all.any { APPLIED.containsMatchIn(text(it)) } && all.none { it.className?.toString() == "android.widget.EditText" && it.isVisibleToUser }) return@run "applied: Application sent on Naukri"
+            if (all.any { APPLIED.containsMatchIn(text(it)) } && all.none { (it.className?.toString()?.contains("EditText") == true || it.isEditable) && it.isVisibleToUser }) return@run "applied: Application sent on Naukri"
             // "You will be taken to the company’s website": not an Easy-style apply; leave without pressing Proceed.
             if (all.any { EXTERNAL.containsMatchIn(text(it)) }) {
                 // The sheet came up after pressing Apply: Proceed opens the company's page, whose link is read and handed to the company-site applier.
@@ -223,8 +223,10 @@ object NaukriRunner {
     }
 
     private suspend fun chatRound(jobId: String, backend: LinkedInRunner.Backend, round: Int): Boolean {
-        val all = nodes().filter { it.isVisibleToUser }
-        val box = all.firstOrNull { it.className?.toString() == "android.widget.EditText" }
+        // The chat sheet's nodes can all report "not visible" (the sheet is a separate window): then every node is used.
+        val allNodes = nodes()
+        val all = allNodes.filter { it.isVisibleToUser }.ifEmpty { allNodes }
+        val box = all.firstOrNull { it.className?.toString()?.contains("EditText") == true || it.isEditable }
         val notAnswer = Regex("^(back|skip.*|close|cancel|send|save|submit|next|hi\\b.*)$", RegexOption.IGNORE_CASE)
         val clickable = all.filter { (it.isClickable || it.isCheckable || clickableAbove(it)) && text(it).isNotEmpty() && text(it).length < 60 && !notAnswer.matches(text(it)) }
             .filter { b -> box == null || LiScreen.bounds(b).top > LiScreen.bounds(all.first()).top }
