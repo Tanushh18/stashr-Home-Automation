@@ -765,9 +765,14 @@ async function considerNaukri(owner, { title, company, location, description, ke
     if (had && (["applied", "applying", "needs_answer", "external", "skipped"].includes(had.status) || (had.status === "failed" && had.attempts >= MAX_ATTEMPTS))) return no(`this job is ${had.status}`);
     // The title must be one of the roles searched ("Cashiering Analyst" and "Assistant Professor" are not).
     const roles = (nk.searches || []).filter((x) => x.on !== false && x.keywords).map((x) => x.keywords);
-    if (!require("./jobs/discovery").roleFits(title, roles)) return no("not one of your roles");
+    // A job turned down here is kept as skipped, so the tablet passes its card next time without opening it.
+    const rejectNaukri = async (why) => {
+        await LiJob.updateOne({ owner, key }, { $setOnInsert: { owner, key, platform: "naukri", source: "tablet", title, company, location: placeOf(location), search: String(keywords).slice(0, 120), status: "skipped" }, $set: { lastSeenAt: new Date(now), scoreWhy: String(why).slice(0, 200) } }, { upsert: true }).catch(() => {});
+        return no(why);
+    };
+    if (!require("./jobs/discovery").roleFits(title, roles)) return rejectNaukri("not one of your roles");
     const sc = scoreJob({ title, description: String(description).slice(0, 20000), expMin: jdYears(description), easyApply: true }, s);
-    if (sc.score < Math.max(0.35, Number(nk.minScore) || 0.35)) return no(sc.why);
+    if (sc.score < Math.max(0.35, Number(nk.minScore) || 0.35)) return rejectNaukri(sc.why);
     const commandId = `browse-${new mongoose.Types.ObjectId()}`;
     const job = await LiJob.findOneAndUpdate({ owner, key }, {
         $setOnInsert: { owner, key, platform: "naukri", source: "tablet", title, company, location: placeOf(location), search: String(keywords).slice(0, 120) },

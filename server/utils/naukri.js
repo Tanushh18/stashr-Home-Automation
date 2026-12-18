@@ -94,6 +94,12 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     return applyNext(owner, s, tablet, next, now, random, minutesLeft, applicationsLeft);
 }
 
+/** The same key on the server and on the tablet: lower case title (40) and company (20) letters and digits only. */
+function knownKey(title, company) {
+    const f = (x, n) => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, n);
+    return `${f(title, 40)}|${f(company, 20)}`;
+}
+
 /** One browse turn: the next saved role is searched on the tablet, which applies to the cards that fit right there. */
 async function browseStep(owner, s, tablet, now) {
     const searches = (s.searches || []).filter((x) => x.on !== false && x.keywords);
@@ -102,7 +108,10 @@ async function browseStep(owner, s, tablet, now) {
     const pick = searches[idx % searches.length];
     if (!await automation.claim(`nk-browse:${owner}:${Math.floor(now / 60000)}`)) return { idle: "another server searches" };
     const myYears = Number(li.profileOf(await li.settingsOf(owner)).totalExperienceYears) || 0;
-    const entry = await automation.queue(tablet, "nk_search", { keywords: pick.keywords, location: pick.location || "", browse: true, submit: s.submit === true, myYears });
+    // Jobs already handled (applied, sent to a company site, skipped): the tablet passes their cards without opening them, which used to eat most of a run.
+    const known = (await LiJob.find({ owner, ...NK, status: { $in: ["applied", "applying", "needs_answer", "external", "skipped", "ready"] } }).sort({ updatedAt: -1 }).limit(600).select("title company").lean())
+        .map((j) => knownKey(j.title, j.company));
+    const entry = await automation.queue(tablet, "nk_search", { keywords: pick.keywords, location: pick.location || "", browse: true, submit: s.submit === true, myYears, known });
     if (!entry) return { idle: "the tablet's queue is full" };
     await NkSettings.updateOne({ owner }, { $set: { searchIndex: idx + 1, lastSearchAt: new Date(now), nextAt: new Date(now + li.gapMs(s)) } });
     return { searching: pick.keywords };
@@ -203,4 +212,4 @@ async function tickAll(now = Date.now()) {
     }
 }
 
-module.exports = { settingsOf, tickOwner, tickAll, wantsTurn, noteBrowse, canRun };
+module.exports = { knownKey, settingsOf, tickOwner, tickAll, wantsTurn, noteBrowse, canRun };

@@ -97,12 +97,16 @@ object NaukriRunner {
         val seen = HashSet<String>()
         var opened = 0; var applied = 0; var external = 0; var still = 0
         fun key(c: Card) = c.title + "|" + c.company
+        fun norm(x: String, n: Int) = x.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.take(n)
+        val known = HashSet<String>().also { set -> args.optJSONArray("known")?.let { a -> for (i in 0 until a.length()) set.add(a.optString(i)) } }
+        var passed = 0
         fun pageText() = nodes().filter { it.isVisibleToUser }.map { text(it) }.filter { it.isNotEmpty() }.distinct().joinToString("\n").take(12_000)
         while (System.currentTimeMillis() - started < BROWSE_MS && opened < 25) {
             LinkedInRunner.checkYield()
             val card = cards().firstOrNull { key(it) !in seen }
             if (card == null) { if (++still > 2 || !scrollDown()) break; delay(1_200); continue }
             still = 0; seen.add(key(card))
+            if ("${norm(card.title, 40)}|${norm(card.company, 20)}" in known) { passed++; continue }   // handled before: not opened
             click(card.node) || click(LiScreen.all(card.node).firstOrNull { id(it) == "tvDesignation" })
             if (!LinkedInRunner.waitFor(12_000) { nodes().any { id(it) == "tv_title" || id(it) == "tvApply" } }) { lw("browse: ${card.title} did not open"); continue }
             delay(1_200); opened++
@@ -130,7 +134,7 @@ object NaukriRunner {
             if (cards().isEmpty()) openSearch(ctx, kw, loc)
         }
         val arr = JSONArray(); synchronized(lines) { lines.forEach { arr.put(it) } }
-        "Browsed “$kw”: opened $opened, applied $applied, company-site $external"
+        "Browsed “$kw”: opened $opened, applied $applied, company-site $external (passed $passed known)"
     }
 
     /* ---------------- search ---------------- */
