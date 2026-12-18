@@ -457,6 +457,15 @@ async function handleUpdate(hookId, secret, update) {
       const result = await require("./linkedin").suggestPendingQuestions(light._id);
       return void (await send(token, chatId, `🤖 <b>AI question suggestions refreshed</b>\nAuto-answered: ${result.answered || 0}\nRemoved as non-job/demographic: ${result.ignored || 0}\nAI suggestion messages sent: ${result.suggestionsSent || 0}\nStill waiting: ${result.remaining || 0}`));
     }
+    // "/resume" or "/resume AI Engineer" (also "send resume ..."): the resume PDF goes to your WhatsApp from the tablet.
+    {
+      const plain = !cmd && /^\s*(?:please\s+)?(?:send|bhej(?:o)?)\s+(?:me\s+|mujhe\s+)?(?:my\s+|mera\s+)?resume\b(.*)$/i.exec(msg.text || "");
+      if (cmd === "resume" || plain) {
+        const title = cmd === "resume" ? args.join(" ") : String(plain[1] || "").replace(/^\s*(?:for|ke liye)\s+/i, "");
+        const r = await require("./jobs/resumeSend").queue(light._id, { title: title.trim() }).catch((e) => ({ ok: false, reason: e.message }));
+        return void (await send(token, chatId, r.ok ? `📄 <b>${T.esc(r.fileName)}</b> is going to your WhatsApp from the tablet.` : `❌ Resume not sent: ${T.esc(r.reason || "unknown error")}`));
+      }
+    }
     if (cmd === "jobs") return void (await send(token, chatId, await require("./jobs/jobStats").telegramText(light._id)));
     if (cmd === "linkedin") return void (await send(token, chatId, await require("./linkedin").statusText(light._id)));
     if (!cmd && !pendingOf(state)) {

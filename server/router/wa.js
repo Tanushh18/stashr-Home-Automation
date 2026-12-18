@@ -446,7 +446,13 @@ router.get("/wa/agent/document/:sendId", imageLimiter, (req, res, next) => requi
         if (!validId(req.params.sendId)) return res.status(404).end();
         const send = await WaSend.findOne({
             _id: req.params.sendId, device: req.device._id, kind: "document", status: "queued"
-        }).select("driveFileId fileName mimeType").lean();
+        }).select("owner driveFileId fileName mimeType resumeDoc resumeTitle").lean();
+        // The user's own resume (sent from Telegram or the website): written now from the saved resume data, not from Drive.
+        if (send && send.resumeDoc) {
+            const made = await require("../utils/jobs/resumeSend").pdfFor(send.owner, send.resumeTitle);
+            if (!made) return res.status(404).end();
+            return res.set({ "Content-Type": "application/pdf", "Content-Length": String(made.buf.length), "Content-Disposition": "attachment; filename=\"" + made.fileName.replace(/[^a-zA-Z0-9._ ()-]/g, "_") + "\"", "Cache-Control": "private, no-store" }).status(200).send(made.buf);
+        }
         if (!send || !send.driveFileId) return res.status(404).end();
 
         const ShineIdConfig = require("../models/ShineIdConfig");

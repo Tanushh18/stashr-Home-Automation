@@ -324,6 +324,14 @@ router.put("/jobs/resume-source", authenticate, writeLimiter, uploadJson, async 
         res.json({ ok: true });
     } catch (e) { fail(res, e, "Could not save the resume data."); }
 });
+/** Sends your resume PDF to your own WhatsApp from the tablet. Body: { title } (optional job title: the headline and skills follow that role). */
+router.post("/jobs/resume-source/send-whatsapp", authenticate, writeLimiter, uploadJson, async (req, res) => {
+    try {
+        const r = await require("../utils/jobs/resumeSend").queue(req.rootUser._id, { title: clip((req.body || {}).title, 200) });
+        if (!r.ok) return res.status(409).json({ error: r.reason });
+        res.status(202).json({ queued: true, fileName: r.fileName, sendId: r.sendId });
+    } catch (e) { fail(res, e, "Could not queue the resume."); }
+});
 /** A preview for a pasted job (title, company, description): the resume that would be sent, as PDF (default) or LaTeX (?format=tex). */
 router.post("/jobs/resume-source/preview", authenticate, writeLimiter, uploadJson, async (req, res) => {
     try {

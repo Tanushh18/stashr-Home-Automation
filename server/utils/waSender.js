@@ -247,7 +247,7 @@ async function dispatch({ owner, tablet, sheet, recipient, phone, name, text, ki
         owner, sheet: sheet && sheet._id, recipient: recipient && recipient._id, phone, name: name || "", text, kind, day,
         device: tablet._id, queuedAt: new Date(now), imageIndex, account,
         ...(document ? {
-            driveFileId: document.driveFileId, fileName: document.fileName, mimeType: document.mimeType,
+            driveFileId: document.driveFileId || "", fileName: document.fileName, mimeType: document.mimeType, resumeDoc: Boolean(document.resumeDoc), resumeTitle: document.resumeTitle || "",
             deliveryBatchId: document.deliveryBatchId, deliveryItemId: document.deliveryItemId
         } : {})
     });

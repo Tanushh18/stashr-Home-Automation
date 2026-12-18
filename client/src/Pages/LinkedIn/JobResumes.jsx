@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { getJobResumes, uploadJobResume, updateJobResume, deleteJobResume, downloadRoleResume } from "../../api/client";
+import { getJobResumes, uploadJobResume, updateJobResume, deleteJobResume, downloadRoleResume, sendResumeToWhatsApp } from "../../api/client";
 import { Section, Skeleton, Empty } from "../Render/RenderUi";
 import { errorMessage } from "../Render/renderUtils";
 
@@ -55,6 +55,15 @@ function RoleResume() {
       toast.error(errorMessage(e, "Could not write the resume. Save your resume data first."));
     } finally { setBusy(""); }
   };
+  const sendWhatsApp = async () => {
+    setBusy("wa");
+    try {
+      const r = await sendResumeToWhatsApp(title.trim());
+      toast.success(`${r.fileName || "Resume"} is going to your WhatsApp from the tablet.`);
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not queue the resume on the tablet."));
+    } finally { setBusy(""); }
+  };
   return (
     <article className="job-resume" id="role-resume">
       <header><strong>Write a resume for a job role</strong><span className="wa-muted">Type the role; the resume is written for it from your saved resume data and downloaded.</span></header>
@@ -66,6 +75,7 @@ function RoleResume() {
       <footer>
         <button type="button" className="rd-btn rd-btn--primary" disabled={Boolean(busy)} onClick={() => make("pdf")}>{busy === "pdf" ? "Writing…" : "Download PDF"}</button>
         <button type="button" className="rd-btn" disabled={Boolean(busy)} onClick={() => make("tex")}>{busy === "tex" ? "Writing…" : "Download LaTeX"}</button>
+        <button type="button" className="rd-btn" disabled={Boolean(busy)} onClick={sendWhatsApp}>{busy === "wa" ? "Queuing…" : "Send to my WhatsApp"}</button>
       </footer>
     </article>
   );

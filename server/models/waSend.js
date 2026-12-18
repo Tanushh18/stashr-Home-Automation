@@ -13,6 +13,8 @@ const waSendSchema = new mongoose.Schema({
     account: { type: String, enum: ["business", "normal"], default: "business" },   // which WhatsApp sent it
     imageIndex: { type: Number, default: 0 },
     driveFileId: { type: String, default: "" },
+    resumeDoc: { type: Boolean, default: false },                       // the document is the user's own resume, written when the tablet asks for it
+    resumeTitle: { type: String, default: "" },
     fileName: { type: String, default: "" },
     mimeType: { type: String, default: "" },
     deliveryBatchId: { type: mongoose.Schema.Types.ObjectId, index: true },

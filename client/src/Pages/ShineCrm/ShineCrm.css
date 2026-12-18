@@ -210,3 +210,20 @@
 .lead-banner__name .input { flex: 1; min-width: 0; }
 .lead-banner__leads li { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.2); }
 .lead-banner__pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* Phone: the dialog is as tall as what is really visible (the address bar takes some), it scrolls with a finger, and the send buttons stay in view. */
+.shine-id-send__backdrop { overflow:hidden; overscroll-behavior:contain; }
+.shine-id-send {
+  max-height:min(88vh,820px); max-height:min(88dvh,820px);
+  overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; touch-action:pan-y;
+}
+.shine-id-send__footer {
+  position:sticky; bottom:0; z-index:2; background:var(--surface);
+  margin-bottom:calc(-1 * clamp(1rem,2.6vw,1.4rem)); padding-bottom:max(.8rem, env(safe-area-inset-bottom));
+}
+@media (max-width: 640px) {
+  .shine-id-send { max-height:88vh; max-height:88dvh; }
+  .shine-id-send__contact-list { max-height:30vh; max-height:30dvh; touch-action:pan-y; }
+  .shine-id-send__footer > div { width:100%; justify-content:stretch; }
+  .shine-id-send__footer > div .btn { flex:1; }
+}

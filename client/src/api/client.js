@@ -775,6 +775,8 @@ export const openApplicationResume = async (applicationId, format = "pdf") => {
   window.open(url, "_blank", "noopener");
   setTimeout(() => URL.revokeObjectURL(url), 120000);
 };
+/** The resume PDF (for a job role if one is typed) goes to your own WhatsApp from the tablet. */
+export const sendResumeToWhatsApp = (title = "") => instance.post("/jobs/resume-source/send-whatsapp", { title }, { timeout: 30000 }).then((r) => r.data);
 /** A resume written for a job role you type (title, optional company and job text), downloaded as PDF or LaTeX. -> { category, matched } */
 export const downloadRoleResume = async ({ title, company = "", description = "" }, format = "pdf") => {
   const r = await instance.post("/jobs/resume-source/preview", { title, company, description }, { params: format === "tex" ? { format: "tex" } : {}, responseType: "blob", timeout: 60000 });
