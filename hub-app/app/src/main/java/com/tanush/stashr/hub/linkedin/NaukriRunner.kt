@@ -225,8 +225,14 @@ object NaukriRunner {
     private suspend fun chatRound(jobId: String, backend: LinkedInRunner.Backend, round: Int): Boolean {
         val all = nodes().filter { it.isVisibleToUser }
         val box = all.firstOrNull { it.className?.toString() == "android.widget.EditText" }
-        val buttons = all.filter { (it.isClickable || it.isCheckable || clickableAbove(it)) && text(it).isNotEmpty() && text(it).length < 60 && !Regex("^(back|skip|close|cancel|send|save|submit|next)$", RegexOption.IGNORE_CASE).matches(text(it)) }
+        val notAnswer = Regex("^(back|skip.*|close|cancel|send|save|submit|next|hi\\b.*)$", RegexOption.IGNORE_CASE)
+        val clickable = all.filter { (it.isClickable || it.isCheckable || clickableAbove(it)) && text(it).isNotEmpty() && text(it).length < 60 && !notAnswer.matches(text(it)) }
             .filter { b -> box == null || LiScreen.bounds(b).top > LiScreen.bounds(all.first()).top }
+        // Yes / No rows of Naukri's chat are plain text next to a ring, not flagged clickable: the short lines under the last long message are the options (tapped by position).
+        val lastLong = all.filter { it.className?.toString() == "android.widget.TextView" && text(it).length >= 40 }.maxOfOrNull { LiScreen.bounds(it).bottom }
+        val buttons = if (box == null && clickable.isEmpty() && lastLong != null)
+            all.filter { it.isVisibleToUser && text(it).isNotEmpty() && text(it).length in 1..40 && LiScreen.bounds(it).top > lastLong && !notAnswer.matches(text(it)) && !text(it).endsWith("?") }.sortedBy { LiScreen.bounds(it).top }
+        else clickable
         val bottom = (box ?: buttons.firstOrNull())?.let { LiScreen.bounds(it).top } ?: run {
             lw("chat: no answer box or buttons. Nodes: " + all.filter { text(it).isNotEmpty() || LiScreen.desc(it).isNotEmpty() }.take(30).joinToString(" ; ") {
                 (it.className?.toString()?.substringAfterLast('.') ?: "") + "|c" + (if (it.isClickable) 1 else 0) + "k" + (if (it.isCheckable) 1 else 0) + "|" + text(it).take(40) + "|" + LiScreen.desc(it).take(30) })
