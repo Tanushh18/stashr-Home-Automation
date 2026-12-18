@@ -1170,6 +1170,7 @@ async function onAck(device, ack, now = now0()) {
             const kw = cmd.args && cmd.args.keywords ? ` “${String(cmd.args.keywords).slice(0, 60)}”` : "";
             await runLog(device.owner, null, "search_result", `${cmd.type === "nk_search" ? "Naukri" : "LinkedIn"} search${kw} on the tablet: ${ack.ok ? "" : "FAILED: "}${msg.slice(0, 400)}`, { ok: Boolean(ack.ok) }, ack.ok ? "info" : "warn");
         }
+        if (cmd.type === "nk_search" && cmd.args && cmd.args.browse) await require("./naukri").noteBrowse(device.owner, msg, ack.ok, now);
         return { search: msg };
     }
     // Once per command: the tablet repeats its recent answers with every report, and each repeat had sent "Applied" to

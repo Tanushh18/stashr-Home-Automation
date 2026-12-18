@@ -69,6 +69,8 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     const goodInLine = await LiJob.countDocuments({ ...inLineQuery, score: { $gte: Math.max(minScore, li.GOOD_MATCH_SCORE) } });
     const low = inLine <= li.LOW_LINE || goodInLine < li.MIN_GOOD_QUEUE;
     if (inGap && !low) return { idle: "waiting for the gap" };
+    if (s.dryUntil && new Date(s.dryUntil).getTime() > now) return { idle: "few jobs lately: the tablet's time goes to the other systems" };
+    if (await companyWantsTurn(owner, now, s.lastSearchAt)) return { idle: "company forms' turn" };
     const tablet = await li.tabletOf(owner, now);
     if (!tablet) return { idle: "tablet offline" };
     if (li.tabletBusy(tablet, now)) return { idle: "tablet busy" };
@@ -140,6 +142,7 @@ async function applyNext(owner, s, tablet, next, now, random, minutesLeft, appli
 async function wantsTurn(owner, now, easyLastAt) {
     const s = await settingsOf(owner);
     if (!s.enabled || s.browse !== true) return false;
+    if (s.dryUntil && new Date(s.dryUntil).getTime() > now) return false;
     const last = easyLastAt ? new Date(easyLastAt).getTime() : 0;
     if (!last || now - last > 8 * 60 * 1000) return false;
     if ((s.lastSearchAt ? new Date(s.lastSearchAt).getTime() : 0) > last) return false;     // Naukri went after Easy's last turn
@@ -148,6 +151,30 @@ async function wantsTurn(owner, now, easyLastAt) {
     if (!li.inWindow(s, local.minutes)) return false;
     const done = await LiJob.countDocuments({ owner, ...NK, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
     return done < Math.max(1, Number(s.dailyLimit) || 15);
+}
+
+/** Company forms are in line and Naukri had the last turn: the forms go now (Naukri's tick gives way). Stuck-safe like wantsTurn. */
+async function companyWantsTurn(owner, now, nkLastAt) {
+    const nkLast = nkLastAt ? new Date(nkLastAt).getTime() : 0;
+    if (!nkLast || now - nkLast > 8 * 60 * 1000) return false;
+    const jt = require("./jobs/tablet");
+    if (!await jt.formsWaiting(owner)) return false;
+    const JobApplication = require("../models/jobApplication");
+    const last = await JobApplication.findOne({ owner, tabletSentAt: { $ne: null } }).sort({ tabletSentAt: -1 }).select("tabletSentAt").lean();
+    return !last || new Date(last.tabletSentAt).getTime() <= nkLast;
+}
+
+/** What a browse run found: two runs in a row that applied to nothing and sent no company-site link mean few jobs, and Naukri rests for 25 minutes. */
+async function noteBrowse(owner, message, ok, now = Date.now()) {
+    const m = /applied (\d+), company-site (\d+)/.exec(String(message || ""));
+    const s = await settingsOf(owner);
+    if (!m) return;
+    const worked = Number(m[1]) + Number(m[2]) > 0;
+    const empty = worked ? 0 : (Number(s.emptyRuns) || 0) + 1;
+    const set = { emptyRuns: empty };
+    if (empty >= 2) { set.dryUntil = new Date(now + 25 * 60 * 1000); set.emptyRuns = 0; }
+    else if (worked) set.dryUntil = null;
+    await NkSettings.updateOne({ owner }, { $set: set });
 }
 
 const lastStatus = new Map();
@@ -164,4 +191,4 @@ async function tickAll(now = Date.now()) {
     }
 }
 
-module.exports = { settingsOf, tickOwner, tickAll, wantsTurn };
+module.exports = { settingsOf, tickOwner, tickAll, wantsTurn, noteBrowse };

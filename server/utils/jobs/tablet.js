@@ -183,6 +183,9 @@ async function dispatchInner(owner, settings, now) {
     const helping = settings.assistUntil && new Date(settings.assistUntil).getTime() > now && await JobApplication.exists({ owner, status: "ready_to_apply", waitsForYou: { $ne: "" }, attempts: { $lt: apps.MAX_ATTEMPTS } });
     if (!helping && await easyTurn(owner, now)) return { idle: "Easy Apply's turn (your ratio)" };
     if (!company.room) return { idle: `today's limit of ${company.limit} company applications is reached` };
+    // Naukri's turn: it is ready and the last company form was sent before its last turn (the two alternate; stuck-safe after 8 minutes).
+    const lastSent = await JobApplication.findOne({ owner, tabletSentAt: { $ne: null } }).sort({ tabletSentAt: -1 }).select("tabletSentAt").lean();
+    if (lastSent && await require("../naukri").wantsTurn(owner, now, lastSent.tabletSentAt)) return { idle: "Naukri's turn" };
     if (await JobApplication.exists({ owner, status: { $in: ["filling", "submitting"] }, "lease.until": { $gt: new Date(now) } })) return { idle: "an application is being filled" };
 
     // Refill the line at <=7 before choosing the next application, including when the line is empty.

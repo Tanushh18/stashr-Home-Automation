@@ -23,6 +23,9 @@ const nkSettingsSchema = new mongoose.Schema({
     // ONE job role per search (the same roles as LinkedIn's), searched one at a time: see models/liSettings.js.
     searches: { type: [searchSchema], default: () => LiSettings.DEFAULT_SEARCHES.map((x) => ({ ...x })) },
     searchesVersion: { type: Number, default: 0 },
+    browse: { type: Boolean, default: false },            // true: the tablet applies from the results list, with no queue (Hub 1.26.23+)
+    emptyRuns: { type: Number, default: 0 },              // browse runs in a row that applied to nothing and sent no company-site link
+    dryUntil: { type: Date, default: null },              // few jobs lately: Naukri rests until then and the other systems get the tablet
     nextAt: { type: Date, default: null },
     lastSearchAt: { type: Date, default: null },
     searchIndex: { type: Number, default: 0 },
