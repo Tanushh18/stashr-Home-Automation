@@ -250,7 +250,9 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     // "Save and submit again" on the website is you asking for this one, like your LinkedIn searches: form checks still apply.
     const asked = fromLinkedIn || Boolean(app.userResubmit);
     // Your "Auto submit" switch on the Jobs page: sent without asking, except what testBlockers still holds back for you.
-    const test = !asked && ((settings.mode === "auto" && settings.autoSubmitEnabled) || await testRunActive(app.owner, app.company));
+    // Auto submit is on: every form goes without asking, the ones from your LinkedIn/Naukri searches too (your word of 18 Dec 2026: no approvals).
+    // The form checks and the models' own check of every answer against your facts stay; what they doubt goes to needs_input.
+    const test = (settings.mode === "auto" && settings.autoSubmitEnabled) || (!asked && await testRunActive(app.owner, app.company));
     if (!asked && !test) {
         if (settings.mode !== "auto") b.push("Mode is assisted.");
         if (!settings.autoSubmitEnabled) b.push("Automatic submission is switched off.");
