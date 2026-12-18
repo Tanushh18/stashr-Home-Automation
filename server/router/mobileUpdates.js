@@ -183,7 +183,10 @@ async function latestSideRelease(key) {
     if (hit) return hit.value;
     throw error;
   }
-  const release = (Array.isArray(releases) ? releases : []).find((r) => !r.draft && !r.prerelease && String(r.tag_name || "").startsWith(app.prefix));
+  // GitHub lists releases by tag name, so "1.26.9" comes before "1.26.25": the newest is the one with the biggest build number, not the first.
+  const buildOf = (r) => Number((/-build-(\d+)/.exec(String(r.tag_name || "")) || [])[1]) || 0;
+  const release = (Array.isArray(releases) ? releases : []).filter((r) => !r.draft && !r.prerelease && String(r.tag_name || "").startsWith(app.prefix))
+    .sort((x, y) => buildOf(y) - buildOf(x) || String(y.published_at || "").localeCompare(String(x.published_at || "")))[0];
   const apk = release && (release.assets || []).find((a) => a.name === app.apk);
   const manifestAsset = release && (release.assets || []).find((a) => a.name === app.manifest);
   if (!release || !apk || !manifestAsset) throw Object.assign(new Error(`No ${app.label} release is published yet.`), { status: 404 });
