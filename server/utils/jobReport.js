@@ -34,7 +34,23 @@ function text(c, before, hours) {
     ].join("\n");
 }
 
+/** The counts of one India-time hour, kept in the database (JobHourly): written every minute, so the last write of an hour is its total. */
+async function recordHour(owner, now = Date.now()) {
+    const JobHourly = require("../models/jobHourly");
+    const start = Math.floor((now + 19800000) / 3600000) * 3600000 - 19800000, from = new Date(start), to = new Date(start + 3600000);
+    const [nkApplied, nkSite, nkSkipped, easy, company] = await Promise.all([
+        LiJob.countDocuments({ owner, platform: "naukri", status: "applied", appliedAt: { $gte: from, $lt: to } }),
+        LiJob.countDocuments({ owner, platform: "naukri", status: "external", createdAt: { $gte: from, $lt: to } }),
+        LiJob.countDocuments({ owner, platform: "naukri", status: "skipped", createdAt: { $gte: from, $lt: to } }),
+        LiJob.countDocuments({ owner, platform: { $ne: "naukri" }, status: "applied", appliedAt: { $gte: from, $lt: to } }),
+        JobApplication.countDocuments({ owner, "submission.intentAt": { $gte: from, $lt: to }, status: { $ne: "submission_unconfirmed" } }),
+    ]);
+    const ist = new Date(start + 19800000).toISOString();
+    await JobHourly.updateOne({ owner, hour: from }, { $set: { day: ist.slice(0, 10), at: ist.slice(11, 13) + ":00", naukriApplied: nkApplied, naukriSite: nkSite, naukriSkipped: nkSkipped, easy, company, total: nkApplied + easy + company } }, { upsert: true });
+}
+
 async function tickAll(now = Date.now()) {
+    try { for (const o of await NkSettings.distinct("owner", {})) await recordHour(o, now); } catch (e) { console.log("[jobReport] hourly record failed:", e.message); }
     const mins = istMinutes(now);
     if (mins < 7 * 60 || mins > 23 * 60 + 30) return;
     const User = require("../models/schema");
@@ -51,4 +67,4 @@ async function tickAll(now = Date.now()) {
     }
 }
 
-module.exports = { tickAll, counts, text };
+module.exports = { tickAll, counts, text, recordHour };
