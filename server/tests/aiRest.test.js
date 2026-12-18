@@ -46,11 +46,11 @@ test("verifyAnswers: fixed-rule questions (visa sponsorship) are not sent to the
     const complete = async (sys, prompt) => { asked = prompt; return [{ text: '{"bad":[]}' }]; };
     const r = await verifyAnswers([
         { label: "Will you need us to sponsor a visa for you to start work in the UK?", value: "Yes, I will need sponsorship from day 1" },
-        { label: "First Name", value: "Tanush" }
+        { label: "Years of Python experience", value: "2" }
     ], {}, { complete });
     assert.equal(r.checked, true);
     assert.ok(!/sponsor/i.test(asked.split("Form:")[1]));
-    assert.ok(/First Name/.test(asked));
+    assert.ok(/Python/.test(asked));
 });
 
 test("an apply-limit refusal text gives the days to wait", () => {
@@ -58,4 +58,13 @@ test("an apply-limit refusal text gives the days to wait", () => {
     const m = APPLY_CAP.exec("We couldn't submit your application Please Note: we have set up limits for applications across roles. Candidates may not apply more than 5 times in any 180 day span. Please submit again once 180 days have passed since submitting your 5th most recent application.");
     assert.equal(m[1], "180");
     assert.equal(APPLY_CAP.exec("Thanks, your application was received"), null);
+});
+
+test("verifyAnswers does not send name, e-mail, phone or country fields to the models (they come straight from the profile)", async () => {
+    const { verifyAnswers } = require("../utils/liBrain");
+    let asked = "";
+    const r = await verifyAnswers([{ label: "First Name", value: "Asha" }, { label: "Last Name", value: "Verma" }, { label: "Email", value: "a@b.co" }, { label: "Country", value: "India" }, { label: "Phone", value: "9000000000" }], {}, { complete: async (_s, p) => { asked = p; return { text: '{"bad":[1]}' }; } });
+    assert.equal(r.checked, true);
+    assert.deepEqual(r.bad, []);
+    assert.equal(asked, "");
 });
