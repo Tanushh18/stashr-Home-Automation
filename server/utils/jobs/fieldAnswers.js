@@ -30,6 +30,7 @@ const SPONSOR = /sponsor|visa\b|immigration/i;
 const LEGAL = /(criminal|convict|felony|misdemeano|\barrest|offen[cs]e|non[- ]?compete|restrictive covenant|non[- ]?solicit|garden leave|government (official|employee)|public official|politically exposed|debarred|security clearance|\b18 years|at least 18|over the age|date of birth|\bage\b|employment agreements?|post[- ]employment|contractual (obligation|restriction)|sanction|export control|embargo|\bofac\b|\bitar\b|\bcitizen(ship)?\b|permanent resident|green card|asylum|refugee)/i;
 const CONSENT = /(consent|i agree|agree to|i accept|accept the|acknowledge|privacy (notice|policy|statement)|data (processing|protection|retention)|terms (and|&) conditions|i certify|i confirm|i declare|attest|true and (accurate|correct)|to the best of my knowledge|gdpr|i have read)/i;
 const ACCEPTS = /^(yes,? )?(i )?(agree|accept|acknowledged?|consent)\b/i;
+const ruleAnswers = require("./ruleAnswers");
 const MONEY = /(salary|ctc|compensation|pay\b|remuneration|stipend|package)/i;
 const COVER = /cover ?letter/i;
 const RESUME = /\b(resume|résumé|cv|curriculum vitae)\b/i;
@@ -76,6 +77,9 @@ function identityAnswer(f, p) {
     const label = String(f.label || "").replace(/\*/g, "").trim();
     const l = lower(label);
     const t = f.inputType || "";
+    if (/^vorname\b/.test(l)) return p.firstName;
+    if (/^(nachname|familienname)\b/.test(l)) return p.lastName;
+    if (/^이메일$|^e-?mail-?adresse$/.test(l)) return p.email;
     if (NAME_PART.first.test(label)) return p.firstName;
     if (NAME_PART.last.test(label)) return p.lastName;
     if (NAME_PART.preferred.test(label)) return p.firstName;
@@ -269,6 +273,11 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         const factFit = fact ? fitOptions(String(fact), f) : null;
         if (factFit && factFit.ok) { answers.push(out(f, { value: String(factFit.value), source: "profile", confidence: 1, verified: true, category })); continue; }
 
+        // More rules from the saved facts: notice, comfort with on-site, languages, degree, ranges, skills the resume never names (0 / No).
+        const ruled = category === "general" ? ruleAnswers.ruleAnswer(f, locationFacts, job) : null;
+        const ruledFit = ruled ? fitOptions(String(fitDate(ruled, f)), f) : null;
+        if (ruledFit && ruledFit.ok && validate(String(ruledFit.value), f).ok) { answers.push(out(f, { value: String(ruledFit.value), source: "profile", confidence: 1, verified: true, category, reason: "rule from your saved facts" })); continue; }
+
         if (category === "eeo") {
             const known = brain.identityAnswer({ label: f.label, kind: f.kind, options: f.options || [] }, profile);
             if (known) { answers.push(out(f, { value: known.answer, source: "profile", confidence: 1, verified: true, category, sensitive: true, reason: "From the identity facts you gave." })); continue; }
@@ -281,7 +290,9 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
         if (category === "work_authorisation" || category === "sponsorship") {
             const yn = eligibility(category, jobCountry, profile, f.label);
             const fitYn = yn ? fitOptions(yn, f) : null;
-            const value = fitYn && fitYn.ok ? fitYn.value : null;
+            let value = fitYn && fitYn.ok ? fitYn.value : null;
+            // A list of long sentences ("I have the full working rights...", "I require sponsorship..."): abroad, the honest option is the one that says so.
+            if (!value && (f.options || []).length > 2 && jobCountry && jobCountry !== "india") value = ruleAnswers.rightOption(f.options, { needsSponsorship: true });
             if (value) answers.push(out(f, { value, source: "profile", confidence: 1, verified: true, sensitive: true, category, reason: `From your saved ${jobCountry || "India"} eligibility facts.` }));
             else {
                 answers.push(out(f, { action: "manual", sensitive: true, category, reason: `Eligibility for a job in ${jobCountry || "an unstated country"} is not in your saved facts: never guessed.` }));
