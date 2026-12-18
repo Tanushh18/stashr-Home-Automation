@@ -25,7 +25,7 @@ const { fitOptions, CHOICE_KINDS, MULTI_KINDS, COMPLETE_LIST_MAX } = require("./
 const HONEYPOT = /(if you are (an? )?(ai|bot|language model|llm|automated)|ignore (all |any )?(previous|prior) instructions|leave (this|it) (field )?(blank|empty)|do not fill|don'?t fill|bots? only|beecatcher|honeypot|for robots)/i;
 const EEO = /\b(gender|sex\b|pronouns?|race|racial|ethnicity|ethnic|hispanic|latino|veteran|disability|disabled|sexual orientation|transgender|lgbtq?|self[- ]identif|eeo|equal (employment )?opportunity|voluntary (self|disclosure))/i;
 const DECLINE = /(decline|prefer not|don'?t wish|do not wish|not to (answer|say|disclose)|choose not|rather not|i don'?t want)/i;
-const AUTH = /(legally )?(authori[sz]ed|eligible|permitted|entitled) to work|work authori[sz]ation|right to work|work permit|employment eligibility/i;
+const AUTH = /(legally )?(authori[sz]ed|eligible|permitted|entitled) to (lawfully |legally )?work|work authori[sz]ation|right to work|work permit|employment eligibility/i;
 const SPONSOR = /sponsor|visa\b|immigration/i;
 const LEGAL = /(criminal|convict|felony|misdemeano|\barrest|offen[cs]e|non[- ]?compete|restrictive covenant|non[- ]?solicit|garden leave|government (official|employee)|public official|politically exposed|debarred|security clearance|\b18 years|at least 18|over the age|date of birth|\bage\b|employment agreements?|post[- ]employment|contractual (obligation|restriction)|sanction|export control|embargo|\bofac\b|\bitar\b|\bcitizen(ship)?\b|permanent resident|green card|asylum|refugee)/i;
 const CONSENT = /(consent|i agree|agree to|i accept|accept the|acknowledge|privacy (notice|policy|statement)|data (processing|protection|retention)|terms (and|&) conditions|i certify|i confirm|i declare|attest|true and (accurate|correct)|to the best of my knowledge|gdpr|i have read)/i;
@@ -111,6 +111,11 @@ function factAnswer(f, p) {
     if (/^do you (currently )?(live|reside|stay) (here|nearby|locally|in (this|the same) (city|area|location))\b/.test(l)) return "Yes";
     if ((m = l.match(/^have you (ever )?(been employed|worked|previously worked)( (by|at|for)) (.+?)( before| previously| in the past)?( or (an? |any of its )?[a-z ]*affiliates?)?\?/)) && p.employers) return has(p.employers, m[5].trim()) ? "Yes" : "No";
     if (/opt[- ]?in.*(whatsapp|sms|text message|marketing)/.test(l)) return "No";
+    // Citizen of a sanctioned country (Cuba, Iran, North Korea, Syria...): an Indian citizen, so No.
+    if (/\b(citizen|national|resident)\b.*\b(cuba|iran|north korea|syria|crimea|donetsk|luhansk|sudan|russia|belarus)\b/.test(l)) return "No";
+    // "Would you like to be contacted about future opportunities?": yes, that is the point of applying.
+    if (/contacted (about|regarding|for).{0,30}(future|other|similar|upcoming).{0,30}(job|opportunit|role|position)/.test(l)) return "Yes";
+    if (!(f.options || []).length && /^(what is )?your (current )?(work |job |office )?location\??$|^current (work |job )?location\??$/.test(l)) return [p.city, p.state].filter(Boolean).join(", ");
     if (/^(school|university|college)( name)?$/.test(l)) return p.university;
     if (/^(what(['’]s| is) )?your primary programming language\b/.test(l)) return "Python";
     return null;
@@ -291,6 +296,11 @@ async function answerFields(owner, { fields = [], job = {}, settings = {}, compl
             const allowed = Boolean(settings.autoAcceptPrivacyConsent);
             answers.push(out(f, { value, source: "policy", confidence: allowed ? 1 : 0.7, verified: allowed, sensitive: true, category, reason: allowed ? "You allowed privacy / consent boxes to be accepted." : "Filled for your review: automatic submission waits for your OK on consents." }));
             if (!allowed) autoBlockers.push(`Consent "${f.label.slice(0, 80)}" needs your review`);
+            continue;
+        }
+        // A salary typed as text for a job abroad: the saved figure in rupees, said as such (never read as the local currency).
+        if (category === "compensation" && jobCountry && jobCountry !== "india" && ["text", "textarea"].includes(f.kind) && !(f.options || []).length && /expect|desired|annual|base|ctc/i.test(f.label || "") && !/current|present|last drawn/i.test(f.label || "") && Number(profile.expectedCtcAnnual) > 0) {
+            answers.push(out(f, { value: `INR ${Number(profile.expectedCtcAnnual)} per year (about ${(Number(profile.expectedCtcAnnual) / 100000).toFixed(1).replace(/\.0$/, "")} lakh)`, source: "profile", confidence: 1, verified: true, sensitive: true, category, reason: "Your saved expected salary, in rupees." }));
             continue;
         }
         if (category === "compensation" && jobCountry && jobCountry !== "india") {

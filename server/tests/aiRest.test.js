@@ -68,3 +68,12 @@ test("verifyAnswers does not send name, e-mail, phone or country fields to the m
     assert.deepEqual(r.bad, []);
     assert.equal(asked, "");
 });
+
+test("fact rules: sanctioned-country citizenship, future contact, work location, lawful work authorisation", () => {
+    const fa = require("../utils/jobs/fieldAnswers");
+    const p = { city: "Gurugram", state: "Haryana", country: "India" };
+    assert.equal(fa.factAnswer({ label: "Are you currently a citizen of any of these countries: Cuba, Iran, North Korea, Syria", options: ["Yes", "No"] }, p), "No");
+    assert.equal(fa.factAnswer({ label: "Would you like to be contacted about future job opportunities that match your profile?", options: ["Yes", "No"] }, p), "Yes");
+    assert.equal(fa.factAnswer({ label: "What is your current work location?", options: [] }, p), "Gurugram, Haryana");
+    assert.equal(fa.categoryOf({ label: "Are you authorized to lawfully work for Roku in the country to which you are applying?", kind: "select", options: ["Yes", "No"] }), "work_authorisation");
+});
