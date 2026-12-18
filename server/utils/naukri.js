@@ -70,7 +70,7 @@ async function tickOwner(owner, now = Date.now(), random = Math.random) {
     const low = inLine <= li.LOW_LINE || goodInLine < li.MIN_GOOD_QUEUE;
     if (inGap && !low) return { idle: "waiting for the gap" };
     if (s.dryUntil && new Date(s.dryUntil).getTime() > now) return { idle: "few jobs lately: the tablet's time goes to the other systems" };
-    if (await companyWantsTurn(owner, now, s.lastSearchAt)) return { idle: "company forms' turn" };
+    if (!await require("./turns").mine(owner, "naukri", now)) return { idle: "the other systems' turn" };
     const tablet = await li.tabletOf(owner, now);
     if (!tablet) return { idle: "tablet offline" };
     if (li.tabletBusy(tablet, now)) return { idle: "tablet busy" };
@@ -153,6 +153,19 @@ async function wantsTurn(owner, now, easyLastAt) {
     return done < Math.max(1, Number(s.dailyLimit) || 15);
 }
 
+/** Naukri has work and may run now (on, in its hours, under the limit, not resting, not in its gap). -> { last } or null. */
+async function canRun(owner, now = Date.now()) {
+    const s = await settingsOf(owner);
+    if (!s.enabled) return null;
+    if (s.dryUntil && new Date(s.dryUntil).getTime() > now) return null;
+    if (s.nextAt && new Date(s.nextAt).getTime() > now) return null;
+    const local = automation.localParts(now, s.timezone);
+    if (!li.inWindow(s, local.minutes)) return null;
+    const done = await LiJob.countDocuments({ owner, ...NK, day: local.date, status: { $in: s.submit ? ["applied"] : ["applied", "ready"] } });
+    if (done >= Math.max(1, Number(s.dailyLimit) || 15)) return null;
+    return { last: s.lastSearchAt ? new Date(s.lastSearchAt).getTime() : 0 };
+}
+
 /** Company forms are in line and Naukri had the last turn: the forms go now (Naukri's tick gives way). Stuck-safe like wantsTurn. */
 async function companyWantsTurn(owner, now, nkLastAt) {
     const nkLast = nkLastAt ? new Date(nkLastAt).getTime() : 0;
@@ -191,4 +204,4 @@ async function tickAll(now = Date.now()) {
     }
 }
 
-module.exports = { settingsOf, tickOwner, tickAll, wantsTurn, noteBrowse };
+module.exports = { settingsOf, tickOwner, tickAll, wantsTurn, noteBrowse, canRun };

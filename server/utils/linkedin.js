@@ -501,7 +501,7 @@ async function tickOwner(owner, now = now0(), { random = Math.random } = {}) {
     const goodInLine = await LiJob.countDocuments({ ...inLineQuery, score: { $gte: Math.max(minScore, GOOD_MATCH_SCORE) } });
     const low = inLine <= LOW_LINE || goodInLine < MIN_GOOD_QUEUE || Boolean(s.serverSearch && await easyShortOf(owner, s, now));
 
-    if (await require("./naukri").wantsTurn(owner, now, s.lastSearchAt)) return { idle: "Naukri's turn" };
+    if (!await require("./turns").mine(owner, "easy", now)) return { idle: "the other systems' turn" };
     const tablet = await tabletOf(owner, now);
     if (!tablet) return { idle: "tablet offline" };
     if (tabletBusy(tablet, now)) return { idle: "tablet busy" };
