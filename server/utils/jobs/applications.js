@@ -273,7 +273,7 @@ async function autoSubmitBlockers(app, settings, { fields = [], answerBlockers =
     for (const x of answerBlockers) if (!test || !/needs your review\)?$/.test(x)) b.push(x);
     // Not held for "an AI model answered this" any more (your word of 17 Dec 2026: Auto submit sends without asking): the models' own
     // check of every answer against your facts (verifyQueue / the check inside reachedReview) is the gate.
-    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const today = new Date(`${new Date(Date.now() + 19800000).toISOString().slice(0, 10)}T00:00:00+05:30`);   // India's day
     const sentToday = await JobApplication.countDocuments({ owner: app.owner, appliedAt: { $gte: today } });
     if (sentToday >= DAILY_SUBMITS) b.push(`Daily limit of ${DAILY_SUBMITS} reached.`);
     return [...new Set(b)];

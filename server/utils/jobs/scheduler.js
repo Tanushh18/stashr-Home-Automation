@@ -49,7 +49,7 @@ const placeRank = (location) => (/gurgaon|gurugram|delhi|noida|\bncr\b|faridabad
 
 async function autoQueue(owner, settings, now = Date.now()) {
     if (!settings.autoQueue || settings.companyOn === false) return 0;
-    const start = new Date(now); start.setHours(0, 0, 0, 0);
+    const start = new Date(`${new Date(now + 19800000).toISOString().slice(0, 10)}T00:00:00+05:30`);   // India's day, like the daily limit
     // New jobs keep joining while fewer than 30 are waiting in line or for your approval; ones that failed or need your answer
     // do not block them. The only ceiling on a day is DAILY_SUBMITS (the sites' own limits on repeat applicants).
     // Your limit counts applications that went through; DAILY_SUBMITS caps every press of Submit.
