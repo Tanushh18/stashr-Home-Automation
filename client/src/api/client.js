@@ -791,6 +791,7 @@ export const getAppliedJobs = (params) => instance.get("/linkedin/applied", { pa
 export const getLinkedInJobs = (params) => instance.get("/linkedin/jobs", { params, timeout: 30000 }).then((r) => r.data);
 export const saveCompanyApplySettings = (body) => instance.put("/linkedin/company-settings", body).then((r) => r.data);
 export const saveLinkedInSettings = (body) => instance.put("/linkedin/settings", body).then((r) => r.data);
+export const setApplyAll = (on) => instance.put("/jobs/apply-all", { on }).then((r) => r.data);
 export const saveNaukriSettings = (body) => instance.put("/naukri/settings", body).then((r) => r.data);
 export const answerLinkedInQuestion = (id, answer) => instance.post(`/linkedin/questions/${id}`, { answer }).then((r) => r.data);
 export const draftLinkedInAnswer = (id) => instance.post(`/linkedin/questions/${id}/draft`, {}, { timeout: 60000 }).then((r) => r.data);

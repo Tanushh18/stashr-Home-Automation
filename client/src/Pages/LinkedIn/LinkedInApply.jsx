@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import { Link } from "react-router-dom";
 import {
-  getLinkedIn, getAppliedJobs, getLearningData, resetJobCounts, saveLinkedInSettings, runLinkedInSearchNow, saveCompanyApplySettings,
+  getLinkedIn, getLinkedInJobs, setApplyAll, saveNaukriSettings, getAppliedJobs, getLearningData, resetJobCounts, saveLinkedInSettings, runLinkedInSearchNow, saveCompanyApplySettings,
   getLinkedInGmail, startLinkedInGmail, scanLinkedInGmail, setLinkedInGmailMonitor,
   resolveLinkedInEmailEvent, disconnectLinkedInGmail
 } from "../../api/client";
@@ -27,10 +27,10 @@ const EMAIL_ICON = { assessment: "🧪", interview: "🗓️", action: "⚡", of
 const QUEUE_LABEL = { submitting: "Submitting", filling: "Filling now", awaiting_approval: "Approved: the tablet sends it", ready_to_apply: "In line" };
 
 /** Every switch and limit in one place. */
-function Controls({ s, company = {}, today, onChanged }) {
+function Controls({ s, company = {}, nk = {}, allOn, today, onChanged }) {
   const saved = {
     easyLimit: s.dailyLimit, easyFrom: s.from, easyTo: s.to, companyLimit: company.limit, companyFrom: company.from, companyTo: company.to,
-    ratioCompany: company.ratioCompany, ratioEasy: company.ratioEasy
+    ratioCompany: company.ratioCompany, ratioEasy: company.ratioEasy, nkLimit: nk.dailyLimit, nkFrom: nk.from, nkTo: nk.to
   };
   const [edit, setEdit] = useState({});
   const [busy, setBusy] = useState(false);
@@ -51,12 +51,19 @@ function Controls({ s, company = {}, today, onChanged }) {
   const save = () => act(async () => {
     await saveLinkedInSettings({ dailyLimit: Number(v("easyLimit")), from: v("easyFrom"), to: v("easyTo") });
     await saveCompanyApplySettings({ dailyLimit: Number(v("companyLimit")), from: v("companyFrom"), to: v("companyTo"), ratioCompany: Number(v("ratioCompany")), ratioEasy: Number(v("ratioEasy")) });
+    await saveNaukriSettings({ dailyLimit: Number(v("nkLimit")), from: v("nkFrom"), to: v("nkTo") });
     setEdit({});
   });
   return (
-    <Section id="apply-controls" title="Controls" subtitle="Times are India time."
+    <Section id="apply-controls" title="Controls" subtitle="Times are India time. Each system works in its own hours; when the one in its hours has nothing good, another takes the tablet. WhatsApp hours stay free."
       actions={<button className="rd-btn" type="button" disabled={busy} onClick={() => act(runLinkedInSearchNow, "Search sent to the tablet.")}>Search new jobs now</button>}>
       <div className="job-switches">
+        <label className="job-switch job-switch--master"><input type="checkbox" checked={!!allOn} disabled={busy} onChange={() => {
+          if (allOn && !window.confirm("Stop ALL applying (Naukri, LinkedIn Easy Apply and company forms) right now?")) return;
+          act(async () => { const r = await setApplyAll(!allOn); if (r && r.taken) toast.info(`${r.taken} waiting job${r.taken === 1 ? "" : "s"} taken back from the tablet.`); }, allOn ? "All applying stopped." : "All applying switched on.");
+        }} /><span><strong>Apply to jobs (all systems)</strong><small>{allOn ? "On: Naukri, Easy Apply and company forms" : "Off: nothing is sent"}</small></span></label>
+        {flip("Naukri", nk.enabled, (on) => saveNaukriSettings({ enabled: on }))}
+        {flip("Really submit on Naukri", nk.submit, (on) => saveNaukriSettings({ submit: on }), "Really submit applications on Naukri? Continue?")}
         {flip("LinkedIn Easy Apply", s.enabled, (on) => saveLinkedInSettings({ enabled: on }))}
         {flip("Really submit Easy Apply", s.submit, (on) => saveLinkedInSettings({ submit: on }), "Really submit applications? Continue?")}
         {flip("Company sites", company.on, (on) => saveCompanyApplySettings({ on }))}
@@ -69,6 +76,7 @@ function Controls({ s, company = {}, today, onChanged }) {
         <thead><tr><th /><th>Per day</th><th>From</th><th>To</th><th>Sent today</th></tr></thead>
         <tbody>
           <tr><th>Easy Apply</th><td>{input("easyLimit", "number", 50)}</td><td>{input("easyFrom", "time")}</td><td>{input("easyTo", "time")}</td><td>{number(today)}</td></tr>
+          <tr><th>Naukri</th><td>{input("nkLimit", "number", 100)}</td><td>{input("nkFrom", "time")}</td><td>{input("nkTo", "time")}</td><td>{number(nk.today)}</td></tr>
           <tr><th>Company sites</th><td>{input("companyLimit", "number", 100)}</td><td>{input("companyFrom", "time")}</td><td>{input("companyTo", "time")}</td><td>{number(company.sent)}</td></tr>
         </tbody>
       </table>
@@ -280,7 +288,60 @@ function GmailMonitor({ state, error, loading, onRefresh }) {
   );
 }
 
-const TABS = [["home", "Overview"], ["easy", "Easy Apply"], ["company", "Company jobs"], ["hand", "Apply yourself"], ["settings", "Settings"]];
+const NK_STATUS = { applied: "Applied", external: "Company site (sent to the company queue)", skipped: "Skipped", failed: "Failed", applying: "Applying", queued: "In line", found: "Found", ready: "Ready" };
+
+/** Naukri: today's numbers, what the tablet is doing, and every job it looked at (newest first). */
+function NaukriTab({ nk, counts }) {
+  const [status, setStatus] = useState("all");
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const load = useCallback(() => getLinkedInJobs({ platform: "naukri", status, page }).then((r) => { setData(r); setError(""); }).catch((e) => setError(errorMessage(e, "Could not load the Naukri jobs."))), [status, page]);
+  useEffect(() => { load(); }, [load]);
+  usePolling(load, 20000);
+  return (
+    <>
+      <div className="job-count-grid">
+        <CountTile label="Naukri: applied today" value={number(nk.today)} tone="is-success" />
+        <CountTile label="Naukri: applied (all time)" value={number(counts.applied)} />
+        <CountTile label="Sent to company sites" value={number(counts.external)} note="Open on the company's site: the company queue fills them" />
+        <CountTile label="Skipped" value={number(counts.skipped)} />
+        <CountTile label="Failed" value={number(counts.failed)} tone={counts.failed ? "is-active" : ""} />
+      </div>
+      <p className="wa-muted">{nk.enabled ? "Naukri is on" : "Naukri is off"} · {nk.from || "—"} to {nk.to || "—"} (India time) · up to {number(nk.dailyLimit)} a day{nk.lastStatus ? ` · now: ${nk.lastStatus}` : ""}{nk.lastStatusAt ? ` (${fmt(nk.lastStatusAt)})` : ""}</p>
+      <Section id="naukri-jobs" title={`Naukri jobs${data ? ` (${number(data.total)})` : ""}`}
+        actions={<select className="input" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+          {[["all", "All"], ["applied", "Applied"], ["external", "Company site"], ["skipped", "Skipped"], ["failed", "Failed"]].map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>}>
+        {error ? <p className="wa-error">{error}</p> : null}
+        {!data ? <Skeleton lines={5} /> : !data.jobs.length ? <p className="wa-muted">Nothing here yet.</p> : (
+          <ul className="job-applied">
+            {data.jobs.map((j) => (
+              <li key={j.id}>
+                <span><strong>{j.title}</strong><span className="wa-muted">{j.company}{j.location ? ` · ${j.location}` : ""}</span></span>
+                <span className="job-applied__meta">
+                  <span className="rd-pill">{NK_STATUS[j.status] || j.status}</span>
+                  {j.result && j.status !== "applied" ? <span className="wa-muted">{String(j.result).slice(0, 90)}</span> : null}
+                  <time className="wa-muted">{fmt(j.updatedAt || j.appliedAt)}</time>
+                  {j.url ? <a href={j.url} target="_blank" rel="noopener noreferrer">Open ↗</a> : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {data && data.pages > 1 ? (
+          <nav className="job-pager" aria-label="Pages">
+            <button type="button" className="rd-btn" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>‹ Previous</button>
+            <span className="wa-muted">Page {data.page} of {data.pages}</span>
+            <button type="button" className="rd-btn" disabled={data.page >= data.pages} onClick={() => setPage(data.page + 1)}>Next ›</button>
+          </nav>
+        ) : null}
+      </Section>
+    </>
+  );
+}
+
+const TABS = [["home", "Overview"], ["easy", "Easy Apply"], ["naukri", "Naukri"], ["company", "Company jobs"], ["hand", "Apply yourself"], ["settings", "Settings"]];
 
 export default function LinkedInApply() {
   // A link from Telegram (?application=…) opens the company tab, where that application is.
@@ -390,13 +451,15 @@ export default function LinkedInApply() {
           {n.countsSince ? `Counted since ${new Date(n.countsSince).toLocaleString()}. ` : ""}
           <button className="rd-btn" onClick={() => resetJobCounts().then(load).catch((e) => toast.error(errorMessage(e, "Could not reset the counts.")))}>Reset counts</button>
         </p>
-        <Controls s={s} company={data.company} today={data.today} onChanged={load} />
+        <Controls s={s} company={data.company} nk={data.naukri || {}} allOn={Boolean(data.applyAll && data.applyAll.on)} today={data.today} onChanged={load} />
         <WaitingForYou queue={data.companyQueue} questions={data.asking} needsInput={data.needsInput || []} onChanged={load} />
       </> : null}
 
       {tab === "easy" ? <>
         <Applied type="easy" title="Easy Apply: applied" />
       </> : null}
+
+      {tab === "naukri" ? <NaukriTab nk={data.naukri || {}} counts={data.naukriCounts || {}} onChanged={load} /> : null}
 
       {tab === "company" ? <>
         {linked ? <Section id="linked-application" title="From Telegram"><CompanyApplicationDetail id={linked} onChanged={load} /></Section> : null}
