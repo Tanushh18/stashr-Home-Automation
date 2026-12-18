@@ -177,10 +177,10 @@ async function latestSideRelease(key) {
   catch (error) {
     // GitHub is rate limiting this server or is down: keep serving the last good answer instead of failing every update check.
     console.error(`[mobile-updates] ${app.label}: ${error.message}`);
-    if (hit) return hit.value;
-    // No earlier answer to fall back on: ask GitHub's public release feed, which is not rate limited like the API.
+    // GitHub's public release feed is not rate limited like the API: ask it first, so a rate-limited API does not keep serving a release from hours (or a day) ago.
     const viaFeed = await latestFromFeed(GITHUB_REPOSITORY, app).catch(() => null);
-    if (viaFeed) { sideCache[key] = { value: viaFeed, at: Date.now() }; return viaFeed; }
+    if (viaFeed && (!hit || viaFeed.versionCode >= hit.value.versionCode)) { sideCache[key] = { value: viaFeed, at: Date.now() }; return viaFeed; }
+    if (hit) return hit.value;
     throw error;
   }
   const release = (Array.isArray(releases) ? releases : []).find((r) => !r.draft && !r.prerelease && String(r.tag_name || "").startsWith(app.prefix));
