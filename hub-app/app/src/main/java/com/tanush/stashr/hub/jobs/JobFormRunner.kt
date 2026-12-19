@@ -653,6 +653,11 @@ object JobFormRunner {
             val pendingQs = JSONArray(); for (k in 0 until pending.length()) pending.optJSONObject(k)?.let { if (it.optString("questionId").isNotEmpty()) pendingQs.put(it) }
             if (submit == null && lastMissing.isEmpty() && pendingQs.length() == 0) failNow("no_submit_button", "The last page has no recognisable submit button.", false)
             // A form that never asks for a resume or CV (no file box, the words nowhere on the page) has nothing to upload: that is not "resume not verified".
+            // The only thing on the form is an email box (Oracle / Phenom career sites start with an email check and send a code): that is no application, only you can do the code.
+            val fillable = all.filter { it.optString("action") == "fill" || it.optString("action") == "upload_resume" }
+            if (fillable.size == 1 && Regex("e-?mail", RegexOption.IGNORE_CASE).containsMatchIn(fillable[0].optString("label")) && lastMissing.isEmpty()) {
+                failNow("login_required", "This site starts with an email check (a code is sent to you): only you can complete it.", false)
+            }
             val resumeAsked = resumeUploaded || (try { call("mentionsResume") != false } catch (e: Exception) { true })
             if (!resumeAsked) log("tablet", "the form does not ask for a resume")
             val review = post("review", JSONObject().put("fields", reviewFields).put("answerBlockers", answerBlockers).put("missingRequired", JSONArray(lastMissing)).put("validationErrors", JSONArray(lastErrors))

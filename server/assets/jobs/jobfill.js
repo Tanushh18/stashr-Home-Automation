@@ -362,7 +362,7 @@
     };
     S.errors = function () {
         var out = [];
-        var push = function (t) { if (t && t.length < 300 && out.indexOf(t) < 0) out.push(t); };
+        var push = function (t) { if (t && t.length < 300 && !/^\s*(show|see|read|view)\s+(more|less|all)\b/i.test(t) && out.indexOf(t) < 0) out.push(t); };   // "Show more" / "See more" links are not errors
         all("[role=alert], [aria-live=assertive], .error, .error-message, .field-error, .invalid-feedback, [class*=error-text], [class*=errorMessage], [data-automation-id=errorMessage], [id$=-error], [class*=_error]").forEach(function (el) {
             var r = el.getBoundingClientRect(), cs = getComputedStyle(el);
             if (r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none") push(textOf(el));
