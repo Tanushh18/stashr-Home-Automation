@@ -23,8 +23,8 @@ const tablet = require("./tablet");
 const { countryOf } = require("./text");
 
 const LINE_MAX = 40;                     // the most forms waiting in line (filled while the tablet's company hours are closed)
-const URGENT_LINE = 7;                   // this many waiting (or fewer): refilled at once, in bulk
-const BATCH = 10;                        // jobs added together in one refill (never one by one)
+const URGENT_LINE = 15;                  // this many forms ready (or fewer): refilled at once, in bulk
+const BATCH = 25;                        // jobs added together in one refill (never one by one)
 const LINKEDIN_MIN_SCORE = 0.5;          // LinkedIn's own match (0-1) a company-site job from LinkedIn needs to be queued
 const LEASE_ID = "jobs-autopilot";
 // The tick runs every minute (utils/homeSweep.js) and renews the lease; a short lease means that after a deploy the new server
@@ -61,7 +61,9 @@ async function autoQueue(owner, settings, now = Date.now()) {
     // Never refilled in the middle of the apply hours unless the line is down to 7 (then 10 at once). With the company hours closed
     // (night) the line is topped up to full for the next day, whatever today's count was.
     const hours = await require("./tablet").companyState(owner, now);
-    const urgent = inLine <= URGENT_LINE;
+    // Only forms the tablet can take count for the refill: ones waiting for you (awaiting approval) used to keep the line "full" with nothing to send (19 Dec 2026).
+    const takeable = await JobApplication.countDocuments({ owner, status: { $in: ["ready_to_apply", "filling", "submitting"] } });
+    const urgent = takeable <= URGENT_LINE;
     if (hours.open && !urgent) return 0;
     const dayRoom = Math.max(0, Math.min((settings.companyDailyLimit || apps.DAILY_SUBMITS) - sent, apps.DAILY_SUBMITS - pressed));
     const room = hours.open ? Math.max(0, Math.min(dayRoom - inLine, BATCH, LINE_MAX - inLine)) : Math.max(0, LINE_MAX - inLine);
