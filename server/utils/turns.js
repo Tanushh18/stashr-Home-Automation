@@ -1,6 +1,6 @@
 /**
- * Who has the tablet. The day is split into slots (IST): company forms 21:00-11:00, Naukri 11:00-16:00, WhatsApp 16:00-17:30 (kept free of all of
- * them), Easy 17:30-21:00 (see SLOTS). The slot's owner has the tablet; when it has no work (off, limit reached, resting, no form waiting) the others
+ * Who has the tablet. The day is split into slots (IST): company forms 20:00-16:00 except Naukri 19:00-20:00, Easy 17:30-19:00, WhatsApp 16:00-17:30 (kept free of all of
+ * them) (see SLOTS). The slot's owner has the tablet; when it has no work (off, limit reached, resting, no form waiting) the others
  * that have work take turns, the one that waited longest first, so the tablet never idles. Stuck-safe: a system picked and not started within
  * 5 minutes is passed over. Each system asks mine() before it takes the tablet, and grantedOutside() when its own hours are closed.
  */
@@ -43,8 +43,10 @@ async function whatsappHours(owner, now) {
     return Boolean(wa.from && wa.to && require("./linkedin").inWindow({ from: wa.from, to: wa.to }, local.minutes));
 }
 
-// The day's slots (IST): company 21:00-11:00, Naukri 11:00-16:00, WhatsApp 16:00-17:30 (nobody else), Easy 17:30-21:00.
-const SLOTS = [[21 * 60, 24 * 60, "company"], [0, 11 * 60, "company"], [11 * 60, 16 * 60, "naukri"], [17 * 60 + 30, 21 * 60, "easy"]];
+// The day's slots (IST): Easy 17:30-19:00, Naukri 19:00-20:00, company forms the rest of the day (20:00-16:00), WhatsApp 16:00-17:30 (nobody else).
+// Company forms are what the tablet does best (Lever, Greenhouse, Ashby ... boards), so they get nearly all of it; the tablet is never left idle:
+// a slot owner with no work hands the tablet to the others.
+const SLOTS = [[17 * 60 + 30, 19 * 60, "easy"], [19 * 60, 20 * 60, "naukri"], [20 * 60, 24 * 60, "company"], [0, 16 * 60, "company"]];
 function slotOwner(now) {
     const m = Math.floor((now + 19800000) / 60000) % 1440;
     const hit = SLOTS.find(([from, to]) => m >= from && m < to);

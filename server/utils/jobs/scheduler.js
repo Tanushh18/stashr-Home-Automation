@@ -88,7 +88,8 @@ async function autoQueue(owner, settings, now = Date.now()) {
     const inIndia = (p) => countryOf(p.location || "") === "india";
     // Well-known employers first inside each group (a stable sort keeps the earlier order otherwise).
     const repute = (p) => (REPUTED.test(String(p.company || "")) ? 0 : 1);
-    const best = [true, false].flatMap((home) => [fromLinkedIn, fromBoards].flatMap((list) => spread(list.filter((p) => inIndia(p) === home).sort((a, b) => near(a, b) || repute(a) - repute(b)))));
+    // The boards first (Lever, Greenhouse, Ashby ...: their forms fill and submit far more often than the company pages a Naukri or LinkedIn job leads to), then the LinkedIn/Naukri company-site jobs.
+    const best = [true, false].flatMap((home) => [fromBoards, fromLinkedIn].flatMap((list) => spread(list.filter((p) => inIndia(p) === home).sort((a, b) => near(a, b) || repute(a) - repute(b)))));
     const profile = require("./profile");
     const resumes = await profile.resumeList(owner);
     // At most a few forms per company per day, counting those already in line.
