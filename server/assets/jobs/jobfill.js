@@ -360,6 +360,61 @@
         if (el) try { el.scrollIntoView({ block: "center" }); } catch (e) { el.scrollIntoView(); }
         return Boolean(el);
     };
+    // Things a site puts in the way of Submit: a cookie banner over the button, and a "Country code" box left empty (Keka forms).
+    S.dismissCookies = function () {
+        var n = 0, tap = function (el) { if (el && vis(el)) { try { el.click(); n++; } catch (e) {} } };
+        tap(document.querySelector("#onetrust-reject-all-handler"));
+        if (!n) all("button, a, [role=button]").filter(vis).some(function (b) {
+            var t = clean(b.textContent || b.value || "");
+            if (/^(reject all|reject|decline|decline all|deny|only necessary|necessary only|use necessary cookies only|continue without accepting)$/i.test(t)) { tap(b); return true; }
+            return false;
+        });
+        if (!n) tap(document.querySelector("#onetrust-accept-btn-handler, #accept-recommended-btn-handler, .cookie-accept, [id*=cookie][id*=accept]"));
+        all(".onetrust-pc-dark-filter, #onetrust-consent-sdk .ot-fade-in").forEach(function (el) { if (el.className && /dark-filter/.test(String(el.className))) { try { el.style.display = "none"; n++; } catch (e) {} } });
+        return n;
+    };
+    var DIAL_LABEL = /(country|dial(l)?ing|phone|mobile|isd|std)\s*code|calling code/i;
+    var INDIA = /(\+\s?91\b|\(\s?\+?91\s?\)|\bindia\b)/i;
+    var labelText = function (el) {
+        var t = [el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("name"), el.id].join(" ");
+        if (el.labels && el.labels[0]) t += " " + textOf(el.labels[0]);
+        var up = el.closest("label"); if (up) t += " " + textOf(up);
+        var p = el.parentElement;
+        for (var i = 0; p && i < 3; i++, p = p.parentElement) { var l = p.querySelector("label"); if (l) { t += " " + textOf(l); break; } }
+        return t;
+    };
+    var dialTargets = function () {
+        return all("select, input, [role=combobox], [aria-haspopup=listbox], button").filter(function (el) {
+            return DIAL_LABEL.test(labelText(el)) && !/mobile number|phone number|^tel$/i.test(String(el.type || "")) && el.type !== "tel";
+        });
+    };
+    /** "ok" nothing to do, "set" a <select> was set to India (+91), "opened" a custom list was opened (then pickDialCode), "none" no such box. */
+    S.fixDialCode = function () {
+        var t = dialTargets();
+        for (var i = 0; i < t.length; i++) {
+            var el = t[i];
+            if (el.tagName === "SELECT") {
+                var cur = el.options[el.selectedIndex];
+                if (cur && INDIA.test(cur.text) && el.value) return "ok";
+                for (var j = 0; j < el.options.length; j++) if (INDIA.test(el.options[j].text)) {
+                    el.value = el.options[j].value; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return "set";
+                }
+                continue;
+            }
+            if (!vis(el)) continue;
+            var shown = clean((el.value || "") + " " + (el.textContent || ""));
+            if (INDIA.test(shown)) return "ok";
+            try { el.scrollIntoView({ block: "center" }); el.focus(); el.click(); } catch (e) {}
+            window.__sjaDial = el;
+            return "opened";
+        }
+        return "none";
+    };
+    S.pickDialCode = function () {
+        var items = all("[role=option], li, [class*=option], [class*=item]").filter(vis).filter(function (e) { return INDIA.test(clean(e.textContent || "")) && clean(e.textContent || "").length < 60; });
+        if (!items.length && window.__sjaDial) { try { window.__sjaDial.value = "India"; window.__sjaDial.dispatchEvent(new Event("input", { bubbles: true })); } catch (e) {} return false; }
+        try { items[0].click(); return true; } catch (e) { return false; }
+    };
     S.errors = function () {
         var out = [];
         var push = function (t) { if (t && t.length < 300 && !/^\s*(show|see|read|view)\s+(more|less|all)\b/i.test(t) && out.indexOf(t) < 0) out.push(t); };   // "Show more" / "See more" links are not errors

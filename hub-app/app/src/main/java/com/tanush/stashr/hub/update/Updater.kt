@@ -30,6 +30,10 @@ object Updater {
             val info = Api(app).hubLatest(BuildConfig.VERSION_CODE)
             if (!info.optBoolean("updateAvailable")) { waiting = false; return@withContext done("Up to date (${BuildConfig.VERSION_NAME})") }
             val version = info.optString("version")
+            // An automatic update waits for the tablet to be free: installing restarts the app and would cut a form in the middle.
+            if (!manual && (com.tanush.stashr.hub.jobs.JobFormActivity.current != null || com.tanush.stashr.hub.linkedin.LinkedInRunner.keepScreen)) {
+                return@withContext done("Update $version waits: the tablet is applying")
+            }
             if (!app.packageManager.canRequestPackageInstalls()) {
                 waiting = true
                 if (manual) app.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + app.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

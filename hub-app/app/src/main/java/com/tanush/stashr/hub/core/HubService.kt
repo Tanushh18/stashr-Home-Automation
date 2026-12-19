@@ -244,7 +244,7 @@ class HubService : LifecycleService() {
                     lastScan?.let { LocalMode.onScan(this@HubService, it) }
                 }
                 if (now - lastSpeedAt > (if (saving) 6 * 3600_000L else 60 * 60_000L)) runSpeedTest()
-                if (!com.tanush.stashr.hub.BuildConfig.FRIEND && now - lastUpdateCheck > 6 * 3600_000) { lastUpdateCheck = now; lifecycleScope.launch { Updater.check(this@HubService, manual = false) } }
+                if (!com.tanush.stashr.hub.BuildConfig.FRIEND && now - lastUpdateCheck > 10 * 60_000) { lastUpdateCheck = now; lifecycleScope.launch { Updater.check(this@HubService, manual = false) } }
                 val report = buildReport()
                 val sentEvents = report.optJSONArray("localEvents")?.length() ?: 0
                 val res = withContext(Dispatchers.IO) { api.report(report) }

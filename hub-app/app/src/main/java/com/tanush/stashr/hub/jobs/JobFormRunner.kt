@@ -668,6 +668,12 @@ object JobFormRunner {
             if (action != "submit") return "awaiting approval: $filled fields filled and checked, resume ${if (resumeUploaded) "attached" else "not attached"}; approve it on the website and the tablet submits it"
 
             // Submit: the form must be as reviewed; the server's fence; one tap; the confirmation.
+            // In the way of Submit: a cookie banner over the button, an empty "Country code" box (Keka forms).
+            val cookies = (call("dismissCookies") as? Number)?.toInt() ?: 0
+            if (cookies > 0) { log("tablet", "closed a cookie banner"); delay(400) }
+            val dial = call("fixDialCode")?.toString().orEmpty()
+            if (dial == "opened") { delay(600); call("pickDialCode"); delay(400); log("tablet", "chose India (+91) as the country code") }
+            else if (dial == "set") log("tablet", "set the country code to India (+91)")
             val now = (call("detect", root) as? JSONArray)?.let { x -> (0 until x.length()).map { Field(x.getJSONObject(it)) } } ?: emptyList()
             val changed = all.filter { it.optBoolean("ok") && it.optString("action") == "fill" && it.optString("kind") in setOf("text", "textarea", "number", "select") }
                 .filter { r -> now.firstOrNull { it.key == r.optString("key") }?.let { it.value.trim() != r.optString("shownAs").trim() } == true }

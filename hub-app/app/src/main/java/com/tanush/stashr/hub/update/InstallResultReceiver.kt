@@ -14,7 +14,7 @@ class InstallResultReceiver : BroadcastReceiver() {
                 Updater.waiting = true
                 val confirm: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                     else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
-                if (confirm != null) try { ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { Updater.lastError = e.message ?: "Could not ask to install" }
+                if (confirm != null) try { ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); UpdateTapper.start() } catch (e: Exception) { Updater.lastError = e.message ?: "Could not ask to install" }
             }
             PackageInstaller.STATUS_SUCCESS -> { Updater.waiting = false; Updater.lastError = "" }
             else -> { Updater.waiting = false; Updater.lastError = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Install failed" }
